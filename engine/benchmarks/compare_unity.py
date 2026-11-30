@@ -3,7 +3,7 @@
 
 Runs the standalone Linux64 Release Player built from `engine/benchmarks/unity/`
 (`build/unity-bench/UnityBench.x86_64`) on the exact same 3 scenarios, constants,
-and pinned 6 physical cores as Platformator, Godot 4.7, and Box2D (v2.4.2 & v3.1.1),
+and pinned 6 physical cores as the Platformator, Godot and Box2D comparison,
 and merges the Unity results into `cross_engine_comparison.json`.
 
 Usage:

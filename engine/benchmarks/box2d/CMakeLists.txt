@@ -34,7 +34,7 @@ if(PLATFORMATOR_BUILD_BOX2D_V2)
     endif()
 
     # Build Box2D v2.4.2 directly as a named static target `box2d_v2` so its target
-    # name never collides with Box2D v3.1.1's `box2d` target.
+    # name never collides with Box2D v3.2.0's `box2d` target.
     file(GLOB_RECURSE BOX2D_V2_SOURCES CONFIGURE_DEPENDS "${box2d_v2_SOURCE_DIR}/src/*.cpp")
     add_library(box2d_v2 STATIC ${BOX2D_V2_SOURCES})
     target_include_directories(box2d_v2
@@ -46,31 +46,28 @@ if(PLATFORMATOR_BUILD_BOX2D_V2)
     target_link_libraries(box2d_v2_benchmark_runner PRIVATE box2d_v2)
 endif()
 
-# --- Box2D v3.1.1 (modern C11 SoA + SIMD + graph-colored multithreaded solver) ---
+# --- Box2D v3.2.0 (modern C11 SoA + SIMD + graph-colored multithreaded solver) ---
 set(BOX2D_SAMPLES OFF CACHE BOOL "" FORCE)
 set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
 set(BOX2D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(BOX2D_VALIDATE OFF CACHE BOOL "" FORCE)
 set(BOX2D_DISABLE_SIMD OFF CACHE BOOL "" FORCE)
-option(PLATFORMATOR_BOX2D_V3_AVX2 "Enable AVX2 in Box2D v3.1.1 (matches Platformator's runtime AVX2+FMA solver)" ON)
-set(BOX2D_AVX2 ${PLATFORMATOR_BOX2D_V3_AVX2} CACHE BOOL "" FORCE)
 
-if(EXISTS "${BOX2D_DEPS_DIR}/box2d-3.1.1/CMakeLists.txt")
-    set(FETCHCONTENT_SOURCE_DIR_BOX2D_V3 "${BOX2D_DEPS_DIR}/box2d-3.1.1")
-elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../../build/box2d-v3.1.1-src/CMakeLists.txt")
-    set(FETCHCONTENT_SOURCE_DIR_BOX2D_V3 "${CMAKE_CURRENT_LIST_DIR}/../../../build/box2d-v3.1.1-src")
+if(EXISTS "${BOX2D_DEPS_DIR}/box2d-3.2.0/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_BOX2D_V3 "${BOX2D_DEPS_DIR}/box2d-3.2.0")
+elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../../build/box2d-v3.2.0-src/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_BOX2D_V3 "${CMAKE_CURRENT_LIST_DIR}/../../../build/box2d-v3.2.0-src")
 endif()
 FetchContent_Declare(
     box2d_v3
-    URL https://github.com/erincatto/box2d/archive/refs/tags/v3.1.1.tar.gz
+    URL https://github.com/erincatto/box2d/archive/refs/tags/v3.2.0.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(box2d_v3)
 
 add_executable(box2d_v3_benchmark_runner bench_box2d_v3.cpp)
 target_link_libraries(box2d_v3_benchmark_runner PRIVATE box2d Threads::Threads)
-target_compile_definitions(box2d_v3_benchmark_runner PRIVATE BOX2D_BENCH_AVX2=$<BOOL:${BOX2D_AVX2}>)
 
 # Match Platformator's Release IPO/LTO setting when supported.
 check_ipo_supported(RESULT ipo_supported)

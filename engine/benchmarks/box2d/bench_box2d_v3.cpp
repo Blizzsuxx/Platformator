@@ -2,216 +2,13 @@
 
 #include <box2d/box2d.h>
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <iostream>
-#include <memory>
-#include <mutex>
-#include <thread>
-
-#if defined(__x86_64__) || defined(_M_X64)
-#include <immintrin.h>
-#define BOX2D_BENCH_CPU_PAUSE() _mm_pause()
-#else
-#define BOX2D_BENCH_CPU_PAUSE() std::this_thread::yield()
-#endif
 
 namespace
 {
 
 using namespace box2d_bench;
-
-struct alignas(64) TaskSlot
-{
-    b2TaskCallback *task = nullptr;
-    void *taskContext = nullptr;
-    int itemCount = 0;
-    int chunkSize = 1;
-    uint32_t slotIndex = 0;
-    alignas(64) std::atomic<int> nextItem{0};
-    alignas(64) std::atomic<int> inFlight{0};
-};
-
-// Lightweight lock-free work-claiming pool with permanent 0..workerCount-1 thread IDs.
-// Avoids nested TBB task_group + parallel_for overhead and guarantees unique workerIndex per thread.
-struct WorkerPool
-{
-    static constexpr size_t MAX_SLOTS = 64;
-    int workerCount = 1;
-    uint64_t mainInUseMask = 0;
-    alignas(64) std::atomic<uint64_t> activeMask{0};
-    alignas(64) std::atomic<uint32_t> sleepingWorkers{0};
-    alignas(64) std::atomic<bool> stop{false};
-    alignas(64) std::array<TaskSlot, MAX_SLOTS> slots{};
-    std::mutex sleepMutex;
-    std::condition_variable sleepCv;
-    std::vector<std::thread> threads;
-
-    explicit WorkerPool(int workers) : workerCount(std::max(1, workers))
-    {
-        for (size_t i = 0; i < MAX_SLOTS; ++i)
-        {
-            slots[i].slotIndex = static_cast<uint32_t>(i);
-        }
-        threads.reserve(static_cast<size_t>(workerCount - 1));
-        for (int w = 1; w < workerCount; ++w)
-        {
-            threads.emplace_back([this, wid = static_cast<uint32_t>(w)] { workerLoop(wid); });
-        }
-    }
-
-    ~WorkerPool()
-    {
-        stop.store(true, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(sleepMutex);
-        }
-        sleepCv.notify_all();
-        for (auto &t : threads)
-        {
-            if (t.joinable())
-            {
-                t.join();
-            }
-        }
-    }
-
-    static void drainSlot(TaskSlot &slot, uint32_t wid, std::atomic<uint64_t> &activeMask) noexcept
-    {
-        const int count = slot.itemCount;
-        const int chunk = slot.chunkSize;
-        const uint64_t clearMask = ~(uint64_t{1} << slot.slotIndex);
-        while (true)
-        {
-            const int start = slot.nextItem.fetch_add(chunk, std::memory_order_relaxed);
-            if (start >= count)
-            {
-                activeMask.fetch_and(clearMask, std::memory_order_release);
-                break;
-            }
-            const int end = std::min(start + chunk, count);
-            if (end >= count)
-            {
-                activeMask.fetch_and(clearMask, std::memory_order_release);
-            }
-            slot.task(start, end, wid, slot.taskContext);
-            if (end >= count)
-            {
-                break;
-            }
-        }
-    }
-
-    bool helpAnyActive(uint32_t wid) noexcept
-    {
-        const uint64_t mask = activeMask.load(std::memory_order_acquire);
-        if (mask == 0)
-        {
-            return false;
-        }
-        const uint32_t idx = static_cast<uint32_t>(__builtin_ctzll(mask));
-        TaskSlot &slot = slots[idx];
-        slot.inFlight.fetch_add(1, std::memory_order_acq_rel);
-        if ((activeMask.load(std::memory_order_acquire) & (uint64_t{1} << idx)) != 0)
-        {
-            drainSlot(slot, wid, activeMask);
-        }
-        slot.inFlight.fetch_sub(1, std::memory_order_release);
-        return true;
-    }
-
-    void workerLoop(uint32_t wid)
-    {
-        int idleSpins = 0;
-        while (!stop.load(std::memory_order_acquire))
-        {
-            if (helpAnyActive(wid))
-            {
-                idleSpins = 0;
-                continue;
-            }
-
-            if (idleSpins < 50000)
-            {
-                ++idleSpins;
-                BOX2D_BENCH_CPU_PAUSE();
-                continue;
-            }
-
-            std::unique_lock<std::mutex> lock(sleepMutex);
-            sleepingWorkers.fetch_add(1, std::memory_order_acq_rel);
-            sleepCv.wait(lock, [this] {
-                return stop.load(std::memory_order_acquire) || activeMask.load(std::memory_order_acquire) != 0;
-            });
-            sleepingWorkers.fetch_sub(1, std::memory_order_release);
-            idleSpins = 0;
-        }
-    }
-
-    static void *enqueue(b2TaskCallback *task, int itemCount, int minRange, void *taskContext, void *userContext)
-    {
-        auto *self = static_cast<WorkerPool *>(userContext);
-        if (self->workerCount <= 1 || itemCount <= 0)
-        {
-            if (itemCount > 0)
-            {
-                task(0, itemCount, 0, taskContext);
-            }
-            return nullptr;
-        }
-
-        const uint64_t freeMask = ~self->mainInUseMask;
-        if (freeMask == 0)
-        {
-            task(0, itemCount, 0, taskContext);
-            return nullptr;
-        }
-
-        const uint32_t idx = static_cast<uint32_t>(__builtin_ctzll(freeMask));
-        self->mainInUseMask |= (uint64_t{1} << idx);
-
-        TaskSlot &slot = self->slots[idx];
-        slot.task = task;
-        slot.taskContext = taskContext;
-        slot.itemCount = itemCount;
-        const int targetChunks = self->workerCount * 4;
-        const int guidedChunk = (itemCount + targetChunks - 1) / targetChunks;
-        slot.chunkSize = std::max(std::max(1, minRange), guidedChunk);
-        slot.nextItem.store(0, std::memory_order_relaxed);
-        slot.inFlight.store(0, std::memory_order_relaxed);
-
-        self->activeMask.fetch_or(uint64_t{1} << idx, std::memory_order_release);
-        if (self->sleepingWorkers.load(std::memory_order_acquire) > 0)
-        {
-            std::lock_guard<std::mutex> lock(self->sleepMutex);
-            self->sleepCv.notify_all();
-        }
-        return &slot;
-    }
-
-    static void finish(void *userTask, void *userContext)
-    {
-        if (userTask == nullptr)
-        {
-            return;
-        }
-        auto *self = static_cast<WorkerPool *>(userContext);
-        auto *slot = static_cast<TaskSlot *>(userTask);
-
-        drainSlot(*slot, 0, self->activeMask);
-        self->activeMask.fetch_and(~(uint64_t{1} << slot->slotIndex), std::memory_order_release);
-        while (slot->inFlight.load(std::memory_order_acquire) != 0)
-        {
-            // Help execute other queued tasks (e.g. sibling b2SolverTask instances that share a barrier).
-            if (!self->helpAnyActive(0))
-            {
-                BOX2D_BENCH_CPU_PAUSE();
-            }
-        }
-        self->mainInUseMask &= ~(uint64_t{1} << slot->slotIndex);
-    }
-};
 
 struct WorldStats
 {
@@ -419,22 +216,24 @@ int main(int argc, char **argv)
     {
         const Options opts = parseOptions(argc, argv);
 
-        std::unique_ptr<WorkerPool> scheduler;
+        const b2Version version = b2GetVersion();
+        if (version.major != 3 || version.minor != 2 || version.revision != 0)
+            throw std::runtime_error("Expected Box2D v3.2.0");
+        if (opts.workers > B2_MAX_WORKERS)
+            throw std::runtime_error("Requested workers exceed Box2D's supported maximum");
+
         b2WorldDef worldDef = b2DefaultWorldDef();
         worldDef.gravity = {0.0f, opts.scenario == "broad_phase" ? 0.0f : GRAVITY_Y};
         worldDef.enableSleep = opts.enableSleep;
         worldDef.enableContinuous = false; // Match Platformator/Godot discrete collision step
-
-        if (opts.workers > 1)
-        {
-            scheduler = std::make_unique<WorkerPool>(opts.workers);
-            worldDef.workerCount = opts.workers;
-            worldDef.enqueueTask = &WorkerPool::enqueue;
-            worldDef.finishTask = &WorkerPool::finish;
-            worldDef.userTaskContext = scheduler.get();
-        }
+        worldDef.workerCount = opts.workers;
 
         b2WorldId worldId = b2CreateWorld(&worldDef);
+        if (b2World_GetWorkerCount(worldId) != opts.workers)
+        {
+            b2DestroyWorld(worldId);
+            throw std::runtime_error("Box2D could not provide the requested worker count");
+        }
         WorldStats stats;
         if (opts.scenario == "broad_phase")
             buildBroadPhase(worldId, opts, stats);
@@ -472,10 +271,7 @@ int main(int argc, char **argv)
 
         b2DestroyWorld(worldId);
 
-#ifndef BOX2D_BENCH_AVX2
-#define BOX2D_BENCH_AVX2 0
-#endif
-        printSummaryJson(BOX2D_BENCH_AVX2 ? "box2d_3.1.1_avx2" : "box2d_3.1.1_sse2", opts, samplesMs,
+        printSummaryJson("box2d_3.2.0", opts, samplesMs,
                          stats.dynamicBodies, stats.staticBodies,
                          awakeSum / static_cast<double>(opts.measureFrames),
                          contactSum / static_cast<double>(opts.measureFrames));

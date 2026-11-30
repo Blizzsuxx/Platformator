@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible Box2D (v2.4.2 & v3.1.1) vs Platformator (+ Godot 4) benchmark runner.
+"""Reproducible Box2D (v2.4.2 & v3.2.0) vs Platformator (+ Godot 4) benchmark runner.
 
 Runs `box2d_v2_benchmark_runner` (1T) and `box2d_v3_benchmark_runner` (w=1, w=6)
 pinned to the same physical cores as Platformator and Godot 4, merges Platformator
@@ -92,7 +92,11 @@ def run_box2d_once(binary: Path, scenario: str, n: int, workers: int, args):
     for line in proc.stdout.splitlines():
         line = line.strip()
         if line.startswith("{") and line.endswith("}"):
-            return json.loads(line), elapsed, None
+            data = json.loads(line)
+            expected = "box2d_2.4.2" if binary.name.startswith("box2d_v2_") else "box2d_3.2.0"
+            if data.get("engine") != expected or data.get("workers") != workers:
+                return None, elapsed, f"expected {expected} with {workers} workers, got {data.get('engine')} with {data.get('workers')}"
+            return data, elapsed, None
     return None, elapsed, f"no_json: {proc.stdout[-200:]}"
 
 
@@ -117,7 +121,7 @@ def run_box2d_point(binary: Path, scenario: str, n: int, workers: int, args, t_s
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Benchmark Box2D v2.4.2 & v3.1.1 against Platformator (+ Godot 4).")
+    p = argparse.ArgumentParser(description="Benchmark Box2D v2.4.2 & v3.2.0 against Platformator (+ Godot 4).")
     p.add_argument("--box2d-build-dir", type=Path, default=DEFAULT_BOX2D_BUILD)
     p.add_argument("--platformator-raw", type=Path, required=True)
     p.add_argument("--godot-json", type=Path, default=DEFAULT_GODOT_JSON)
@@ -165,9 +169,10 @@ def main():
             "box2d_unit_scale": 0.1,
             "box2d_v2_version": "2.4.2",
             "box2d_v2_iterations": {"velocity": args.v2_velocity_iterations, "position": args.v2_position_iterations},
-            "box2d_v3_version": "3.1.1",
+            "box2d_v3_version": "3.2.0",
             "box2d_v3_substeps": args.v3_substeps,
-            "box2d_v3_simd": "AVX2 (worker_pool)",
+            "box2d_v3_simd": "runtime dispatch",
+            "box2d_v3_scheduler": "native",
             "box2d_v3_workers": args.v3_workers,
             "platformator_raw": str(args.platformator_raw),
             "godot_json": str(args.godot_json) if godot_data else None,

@@ -45,6 +45,7 @@ struct Options
     int velocityIterations = 10; // Box2D v2 only
     int positionIterations = 3;  // Box2D v2 only
     bool enableSleep = true;
+    bool rawSamples = false;
 };
 
 inline Options parseOptions(int argc, char **argv)
@@ -79,6 +80,8 @@ inline Options parseOptions(int argc, char **argv)
             opts.velocityIterations = std::max(1, std::stoi(nextVal("--velocity-iterations")));
         else if (arg == "--position-iterations")
             opts.positionIterations = std::max(1, std::stoi(nextVal("--position-iterations")));
+        else if (arg == "--raw-samples")
+            opts.rawSamples = true;
         else if (arg == "--can-sleep")
         {
             const std::string v = nextVal("--can-sleep");
@@ -110,9 +113,17 @@ inline void printSummaryJson(const char *engineLabel, const Options &opts, const
         "\"warmup_frames\":%d,\"measure_frames\":%d,\"physics_fps\":%d,\"unit_scale\":%.2f,"
         "\"dynamic_bodies\":%d,\"static_bodies\":%d,"
         "\"mean_ms\":%.4f,\"median_ms\":%.4f,\"p95_ms\":%.4f,"
-        "\"avg_awake_bodies\":%.1f,\"avg_contacts\":%.1f}\n",
+        "\"avg_awake_bodies\":%.1f,\"avg_contacts\":%.1f",
         engineLabel, opts.scenario.c_str(), opts.count, opts.workers, opts.warmupFrames, opts.measureFrames,
         opts.physicsFps, UNIT_SCALE, dynamicBodies, staticBodies, meanMs, medianMs, p95Ms, avgAwake, avgContacts);
+    if (opts.rawSamples)
+    {
+        std::printf(",\"step_samples_ms\":[");
+        for (size_t i = 0; i < samplesMs.size(); ++i)
+            std::printf("%s%.9f", i == 0 ? "" : ",", samplesMs[i]);
+        std::putchar(']');
+    }
+    std::puts("}");
 }
 
 } // namespace box2d_bench

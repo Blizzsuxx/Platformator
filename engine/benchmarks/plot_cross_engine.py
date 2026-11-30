@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate publication-grade 300-DPI cross-engine comparison plots (EN & SR)
 comparing Platformator (w=1, w=6), Godot 4.7 (Node2D & PhysicsServer2D),
-Box2D v2.4.2 (1T), and Box2D v3.1.1 (w=1, w=6).
+Box2D v2.4.2 (1T), and Box2D v3 (w=1, w=6).
 
 Usage:
     python3 engine/benchmarks/plot_cross_engine.py \
@@ -158,6 +158,14 @@ def extract_series(rows, key):
     return xs, ys
 
 
+def series_label(data, lang, key):
+    label = TEXT[lang]["labels"][key]
+    if key.startswith("box2d_v3_"):
+        version = data.get("meta", {}).get("box2d_v3_version", "3.1.1")
+        return label.replace("v3.1.1", f"v{version}")
+    return label
+
+
 def plot_scenario(data: dict, scenario: str, lang: str, out_path: Path, series_order):
     t = TEXT[lang]
     title, xlabel = t["scenarios"][scenario]
@@ -171,7 +179,7 @@ def plot_scenario(data: dict, scenario: str, lang: str, out_path: Path, series_o
         if not xs:
             continue
         st = SERIES_STYLE[key]
-        lbl = t["labels"][key]
+        lbl = series_label(data, lang, key)
         ax1.plot(xs, ys, color=st["color"], marker=st["marker"], linestyle=st["ls"],
                  linewidth=st["lw"], markersize=st["ms"], label=lbl, zorder=st["z"])
         us_per_body = [(y * 1000.0) / float(x) for x, y in zip(xs, ys)]
@@ -305,7 +313,7 @@ def plot_overview(data: dict, lang: str, out_path: Path, series_order):
         offset = (idx - (n_series - 1) / 2.0) * width
         st = SERIES_STYLE[key]
         bars = ax1.bar(x + offset, vals, width * 0.90, color=st["color"], edgecolor="white", linewidth=0.6,
-                       label=t["labels"][key], zorder=3)
+                       label=series_label(data, lang, key), zorder=3)
         for bar in bars:
             h = bar.get_height()
             txt = f"{h:.2f}" if h < 10.0 else f"{h:.1f}"
@@ -332,7 +340,7 @@ def plot_overview(data: dict, lang: str, out_path: Path, series_order):
         offset = (idx - (len(rivals) - 1) / 2.0) * r_width
         st = SERIES_STYLE[key]
         bars = ax2.bar(x + offset, ratios, r_width * 0.90, color=st["color"], edgecolor="white", linewidth=0.6,
-                       label=t["labels"][key], zorder=3)
+                       label=series_label(data, lang, key), zorder=3)
         for bar in bars:
             h = bar.get_height()
             ax2.text(bar.get_x() + bar.get_width() / 2, h * 1.07, f"{h:.2f}×",

@@ -5,6 +5,7 @@
 #include <limits>
 #include <platformator/assetreference.h>
 #include <platformator/objectreference.h>
+#include <platformator/scene.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/scriptregistration.h>
 #include <platformator/sprite.h>
@@ -227,6 +228,15 @@ int main()
         runtime.saveScene();
         require(read(original).find("unsaved") != std::string::npos,
                 "Failed save cannot replace the current successful path");
+        const auto subsetPath = directory / "subset.scene";
+        Scene(subsetPath.string()).saveScene({committed});
+        const auto subset = Json::parse(read(subsetPath));
+        require(subset.size() == 1 && subset[0]["name"] == "committed",
+                "Direct scene save writes only the supplied roots");
+        runtime.createGameObject()->setName("after-subset-save");
+        runtime.saveScene();
+        require(read(original).find("after-subset-save") != std::string::npos && Json::parse(read(subsetPath)) == subset,
+                "Direct scene save preserves the runtime's current save destination");
         const auto blocked = directory / "blocked.scene";
         std::filesystem::create_directory(blocked);
         write(blocked / "marker", Json("keep"));

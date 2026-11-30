@@ -275,20 +275,16 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
     outHit.fraction = maxDistance > 0.0f ? (hitDistance / maxDistance) : 0.0f;
     return true;
 }
-} // namespace
 
-// ============================================================================
-// Grid DDA Ray Traversal & Public Raycast Queries
-// ============================================================================
-
-template <typename HitCallback>
-void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, float maxDistance,
-                                           const double &limit, uint64_t collisionMask, bool includeTriggers,
-                                           HitCallback &&onHit) const
+// The visitor can shorten the limit. Read it again after visiting cells so the
+// nearest-hit query can prune the rest of the walk.
+template <typename CellVisitor>
+void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir,
+                   const double &limit, const CellVisitor &visitCell)
 {
-    platformator::RaycastHit candidate;
     const GridCellRange &activeBounds = grid.getActiveCellBounds();
-    if (!activeBounds.getIsValid() || grid.getCells().empty())
+    const auto &cells = grid.getCells();
+    if (!activeBounds.getIsValid() || cells.empty())
     {
         return;
     }
@@ -307,54 +303,10 @@ void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const 
         return;
     }
 
-    std::array<const Collider *, 64> seenMultiCell{};
-    size_t seenMultiCellCount = 0;
-
     const double ox = static_cast<double>(origin.x());
     const double oy = static_cast<double>(origin.y());
     const double dx = dir.x();
     const double dy = dir.y();
-
-    const auto visitCellInterval = [&](const GridCell &cell, double tEnter, double tExit) {
-        const double tClampedEnter = std::max(0.0, tEnter);
-        const double tClampedExit = std::max(tClampedEnter, std::min(limit, tExit));
-        const double p0x = ox + tClampedEnter * dx;
-        const double p0y = oy + tClampedEnter * dy;
-        const double p1x = ox + tClampedExit * dx;
-        const double p1y = oy + tClampedExit * dy;
-        const float maxAbsCoord = static_cast<float>(
-            std::max({1.0, std::abs(p0x), std::abs(p1x), std::abs(p0y), std::abs(p1y)}));
-        const float pad = 1e-2f + 1e-5f * maxAbsCoord;
-        const float segMinX = static_cast<float>(std::min(p0x, p1x)) - pad;
-        const float segMaxX = static_cast<float>(std::max(p0x, p1x)) + pad;
-        const float segMinY = static_cast<float>(std::min(p0y, p1y)) - pad;
-        const float segMaxY = static_cast<float>(std::max(p0y, p1y)) + pad;
-
-        cell.getAABB()->forEachOverlappingAABB(
-            segMinX, segMaxX, segMinY, segMaxY,
-            [&](Collider *c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
-                const GridCellRange &range = c->getGridCellRange();
-                if (range.minX != range.maxX || range.minY != range.maxY)
-                {
-                    for (size_t i = 0; i < seenMultiCellCount; ++i)
-                    {
-                        if (seenMultiCell[i] == c)
-                        {
-                            return;
-                        }
-                    }
-                    if (seenMultiCellCount < seenMultiCell.size())
-                    {
-                        seenMultiCell[seenMultiCellCount++] = c;
-                    }
-                }
-                if (intersectColliderRay(c, origin, dir, maxDistance, limit, collisionMask, includeTriggers, cMinX,
-                                         cMaxX, cMinY, cMaxY, candidate))
-                {
-                    onHit(candidate);
-                }
-            });
-    };
 
     const double tStart = std::max(0.0, tGridStart);
     const double tEnd = std::min(limit, tGridEnd);
@@ -403,11 +355,7 @@ void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const 
         const double boundaryCoordEps = std::max(1e-4, 1e-6 * maxAbsCoord);
         const double tCornerEps = 1e-7 * std::max(1.0, tEnd) + 1e-12;
 
-        std::array<GridCellKey, 16> recentCells{
-            GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0),
-            GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0),
-            GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0),
-            GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0), GridCellKey(0, 0)};
+        std::array<GridCellKey, 16> recentCells{};
         size_t recentCount = 0;
         size_t recentWrite = 0;
         const auto visitOnce = [&](int vx, int vy, double t0, double t1) {
@@ -425,9 +373,9 @@ void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const 
             {
                 ++recentCount;
             }
-            if (const GridCell *cell = grid.findCell(key))
+            if (const GridCell *cell = cells.find(key))
             {
-                visitCellInterval(*cell, t0, t1);
+                visitCell(*cell, t0, t1);
             }
         };
 
@@ -539,7 +487,7 @@ void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const 
         return;
     }
 
-    for (const auto &entry : grid.getCells())
+    for (const auto &entry : cells)
     {
         const GridCellKey &key = entry.first;
         const double cMinX = static_cast<double>(key.x) * cellSize;
@@ -550,10 +498,75 @@ void PhysicsManager::traverseRayCandidates(const Eigen::Vector2f &origin, const 
         double cTExit = 0.0;
         if (rayIntersectsAABBInterval(origin, dir, limit, cMinX, cMaxX, cMinY, cMaxY, 1e-2, cTEnter, cTExit))
         {
-            visitCellInterval(entry.second, cTEnter, cTExit);
+            visitCell(entry.second, cTEnter, cTExit);
         }
     }
 }
+
+template <typename HitVisitor>
+void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, float maxDistance,
+                  const double &limit, uint64_t collisionMask, bool includeTriggers, const HitVisitor &onHit)
+{
+    platformator::RaycastHit candidate;
+    std::array<const Collider *, 64> seenMultiCell{};
+    size_t seenMultiCellCount = 0;
+
+    const double ox = static_cast<double>(origin.x());
+    const double oy = static_cast<double>(origin.y());
+    const double dx = dir.x();
+    const double dy = dir.y();
+
+    visitRayCells(grid, origin, dir, limit, [&](const GridCell &cell, double tEnter, double tExit) {
+        const double tClampedEnter = std::max(0.0, tEnter);
+        const double tClampedExit = std::max(tClampedEnter, std::min(limit, tExit));
+        const double p0x = ox + tClampedEnter * dx;
+        const double p0y = oy + tClampedEnter * dy;
+        const double p1x = ox + tClampedExit * dx;
+        const double p1y = oy + tClampedExit * dy;
+        const float maxAbsCoord = static_cast<float>(
+            std::max({1.0, std::abs(p0x), std::abs(p1x), std::abs(p0y), std::abs(p1y)}));
+        const float pad = 1e-2f + 1e-5f * maxAbsCoord;
+        const float segMinX = static_cast<float>(std::min(p0x, p1x)) - pad;
+        const float segMaxX = static_cast<float>(std::max(p0x, p1x)) + pad;
+        const float segMinY = static_cast<float>(std::min(p0y, p1y)) - pad;
+        const float segMaxY = static_cast<float>(std::max(p0y, p1y)) + pad;
+
+        cell.getAABB()->forEachOverlappingAABB(
+            segMinX, segMaxX, segMinY, segMaxY,
+            [&](Collider *c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
+                const GridCellRange &range = c->getGridCellRange();
+                if (range.minX != range.maxX || range.minY != range.maxY)
+                {
+                    for (size_t i = 0; i < seenMultiCellCount; ++i)
+                    {
+                        if (seenMultiCell[i] == c)
+                        {
+                            return;
+                        }
+                    }
+                    if (seenMultiCellCount < seenMultiCell.size())
+                    {
+                        seenMultiCell[seenMultiCellCount++] = c;
+                    }
+                }
+                if (intersectColliderRay(c, origin, dir, maxDistance, limit, collisionMask, includeTriggers, cMinX,
+                                         cMaxX, cMinY, cMaxY, candidate))
+                {
+                    onHit(candidate);
+                }
+            });
+    });
+}
+
+constexpr auto rayHitLess = [](const platformator::RaycastHit &left, const platformator::RaycastHit &right)
+{
+    if (left.distance != right.distance)
+    {
+        return left.distance < right.distance;
+    }
+    return left.collider->getId() < right.collider->getId();
+};
+} // namespace
 
 std::optional<platformator::RaycastHit> PhysicsManager::raycast(const Eigen::Vector2f &origin,
                                                                 const Eigen::Vector2f &direction, float maxDistance,
@@ -576,23 +589,19 @@ bool PhysicsManager::raycast(const Eigen::Vector2f &origin, const Eigen::Vector2
     double limit = static_cast<double>(maxDistance);
     platformator::RaycastHit best;
 
-    traverseRayCandidates(origin, dir, maxDistance, limit, collisionMask, includeTriggers,
-                          [&](const platformator::RaycastHit &candidate) {
-                              if (!hasHit || candidate.distance < best.distance ||
-                                  (candidate.distance == best.distance &&
-                                   candidate.collider->getId() < best.collider->getId()))
-                              {
-                                  best = candidate;
-                                  hasHit = true;
-                                  // Keep the upper bound of best.distance's float rounding interval so
-                                  // equal-float-distance candidates with lower IDs are never pruned early.
-                                  const double nextAfterMid =
-                                      0.5 * (static_cast<double>(best.distance) +
-                                             static_cast<double>(std::nextafter(
-                                                 best.distance, std::numeric_limits<float>::infinity())));
-                                  limit = std::min(static_cast<double>(maxDistance), nextAfterMid);
-                              }
-                          });
+    const auto keepClosest = [&](const platformator::RaycastHit &candidate) {
+        if (hasHit && !rayHitLess(candidate, best))
+        {
+            return;
+        }
+        best = candidate;
+        hasHit = true;
+        // Preserve candidates whose distances could round to the same float.
+        const float nextDistance = std::nextafter(best.distance, std::numeric_limits<float>::infinity());
+        const double roundingLimit = 0.5 * (static_cast<double>(best.distance) + static_cast<double>(nextDistance));
+        limit = std::min(static_cast<double>(maxDistance), roundingLimit);
+    };
+    visitRayHits(grid, origin, dir, maxDistance, limit, collisionMask, includeTriggers, keepClosest);
 
     if (hasHit)
     {
@@ -609,16 +618,10 @@ std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Ve
 
     std::vector<platformator::RaycastHit> hits;
     const double limit = static_cast<double>(maxDistance);
-    traverseRayCandidates(origin, dir, maxDistance, limit, collisionMask, includeTriggers,
-                          [&](const platformator::RaycastHit &candidate) { hits.push_back(candidate); });
+    visitRayHits(grid, origin, dir, maxDistance, limit, collisionMask, includeTriggers,
+                 [&](const platformator::RaycastHit &candidate) { hits.push_back(candidate); });
 
-    std::sort(hits.begin(), hits.end(), [](const auto &a, const auto &b) {
-        if (a.distance != b.distance)
-        {
-            return a.distance < b.distance;
-        }
-        return a.collider->getId() < b.collider->getId();
-    });
+    std::sort(hits.begin(), hits.end(), rayHitLess);
     // Repeated visits intersect the same published geometry and yield the same distance.
     hits.erase(std::unique(hits.begin(), hits.end(), [](const auto &a, const auto &b) {
                    return a.collider == b.collider;

@@ -10,8 +10,15 @@
 #include "platformator/gameobject.h"
 #include "platformator/texturewrapper.h"
 
+namespace platformator_detail
+{
+class SpriteRenderer;
+}
+
 class Sprite : public Component
 {
+    friend class platformator_detail::SpriteRenderer;
+
 public:
     PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
@@ -52,9 +59,7 @@ public:
     void setAlpha(std::uint8_t alpha);
 
     bool getIsRegisteredInWindow() const;
-    void setIsRegisteredInWindow(bool isRegisteredInWindow);
     size_t getWindowIndex() const;
-    void setWindowIndex(size_t windowIndex);
 
 private:
     TextureRegion region;
@@ -63,8 +68,7 @@ private:
     float height;
     std::int32_t zOrder = 0;
     SDL_Color color{255, 255, 255, 255};
-    bool isRegisteredInWindow;
-    size_t windowIndex;
+    size_t windowIndex = SIZE_MAX;
 };
 
 template <>

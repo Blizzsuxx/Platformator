@@ -7,12 +7,12 @@
 #include <cassert>
 #include <cstdio>
 
-ScriptComponent::ScriptComponent() : Component(ComponentType::SCRIPT), behaviors(), gameManagerIndex(SIZE_MAX)
+ScriptComponent::ScriptComponent() : Component(ComponentType::SCRIPT)
 {
 }
 
 ScriptComponent::ScriptComponent(GameObject *gameObject)
-    : Component(gameObject, ComponentType::SCRIPT), behaviors(), gameManagerIndex(SIZE_MAX)
+    : Component(gameObject, ComponentType::SCRIPT)
 {
 }
 
@@ -56,7 +56,7 @@ Behavior *ScriptComponent::addBehavior(Behavior *behavior)
     pendingBehaviors.push_back(behavior);
     try
     {
-        if (gameManagerIndex != SIZE_MAX && getIsCallbackEligible())
+        if (isRegisteredWithSystems() && getIsCallbackEligible())
             platformator_detail::RuntimeAccess::gameManager().queueScriptStart(this);
     }
     catch (...)
@@ -155,12 +155,7 @@ void ScriptComponent::dispatchCollisionExit(Collider *other, double timeDelta)
 
 size_t ScriptComponent::getGameManagerIndex() const
 {
-    return gameManagerIndex;
-}
-
-void ScriptComponent::setGameManagerIndex(size_t index)
-{
-    gameManagerIndex = index;
+    return isRegisteredWithSystems() ? 0 : SIZE_MAX;
 }
 
 bool ScriptComponent::canDispatch() const

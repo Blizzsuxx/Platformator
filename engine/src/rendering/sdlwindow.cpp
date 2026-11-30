@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -115,15 +114,14 @@ SDLWindow::RenderCullingPolicy SDLWindow::getRenderCullingPolicy() const noexcep
 
 SDLWindow::RenderFallbackCounts SDLWindow::getObservedRenderFallbackCounts() const noexcept
 {
-    return observedFallbackCounts;
+    return spriteRenderer.getObservedFallbackCounts();
 }
 
 SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings)
     : window(nullptr), renderer(nullptr), audioManager(nullptr), mainCamera(nullptr),
       debugDraw(DebugDraw::getInstance()), windowSettings(windowSettings),
       renderWidth(windowSettings.width), renderHeight(windowSettings.height), quit(false),
-      paused(debugSettings.startPaused), advanceFrameRequested(false),
-      renderCullingState(), spriteComponents()
+      paused(debugSettings.startPaused), advanceFrameRequested(false)
 {
     try
     {
@@ -138,14 +136,7 @@ SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &
 
         if (renderer != nullptr)
         {
-            spriteDrawOrder.emplace();
-            publishOrderCapacityObservation();
-            if (cullingPolicy.effectiveMode == platformator_detail::RenderCullingMode::CachedLinear)
-            {
-                renderCullingState = std::make_unique<platformator_detail::RenderCullingState>();
-                renderCullingState->publishCapacityObservation();
-                PLATFORMATOR_RENDER_CULLING_ADD(renderCullingStateCreations, 1);
-            }
+            spriteRenderer.initialize(cullingPolicy.effectiveMode == platformator_detail::RenderCullingMode::CachedLinear);
         }
     }
     catch (...)
@@ -235,9 +226,7 @@ bool SDLWindow::init()
 
 void SDLWindow::close()
 {
-    renderCullingState.reset();
-    spriteDrawOrder.reset();
-    publishOrderCapacityObservation();
+    spriteRenderer.shutdown();
 
     if (renderer != nullptr)
     {
@@ -329,9 +318,7 @@ void SDLWindow::render()
         return;
     }
     PLATFORMATOR_BENCH_SCOPE(Render);
-    if (renderCullingState)
-        renderCullingState->publishCapacityObservation();
-    publishOrderCapacityObservation();
+    spriteRenderer.publishCapacityObservation();
 
     SDL_SetRenderDrawColor(renderer, windowSettings.clearColor.r, windowSettings.clearColor.g,
                            windowSettings.clearColor.b, windowSettings.clearColor.a);
@@ -351,9 +338,7 @@ void SDLWindow::render()
         }
         const auto renderView = mainCamera->prepareRenderView(renderWidth, renderHeight, cullingEligible);
 
-        const bool useCachedSelection = renderCullingState && prepareVisibleSelection(mainCamera, renderView);
-        prepareDrawOrder(useCachedSelection);
-        renderSpritesBatched(mainCamera, renderView, useCachedSelection);
+        spriteRenderer.render(renderer, isSoftwareRenderer, *mainCamera, renderView);
 
         debugDraw.render(renderer, renderView);
     }
@@ -367,6 +352,12 @@ void SDLWindow::render()
 void SDLWindow::clearDebugObjects()
 {
     debugDraw.clearDebugObjects();
+}
+
+void SDLWindow::clearSceneComponents() noexcept
+{
+    spriteRenderer.clear();
+    mainCamera = nullptr;
 }
 
 SDL_Window *SDLWindow::getWindow() const

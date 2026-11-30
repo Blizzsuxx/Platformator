@@ -180,8 +180,7 @@ Template *Runtime::loadTemplate(const std::string &filePath) const
 
 void Runtime::saveScene(Scene &scene)
 {
-    gameManager->saveScene(scene);
-    gameManager->setCurrentSceneFilePath(scene.resolvedFilePath().string());
+    gameManager->setCurrentSceneFilePath(gameManager->saveScene(scene).string());
 }
 
 void Runtime::saveScene()

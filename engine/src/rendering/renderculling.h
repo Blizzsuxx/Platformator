@@ -16,7 +16,7 @@ enum class RenderCullingMode
     CachedLinear
 };
 
-// Optional renderer-owned state. SDLWindow is the sole owner and creates it
+// Optional renderer-owned state. SpriteRenderer creates it
 // only for enabled cached-linear culling with a live renderer.
 class RenderCullingState
 {
@@ -26,7 +26,7 @@ class RenderCullingState
 
     struct Record
     {
-        // Records are dense and rank-aligned with SDLWindow::spriteComponents.
+        // Records are dense and aligned with the renderer's sprite slots.
         // They contain identity, never an owning or potentially stale pointer.
         platformator::ObjectHandle spriteHandle{};
         SpriteRenderBounds bounds{};

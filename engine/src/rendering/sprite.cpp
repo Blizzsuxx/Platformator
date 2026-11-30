@@ -7,8 +7,7 @@
 PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(Sprite, Sprite)
 
 Sprite::Sprite()
-    : Component(ComponentType::SPRITE), region(), flip(SDL_FLIP_NONE), width(0.0f), height(0.0f),
-      isRegisteredInWindow(false), windowIndex(SIZE_MAX)
+    : Component(ComponentType::SPRITE), region(), flip(SDL_FLIP_NONE), width(0.0f), height(0.0f)
 {
 }
 
@@ -23,8 +22,7 @@ Sprite::Sprite(GameObject *gameObject, const char *filePath, float width, float 
 }
 
 Sprite::Sprite(GameObject *gameObject, const char *filePath, SDL_FlipMode flip, float width, float height)
-    : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height),
-      isRegisteredInWindow(false), windowIndex(SIZE_MAX)
+    : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height)
 {
     if (filePath != nullptr)
     {
@@ -38,8 +36,7 @@ Sprite::Sprite(GameObject *gameObject, const char *filePath, SDL_FlipMode flip, 
 }
 
 Sprite::Sprite(GameObject *gameObject, TextureWrapper *textureWrapper, SDL_FlipMode flip, float width, float height)
-    : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height),
-      isRegisteredInWindow(false), windowIndex(SIZE_MAX)
+    : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height)
 {
     if (textureWrapper != nullptr && width == 0 && height == 0)
     {
@@ -136,7 +133,7 @@ void Sprite::setWidth(float width)
     if (this->width == width)
         return;
     this->width = width;
-    if (isRegisteredInWindow)
+    if (getIsRegisteredInWindow())
         platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
@@ -145,7 +142,7 @@ void Sprite::setHeight(float height)
     if (this->height == height)
         return;
     this->height = height;
-    if (isRegisteredInWindow)
+    if (getIsRegisteredInWindow())
         platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
@@ -164,8 +161,8 @@ void Sprite::setZOrder(std::int32_t newZOrder)
     if (zOrder == newZOrder)
         return;
     zOrder = newZOrder;
-    if (isRegisteredInWindow)
-        platformator_detail::RuntimeAccess::window()->notifySpriteOrderChanged(windowIndex);
+    if (getIsRegisteredInWindow())
+        platformator_detail::RuntimeAccess::window()->notifySpriteOrderChanged(*this);
 }
 
 void Sprite::setColor(const SDL_Color &newColor)
@@ -192,7 +189,7 @@ void Sprite::setTextureWrapper(TextureWrapper *textureWrapper)
 
     const bool previouslyDrawable = getTexture() != nullptr;
     region.setTextureWrapper(textureWrapper);
-    if (isRegisteredInWindow && previouslyDrawable != (getTexture() != nullptr))
+    if (getIsRegisteredInWindow() && previouslyDrawable != (getTexture() != nullptr))
         platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
@@ -200,26 +197,16 @@ void Sprite::setTextureRegion(const TextureRegion &newRegion)
 {
     const bool previouslyDrawable = getTexture() != nullptr;
     region = newRegion;
-    if (isRegisteredInWindow && previouslyDrawable != (getTexture() != nullptr))
+    if (getIsRegisteredInWindow() && previouslyDrawable != (getTexture() != nullptr))
         platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
 bool Sprite::getIsRegisteredInWindow() const
 {
-    return isRegisteredInWindow;
-}
-
-void Sprite::setIsRegisteredInWindow(bool isRegisteredInWindow)
-{
-    this->isRegisteredInWindow = isRegisteredInWindow;
+    return windowIndex != SIZE_MAX;
 }
 
 size_t Sprite::getWindowIndex() const
 {
     return windowIndex;
-}
-
-void Sprite::setWindowIndex(size_t windowIndex)
-{
-    this->windowIndex = windowIndex;
 }

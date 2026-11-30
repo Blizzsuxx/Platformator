@@ -55,6 +55,12 @@ class Component : public BaseObject
 
     virtual void setGameObject(GameObject *gameObject);
 
+  protected:
+    bool isRegisteredWithSystems() const noexcept
+    {
+        return systemsRegistered;
+    }
+
   private:
     bool reconcileQueued = false;
     bool systemsRegistered = false;

@@ -5,19 +5,12 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <optional>
-#include <vector>
 
 #include "platformator/camera.h"
 #include "platformator/debugsettings.h"
 #include "rendering/debugdraw.h"
-#include "rendering/renderculling.h"
+#include "rendering/spriterenderer.h"
 #include "platformator/windowsettings.h"
-
-#ifndef PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-#define PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES 0
-#endif
 
 class AudioManager;
 class Sprite;
@@ -34,25 +27,11 @@ class SDLWindow
     };
 
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    enum class BenchmarkSpriteOrderMode
-    {
-        DefaultRebuild,
-        ForcedFullSort,
-        SingleEntryRepair
-    };
-
-    struct BenchmarkOrderTiming
-    {
-        std::uint64_t calls = 0;
-        std::uint64_t totalNs = 0;
-    };
+    using BenchmarkSpriteOrderMode = platformator_detail::SpriteRenderer::BenchmarkSpriteOrderMode;
+    using BenchmarkOrderTiming = platformator_detail::SpriteRenderer::BenchmarkOrderTiming;
 #endif
 
-    struct RenderFallbackCounts
-    {
-        std::size_t mappingFallbacks = 0;
-        std::size_t numericFallbacks = 0;
-    };
+    using RenderFallbackCounts = platformator_detail::SpriteRenderer::RenderFallbackCounts;
 
     SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
     ~SDLWindow();
@@ -119,14 +98,35 @@ class SDLWindow
     void setClearColor(const SDL_Color &color) noexcept;
     void setClearColor(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a = 255) noexcept;
 
-    void addSpriteComponent(Sprite *spriteComponent);
-    void removeSpriteComponent(Sprite *spriteComponent);
-    void notifySpriteGeometryChanged(Sprite *spriteComponent) noexcept;
-    void notifySpriteOrderChanged(size_t slot) noexcept;
+    void addSpriteComponent(Sprite *sprite)
+    {
+        spriteRenderer.add(sprite);
+    }
+    void removeSpriteComponent(Sprite *sprite)
+    {
+        spriteRenderer.remove(sprite);
+    }
+    void notifySpriteGeometryChanged(Sprite *sprite) noexcept
+    {
+        spriteRenderer.geometryChanged(sprite);
+    }
+    void notifySpriteOrderChanged(const Sprite &sprite) noexcept
+    {
+        spriteRenderer.orderChanged(sprite);
+    }
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    void setBenchmarkSpriteOrderMode(BenchmarkSpriteOrderMode mode) noexcept;
-    BenchmarkOrderTiming consumeBenchmarkOrderTiming() noexcept;
-    BenchmarkOrderTiming consumeBenchmarkSelectionTiming() noexcept;
+    void setBenchmarkSpriteOrderMode(BenchmarkSpriteOrderMode mode) noexcept
+    {
+        spriteRenderer.setBenchmarkSpriteOrderMode(mode);
+    }
+    BenchmarkOrderTiming consumeBenchmarkOrderTiming() noexcept
+    {
+        return spriteRenderer.consumeBenchmarkOrderTiming();
+    }
+    BenchmarkOrderTiming consumeBenchmarkSelectionTiming() noexcept
+    {
+        return spriteRenderer.consumeBenchmarkSelectionTiming();
+    }
 #endif
     void clearSceneComponents() noexcept;
 
@@ -142,56 +142,6 @@ class SDLWindow
     Camera *getMainCamera() const;
 
   private:
-    struct SpriteDrawEntry
-    {
-        size_t rank = 0;
-        std::int32_t zOrder = 0;
-        uint64_t registrationSequence = 0;
-    };
-
-    struct SpriteDrawOrder
-    {
-        std::vector<uint64_t> sequenceBySlot;
-        std::vector<SpriteDrawEntry> entries;
-        uint64_t nextSequence = 1;
-        uint64_t preparedMembershipRevision = 0;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-        BenchmarkSpriteOrderMode orderMode = BenchmarkSpriteOrderMode::DefaultRebuild;
-        size_t singleEditSlot = 0;
-        BenchmarkOrderTiming benchmarkTiming{};
-        bool singleEditCandidateValid = false;
-#endif
-        bool preparedOnce = false;
-        bool orderDirty = true;
-        bool preparedAll = false;
-
-        void invalidateForPopulationChange() noexcept
-        {
-            entries.clear();
-            orderDirty = true;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-            singleEditCandidateValid = false;
-#endif
-            preparedAll = false;
-        }
-
-        void releaseStorage() noexcept
-        {
-            std::vector<uint64_t>().swap(sequenceBySlot);
-            std::vector<SpriteDrawEntry>().swap(entries);
-            nextSequence = 1;
-            preparedMembershipRevision = 0;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-            singleEditSlot = 0;
-            benchmarkTiming = {};
-            singleEditCandidateValid = false;
-#endif
-            preparedOnce = false;
-            orderDirty = true;
-            preparedAll = false;
-        }
-    };
-
     std::array<bool, SDL_SCANCODE_COUNT> editorKeys{};
     SDL_MouseButtonFlags editorMouseButtons = 0;
     float editorMouseX = 0.0f;
@@ -211,32 +161,14 @@ class SDLWindow
     bool isSoftwareRenderer = false;
     bool editorSessionControlsEnabled = false;
     std::function<void(SDL_Renderer *, int, int)> editorSessionFrameCapture;
-    RenderFallbackCounts observedFallbackCounts{};
-    std::unique_ptr<platformator_detail::RenderCullingState> renderCullingState;
-    std::optional<SpriteDrawOrder> spriteDrawOrder;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    BenchmarkOrderTiming benchmarkSelectionTiming{};
-#endif
-
-    std::vector<Sprite *> spriteComponents;
-    std::vector<SDL_Vertex> spriteBatchVertices;
-    std::vector<int> spriteBatchIndices;
+    platformator_detail::SpriteRenderer spriteRenderer;
 
     bool init();
     bool pauseControlsEnabled() const noexcept;
     bool setPaused(bool value) noexcept;
     void close();
     void updateRenderSize();
-    void releaseRenderingStorage() noexcept;
 #if PLATFORMATOR_ENABLE_DEBUG_TOOLS
     void handleDebugKeyEvent(SDL_Keycode key);
 #endif
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    bool trySingleEntryRepair(SpriteDrawOrder &order, size_t population);
-#endif
-    bool prepareVisibleSelection(Camera *camera, const platformator_detail::SpriteRenderView &view);
-    void prepareDrawOrder(bool useCachedSelection);
-    void renderSpritesBatched(Camera *camera, const platformator_detail::SpriteRenderView &view,
-                              bool useCachedSelection);
-    void publishOrderCapacityObservation() const noexcept;
 };

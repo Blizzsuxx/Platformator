@@ -46,14 +46,19 @@ std::vector<GameObject *> GameManager::collectRootObjects() const
     return rootObjects;
 }
 
-void GameManager::saveScene(const Scene &scene)
+std::filesystem::path GameManager::saveScene(const Scene &scene, const std::vector<GameObject *> *roots)
 {
     assertCanMutate();
     if (!isIdle())
     {
         throw std::logic_error("Scene save requires an idle runtime");
     }
-    scene.saveScene(collectRootObjects());
+    if (scene.filePath.empty())
+    {
+        throw std::invalid_argument("Scene save path is empty");
+    }
+    PhaseGuard saving(*this, Phase::Saving);
+    return roots ? scene.writeScene(*roots) : scene.writeScene(collectRootObjects());
 }
 
 void GameManager::clearObjects()
@@ -121,7 +126,6 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
             if (component->getType() == ComponentType::SCRIPT)
             {
                 auto *script = static_cast<ScriptComponent *>(component);
-                script->setGameManagerIndex(SIZE_MAX);
                 script->fixedUpdateListIndex = SIZE_MAX;
                 script->updateListIndex = SIZE_MAX;
                 script->lateUpdateListIndex = SIZE_MAX;

@@ -153,7 +153,7 @@ class GameManager
     }
 
     void loadScene(const Scene &scene);
-    void saveScene(const Scene &scene);
+    std::filesystem::path saveScene(const Scene &scene, const std::vector<GameObject *> *roots = nullptr);
 
   private:
     struct SceneRequest

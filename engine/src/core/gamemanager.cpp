@@ -593,14 +593,21 @@ void GameManager::setComponentSystemsRegistration(Component *component, bool reg
         auto *script = static_cast<ScriptComponent *>(component);
         if (registered)
         {
-            script->setGameManagerIndex(0);
-            setScriptUpdateLists(script, script->activeUpdateMask);
-            queueScriptStart(script);
+            try
+            {
+                setScriptUpdateLists(script, script->activeUpdateMask);
+                queueScriptStart(script);
+            }
+            catch (...)
+            {
+                setScriptUpdateLists(script, 0);
+                script->callbackEligible = false;
+                throw;
+            }
         }
         else
         {
             setScriptUpdateLists(script, 0);
-            script->setGameManagerIndex(SIZE_MAX);
         }
         break;
     }
@@ -703,7 +710,7 @@ void GameManager::startPendingScripts()
             continue;
         }
         script->startPendingBehaviors(resolver);
-        if (script->getGameManagerIndex() != SIZE_MAX)
+        if (script->isRegisteredWithSystems())
         {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }

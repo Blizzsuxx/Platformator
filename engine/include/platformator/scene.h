@@ -8,6 +8,8 @@
 
 class Scene
 {
+    friend class GameManager;
+
   public:
     explicit Scene(std::string filepath);
     ~Scene();
@@ -19,4 +21,7 @@ class Scene
     std::vector<GameObject *> loadScene();
     std::filesystem::path resolvedFilePath() const;
     void saveScene(const std::vector<GameObject *> &gameObjects) const;
+
+  private:
+    std::filesystem::path writeScene(const std::vector<GameObject *> &gameObjects) const;
 };

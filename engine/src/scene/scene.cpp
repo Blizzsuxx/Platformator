@@ -80,19 +80,19 @@ std::vector<GameObject *> Scene::loadScene()
 
 void Scene::saveScene(const std::vector<GameObject *> &gameObjects) const
 {
-    auto &manager = platformator_detail::RuntimeAccess::gameManager();
-    manager.assertCanMutate();
-    if (!manager.isIdle())
-        throw std::logic_error("Scene save requires an idle runtime");
-    if (filePath.empty())
-        throw std::invalid_argument("Scene save path is empty");
-    GameManager::PhaseGuard saving(manager, GameManager::Phase::Saving);
+    platformator_detail::RuntimeAccess::gameManager().saveScene(*this, &gameObjects);
+}
+
+std::filesystem::path Scene::writeScene(const std::vector<GameObject *> &gameObjects) const
+{
     platformator_detail::SceneReferenceScope references(gameObjects);
     nlohmann::json document = nlohmann::json::array();
     for (const auto *object : gameObjects)
         document.push_back(*object);
     const auto contents = document.dump(4);
-    writeFileAtomically(resolvedFilePath(), contents);
+    auto destination = resolvedFilePath();
+    writeFileAtomically(destination, contents);
+    return destination;
 }
 
 std::filesystem::path Scene::resolvedFilePath() const

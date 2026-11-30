@@ -11,6 +11,7 @@ class SDLWindow;
 namespace platformator_detail
 {
 struct SpriteRenderView;
+class SpriteRenderer;
 }
 
 namespace platformator_editor_detail
@@ -41,6 +42,7 @@ public:
 
 private:
     friend class SDLWindow;
+    friend class platformator_detail::SpriteRenderer;
     friend class platformator_editor_detail::EditorPreviewAccess;
 
     float width;

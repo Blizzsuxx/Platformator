@@ -224,7 +224,10 @@ class PlotAndFailureContract(unittest.TestCase):
             launch.assert_called_once()
             process.kill.assert_called_once()
             self.assertFalse(output.exists())
-            self.assertEqual((output.with_suffix(".runs") / "population-000010/run-00.log").stat().st_size, 128)
+            log = (output.with_suffix(".runs") / "population-000010/run-00.log").read_text()
+            command, captured = log.split("\n", 1)
+            self.assertEqual(json.loads(command), launch.call_args.args[0])
+            self.assertEqual(captured, "x" * 128)
 
     def test_plot_rejects_legacy_missing_metrics_and_validation(self):
         spec = importlib.util.spec_from_file_location("plot_scaling", Path(__file__).resolve().parents[1] / "plot_scaling.py")

@@ -5,6 +5,7 @@
 #include <deque>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL_rect.h>
@@ -43,10 +44,25 @@ enum class BenchmarkScenario
     MovingAddAndRemove,
     PersistentContacts,
     IdealWorld,
+    RenderCulling,
     LargePyramid,
     ManyPyramids,
     Smash,
 };
+
+enum class RenderProfile
+{
+    AllVisible,
+    HalfVisible,
+    TenPercentVisible,
+    NoneVisible,
+    MovingCamera,
+    MovingSprites,
+    MovingBoth,
+};
+
+constexpr int RENDER_BENCHMARK_WIDTH = 640;
+constexpr int RENDER_BENCHMARK_HEIGHT = 360;
 
 struct Box2DScenario
 {
@@ -81,6 +97,8 @@ struct BenchmarkRunnerOptions
     bool validateInvariants = false;
     int contactPairCount = 100, scriptedEndpoints = 2;
     int idealWorldBodyCount = DEFAULT_IDEAL_WORLD_BODY_COUNT;
+    int spriteCount = 1000;
+    RenderProfile renderProfile = RenderProfile::AllVisible;
 };
 
 struct RigidBodyContainerScenarioSettings
@@ -209,6 +227,13 @@ struct AddRemoveScenarioState
     uint64_t seed = 0;
 };
 
+struct RenderScenarioState
+{
+    GameObject *movingCamera = nullptr;
+    std::vector<std::pair<GameObject *, Eigen::Vector2f>> movingSprites;
+    uint64_t frame = 0;
+};
+
 struct ResolvedScenario
 {
     BroadPhaseStressScenarioState broadPhaseStress;
@@ -216,10 +241,12 @@ struct ResolvedScenario
     NarrowPhaseScenarioLayout narrowPhase;
     RigidBodyContainerScenarioSettings rigidBodySettings;
     RigidBodyContainerLayout rigidBodyLayout;
+    RenderScenarioState render;
     size_t expectedPopulation = 0;
 };
 
 BenchmarkScenario parseScenario(const std::string &value);
+RenderProfile parseRenderProfile(const std::string &value);
 const char *scenarioName(BenchmarkScenario scenario);
 const Box2DScenario *findBox2DScenario(BenchmarkScenario scenario);
 bool isAddRemoveScenario(BenchmarkScenario scenario);
@@ -229,7 +256,8 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions &options);
 nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const ResolvedScenario &scenario);
 void buildScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options, ResolvedScenario &scenario);
 void configureScenarioCamera(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
-                             const ResolvedScenario &scenario);
+                             ResolvedScenario &scenario);
+void advanceRenderScenario(RenderScenarioState &state);
 void applyAddRemoveScenarioChurn(platformator::Runtime &runtime, AddRemoveScenarioState &state, bool attachSprites);
 void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState &state);
 } // namespace platformator_benchmark

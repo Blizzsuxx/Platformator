@@ -17,7 +17,10 @@ SCOPES = ("complete_step", "physics", "cleanup", "scene_transition", "render", "
 COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pending_narrow_phase_pair_count", "active_collision_count",
             "awake_dynamic_body_count", "queued_add_count", "queued_sync_count", "queued_remove_count", "collision_enter_event_count",
             "collision_exit_event_count")
-SCENARIOS = ("broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove", "moving_add_and_remove", "persistent_contacts", "ideal_world")
+SCENARIOS = ("broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove",
+             "moving_add_and_remove", "persistent_contacts", "ideal_world", "render_culling")
+RENDER_PROFILES = ("all_visible", "half_visible", "ten_percent_visible", "none_visible",
+                   "moving_camera", "moving_sprites", "moving_both")
 
 
 class BudgetExceeded(RuntimeError):
@@ -105,6 +108,8 @@ def load_manifest(path):
         raise ValueError(f"Expected benchmark manifest schema {SCHEMA_VERSION}")
     if not manifest["complete_capture"] or manifest["measured_steps"] <= 0 or manifest["measured_steps"] != manifest["requested_measured_steps"]:
         raise ValueError("Benchmark capture is empty, truncated, or stopped before the requested steps")
+    if manifest["render_samples"] != (manifest["measured_steps"] if manifest["rendering"] else 0):
+        raise ValueError("Benchmark capture has the wrong number of rendered frames")
     if manifest["workers"] <= 0 or manifest["seed"] < 0 or manifest["repetitions"] <= 0 or not math.isfinite(manifest["dt"]) or manifest["dt"] <= 0:
         raise ValueError("Invalid resolved run parameters")
     mode = manifest.get("validation_mode")
@@ -192,6 +197,8 @@ def apply_count_argument(base_command, args, count):
         command += ["--box-count", str(count // 2), "--circle-count", str(count - count // 2)]
     elif args.scenario == "ideal_world":
         command += ["--ideal-count", str(count)]
+    elif args.scenario == "render_culling":
+        command += ["--sprite-count", str(count), "--render-profile", args.render_profile]
     elif is_add_remove_scenario(args.scenario):
         command += ["--steady-count", str(args.steady_count), "--churn-count", str(count)]
         if args.box_mix is not None:
@@ -207,7 +214,8 @@ def sweep_parameter_name(scenario):
     if is_broad_phase_scenario(scenario):
         return "broad_count"
     return {"persistent_contacts": "contact_pair_count", "narrow_phase": "narrow_count", "rigid_body_container": "total_body_count",
-            "add_and_remove": "churn_count", "moving_add_and_remove": "churn_count", "ideal_world": "ideal_count"}[scenario]
+            "add_and_remove": "churn_count", "moving_add_and_remove": "churn_count", "ideal_world": "ideal_count",
+            "render_culling": "sprite_count"}[scenario]
 
 
 def comparison_workload(manifest):
@@ -218,6 +226,12 @@ def comparison_workload(manifest):
             if key not in resolved:
                 raise ValueError(f"Benchmark manifest is missing the resolved {key}")
             workload[key] = resolved[key]
+    if manifest["scenario"] == "render_culling":
+        workload.update({"render_profile": manifest["resolved_parameters"]["profile"],
+                         "render_layout_version": manifest["resolved_parameters"]["layout_version"],
+                         "render_backend": manifest["render_backend"],
+                         "render_culling_policy": manifest["linear_render_culling"]["effective_policy"],
+                         "warmup_steps": manifest["warmup_steps"], "measured_steps": manifest["measured_steps"]})
     return workload
 
 
@@ -245,7 +259,7 @@ def build_result_row(args, count, metrics):
     return row
 
 
-def main(argv=None):
+def main(argv=None, *, limits=None, env=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
@@ -266,10 +280,20 @@ def main(argv=None):
     parser.add_argument("--circle-mix", type=int)
     parser.add_argument("--asset-root")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--render-profile", choices=RENDER_PROFILES)
+    parser.add_argument("--no-render-culling", action="store_true")
     parser.add_argument("--raw-output-dir", "--raw-dir", dest="raw_dir")
     parser.add_argument("--validate-invariants", action="store_true", help="Per-step contact/support oracle; results are not performance measurements")
     parser.add_argument("--output", default="benchmark_scaling.csv")
     args = parser.parse_args(argv)
+    render_scenario = args.scenario == "render_culling"
+    if render_scenario:
+        args.render_profile = args.render_profile or RENDER_PROFILES[0]
+    elif args.render_profile:
+        parser.error("--render-profile requires --scenario render_culling")
+    args.render = args.render or render_scenario
+    if args.no_render_culling and not args.render:
+        parser.error("--no-render-culling requires a rendered workload")
     if args.warmup_frames < 0 or args.measure_frames <= 0 or args.workers <= 0 or args.seed < 0 or args.repetitions < (1 if args.validate_invariants else 5) or args.steady_count <= 0:
         raise ValueError("Use nonnegative warmup/seed, positive steps/workers/population, and at least five independent repetitions")
     if not math.isfinite(args.dt) or args.dt <= 0 or not math.isfinite(args.cooldown_seconds) or args.cooldown_seconds < 0:
@@ -287,14 +311,17 @@ def main(argv=None):
         raise FileExistsError(f"Refusing to overwrite prior benchmark results: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     raw = Path(args.raw_dir).resolve() if args.raw_dir else output.with_suffix(".runs")
-    limits = CaptureLimits([output, raw])
+    if limits is None:
+        limits = CaptureLimits([output, raw])
     limits.check()
     base = [str(runner), "--scenario", args.scenario, "--warmup-frames", str(args.warmup_frames), "--measure-frames", str(args.measure_frames),
             "--dt", str(args.dt), "--workers", str(args.workers), "--seed", str(args.seed), "--repetitions", str(args.repetitions)]
     if args.asset_root:
         base += ["--asset-root", str(Path(args.asset_root).resolve())]
-    if args.render:
+    if args.render and not render_scenario:
         base += ["--render"]
+    if args.no_render_culling:
+        base += ["--no-render-culling"]
     if args.validate_invariants:
         base += ["--validate-invariants"]
     rows = []
@@ -304,13 +331,15 @@ def main(argv=None):
         directory = raw / f"population-{count:06d}"
         directory.mkdir(parents=True, exist_ok=True)
         for repetition in range(args.repetitions):
+            limits.check()
             csv_path = directory / f"run-{repetition:02d}.csv"
             if csv_path.exists() or csv_path.with_suffix(".manifest.json").exists():
                 raise FileExistsError(csv_path)
             command = apply_count_argument(base, args, count) + ["--run-index", str(repetition), "--csv-output", str(csv_path)]
             print(f"[Sweep] {args.scenario} count={count} run={repetition + 1}/{args.repetitions}", flush=True)
             with csv_path.with_suffix(".log").open("w") as log:
-                with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as process:
+                print(json.dumps(command), file=log, flush=True)
+                with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env) as process:
                     try:
                         return_code = limits.wait(process)
                     finally:
@@ -320,7 +349,13 @@ def main(argv=None):
                     raise subprocess.CalledProcessError(return_code, command)
             metrics = parse_benchmark_csv(csv_path)
             manifest = load_manifest(csv_path)
+            if manifest["scenario"] != args.scenario:
+                raise ValueError("Runner did not use the requested scenario")
             run_workload = comparison_workload(manifest)
+            if render_scenario and (run_workload["render_profile"] != args.render_profile
+                                    or manifest["resolved_parameters"]["sprite_count"] != count
+                                    or run_workload["render_culling_policy"] != ("submit-all" if args.no_render_culling else "cached-linear")):
+                raise ValueError("Runner did not use the requested render workload")
             if workload is not None and run_workload != workload:
                 raise ValueError("Runner changed the resolved workload between repetitions")
             workload = run_workload

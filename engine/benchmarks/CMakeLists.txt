@@ -45,7 +45,10 @@ target_link_libraries(platformator_benchmark_render_culling_cli_test PRIVATE pla
 add_test(NAME platformator_benchmark_persistent_zero_warmup
     COMMAND platformator_benchmark_runner --scenario persistent_contacts --contact-pair-count 10
         --scripted-endpoints 0 --workers 1 --warmup-frames 0 --measure-frames 2 --validate-invariants)
-set_tests_properties(platformator_benchmark_persistent_zero_warmup PROPERTIES
+add_test(NAME platformator_benchmark_render_smoke
+    COMMAND platformator_benchmark_runner --scenario render_culling --render-profile moving_both
+        --sprite-count 20 --workers 1 --warmup-frames 0 --measure-frames 4 --validate-invariants)
+set_tests_properties(platformator_benchmark_persistent_zero_warmup platformator_benchmark_render_smoke PROPERTIES
     LABELS "platformator;benchmark"
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
 

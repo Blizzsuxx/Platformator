@@ -16,7 +16,8 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/CMakeLists.txt"
         "${PLATFORMATOR_ROOT_DIR}/vendored/SDL3_mixer-3.2.4/src/decoder_wav.c"
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py")
+        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/capture_engine.py")
     file(GLOB_RECURSE platformator_loaded_asset_inputs CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/assets/*")
     list(APPEND platformator_fingerprint_inputs ${platformator_loaded_asset_inputs})

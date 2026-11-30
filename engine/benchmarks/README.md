@@ -1,4 +1,4 @@
-# Physics benchmarks
+# Engine benchmarks
 
 The capture drivers use a 50 MiB output budget and a 600-second time budget. Use a fresh output directory for each run and keep reports and builds in separate directories under `build/`. See [AGENTS.md](../../AGENTS.md) for retention rules.
 
@@ -85,6 +85,50 @@ python3 engine/benchmarks/plot_scaling.py \
 ```
 
 The sweeper writes a schema-3 aggregate CSV and a sibling `.runs/` directory with each process's summary, raw samples, and manifest. The `complete_step` scope covers simulation through retirement and transient cleanup. The `physics` scope is nested inside it. For per-step correctness checks, use a separate output with `--validate-invariants --repetitions 1`. Plot the timing capture with at least five independent repetitions.
+
+## Render culling
+
+`render_culling` builds a scene of textured sprites without physics bodies or colliders. It opens a hidden 640 × 360 SDL window, disables VSync, and records the actual renderer and video driver. The `render` scope covers clear, culling, ordering, drawing, and presentation. `complete_step` separately measures simulation and publishes camera and sprite transforms. The moving profiles sweep horizontally and reverse direction, so sprites cross the viewport edge repeatedly. The combined profile repeats every 360 steps.
+
+| `--render-profile` | Camera | Sprites | Visibility |
+| --- | --- | --- | --- |
+| `all_visible` | Stationary | Stationary | All inside |
+| `half_visible` | Stationary | Stationary | 50% inside |
+| `ten_percent_visible` | Stationary | Stationary | 10% inside |
+| `none_visible` | Stationary | Stationary | All outside |
+| `moving_camera` | Moving | Stationary | Sprites enter and leave |
+| `moving_sprites` | Stationary | Moving | Sprites enter and leave |
+| `moving_both` | Moving | Moving | Sprites enter and leave |
+
+Static visible counts round down when the sprite count does not divide evenly. For a focused sweep, use one profile and one or a few counts. The default uses cached culling. Use `--no-render-culling` for a separate control capture.
+
+```sh
+cmake --preset benchmark
+cmake --build --preset benchmark --target platformator_benchmark_runner
+
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software \
+  python3 engine/benchmarks/sweep_scaling.py --scenario render_culling \
+    --render-profile moving_both --counts 1000 --warmup-frames 120 \
+    --measure-frames 360 --output build/render-moving-both/summary.csv
+```
+
+## Before-and-after engine comparison
+
+Capture the baseline before editing the engine and repeat with the candidate build on the same machine and CPU affinity. The focused suite runs each render profile at 1,000 sprites, plus a rigid-body container, persistent contacts, and moving add/remove churn. It uses one worker and five fresh processes per workload. Both captures use SDL software rendering for a reproducible engine comparison. A GPU run needs its own paired captures.
+
+```sh
+python3 engine/benchmarks/capture_engine.py capture --output build/engine-cleanup-before
+
+# Rebuild platformator_benchmark_runner after the engine changes.
+cmake --build --preset benchmark --target platformator_benchmark_runner
+python3 engine/benchmarks/capture_engine.py capture --output build/engine-cleanup-after
+
+python3 engine/benchmarks/capture_engine.py compare \
+  build/engine-cleanup-before build/engine-cleanup-after \
+  --output build/engine-cleanup-comparison.md
+```
+
+Each capture shares one 50 MiB and 600-second budget across the suite. It retains a small JSON report, the executed commands, build and workload metadata, and raw timing samples. A failure stops the suite and leaves completed and partial files available. The comparison checks workload and build settings before reporting percentage changes in the median of the process means.
 
 ## Paired Box2D 3.2.0 and Platformator
 

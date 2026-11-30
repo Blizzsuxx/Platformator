@@ -40,6 +40,108 @@ const Box2DScenario *findBox2DScenario(BenchmarkScenario scenario)
     return found == box2dScenarios.end() ? nullptr : &*found;
 }
 
+namespace
+{
+struct RenderProfileSettings
+{
+    const char *name;
+    int visiblePercent = 50;
+    bool moveCamera = false;
+    bool moveSprites = false;
+};
+
+constexpr std::array renderProfiles{
+    RenderProfileSettings{"all_visible", 100},
+    RenderProfileSettings{"half_visible", 50},
+    RenderProfileSettings{"ten_percent_visible", 10},
+    RenderProfileSettings{"none_visible", 0},
+    RenderProfileSettings{"moving_camera", 50, true, false},
+    RenderProfileSettings{"moving_sprites", 50, false, true},
+    RenderProfileSettings{"moving_both", 50, true, true},
+};
+constexpr float renderSpriteSize = 8.0f;
+constexpr const char *renderTexturePath = "assets/textures/black_square.png";
+constexpr uint64_t cameraMotionPeriod = 120;
+constexpr uint64_t spriteMotionPeriod = 90;
+constexpr float renderMotionAmplitude = 160.0f;
+
+const RenderProfileSettings &renderProfileSettings(RenderProfile profile)
+{
+    return renderProfiles.at(static_cast<size_t>(profile));
+}
+
+size_t renderVisibleCount(const BenchmarkRunnerOptions &options)
+{
+    return static_cast<uint64_t>(options.spriteCount) * renderProfileSettings(options.renderProfile).visiblePercent / 100;
+}
+
+float renderMotionOffset(uint64_t frame, uint64_t period)
+{
+    // Start at zero, rise to the amplitude, then reverse without wrapping the position.
+    const auto phase = (4 * (frame % period) + period) % (4 * period);
+    return renderMotionAmplitude * (1.0f - std::abs(static_cast<float>(phase) / period - 2.0f));
+}
+
+void buildRenderScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
+                         RenderScenarioState &state)
+{
+    const auto &profile = renderProfileSettings(options.renderProfile);
+    const auto count = static_cast<size_t>(options.spriteCount);
+    const size_t columns = std::min(count, static_cast<size_t>(std::ceil(std::sqrt(count * 2.0))));
+    const size_t rows = (count + columns - 1) / columns;
+    const auto visibleCount = renderVisibleCount(options);
+    auto *texture = runtime.loadTexture(renderTexturePath);
+    if (profile.moveSprites)
+        state.movingSprites.reserve(count);
+
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t column = i % columns;
+        float x;
+        if (profile.moveCamera || profile.moveSprites)
+        {
+            // The field extends past both camera edges. Even a single sprite crosses an edge.
+            x = columns == 1 ? 0.0f : -128.0f + (RENDER_BENCHMARK_WIDTH + 256.0f) * column / (columns - 1);
+        }
+        else
+        {
+            x = 16.0f + (RENDER_BENCHMARK_WIDTH - 32.0f) * (column + 0.5f) / columns;
+            if (i >= visibleCount)
+                x += RENDER_BENCHMARK_WIDTH;
+        }
+        const float y = 16.0f + (RENDER_BENCHMARK_HEIGHT - 32.0f) * (i / columns + 0.5f) / rows;
+        const Eigen::Vector2f position{x, y};
+        auto *object = runtime.createGameObject()->setLocalPosition(position);
+        object->addComponent<Sprite>(texture, renderSpriteSize, renderSpriteSize);
+        if (profile.moveSprites)
+            state.movingSprites.emplace_back(object, position);
+    }
+}
+} // namespace
+
+RenderProfile parseRenderProfile(const std::string &value)
+{
+    const auto profile = std::find_if(renderProfiles.begin(), renderProfiles.end(),
+                                      [&](const auto &settings) { return value == settings.name; });
+    if (profile == renderProfiles.end())
+        throw std::runtime_error("Unknown render benchmark profile: " + value);
+    return static_cast<RenderProfile>(profile - renderProfiles.begin());
+}
+
+void advanceRenderScenario(RenderScenarioState &state)
+{
+    ++state.frame;
+    if (state.movingCamera)
+        state.movingCamera->setLocalPosition({renderMotionOffset(state.frame, cameraMotionPeriod), 0.0f});
+    if (!state.movingSprites.empty())
+    {
+        // Different periods and directions keep relative motion in the combined workload.
+        const Eigen::Vector2f offset{-renderMotionOffset(state.frame, spriteMotionPeriod), 0.0f};
+        for (const auto &[object, position] : state.movingSprites)
+            object->setLocalPosition(position + offset);
+    }
+}
+
 bool isAddRemoveScenario(const BenchmarkScenario scenario)
 {
     return scenario == BenchmarkScenario::AddAndRemove || scenario == BenchmarkScenario::MovingAddAndRemove;
@@ -85,6 +187,9 @@ BenchmarkScenario parseScenario(const std::string &value)
     if (value == "ideal_world" || value == "ideal-world" || value == "idealworld")
         return BenchmarkScenario::IdealWorld;
 
+    if (value == "render_culling")
+        return BenchmarkScenario::RenderCulling;
+
     for (const auto &scene : box2dScenarios)
         if (value == scene.name)
             return scene.scenario;
@@ -112,6 +217,8 @@ const char *scenarioName(const BenchmarkScenario scenario)
         return "persistent_contacts";
     case BenchmarkScenario::IdealWorld:
         return "ideal_world";
+    case BenchmarkScenario::RenderCulling:
+        return "render_culling";
     case BenchmarkScenario::LargePyramid:
     case BenchmarkScenario::ManyPyramids:
     case BenchmarkScenario::Smash:
@@ -968,6 +1075,9 @@ void buildScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions 
     case BenchmarkScenario::IdealWorld:
         buildIdealWorldScenario(runtime, options);
         return;
+    case BenchmarkScenario::RenderCulling:
+        buildRenderScenario(runtime, options, scenario.render);
+        return;
     case BenchmarkScenario::LargePyramid:
     case BenchmarkScenario::ManyPyramids:
     case BenchmarkScenario::Smash:
@@ -1009,7 +1119,7 @@ SDL_FRect fitCameraRectToWindowAspect(const SDL_FRect &cameraRect, const WindowS
 }
 
 void configureScenarioCamera(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
-                             const ResolvedScenario &scenario)
+                             ResolvedScenario &scenario)
 {
     if (options.renderFrames == false)
     {
@@ -1079,6 +1189,11 @@ void configureScenarioCamera(platformator::Runtime &runtime, const BenchmarkRunn
         applyCentered(static_cast<float>(cols) * 600.0f + 400.0f, static_cast<float>(rows) * 600.0f + 400.0f);
         return;
     }
+    case BenchmarkScenario::RenderCulling:
+        mainCamera->setCamera({0.0f, 0.0f, RENDER_BENCHMARK_WIDTH, RENDER_BENCHMARK_HEIGHT});
+        if (renderProfileSettings(options.renderProfile).moveCamera)
+            scenario.render.movingCamera = mainCamera->getGameObject();
+        return;
     case BenchmarkScenario::LargePyramid:
     case BenchmarkScenario::ManyPyramids:
     case BenchmarkScenario::Smash: {
@@ -1113,6 +1228,8 @@ size_t expectedPopulation(const BenchmarkRunnerOptions &options)
         return size_t(options.contactPairCount) * 2 + camera;
     case BenchmarkScenario::IdealWorld:
         return size_t(options.idealWorldBodyCount) + idealWorldChamberCount(options.idealWorldBodyCount) * 4 + camera;
+    case BenchmarkScenario::RenderCulling:
+        return size_t(options.spriteCount) + camera;
     case BenchmarkScenario::LargePyramid:
     case BenchmarkScenario::ManyPyramids:
     case BenchmarkScenario::Smash: {
@@ -1156,6 +1273,21 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions &options)
 
 nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const ResolvedScenario &scenario)
 {
+    if (options.scenario == BenchmarkScenario::RenderCulling)
+    {
+        const auto &profile = renderProfileSettings(options.renderProfile);
+        const bool stationary = !profile.moveCamera && !profile.moveSprites;
+        return {{"profile", profile.name},
+                {"sprite_count", options.spriteCount},
+                {"stationary_visible_count", stationary ? nlohmann::json(renderVisibleCount(options)) : nullptr},
+                {"camera_period_steps", profile.moveCamera ? cameraMotionPeriod : 0},
+                {"sprite_period_steps", profile.moveSprites ? spriteMotionPeriod : 0},
+                {"motion_amplitude", renderMotionAmplitude},
+                {"sprite_size", renderSpriteSize},
+                {"texture", renderTexturePath},
+                {"layout_version", 1}};
+    }
+
     nlohmann::json result = {
         {"gravity", {GRAVITY_VECTOR_X, GRAVITY_VECTOR_Y}},
         {"solver_substeps", COLLISION_SOLVER_SUBSTEPS},

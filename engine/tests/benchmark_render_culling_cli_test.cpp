@@ -1,12 +1,17 @@
 #include "benchmark/benchmark_runner.h"
 
+#include "platformator/camera.h"
+#include "platformator/runtime.h"
+#include "platformator/sprite.h"
 #include "test_support.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -46,6 +51,75 @@ class ScopedEnvSelector
     bool hadPrevious_ = false;
     std::string previous_;
 };
+
+void checkRenderProfiles()
+{
+    using namespace platformator_benchmark;
+    const struct
+    {
+        const char *name;
+        int visible;
+        bool movingCamera;
+        bool movingSprites;
+    } profiles[] = {{"all_visible", 20, false, false}, {"half_visible", 10, false, false},
+                    {"ten_percent_visible", 2, false, false}, {"none_visible", 0, false, false},
+                    {"moving_camera", -1, true, false}, {"moving_sprites", -1, false, true},
+                    {"moving_both", -1, true, true}};
+
+    for (const auto &profile : profiles)
+    {
+        std::array arguments{"benchmark", "--scenario", "render_culling", "--render-profile", profile.name,
+                             "--sprite-count", "20"};
+        std::array<char *, arguments.size()> argv;
+        std::transform(arguments.begin(), arguments.end(), argv.begin(), [](const char *arg) {
+            return const_cast<char *>(arg);
+        });
+        const auto options = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
+        test_support::require(options.renderFrames && options.runtimeOptions.windowSettings.hidden,
+                              "Render workloads must automatically enable a hidden renderer");
+        platformator::Runtime runtime(options.runtimeOptions);
+        auto scenario = resolveScenario(options);
+        buildScenario(runtime, options, scenario);
+        configureScenarioCamera(runtime, options, scenario);
+        const auto parameters = resolvedParameters(options, scenario);
+        test_support::require(scenario.expectedPopulation == 21 && parameters.at("profile") == profile.name &&
+                                  (scenario.render.movingCamera != nullptr) == profile.movingCamera &&
+                                  scenario.render.movingSprites.size() == (profile.movingSprites ? 20u : 0u),
+                              "Render workload resolution must match the requested population and motion");
+
+        std::vector<GameObject *> sprites;
+        for (auto *object : runtime.getAllGameObjects())
+            if (object->getComponent<Sprite>())
+                sprites.push_back(object);
+        test_support::require(sprites.size() == 20, "Render fixture must use the requested number of textured sprites");
+        std::array<bool, 20> previouslyVisible{};
+        bool entered = false, exited = false;
+        for (int frame = 0; frame <= (profile.visible < 0 ? 360 : 0); ++frame)
+        {
+            if (frame != 0)
+                runtime.simulateFrameWithCustomCallback(1.0 / 120.0, [&](double) { advanceRenderScenario(scenario.render); });
+            const auto view = runtime.getMainCamera()->getCamera();
+            int visible = 0;
+            for (size_t i = 0; i < sprites.size(); ++i)
+            {
+                const auto *sprite = sprites[i]->getComponent<Sprite>();
+                const auto p = sprites[i]->getPosition();
+                const float halfWidth = sprite->getWidth() / 2.0f;
+                const float halfHeight = sprite->getHeight() / 2.0f;
+                const bool inView = p.x() + halfWidth > view.x && p.x() - halfWidth < view.x + view.w &&
+                                    p.y() + halfHeight > view.y && p.y() - halfHeight < view.y + view.h;
+                visible += inView;
+                entered |= frame > 0 && inView && !previouslyVisible[i];
+                exited |= frame > 0 && !inView && previouslyVisible[i];
+                previouslyVisible[i] = inView;
+            }
+            if (profile.visible >= 0)
+                test_support::require(visible == profile.visible, "Stationary render workload has incorrect visibility");
+        }
+        if (profile.visible < 0)
+            test_support::require(entered && exited, "Moving render workloads must cross the viewport in both directions");
+    }
+}
 } // namespace
 
 int main()
@@ -54,6 +128,7 @@ int main()
     {
         {
             ScopedEnvSelector unset(nullptr);
+            checkRenderProfiles();
             std::array<char *, 1> defaultArguments{const_cast<char *>("platformator_benchmark_runner")};
             const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
                                                                defaultArguments.data());

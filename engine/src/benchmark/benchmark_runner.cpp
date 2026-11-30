@@ -76,6 +76,7 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
 {
     BenchmarkRunnerOptions options;
     bool scenePathSpecified = false;
+    bool renderScenarioOptionSpecified = false;
     std::optional<int> workers, warmupFrames, measureFrames;
     std::optional<double> timeDelta;
 
@@ -104,6 +105,18 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
         if (argument == "--no-render-culling")
         {
             options.runtimeOptions.windowSettings.enableRenderCulling = false;
+            continue;
+        }
+        if (argument == "--render-profile")
+        {
+            options.renderProfile = parseRenderProfile(requireArgumentValue(argc, args, index, argument));
+            renderScenarioOptionSpecified = true;
+            continue;
+        }
+        if (argument == "--sprite-count")
+        {
+            options.spriteCount = parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
+            renderScenarioOptionSpecified = true;
             continue;
         }
         if (argument == "--repetitions")
@@ -288,6 +301,21 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
     options.warmupFrameCount = warmupFrames.value_or(options.warmupFrameCount);
     options.measureFrameCount = measureFrames.value_or(options.measureFrameCount);
     options.timeDelta = timeDelta.value_or(options.timeDelta);
+
+    if (options.scenario == BenchmarkScenario::RenderCulling)
+    {
+        options.renderFrames = true;
+        auto &window = options.runtimeOptions.windowSettings;
+        window.headless = false;
+        window.hidden = true;
+        window.width = RENDER_BENCHMARK_WIDTH;
+        window.height = RENDER_BENCHMARK_HEIGHT;
+        window.keepAspectRatio = false;
+    }
+    else if (renderScenarioOptionSpecified)
+    {
+        throw std::runtime_error("--render-profile and --sprite-count require --scenario render_culling.");
+    }
 
     if (options.scenario == BenchmarkScenario::RigidBodyContainer && options.boxCount + options.circleCount <= 0)
     {
@@ -486,6 +514,25 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
 {
     tbb::global_control workers(tbb::global_control::max_allowed_parallelism, options.workers);
     platformator::Runtime runtime(options.runtimeOptions);
+    const auto *window = platformator_detail::RuntimeAccess::window();
+    const bool renderScenario = options.scenario == BenchmarkScenario::RenderCulling;
+    nlohmann::json renderBackend;
+    if (renderScenario)
+    {
+        auto *renderer = runtime.getRenderer();
+        if (!renderer || !runtime.getWindowHandle())
+            throw std::runtime_error("Render benchmark requires an SDL window and renderer");
+        SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_DISABLED);
+        int vsync = 0;
+        if (!SDL_GetRenderVSync(renderer, &vsync) || vsync != SDL_RENDERER_VSYNC_DISABLED)
+            throw std::runtime_error("Render benchmark requires VSync disabled");
+        const char *videoDriver = SDL_GetCurrentVideoDriver();
+        const char *rendererName = SDL_GetRendererName(renderer);
+        if (!videoDriver || !rendererName)
+            throw std::runtime_error("Render benchmark requires an identifiable SDL backend");
+        renderBackend = {{"video_driver", videoDriver}, {"renderer", rendererName}, {"vsync", vsync},
+                         {"width", window->getRenderWidth()}, {"height", window->getRenderHeight()}};
+    }
     auto scenario = resolveScenario(options);
     buildScenario(runtime, options, scenario);
     configureScenarioCamera(runtime, options, scenario);
@@ -495,6 +542,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
         callback = [&](double) { applyAddRemoveScenarioChurn(runtime, scenario.addRemove, options.renderFrames); };
     else if (options.scenario == BenchmarkScenario::BroadPhaseStress)
         callback = [&](double) { applyBroadPhaseStressScenarioMotion(scenario.broadPhaseStress); };
+    else if (scenario.render.movingCamera || !scenario.render.movingSprites.empty())
+        callback = [&](double) { advanceRenderScenario(scenario.render); };
     const bool box2dScenario = findBox2DScenario(options.scenario) != nullptr;
     const auto sceneStart = box2dScenario
                                 ? validatePhysicalState(runtime, options, scenario.expectedPopulation, false, false)
@@ -523,7 +572,6 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const auto initial = box2dScenario && warmup == 0
                              ? sceneStart
                              : validatePhysicalState(runtime, options, scenario.expectedPopulation, false, warmup != 0);
-    const auto *window = platformator_detail::RuntimeAccess::window();
     const auto fallbacksBeforeMeasured = window != nullptr
                                              ? window->getObservedRenderFallbackCounts()
                                              : SDLWindow::RenderFallbackCounts{};
@@ -546,6 +594,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
                         {"initial_state", initial}});
     if (box2dScenario)
         recorder.updateMetadata({{"scene_start_state", sceneStart}});
+    if (renderScenario)
+        recorder.updateMetadata({{"render_backend", renderBackend}});
     for (int i = 0; running && i < options.measureFrameCount; ++i)
         running = step();
     const auto fallbacksAfterMeasured = window != nullptr
@@ -554,6 +604,10 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const SDLWindow::RenderFallbackCounts observedFallbacks{
         fallbacksAfterMeasured.mappingFallbacks - fallbacksBeforeMeasured.mappingFallbacks,
         fallbacksAfterMeasured.numericFallbacks - fallbacksBeforeMeasured.numericFallbacks};
+    if (renderScenario && recorder.renderSampleCount() != static_cast<size_t>(options.measureFrameCount))
+        throw std::runtime_error("Render benchmark did not complete the requested number of frames");
+    if (renderScenario && (observedFallbacks.mappingFallbacks || observedFallbacks.numericFallbacks))
+        throw std::runtime_error("Render benchmark unexpectedly fell back from cached culling");
     const auto final = validatePhysicalState(runtime, options, scenario.expectedPopulation, options.validateInvariants);
     for (const auto &sample : recorder.samples())
         if (options.scenario != BenchmarkScenario::None &&
@@ -579,11 +633,13 @@ void printUsage(FILE *output)
         output,
         "Usage: platformator_benchmark_runner [scene] [--scene path | --scenario "
         "broad_phase|broad_phase_stress|narrow_phase|rigid_body_container|add_and_remove|moving_add_and_remove|"
-        "persistent_contacts|ideal_world|large_pyramid|many_pyramids|smash] "
+        "persistent_contacts|ideal_world|render_culling|large_pyramid|many_pyramids|smash] "
         "[--warmup-frames N] [--measure-frames N] [--dt seconds] [--box-count N] [--circle-count N] [--broad-count N] "
         "[--contact-pair-count N] [--scripted-endpoints 0|1|2] [--narrow-count N] [--ideal-count N] [--steady-count N] "
         "[--add-count N] [--remove-count N] [--churn-count N] [--csv-output|--csv path] [--repetitions N] "
         "[--run-index N] [--workers N] [--seed N] [--validate-invariants] [--asset-root path] [--render] "
-        "[--no-render-culling] [--debug-draw <categories>]\n");
+        "[--no-render-culling] [--debug-draw <categories>]\n"
+        "Render scenario: [--sprite-count N] [--render-profile "
+        "all_visible|half_visible|ten_percent_visible|none_visible|moving_camera|moving_sprites|moving_both]\n");
 }
 } // namespace platformator_benchmark

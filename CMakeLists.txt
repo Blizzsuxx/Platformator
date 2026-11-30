@@ -19,6 +19,7 @@ endif()
 # Runtime features and observation hooks follow the selected build purpose.
 option(BUILD_TESTING "Build engine/editor correctness tests" OFF)
 option(PLATFORMATOR_BUILD_BENCHMARKS "Build engine/editor benchmark tools" OFF)
+option(PLATFORMATOR_BUILD_BOX2D_BENCHMARKS "Build Box2D runners with the engine benchmark tools" OFF)
 set(platformator_default_editor OFF)
 if(PLATFORMATOR_IS_TOP_LEVEL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(platformator_default_editor ON)

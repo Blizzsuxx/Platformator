@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
@@ -18,11 +19,13 @@ import sys
 import tempfile
 import time
 
-from sweep_scaling import CaptureLimits, load_manifest, parse_benchmark_csv
+from sweep_scaling import BENCHMARK_BUILD_DIR, SCHEMA_VERSION, CaptureLimits, load_manifest, parse_benchmark_csv
 
 
 ROOT = Path(__file__).resolve().parents[2]
 GODOT_PROJECT = Path(__file__).resolve().parent / "godot/comparison"
+DEFAULT_OUTPUT = ROOT / "build/cross-engine"
+REPORT_NAME = "cross_engine_comparison.json"
 POPULATIONS = {
     "broad_phase": (100, 1000, 4000),
     "rigid_body_container": (100, 500, 2000),
@@ -194,6 +197,7 @@ def capture_point(engines, cpus, scenario, count, output, commands, limits, env,
                 identity, samples, observations, sample_file = read_external(key, engine, scenario, count, raw, log)
             if len(samples) != MEASURE or any(not math.isfinite(value) or value <= 0 for value in samples):
                 raise ValueError(f"Invalid timing samples in {log}")
+            limits.check()
             if identities[key].setdefault("identity", identity) != identity:
                 raise ValueError(f"Build identity changed for {key}")
             row[key]["runs"].append({
@@ -225,20 +229,21 @@ def select_cpus(args):
 
 
 def capture(args):
-    from plot_cross_engine import plot_comparison
-
     cpus = select_cpus(args)
     engines = engines_for(args)
     for engine in engines.values():
         if not engine.binary.is_file() or not os.access(engine.binary, os.X_OK):
-            raise ValueError(f"Executable is unavailable: {engine.binary}")
+            raise ValueError(f"Executable is unavailable: {engine.binary}. Build the cross_engine_benchmarks target "
+                             "or check the supplied engine path.")
 
     output = args.output.resolve()
+    if output.exists():
+        raise ValueError(f"{output} already exists. Use --output to select a fresh directory.")
     output.mkdir(parents=True, exist_ok=False)
     limits = CaptureLimits([output])
     start = time.monotonic()
     sweeps = {s: POPULATIONS[s] for s in (args.scenario or POPULATIONS)}
-    sources = ("capture_cross_engine.py", "sweep_scaling.py", "plot_cross_engine.py", "box2d/CMakeLists.txt",
+    sources = ("run_cross_engine.py", "sweep_scaling.py", "box2d/CMakeLists.txt",
                "box2d/bench_common.h", "box2d/bench_box2d_v2.cpp", "box2d/bench_box2d_v3.cpp",
                "godot/comparison/bench.gd", "godot/comparison/bench.tscn", "godot/comparison/project.godot")
     if args.unity_player:
@@ -259,7 +264,7 @@ def capture(args):
     }
     identities = {key: {"label": engine.label, "executable_sha256": digest(engine.binary),
                         "workers": engine.workers, "timed_scope": engine.timed_scope} for key, engine in engines.items()}
-    result = {"meta": meta, "engines": identities, "sweeps": {}}
+    result = {"schema_version": SCHEMA_VERSION, "meta": meta, "engines": identities, "sweeps": {}}
     with tempfile.TemporaryDirectory(dir=output) as user_data, (output / "commands.jsonl").open("x", encoding="utf-8") as commands:
         env = os.environ | SDL_ENV | {"XDG_DATA_HOME": user_data, "XDG_CONFIG_HOME": user_data}
         for scenario, counts in sweeps.items():
@@ -268,25 +273,30 @@ def capture(args):
                 print(f"{scenario} n={count:,}", flush=True)
                 result["sweeps"][scenario].append(
                     capture_point(engines, cpus, scenario, count, output, commands, limits, env, identities, cwd))
-    plot_comparison(result, output / "plots", languages=("en",), check=limits.check)
     meta["elapsed_seconds"] = time.monotonic() - start
     report = json.dumps(result, indent=2) + "\n"
     limits.check(reserve_bytes=len(report.encode()))
-    (output / "cross_engine_comparison.json").write_text(report, encoding="utf-8")
-    print(f"Saved plots, commands and raw samples in {output}")
+    (output / REPORT_NAME).write_text(report, encoding="utf-8")
+    print(f"Saved report, commands and raw samples in {output}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platformator", type=Path, default=ROOT / "build/benchmark/platformator_benchmark_runner")
-    parser.add_argument("--box2d-dir", type=Path, default=ROOT / "build/box2d-scaling-v3.2.0")
-    parser.add_argument("--godot", type=Path, required=True, help="Path to the Godot 4.7.2 executable")
+    parser.add_argument("--platformator", type=Path, default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
+    parser.add_argument("--box2d-dir", type=Path, default=BENCHMARK_BUILD_DIR)
+    parser.add_argument("--godot", type=Path, help="Path to Godot 4.7.2 (default: godot or godot4 on PATH)")
     parser.add_argument("--unity-player", type=Path, help="Optional Unity 6000.3.22f1 benchmark player")
     parser.add_argument("--single-core", type=int, help="Pin one-worker variants to this logical CPU")
     parser.add_argument("--worker-cores", help="Enable six-worker variants on six comma-separated logical CPUs")
     parser.add_argument("--scenario", choices=POPULATIONS, action="append", help="Select scenarios (default: all three)")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Fresh capture directory (default: build/cross-engine)")
     args = parser.parse_args()
+    if args.godot is None:
+        local_godot = ROOT / "build/cross-engine-tools/godot"
+        godot = shutil.which("godot") or shutil.which("godot4") or shutil.which(str(local_godot))
+        if godot is None:
+            parser.error("Godot 4.7.2 is required. Install it on PATH or pass --godot.")
+        args.godot = Path(godot)
     try:
         capture(args)
     except (OSError, RuntimeError, ValueError, KeyError) as error:

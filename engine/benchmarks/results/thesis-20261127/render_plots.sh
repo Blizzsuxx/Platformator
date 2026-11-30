@@ -6,6 +6,13 @@ CROSS="engine/benchmarks/results/cross-engine-20261127"
 PYTHON="${PYTHON:-python3}"
 PLOTS="${1:-build/thesis-20261127-plots}"
 
+# The historical rendering and cross-engine reports use their original readers.
+LEGACY_SCRIPTS="$(mktemp -d)"
+trap 'rm -rf -- "$LEGACY_SCRIPTS"' EXIT
+for script in plot_scaling.py plot_cross_engine.py sweep_scaling.py; do
+  git show "8513a389:engine/benchmarks/$script" > "$LEGACY_SCRIPTS/$script"
+done
+
 mkdir -p "$PLOTS/scaling/en" "$PLOTS/scaling/sr" "$PLOTS/cross-engine/en" "$PLOTS/cross-engine/sr"
 
 for lang in en sr; do
@@ -58,12 +65,12 @@ for lang in en sr; do
     --references "N,NlogN,N2" --x-tick-step 2500 \
     --output "$PLOTS/scaling/$lang/07_ideal_world.png"
 
-  "$PYTHON" engine/benchmarks/plot_scaling.py \
+  "$PYTHON" "$LEGACY_SCRIPTS/plot_scaling.py" \
     --render-report engine/benchmarks/results/thesis-20261121/render-culling/report.json \
     --thesis-style --dpi 300 --lang "$lang" \
     --output "$PLOTS/scaling/$lang/08_render_culling.png"
 done
 
-"$PYTHON" engine/benchmarks/plot_cross_engine.py \
+"$PYTHON" "$LEGACY_SCRIPTS/plot_cross_engine.py" \
   --input "$CROSS/cross_engine_comparison.json" \
   --output-dir "$PLOTS/cross-engine"

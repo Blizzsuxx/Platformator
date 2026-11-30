@@ -10,8 +10,10 @@ import statistics
 import subprocess
 import time
 
-SCOPES = ("complete_step", "physics", "cleanup", "scene_transition", "render", "broad_phase", "narrow_phase", "resolve_collisions")
-LIFECYCLE_SCOPES = ("step_hook", "retirement", "deferred_grid_flush")
+BENCHMARK_BUILD_DIR = Path(__file__).resolve().parents[2] / "build/benchmark"
+SCHEMA_VERSION = 3
+SCOPES = ("complete_step", "physics", "cleanup", "scene_transition", "render", "broad_phase", "narrow_phase",
+          "resolve_collisions", "step_hook", "retirement", "deferred_grid_flush")
 COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pending_narrow_phase_pair_count", "active_collision_count",
             "awake_dynamic_body_count", "queued_add_count", "queued_sync_count", "queued_remove_count", "collision_enter_event_count",
             "collision_exit_event_count")
@@ -66,14 +68,6 @@ class CaptureLimits:
             return result
 
 
-def benchmark_scopes(names):
-    """Schema 3 supports archived captures and the complete lifecycle scope extension."""
-    present = set(LIFECYCLE_SCOPES).intersection(names)
-    if present and len(present) != len(LIFECYCLE_SCOPES):
-        raise ValueError("Incomplete benchmark lifecycle scopes")
-    return SCOPES + LIFECYCLE_SCOPES if present else SCOPES
-
-
 def is_add_remove_scenario(scenario):
     return scenario in {"add_and_remove", "moving_add_and_remove"}
 
@@ -107,8 +101,8 @@ def load_manifest(path):
     manifest = json.loads(Path(path).with_suffix(".manifest.json").read_text())
     required = {"schema_version", "workers", "seed", "dt", "measured_steps", "requested_measured_steps", "warmup_steps", "repetitions",
                 "rendering", "render_samples", "complete_capture", "physical_invariants", "build", "machine", "dependencies", "boundaries", "scenario"}
-    if not required <= manifest.keys() or manifest["schema_version"] != 3:
-        raise ValueError("Missing/unknown benchmark manifest schema: expected schema 3; historical captures require their original tooling")
+    if not required <= manifest.keys() or manifest["schema_version"] != SCHEMA_VERSION:
+        raise ValueError(f"Expected benchmark manifest schema {SCHEMA_VERSION}")
     if not manifest["complete_capture"] or manifest["measured_steps"] <= 0 or manifest["measured_steps"] != manifest["requested_measured_steps"]:
         raise ValueError("Benchmark capture is empty, truncated, or stopped before the requested steps")
     if manifest["workers"] <= 0 or manifest["seed"] < 0 or manifest["repetitions"] <= 0 or not math.isfinite(manifest["dt"]) or manifest["dt"] <= 0:
@@ -122,8 +116,7 @@ def load_manifest(path):
     fingerprint = manifest["build"]["source_sha256"]
     if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
         raise ValueError("Invalid source fingerprint")
-    scopes = benchmark_scopes(manifest["boundaries"])
-    if not manifest["machine"] or not manifest["dependencies"] or not set(scopes) <= manifest["boundaries"].keys():
+    if not manifest["machine"] or not manifest["dependencies"] or not set(SCOPES) <= manifest["boundaries"].keys():
         raise ValueError("Incomplete machine/dependency/scope metadata")
     if any(manifest["physical_invariants"].get(key) is not True for key in ("finite", "populations_valid", "supports_valid")):
         raise ValueError("Benchmark physical/population validation did not pass")
@@ -137,14 +130,13 @@ def parse_benchmark_csv(csv_path):
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         if not {"schema_version", "category", "name", "samples", "avg", "median", "p95", "p99", "min", "max", "unit"} <= set(reader.fieldnames or ()):
-            raise ValueError("Expected schema-v3 benchmark CSV; historical partial frame data is not complete_step")
+            raise ValueError(f"Expected benchmark CSV schema {SCHEMA_VERSION}")
         manifest = load_manifest(path)
-        scopes = benchmark_scopes(manifest["boundaries"])
         for row in reader:
             category, name = row["category"], row["name"]
             key = (category, name)
-            allowed = scopes if category == "scope" else COUNTERS if category == "counter" else ()
-            if row["schema_version"] != "3" or name not in allowed or key in seen:
+            allowed = SCOPES if category == "scope" else COUNTERS if category == "counter" else ()
+            if row["schema_version"] != str(SCHEMA_VERSION) or name not in allowed or key in seen:
                 raise ValueError(f"Unknown/duplicate benchmark metric: {key}")
             seen.add(key)
             expected_unit = "ms" if category == "scope" else "count"
@@ -157,22 +149,22 @@ def parse_benchmark_csv(csv_path):
             fields = ("avg", "median", "p95", "p99", "min", "max") if category == "scope" else ("avg", "min", "max")
             for field in fields:
                 metrics[f"{category}.{name}.{field}"] = _number(row[field], f"{category}.{name}.{field}")
-    required = {("scope", name) for name in scopes} | {("counter", name) for name in COUNTERS}
+    required = {("scope", name) for name in SCOPES} | {("counter", name) for name in COUNTERS}
     if seen != required:
         raise ValueError(f"Missing benchmark metrics: {required - seen}")
     raw_counts = {"step": 0, "render": 0}
-    totals = {name: 0 for name in scopes}
+    totals = dict.fromkeys(SCOPES, 0)
     with path.with_suffix(".samples.csv").open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
-        columns = {"schema_version", "sample_kind", "index"} | {name + "_ns" for name in scopes} | set(COUNTERS)
+        columns = {"schema_version", "sample_kind", "index"} | {name + "_ns" for name in SCOPES} | set(COUNTERS)
         if columns != set(reader.fieldnames or ()) or len(reader.fieldnames or ()) != len(columns):
-            raise ValueError("Raw sample columns must exactly match benchmark schema 3")
+            raise ValueError(f"Raw sample columns must exactly match benchmark schema {SCHEMA_VERSION}")
         for row in reader:
             kind = row["sample_kind"]
-            if row["schema_version"] != "3" or kind not in raw_counts or int(row["index"]) != raw_counts[kind]:
+            if row["schema_version"] != str(SCHEMA_VERSION) or kind not in raw_counts or int(row["index"]) != raw_counts[kind]:
                 raise ValueError("Invalid raw sample order/schema")
             raw_counts[kind] += 1
-            for name in scopes:
+            for name in SCOPES:
                 value = _number(row[name + "_ns"], name)
                 if (kind == "render") == (name == "render"):
                     totals[name] += value
@@ -180,7 +172,7 @@ def parse_benchmark_csv(csv_path):
                 _number(row[name], name)
     if raw_counts != {"step": manifest["measured_steps"], "render": manifest["render_samples"]}:
         raise ValueError("Raw sample count does not match its manifest")
-    for name in scopes:
+    for name in SCOPES:
         count = manifest["render_samples"] if name == "render" else manifest["measured_steps"]
         average = totals[name] / count / 1e6 if count else 0
         if not math.isclose(average, metrics[f"scope.{name}.avg"], rel_tol=1e-6, abs_tol=1e-9):
@@ -233,8 +225,7 @@ def build_result_row(args, count, metrics):
     # All required keys were checked; a missing metric must never become zero.
     if any(run.keys() != metrics[0].keys() for run in metrics[1:]):
         raise ValueError("Benchmarks disagree on the recorded scope layout")
-    scopes = benchmark_scopes(name for name in LIFECYCLE_SCOPES if f"scope.{name}.avg" in metrics[0])
-    row = {"schema_version": 3, "scenario": args.scenario, "sweep_parameter": sweep_parameter_name(args.scenario),
+    row = {"schema_version": SCHEMA_VERSION, "scenario": args.scenario, "sweep_parameter": sweep_parameter_name(args.scenario),
            "requested_count": count, "swept_value": count, "workers": args.workers, "seed": args.seed,
            "repetitions": len(metrics), "steady_count": args.steady_count if is_add_remove_scenario(args.scenario) else 0,
            "add_count": count if is_add_remove_scenario(args.scenario) else 0,
@@ -242,7 +233,7 @@ def build_result_row(args, count, metrics):
     row["scripted_endpoints"] = args.scripted_endpoints if args.scenario == "persistent_contacts" else 0
     row["validation_mode"] = "per-step" if args.validate_invariants else "boundary-only"
     row["timing_eligible"] = not args.validate_invariants
-    for name in scopes:
+    for name in SCOPES:
         averages = [run[f"scope.{name}.avg"] for run in metrics]
         row.update({f"{name}_avg_ms": statistics.mean(averages), f"{name}_p95_ms": statistics.mean(run[f"scope.{name}.p95"] for run in metrics),
                     f"{name}_run_median_ms": statistics.median(averages), f"{name}_run_stdev_ms": statistics.stdev(averages) if len(averages) > 1 else 0,
@@ -256,7 +247,7 @@ def build_result_row(args, count, metrics):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runner", default="build/benchmark/platformator_benchmark_runner")
+    parser.add_argument("--runner", default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
     parser.add_argument("--counts")
     parser.add_argument("--scripted-endpoints", type=int, choices=(0, 1, 2), default=2)

@@ -24,6 +24,16 @@ target_link_libraries(platformator_benchmark_runner PRIVATE
 target_include_directories(platformator_benchmark_runner PRIVATE
     "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
 
+if(PLATFORMATOR_BUILD_BOX2D_BENCHMARKS)
+    add_subdirectory(box2d)
+    add_custom_target(cross_engine_benchmarks ALL DEPENDS
+        platformator_benchmark_runner
+        box2d_v2_benchmark_runner
+        box2d_v3_benchmark_runner
+        box2d_upstream_reference_runner
+        benchmark)
+endif()
+
 file(COPY "${PLATFORMATOR_ENGINE_DIR}/tests/fixtures/assets/" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets")
 include("${PLATFORMATOR_ROOT_DIR}/cmake/PlatformatorTests.cmake")
 platformator_add_test(platformator_benchmark_contract_test tests/benchmark_contract_test.cpp INTERNAL LABELS benchmark)

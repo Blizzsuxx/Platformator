@@ -29,7 +29,7 @@ ctest --preset benchmark
 ```
 
 The test profile enables engine/editor tests and their observation counters.
-The benchmark profile uses Release without those counters. The test preset
+The benchmark profile uses Release without those counters and fetches Box2D on the first configure. It requires CMake 3.22+. The test preset
 excludes the heavyweight SDK installation/relocation smoke test; run it explicitly
 with `ctest --test-dir build/test -R platformator_package_smoke --output-on-failure`.
 
@@ -80,10 +80,9 @@ The editor's current Linux workflow includes `W/E/R` Scene tools, Hierarchy rena
 
 ```sh
 cmake --preset benchmark
-cmake --build --preset benchmark --target platformator_benchmark_runner --parallel 4
-python3 engine/benchmarks/sweep_scaling.py --runner build/benchmark/platformator_benchmark_runner \
-  --scenario broad_phase --counts 100 --workers 1 --seed 0 --warmup-frames 5 \
-  --measure-frames 30 --repetitions 5 --raw-output-dir /tmp/broad-runs --output /tmp/broad.csv
+cmake --build --preset benchmark --target cross_engine_benchmarks
+python3 engine/benchmarks/run_cross_engine.py
+python3 engine/benchmarks/plot_cross_engine.py
 ```
 
-The [benchmark documentation](engine/benchmarks/README.md) covers focused capture limits, schema v3, timing boundaries, validation instrumentation and historical campaigns.
+The benchmark documentation covers Godot and plotting dependencies, Platformator scaling, and native Box2D workloads. [Benchmark documentation](engine/benchmarks/README.md)

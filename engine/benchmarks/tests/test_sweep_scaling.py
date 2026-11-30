@@ -11,18 +11,15 @@ SPEC = importlib.util.spec_from_file_location("sweep_scaling", Path(__file__).re
 sweep = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sweep)
 
-SCOPES = ["complete_step", "physics", "cleanup", "scene_transition", "render", "broad_phase", "narrow_phase", "resolve_collisions"]
-COUNTERS = ["object_count", "occupied_cell_count", "candidate_pair_count", "pending_narrow_phase_pair_count", "active_collision_count",
-            "awake_dynamic_body_count", "queued_add_count", "queued_sync_count", "queued_remove_count", "collision_enter_event_count",
-            "collision_exit_event_count"]
+SCOPES = sweep.SCOPES
+COUNTERS = list(sweep.COUNTERS)
 
 
-def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0, lifecycle=False):
-    scopes = SCOPES + list(sweep.LIFECYCLE_SCOPES) if lifecycle else SCOPES
+def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["schema_version", "category", "name", "samples", "avg", "median", "p95", "p99", "min", "max", "unit"])
-        for scope in scopes:
+        for scope in SCOPES:
             metric = 0 if scope == "render" else value
             writer.writerow([3, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
         for counter in COUNTERS:
@@ -32,28 +29,29 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0, lifecycle=
         "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
         "validation_mode": "boundary-only", "timing_eligible": True,
         "build": {"commit": "fixture", "dirty": False, "source_sha256": "a" * 64, "compiler": "fixture", "flags": "-O3", "configuration": "Release", "sanitizer": "none", "work_probes": False, "debug_tools": False},
-        "machine": {"cpu": "fixture"}, "dependencies": {"test": "fixture"}, "boundaries": {name: "fixture" for name in scopes},
+        "machine": {"cpu": "fixture"}, "dependencies": {"test": "fixture"}, "boundaries": {name: "fixture" for name in SCOPES},
         "physical_invariants": {"finite": True, "populations_valid": True, "supports_valid": True}}))
     with path.with_suffix(".samples.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["schema_version", "sample_kind", "index"] + [name + "_ns" for name in scopes] + COUNTERS)
+        writer.writerow(["schema_version", "sample_kind", "index"] + [name + "_ns" for name in SCOPES] + COUNTERS)
         for index in range(10):
-            writer.writerow([3, "step", index] + [0 if name == "render" else int(value * 1e6) for name in scopes] + [1] * len(COUNTERS))
+            writer.writerow([3, "step", index] + [0 if name == "render" else int(value * 1e6) for name in SCOPES] + [1] * len(COUNTERS))
 
 
 class SweepContract(unittest.TestCase):
     def test_lifecycle_scopes_require_complete_matching_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "run.csv"
-            fixture(path, lifecycle=True)
+            fixture(path)
             metrics = sweep.parse_benchmark_csv(path)
-            for scope in sweep.LIFECYCLE_SCOPES:
+            for scope in ("step_hook", "retirement", "deferred_grid_flush"):
                 self.assertEqual(metrics[f"scope.{scope}.avg"], 1)
             manifest_path = path.with_suffix(".manifest.json")
             manifest = json.loads(manifest_path.read_text())
-            del manifest["boundaries"]["retirement"]
+            for scope in ("step_hook", "retirement", "deferred_grid_flush"):
+                del manifest["boundaries"][scope]
             manifest_path.write_text(json.dumps(manifest))
-            with self.assertRaisesRegex(ValueError, "Incomplete benchmark lifecycle scopes"):
+            with self.assertRaisesRegex(ValueError, "Incomplete machine/dependency/scope metadata"):
                 sweep.parse_benchmark_csv(path)
 
     def test_schema_three_is_live_and_two_is_historical(self):
@@ -243,6 +241,7 @@ class PlotAndFailureContract(unittest.TestCase):
             fixture(source)
             row = sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0, validate_invariants=False), 10,
                                          [sweep.parse_benchmark_csv(source)] * 5)
+            row["comparison_workload"] = json.dumps(sweep.comparison_workload(sweep.load_manifest(source)))
             def write():
                 with path.open("w", newline="") as handle:
                     writer = csv.DictWriter(handle, fieldnames=list(row))
@@ -250,6 +249,11 @@ class PlotAndFailureContract(unittest.TestCase):
                     writer.writerow(row)
             write()
             self.assertEqual(len(plot.load_rows(path)), 1)
+            workload = row.pop("comparison_workload")
+            write()
+            with self.assertRaises(ValueError):
+                plot.load_rows(path)
+            row["comparison_workload"] = workload
             row["validation_mode"] = "per-step"
             write()
             with self.assertRaises(ValueError):
@@ -297,7 +301,7 @@ class PlotAndFailureContract(unittest.TestCase):
                 rows = []
                 for idx, count in enumerate((50, 100, 200)):
                     src = Path(directory) / f"run_w{workers}_{idx}.csv"
-                    fixture(src, value=mult * (count / 50.0), workers=workers, lifecycle=workers == 1)
+                    fixture(src, value=mult * (count / 50.0), workers=workers)
                     rows.append(sweep.build_result_row(
                         SimpleNamespace(scenario="broad_phase", workers=workers, seed=0, validate_invariants=False),
                         count, [sweep.parse_benchmark_csv(src)] * 5))

@@ -12,7 +12,7 @@ import statistics
 import subprocess
 import sys
 
-from sweep_scaling import CaptureLimits, load_manifest, parse_benchmark_csv
+from sweep_scaling import BENCHMARK_BUILD_DIR, SCHEMA_VERSION, CaptureLimits, load_manifest, parse_benchmark_csv
 
 
 ENGINES = ("Box2D v3.2.0", "Platformator")
@@ -87,12 +87,14 @@ def read_platformator_run(path, args, repetition):
 def capture(args):
     runners = dict(zip(ENGINES, (args.box2d.resolve(strict=True), args.platformator.resolve(strict=True))))
     output = args.output.resolve()
+    if output.exists():
+        raise ValueError(f"{output} already exists. Use --output to select a fresh directory.")
     output.mkdir(parents=True, exist_ok=False)
     budget = CaptureLimits([output])
     settings = ["--scenario", args.scenario, "--workers", str(args.workers)]
     sdl = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
     commands = {engine: [] for engine in ENGINES}
-    report = {"scenario": args.scenario, "workers": args.workers, "warmup_steps": args.warmup_steps,
+    report = {"schema_version": SCHEMA_VERSION, "scenario": args.scenario, "workers": args.workers, "warmup_steps": args.warmup_steps,
               "measure_steps": args.measure_steps, "repetitions": args.repetitions,
               "capture_command": sys.argv, "commands": commands, "sdl_environment": sdl,
               "system": platform.platform(), "cpu_affinity": sorted(os.sched_getaffinity(0))
@@ -143,15 +145,17 @@ def capture(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platformator", type=Path, required=True)
-    parser.add_argument("--box2d", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--platformator", type=Path, default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
+    parser.add_argument("--box2d", type=Path, default=BENCHMARK_BUILD_DIR / "box2d_upstream_reference_runner")
+    parser.add_argument("--output", type=Path, help="Fresh capture directory (default: build/box2d-native/<scenario>)")
     parser.add_argument("--scenario", choices=SCENES, default="large_pyramid")
     parser.add_argument("--workers", type=int, metavar="1–32", default=1)
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--warmup-steps", type=int, help="Warmup steps (default 65 for smash, 5 otherwise)")
     parser.add_argument("--measure-steps", type=int, default=30)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = BENCHMARK_BUILD_DIR.parent / "box2d-native" / args.scenario
     if args.warmup_steps is None:
         args.warmup_steps = 65 if args.scenario == "smash" else 5
     if not 1 <= args.workers <= 32:

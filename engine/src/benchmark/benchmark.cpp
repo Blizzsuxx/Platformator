@@ -20,6 +20,7 @@
 namespace
 {
 using namespace platformator_detail;
+constexpr int schemaVersion = 3;
 constexpr std::array<const char *, BENCHMARK_SCOPE_COUNT> scopeNames = {
     "complete_step", "physics",     "cleanup",      "scene_transition",
     "render",        "broad_phase", "narrow_phase", "resolve_collisions",
@@ -219,7 +220,7 @@ std::vector<double> BenchmarkRecorder::collectScopeMilliseconds(size_t scope) co
 nlohmann::json BenchmarkRecorder::manifest() const
 {
     auto result = metadata;
-    result["schema_version"] = 3;
+    result["schema_version"] = schemaVersion;
     result["requested_measured_steps"] = metadata.at("measured_steps");
     result["measured_steps"] = frames.size();
     result["complete_capture"] = totalSteps == frames.size() && totalRenders == renders.size();
@@ -258,8 +259,7 @@ nlohmann::json BenchmarkRecorder::manifest() const
         {"render", "independent render calls after cleanup; not nested in complete_step"},
         {"broad_phase", "grid/cell/filter/witness reconciliation; nested in physics"},
         {"narrow_phase", "changed geometry, serial support reduction and subscribed events; nested in physics"},
-        {"resolve_collisions", "contact solving and sleep reduction; nested in physics"},
-        {"legacy_frame", "historical partial metric; absent from schema v2; not equivalent to complete_step"}};
+        {"resolve_collisions", "contact solving and sleep reduction; nested in physics"}};
     if (!result.contains("physical_invariants"))
         result["physical_invariants"] = {{"validation", "not_run"}};
     return result;
@@ -281,7 +281,7 @@ void BenchmarkRecorder::writeOutputs(const std::string &requestedPath) const
         {
             auto values = collectScopeMilliseconds(scope);
             const auto stats = statistics(values);
-            summary << "3,scope," << scopeNames[scope] << ',' << values.size() << ',' << stats.average << ','
+            summary << schemaVersion << ",scope," << scopeNames[scope] << ',' << values.size() << ',' << stats.average << ','
                     << stats.median << ',' << stats.p95 << ',' << stats.p99 << ',' << stats.minimum << ','
                     << stats.maximum << ",ms\n";
         }
@@ -292,7 +292,7 @@ void BenchmarkRecorder::writeOutputs(const std::string &requestedPath) const
             for (const auto &frame : frames)
                 values.push_back(frame.counters[counter]);
             const auto stats = statistics(values);
-            summary << "3,counter," << counterNames[counter] << ',' << values.size() << ',' << stats.average << ",,,,"
+            summary << schemaVersion << ",counter," << counterNames[counter] << ',' << values.size() << ',' << stats.average << ",,,,"
                     << stats.minimum << ',' << stats.maximum << ",count\n";
         }
         std::ostringstream raw;
@@ -305,7 +305,7 @@ void BenchmarkRecorder::writeOutputs(const std::string &requestedPath) const
         for (size_t i = 0; i < frames.size(); ++i)
         {
             const auto &frame = frames[(nextFrame + i) % frames.size()];
-            raw << "3,step," << i;
+            raw << schemaVersion << ",step," << i;
             for (auto value : frame.scopeDurationsNanoseconds)
                 raw << ',' << value;
             for (auto value : frame.counters)
@@ -314,7 +314,7 @@ void BenchmarkRecorder::writeOutputs(const std::string &requestedPath) const
         }
         for (size_t i = 0; i < renders.size(); ++i)
         {
-            raw << "3,render," << i;
+            raw << schemaVersion << ",render," << i;
             for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope)
                 raw << ','
                     << (scope == static_cast<size_t>(BenchmarkScopeId::Render)
@@ -341,7 +341,7 @@ void BenchmarkRecorder::printSummary(FILE *output) const
 {
     if (frames.empty())
         return;
-    std::fprintf(output, "[Benchmark] schema_version=3 complete_steps=%zu render_samples=%zu\n", frames.size(),
+    std::fprintf(output, "[Benchmark] schema_version=%d complete_steps=%zu render_samples=%zu\n", schemaVersion, frames.size(),
                  renders.size());
     for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope)
     {

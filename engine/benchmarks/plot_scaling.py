@@ -3,13 +3,12 @@ import argparse
 import csv
 import json
 import math
-from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from sweep_scaling import benchmark_scopes, comparison_workload, is_add_remove_scenario, load_manifest
+from sweep_scaling import SCHEMA_VERSION, SCOPES, is_add_remove_scenario
 
 
-STRING_COLUMNS = {"scenario", "sweep_parameter", "raw_directory", "raw_archive", "validation_mode", "timing_eligible",
+STRING_COLUMNS = {"scenario", "sweep_parameter", "raw_directory", "validation_mode", "timing_eligible",
                   "comparison_workload"}
 
 COMPLEXITY_SPECS: Dict[str, Tuple[str, Callable[[float], float], str]] = {
@@ -153,37 +152,19 @@ UI_STRINGS: Dict[str, Dict[str, str]] = {
 }
 
 
-def _legacy_comparison_workload(csv_path, row):
-    raw_directory = row.get("raw_directory")
-    manifests = sorted((Path(csv_path).parent / raw_directory).glob("run-*.manifest.json")) if raw_directory else []
-    if len(manifests) != int(row["repetitions"]):
-        raise ValueError(f"Cannot verify the comparison workload in {csv_path}. Its run manifests are incomplete.")
-
-    workloads = set()
-    for path in manifests:
-        manifest = load_manifest(path.with_name(path.name.removesuffix(".manifest.json") + ".csv"))
-        if any(manifest[key] != row[key] for key in ("scenario", "workers", "seed", "repetitions")):
-            raise ValueError(f"Run manifest does not match the aggregate row in {csv_path}")
-        workloads.add(json.dumps(comparison_workload(manifest), sort_keys=True))
-    if len(workloads) != 1:
-        raise ValueError(f"Run manifests disagree on the comparison workload in {csv_path}")
-    return workloads.pop()
-
-
-def load_rows(csv_path, require_workload=False):
+def load_rows(csv_path):
     with open(csv_path, newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         columns = set(reader.fieldnames or ())
-        scopes = benchmark_scopes(column.removesuffix("_avg_ms") for column in columns if column.endswith("_avg_ms"))
         required = {"schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "seed", "repetitions",
-                    "validation_mode", "timing_eligible", "steady_count", "object_count_avg"}
-        required |= {f"{scope}_{suffix}" for scope in scopes for suffix in
+                    "validation_mode", "timing_eligible", "steady_count", "object_count_avg", "comparison_workload"}
+        required |= {f"{scope}_{suffix}" for scope in SCOPES for suffix in
                      ("avg_ms", "p95_ms", "run_median_ms", "run_stdev_ms", "run_min_ms", "run_max_ms")}
         if not required <= columns:
-            raise ValueError("Expected schema-v3 aggregate with complete_step and run spread; historical graphs remain separate")
+            raise ValueError(f"Expected benchmark aggregate schema {SCHEMA_VERSION}")
         rows = []
         for row in reader:
-            if row["schema_version"] != "3" or row["validation_mode"] != "boundary-only" or row["timing_eligible"] != "True":
+            if row["schema_version"] != str(SCHEMA_VERSION) or row["validation_mode"] != "boundary-only" or row["timing_eligible"] != "True":
                 raise ValueError("Unknown schema or instrumented validation data cannot be plotted as performance")
             parsed = {}
             for key, value in row.items():
@@ -192,8 +173,8 @@ def load_rows(csv_path, require_workload=False):
                     raise ValueError(f"Invalid metric: {key}")
             if parsed["repetitions"] < 5:
                 raise ValueError("At least five independent repetitions are required")
-            if require_workload and not parsed.get("comparison_workload"):
-                parsed["comparison_workload"] = _legacy_comparison_workload(csv_path, parsed)
+            if not parsed["comparison_workload"]:
+                raise ValueError("Missing resolved benchmark workload")
             rows.append(parsed)
         if not rows:
             raise ValueError("Input CSV has no data rows")
@@ -233,14 +214,14 @@ def validate_comparison(rows, compare_rows) -> None:
     if is_add_remove_scenario(rows[0]["scenario"]):
         controls += ("box_count", "circle_count")
 
-    workloads = []
-    for arm in (rows, compare_rows):
-        settings = [json.loads(row.get("comparison_workload") or "{}") for row in arm]
-        if any(not isinstance(config, dict) or not all(field in config for field in controls) for config in settings):
-            raise ValueError("Comparison requires resolved workload settings for both inputs")
-        workloads.append(settings)
+    try:
+        workloads = [json.loads(row["comparison_workload"]) for row in rows + compare_rows]
+    except (KeyError, json.JSONDecodeError) as error:
+        raise ValueError("Comparison requires resolved workload settings for both inputs") from error
+    if any(not isinstance(config, dict) or not all(field in config for field in controls) for config in workloads):
+        raise ValueError("Comparison requires resolved workload settings for both inputs")
     for field in controls:
-        if len({config[field] for arm in workloads for config in arm}) != 1:
+        if len({config[field] for config in workloads}) != 1:
             raise ValueError(f"Compare CSV must use the same resolved {field} as --input")
 
 
@@ -561,127 +542,6 @@ def _plot_series_panel(
     ax.legend(fontsize=legend_size, loc="best", framealpha=0.92)
 
 
-def plot_render_culling_report(
-    report_path: Path,
-    output_path: Path,
-    show: bool = False,
-    lang: str = "en",
-    dpi: int = 180,
-    thesis_style: bool = False,
-) -> int:
-    import matplotlib.pyplot as plt
-
-    ui = UI_STRINGS[lang]
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    if report.get("comparison") != "render-order-culling":
-        raise ValueError(f"Unsupported render report comparison: {report.get('comparison')}")
-
-    scope = report.get("scope", {})
-    cases = report.get("aggregates_by_case", {})
-    res_cases = report.get("resource_summary", {})
-    fig, (ax_time, ax_work) = plt.subplots(1, 2, figsize=(15.5, 6.4))
-
-    labels: List[str] = []
-    prep_means: List[float] = []
-    sel_means: List[float] = []
-    step_means: List[float] = []
-    for cname, arms in cases.items():
-        for arm_name, slices in arms.items():
-            # Skip frozen baselines lacking subscope timings to avoid empty/misleading bars
-            if arm_name.startswith("baseline-"):
-                continue
-            for slice_name in ("combined", "clean_frames", "edit_frames"):
-                if slice_name not in slices:
-                    continue
-                if cname != "dense-z-edit" and slice_name != "combined":
-                    continue
-                if cname == "dense-z-edit" and slice_name == "combined":
-                    continue
-                s = slices[slice_name]
-                short_arm = arm_name.replace("candidate-", "").replace("baseline-", "base-")
-                short_slice = "" if slice_name == "combined" else f" [{slice_name.replace('_frames', '')}]"
-                labels.append(f"{cname}\n{short_arm}{short_slice}")
-                prep = (s.get("draw_order_prepare_ms") or {}).get("mean_ms") or 0.0
-                sel = (s.get("visible_selection_ms") or {}).get("mean_ms") or 0.0
-                step = (s.get("complete_step_ms") or {}).get("mean_ms") or 0.0
-                prep_means.append(prep * 1000.0)
-                sel_means.append(sel * 1000.0)
-                step_means.append(step * 1000.0)
-
-    tick_size = 8.5 if thesis_style else 8
-    label_size = 11 if thesis_style else 10
-    legend_size = 9 if thesis_style else 8
-
-    x = list(range(len(labels)))
-    width = 0.26
-    ax_time.bar([i - width for i in x], sel_means, width=width, label=ui["render_sel"], color="#1f77b4")
-    ax_time.bar(x, prep_means, width=width, label=ui["render_prep"], color="#ff7f0e")
-    ax_time.bar([i + width for i in x], step_means, width=width, label=ui["render_step"], color="#2ca02c")
-    ax_time.set_xticks(x)
-    ax_time.set_xticklabels(labels, rotation=28, ha="right", fontsize=tick_size)
-    ax_time.set_yscale("symlog", linthresh=5)
-    ax_time.set_ylabel(ui["render_left_y"], fontsize=label_size)
-    ax_time.set_title(ui["render_left_title"], fontsize=label_size + 0.5)
-    ax_time.grid(True, axis="y", linestyle="--", alpha=0.35)
-    ax_time.legend(fontsize=legend_size, loc="upper left", framealpha=0.92)
-
-    work_labels: List[str] = []
-    full_visits: List[int] = []
-    cand_visits: List[int] = []
-    sorts_list: List[int] = []
-    relinks_list: List[int] = []
-
-    for cname, arms in res_cases.items():
-        for arm_name, arm_data in arms.items():
-            cw = arm_data.get("culling_work") or {}
-            if not cw:
-                continue
-            work_labels.append(f"{cname}\n{arm_name.replace('candidate-', '')}")
-            full_visits.append(int(cw.get("full_population_visits", 0)))
-            cand_visits.append(int(cw.get("candidate_visits", 0)))
-            sorts_list.append(int(cw.get("sprite_order_sorts", 0)))
-            relinks_list.append(int(cw.get("index_relinks", 0)))
-
-    for ctrl_name, ctrl_strategies in report.get("work_resource_controls", {}).items():
-        for strat, cdata in ctrl_strategies.items():
-            cw = cdata.get("culling_work") or {}
-            work_labels.append(f"ctrl:{ctrl_name}\n{strat}")
-            full_visits.append(int(cw.get("full_population_visits", 0)))
-            cand_visits.append(int(cw.get("candidate_visits", 0)))
-            sorts_list.append(int(cw.get("sprite_order_sorts", 0)))
-            relinks_list.append(int(cw.get("index_relinks", 0)))
-
-    wx = list(range(len(work_labels)))
-    ax_work.bar([i - 0.2 for i in wx], [max(v, 0) for v in full_visits], width=0.35, label=ui["render_full"], color="#9467bd")
-    ax_work.bar([i + 0.2 for i in wx], [max(v, 0) for v in cand_visits], width=0.35, label=ui["render_cand"], color="#8c564b")
-    ax_work.set_yscale("symlog", linthresh=10)
-    ax_work.set_xticks(wx)
-    ax_work.set_xticklabels(work_labels, rotation=28, ha="right", fontsize=tick_size)
-    ax_work.set_ylabel(ui["render_right_y"], fontsize=label_size)
-    ax_work.set_title(f"{ui['render_right_title']} ({scope.get('measured_steps', '?')} {ui['measured_frames']})", fontsize=label_size + 0.5)
-    ax_work.grid(True, axis="y", linestyle="--", alpha=0.35)
-    max_work = max([*full_visits, *cand_visits, 10])
-    ax_work.set_ylim(bottom=0, top=max_work * 14.0)
-    for i, (s_cnt, r_cnt) in enumerate(zip(sorts_list, relinks_list)):
-        top = max(full_visits[i], cand_visits[i], 1)
-        ax_work.annotate(f"s={s_cnt}\nr={r_cnt}", (i, top), textcoords="offset points", xytext=(0, 3), ha="center", fontsize=7.5)
-    ax_work.legend(fontsize=legend_size, loc="upper right", framealpha=0.92)
-
-    fig.suptitle(
-        f"{ui['render_suptitle']} (reps={scope.get('repetitions', '?')}, "
-        f"warmup={scope.get('warmup_steps', '?')}, measured={scope.get('measured_steps', '?')})",
-        fontsize=13 if thesis_style else 12,
-        fontweight="bold" if thesis_style else "normal",
-    )
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=dpi)
-    print(f"[Plot] Saved render-culling graph: {output_path}")
-    if show:
-        plt.show()
-    plt.close(fig)
-    return 0
-
-
 def parse_references(raw: Optional[str]) -> List[str]:
     if not raw:
         return []
@@ -696,11 +556,10 @@ def main() -> int:
     import matplotlib.pyplot as plt
 
     parser = argparse.ArgumentParser(description="Plot Platformator benchmark scaling CSV or render culling report.")
-    parser.add_argument("--input", help="Combined CSV path generated by sweep_scaling.py")
+    parser.add_argument("--input", required=True, help="Combined CSV path generated by sweep_scaling.py")
     parser.add_argument("--compare", help="Optional second schema-v3 CSV (e.g. multi-worker sweep) to overlay")
     parser.add_argument("--primary-label", default="", help="Label prefix for primary CSV when --compare is used")
     parser.add_argument("--compare-label", default="", help="Label prefix for compare CSV when --compare is used")
-    parser.add_argument("--render-report", help="Plot an archived render-order-culling report.json")
     parser.add_argument("--output", default="benchmark_scaling.png", help="Output image path (PNG).")
     parser.add_argument("--lang", choices=("en", "sr"), default="en", help="Plot label language (en or sr).")
     parser.add_argument("--dpi", type=int, default=180, help="Output PNG DPI (default: 180; 300 recommended for print).")
@@ -714,7 +573,7 @@ def main() -> int:
     parser.add_argument("--log-log", action="store_true", help="Use logarithmic X and Y axes.")
     parser.add_argument("--two-panel", action="store_true", help="Plot linear Time (ms) alongside log-log scaling with reference lines.")
     parser.add_argument("--normalized", action="store_true", help="Plot amortized cost per item (us / N) on the scaling panel.")
-    parser.add_argument("--include-cleanup", action="store_true", help="Include cleanup and available lifecycle timing series.")
+    parser.add_argument("--include-cleanup", action="store_true", help="Include cleanup and lifecycle timing series.")
     parser.add_argument("--include-physics", action="store_true", help="Include physics_avg_ms series.")
     parser.add_argument("--references", default="", help="Comma-separated reference complexity curves: 1,logN,N,NlogN,N2")
     parser.add_argument("--ref-target", default="complete_step_avg_ms", help="Metric key to anchor reference curves to.")
@@ -724,17 +583,8 @@ def main() -> int:
     parser.add_argument("--show", action="store_true", help="Show interactive window in addition to saving file.")
     args = parser.parse_args()
 
-    if args.render_report:
-        return plot_render_culling_report(
-            Path(args.render_report), Path(args.output), show=args.show,
-            lang=args.lang, dpi=args.dpi, thesis_style=args.thesis_style,
-        )
-
-    if not args.input:
-        raise ValueError("Provide --input CSV path or --render-report JSON path.")
-
-    rows = load_rows(args.input, require_workload=bool(args.compare))
-    compare_rows = load_rows(args.compare, require_workload=True) if args.compare else None
+    rows = load_rows(args.input)
+    compare_rows = load_rows(args.compare) if args.compare else None
     if compare_rows is not None:
         validate_comparison(rows, compare_rows)
 
@@ -743,7 +593,7 @@ def main() -> int:
     if compare_rows is not None:
         compare_rows.sort(key=lambda item: float(item.get(x_axis_key, item["requested_count"])))
 
-    merge_grid = args.merge_deferred_grid and "deferred_grid_flush_avg_ms" in rows[0]
+    merge_grid = args.merge_deferred_grid
     if merge_grid:
         rows = apply_deferred_grid_merge(rows)
         if compare_rows is not None:

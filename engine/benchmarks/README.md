@@ -4,7 +4,9 @@ The capture drivers use a 50 MiB output budget and a 600-second time budget. Use
 
 ## Cross-engine quick start
 
-On Linux, use CMake 3.22+, Ninja, Git, and Python 3.11+. Install Godot 4.7.2 as `godot` or `godot4` on your PATH and install Matplotlib and NumPy for plotting. The first configuration fetches Box2D. From the repository root, build the runners once and then capture and plot.
+On Linux, use CMake 3.22+, Ninja, Git, and Python 3.11+. Install Godot 4.7.2 as `godot` or `godot4` on your PATH and install Matplotlib and NumPy for plotting. The first configuration fetches Box2D. [Godot 4.7.2 downloads](https://godotengine.org/download/archive/4.7.2-stable/)
+
+From the repository root, build the runners once and then capture and plot.
 
 ```sh
 cmake --preset benchmark
@@ -61,12 +63,8 @@ Paired reports go in `build/box2d-native/<scenario>/`. Use `--output` for a repe
 
 The driver uses 3 fresh processes per engine, 5 warmup steps (65 for `smash`), 30 measured steps, a 600-second timeout and a 50 MiB output budget. `report.json` records run medians, executable hashes and commands. The Box2D run JSON files hold raw nanosecond samples. Platformator writes its usual summary CSV, raw samples CSV, and manifest. Both include body, shape and awake counts at measurement boundaries. The coordinator stops on the first failed run and leaves its partial files in place.
 
-Both runners advance at 60 Hz. Platformator uses 9.81 world units per meter and reflects the Y axis to match the upstream gravity and geometry. The driver compares Platformator's standard `complete_step` scope with elapsed time around `b2World_Step`. Box2D uses its native scheduler, four solver substeps and continuous collision. Platformator uses its native discrete solver and includes runtime bookkeeping. Interpret timings alongside the scene state and solver settings because contact and sleep behavior can diverge. The [original single-worker pilot](results/box2d-v3.2.0-large-pyramid/report.json) used an outer timer around Platformator's `Runtime::simulateFrame` call.
+Both runners advance at 60 Hz. Platformator uses 9.81 world units per meter and reflects the Y axis to match the upstream gravity and geometry. The driver compares Platformator's standard `complete_step` scope with elapsed time around `b2World_Step`. Box2D uses its native scheduler, four solver substeps and continuous collision. Platformator uses its native discrete solver and includes runtime bookkeeping. Interpret timings alongside the scene state and solver settings because contact and sleep behavior can diverge.
 
 The other upstream scenes depend on features beyond these ports. `joint_grid`, `rain`, `spinner`, `tumbler`, `washer` and `sleep` exercise joints or motors. `compounds` and `junkyard` require polygon compounds or additional shapes. `queries`, `tree_cast` and `tile_world` exercise shape queries or Box2D's dynamic tree directly. The native `benchmark --list` lists these workloads.
 
-## Historical figures
-
-From the repository root, run [the thesis plot script](results/thesis-20261127/render_plots.sh) to regenerate the retained figures. The script retrieves the original cross-engine and rendering plotters from Git commit `8513a389` for those historical reports. The remaining historical files hold the compact inputs for those figures and the small paired Box2D pilot. The older reports, raw campaigns, generated PNGs, and retired tools are available in Git at `82620557`. The pre-cleanup report is available at `f4df8d89^:engine/benchmarks/baselines/pre-cleanup-e01526b/RESULTS.md`.
-
-Historical reports whose raw samples were removed remain historical observations. Rendering correctness tests are under `engine/tests/`.
+The archived thesis, cross-engine, and Box2D pilot reports are in Git at `3b868e48:engine/benchmarks/results`. Historical reports whose raw samples were removed remain historical observations.

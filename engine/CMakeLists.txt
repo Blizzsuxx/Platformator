@@ -31,8 +31,10 @@ configure_file(
 include("${PLATFORMATOR_ROOT_DIR}/cmake/PlatformatorBenchmarkConfig.cmake")
 
 set(PLATFORMATOR_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/core/main.cpp")
-set(PLATFORMATOR_BENCHMARK_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/benchmark_main.cpp")
-list(REMOVE_ITEM PLATFORMATOR_SOURCES "${PLATFORMATOR_MAIN_SOURCE}" "${PLATFORMATOR_BENCHMARK_MAIN_SOURCE}")
+list(REMOVE_ITEM PLATFORMATOR_SOURCES "${PLATFORMATOR_MAIN_SOURCE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/benchmark_main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/benchmark_runner.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/benchmark_scenarios.cpp")
 
 add_library(platformator_engine STATIC ${PLATFORMATOR_SOURCES})
 add_library(Platformator::platformator ALIAS platformator_engine)
@@ -43,8 +45,7 @@ set_target_properties(platformator_engine PROPERTIES EXPORT_NAME platformator)
 set_target_properties(nlohmann_json PROPERTIES EXPORT_NAME json)
 target_compile_definitions(platformator_engine PUBLIC
     PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>
-    PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES=$<BOOL:$<OR:$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>,$<BOOL:${PLATFORMATOR_ENABLE_BENCHMARKS}>>>
-    PLATFORMATOR_ENABLE_EDITOR_SESSION=1)
+    PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES=$<BOOL:$<OR:$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>,$<BOOL:${PLATFORMATOR_ENABLE_BENCHMARKS}>>>)
 
 set_target_properties(platformator_engine PROPERTIES
     OUTPUT_NAME platformator

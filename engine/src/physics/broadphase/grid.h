@@ -105,6 +105,7 @@ class Grid
     size_t preparePendingColliders(bool hasWorkers);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCellsAndMaybeResize();
+    void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
     void queueNarrowPhasePairsSerial();
     void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
     void flushDirtyCells(size_t operationWeight);

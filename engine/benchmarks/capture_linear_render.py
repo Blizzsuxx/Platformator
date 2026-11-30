@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import itertools
 import json
@@ -20,8 +20,7 @@ import subprocess
 import sys
 import time
 
-from capture_budget import BudgetExceeded, CaptureBudget, active_budget_max_bytes, capture_budget, check_budget, wait_for_process
-
+from sweep_scaling import BudgetExceeded, CaptureLimits
 from sweep_scaling import COUNTERS as INCREMENTAL_BENCHMARK_COUNTERS
 from sweep_scaling import benchmark_scopes
 from sweep_scaling import parse_benchmark_csv
@@ -52,6 +51,37 @@ RECORDED_FROZEN_BASELINE_IDENTITY = {
     "harness_sha256": "c1345c9ec9de4e08d1942b904cd293d1d930b73fa384bd49990001a048f1d62a",
 }
 PARTIAL_SUMMARY_RESERVE_BYTES = 8192
+DEFAULT_ASSET_ROOT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "assets"
+
+
+_active_budget = None
+
+
+@contextmanager
+def enforce_capture_limits(budget, *, check_on_exit=True):
+    global _active_budget
+    previous = _active_budget
+    _active_budget = budget
+    try:
+        budget.check()
+        yield
+        if check_on_exit:
+            budget.check()
+    finally:
+        _active_budget = previous
+
+
+def check_budget(reserve_bytes=0):
+    if _active_budget is not None:
+        _active_budget.check(reserve_bytes=reserve_bytes)
+
+
+def active_budget_max_bytes():
+    return _active_budget.max_bytes if _active_budget is not None else None
+
+
+def wait_for_process(process, reserve_bytes=0):
+    return process.wait() if _active_budget is None else _active_budget.wait(process, reserve_bytes=reserve_bytes)
 
 
 class CaptureError(RuntimeError):
@@ -367,7 +397,7 @@ def incremental_matrix(multiworker_count: int, singleworker_count: int = 1,
             camera="continuous-pan-240" if profile == "camera-pan" else "fixed")
     for workers in sorted(set((singleworker_count, multiworker_count))):
         add("crossing", 1000, changed=1.0, workers=workers, headless=True, layout="continuous-crossing")
-    scene_assets = asset_root or (Path(__file__).resolve().parent / "assets")
+    scene_assets = asset_root or DEFAULT_ASSET_ROOT
     for profile, scene in (("scene-default", "assets/scenes/default.scene"),
                            ("scene-stacking", "assets/scenes/stacking.scene")):
         population = _scene_sprite_population(scene_assets, scene)
@@ -1671,30 +1701,40 @@ def _validate_render_order_frame_parity(proofs_by_arm: dict, case: dict, measure
     }
 
 
-def validate_render_order_timing_manifest(csv_path: Path, case: dict, arm: dict, args, run_index: int,
-                                          build_identity: dict, metrics: dict,
-                                          render_proof: dict | None = None,
-                                          resource_proof: dict | None = None,
-                                          expected_mapping: dict | None = None) -> dict:
+def _read_timing_manifest(csv_path: Path, args, *, workers: int, run_index: int, rendered: bool,
+                          label: str) -> dict:
     manifest = json.loads(csv_path.with_suffix(".manifest.json").read_text(encoding="utf-8"))
     build = manifest.get("build", {})
     if (build.get("configuration", "").lower() != "release" or
             build.get("sanitizer") not in ("none", "") or build.get("work_probes") is not False or
             build.get("debug_tools") is not False):
-        raise CaptureError("Timing binary must be an uninstrumented Release build")
-    expected = {"scenario": "linear_render_culling", "workers": arm["workers"],
+        raise CaptureError(f"{label} timing requires an uninstrumented Release binary")
+    expected = {"scenario": "linear_render_culling", "workers": workers,
                 "seed": args.seed, "dt": args.dt, "warmup_steps": args.warmup_frames,
                 "measured_steps": args.measure_frames, "requested_measured_steps": args.measure_frames,
                 "repetitions": args.repetitions, "repetition_index": run_index}
     for field, value in expected.items():
         if manifest.get(field) != value:
-            raise CaptureError(f"{case['case_name']} {arm['arm']} timing manifest has wrong {field}")
+            raise CaptureError(f"{label} timing manifest has wrong {field}")
     if (manifest.get("timing_eligible") is not True or manifest.get("validation_mode") != "boundary-only" or
             manifest.get("stopped_on_quit") is not False or manifest.get("complete_capture") is not True or
-            manifest.get("total_steps") != args.measure_frames or
-            manifest.get("rendering") is not True or manifest.get("render_samples") != args.measure_frames or
-            manifest.get("total_render_samples") != args.measure_frames):
-        raise CaptureError(f"{case['case_name']} {arm['arm']} timing manifest is incomplete or ineligible")
+            manifest.get("total_steps") != args.measure_frames):
+        raise CaptureError(f"{label} timing manifest is incomplete or ineligible")
+    expected_renders = args.measure_frames if rendered else 0
+    if (manifest.get("rendering") is not rendered or manifest.get("render_samples") != expected_renders or
+            manifest.get("total_render_samples") != expected_renders):
+        raise CaptureError(f"{label} timing render sample count is wrong")
+    return manifest
+
+
+def validate_render_order_timing_manifest(csv_path: Path, case: dict, arm: dict, args, run_index: int,
+                                          build_identity: dict, metrics: dict,
+                                          render_proof: dict | None = None,
+                                          resource_proof: dict | None = None,
+                                          expected_mapping: dict | None = None) -> dict:
+    manifest = _read_timing_manifest(csv_path, args, workers=arm["workers"], run_index=run_index, rendered=True,
+                                     label=f"{case['case_name']} {arm['arm']}")
+    build = manifest.get("build", {})
     culling = manifest.get("linear_render_culling", {})
     if (culling.get("mode") != arm["strategy"] or culling.get("requested_mode") != arm["strategy"] or
             culling.get("effective_policy") != arm["strategy"] or culling.get("enabled") is not True):
@@ -1920,7 +1960,7 @@ def _bounded_log_tail(log_path: Path | None, max_bytes: int = 4096, max_chars: i
 def run_render_order_culling(args) -> dict:
     if args.repetitions <= 0 or args.workers <= 0 or args.multiworker_count <= 0 or args.seed < 0 or args.warmup_frames < 0 or args.measure_frames <= 0 or not math.isfinite(args.dt) or args.dt <= 0:
         raise CaptureError("Invalid repetition, worker, seed, frame, or dt arguments")
-    asset_root = args.asset_root or (Path(__file__).resolve().parent / "assets")
+    asset_root = args.asset_root or DEFAULT_ASSET_ROOT
     if not asset_root.is_dir():
         raise CaptureError(f"Asset root does not exist: {asset_root}")
     if not args.candidate_probe or not args.candidate_validation_probe:
@@ -2398,7 +2438,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--measure-frames", type=int, default=30)
     command.add_argument("--repetitions", type=int, default=3)
     command.add_argument("--dt", type=float, default=0.008333333333333333)
-    command.add_argument("--asset-root", type=Path, default=Path(__file__).resolve().parent / "assets")
+    command.add_argument("--asset-root", type=Path, default=DEFAULT_ASSET_ROOT)
     command.add_argument("--comparison", choices=("legacy", "incremental", "render-order-culling"), default="incremental")
     command.add_argument("--phase", choices=INCREMENTAL_PHASES,
                          help="Defaults to compact pilot for incremental comparisons")
@@ -2422,24 +2462,9 @@ def _validate_incremental_timing_manifest(csv_path: Path, case: dict, args, stra
                                           render_proof: dict, resource_proof: dict,
                                           binary_identity: dict, binary: Path, run_index: int,
                                           metrics: dict) -> dict:
-    manifest_path = csv_path.with_suffix(".manifest.json")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = _read_timing_manifest(csv_path, args, workers=case["workers"], run_index=run_index,
+                                     rendered=not case.get("headless"), label="Incremental")
     build = manifest.get("build", {})
-    if (build.get("configuration", "").lower() != "release" or
-            build.get("sanitizer") not in ("none", "") or build.get("work_probes") is not False or
-            build.get("debug_tools") is not False):
-        raise CaptureError("Incremental timing requires an uninstrumented Release binary")
-    expected_fields = {"scenario": "linear_render_culling", "workers": case["workers"],
-                       "seed": args.seed, "dt": args.dt, "warmup_steps": args.warmup_frames,
-                       "measured_steps": args.measure_frames, "requested_measured_steps": args.measure_frames,
-                       "repetitions": args.repetitions, "repetition_index": run_index}
-    for field, expected in expected_fields.items():
-        if manifest.get(field) != expected:
-            raise CaptureError(f"Incremental timing manifest has wrong {field}")
-    if (manifest.get("timing_eligible") is not True or manifest.get("validation_mode") != "boundary-only" or
-            manifest.get("stopped_on_quit") is not False or manifest.get("complete_capture") is not True or
-            manifest.get("total_steps") != args.measure_frames):
-        raise CaptureError("Incremental timing manifest is incomplete or ineligible")
     if manifest.get("resolved_parameters") != render_proof.get("trajectory_parameters"):
         raise CaptureError("Incremental timing trajectory differs from the matching rendering proof")
     culling = manifest.get("linear_render_culling", {})
@@ -2449,11 +2474,6 @@ def _validate_incremental_timing_manifest(csv_path: Path, case: dict, args, stra
             culling.get("effective_policy") != expected_policy or culling.get("enabled") is not expected_enabled or
             manifest.get("requested_render_strategy") != strategy):
         raise CaptureError("Incremental timing requested/effective strategy differs from the case")
-    expected_renders = 0 if case.get("headless") else args.measure_frames
-    if (manifest.get("rendering") is not (not case.get("headless")) or
-            manifest.get("render_samples") != expected_renders or
-            manifest.get("total_render_samples") != expected_renders):
-        raise CaptureError("Incremental timing render sample count is wrong")
     if build.get("source_sha256") != binary_identity.get("source_sha256"):
         raise CaptureError("Incremental timing binary identity differs for source_sha256")
     for field in ("fixture_sha256", "harness_sha256"):
@@ -2476,8 +2496,6 @@ def _validate_incremental_timing_manifest(csv_path: Path, case: dict, args, stra
         raise CaptureError("Incremental timing does not name its matching rendering proof")
     if resource_observation.get("sha256") != resource_proof.get("_sha256"):
         raise CaptureError("Incremental timing does not name its matching resource proof")
-    if build.get("source_sha256") != binary_identity.get("source_sha256"):
-        raise CaptureError("Incremental timing source identity differs from the requested timing binary")
     render_samples = manifest.get("render_samples")
     if metrics["scope.render.avg"] < 0 or (render_samples == 0 and metrics["scope.render.avg"] != 0):
         raise CaptureError("Incremental timing render summary is invalid")
@@ -2486,25 +2504,10 @@ def _validate_incremental_timing_manifest(csv_path: Path, case: dict, args, stra
 
 def _validate_focused_timing_manifest(csv_path: Path, case: dict, args, strategy: str,
                                       resource_proof: dict, binary_identity: dict,
-                                      metrics: dict) -> dict:
-    manifest = json.loads(csv_path.with_suffix(".manifest.json").read_text(encoding="utf-8"))
+                                      metrics: dict, run_index: int) -> dict:
+    manifest = _read_timing_manifest(csv_path, args, workers=case["workers"], run_index=run_index, rendered=True,
+                                     label="Focused")
     build = manifest.get("build", {})
-    if (build.get("configuration", "").lower() != "release" or
-            build.get("sanitizer") not in ("none", "") or build.get("work_probes") is not False or
-            build.get("debug_tools") is not False):
-        raise CaptureError("Focused timing requires an uninstrumented Release binary")
-    expected = {"scenario": "linear_render_culling", "workers": case["workers"],
-                "seed": args.seed, "dt": args.dt, "warmup_steps": args.warmup_frames,
-                "measured_steps": args.measure_frames,
-                "requested_measured_steps": args.measure_frames,
-                "repetitions": args.repetitions, "repetition_index": args._pilot_run_index}
-    for field, value in expected.items():
-        if manifest.get(field) != value:
-            raise CaptureError(f"Focused timing manifest has wrong {field}")
-    if (manifest.get("timing_eligible") is not True or manifest.get("validation_mode") != "boundary-only" or
-            manifest.get("stopped_on_quit") is not False or manifest.get("complete_capture") is not True or
-            manifest.get("total_steps") != args.measure_frames):
-        raise CaptureError("Focused timing manifest is incomplete or ineligible")
     if manifest.get("resolved_parameters") != resource_proof.get("trajectory_parameters"):
         raise CaptureError("Focused timing trajectory differs from its resource observation")
     culling = manifest.get("linear_render_culling", {})
@@ -2512,9 +2515,6 @@ def _validate_focused_timing_manifest(csv_path: Path, case: dict, args, strategy
             culling.get("effective_policy") != strategy or culling.get("enabled") is not True or
             manifest.get("requested_render_strategy") != strategy):
         raise CaptureError("Focused timing requested/effective strategy differs from the case")
-    if (manifest.get("rendering") is not True or manifest.get("render_samples") != args.measure_frames or
-            manifest.get("total_render_samples") != args.measure_frames):
-        raise CaptureError("Focused timing render sample count is wrong")
     if (build.get("source_sha256") != binary_identity.get("source_sha256") or
             build.get("source_sha256") != resource_proof.get("source_sha256")):
         raise CaptureError("Focused timing binary identity differs for source_sha256")
@@ -2522,10 +2522,8 @@ def _validate_focused_timing_manifest(csv_path: Path, case: dict, args, strategy
         if (manifest.get(field) != binary_identity.get(field) or
                 manifest.get(field) != resource_proof.get(field)):
             raise CaptureError(f"Focused timing binary identity differs for {field}")
-    if (manifest.get("fixture_sha256") != resource_proof.get("fixture_sha256") or
-            manifest.get("harness_sha256") != resource_proof.get("harness_sha256") or
-            manifest.get("renderer_mapping") != resource_proof.get("renderer_mapping")):
-        raise CaptureError("Focused timing backend or harness differs from its resource proof")
+    if manifest.get("renderer_mapping") != resource_proof.get("renderer_mapping"):
+        raise CaptureError("Focused timing backend differs from its resource proof")
     observation = manifest.get("resource_observation", {})
     if observation.get("sha256") != resource_proof.get("_sha256"):
         raise CaptureError("Focused timing does not name its checked resource proof")
@@ -2547,7 +2545,7 @@ def _run_incremental_pilot(args, selection: str) -> dict:
     binaries = (args.candidate_probe, args.candidate_validation_probe)
     if any(not path.is_file() or not os.access(path, os.X_OK) for path in binaries):
         raise CaptureError("Pilot timing and validation probe paths must be executable files")
-    asset_root = args.asset_root or (Path(__file__).resolve().parent / "assets")
+    asset_root = args.asset_root or DEFAULT_ASSET_ROOT
     if not asset_root.is_dir():
         raise CaptureError(f"Asset root does not exist: {asset_root}")
     cases = focused_incremental_cases(args.focused_cases or selection, args.multiworker_count)
@@ -2647,9 +2645,8 @@ def _run_incremental_pilot(args, selection: str) -> dict:
                     command += ["--asset-root", str(args.asset_root)]
                 _run(command, logs / f"time-{prefix_name}.log", env)
                 metrics = parse_benchmark_csv(csv_path)
-                args._pilot_run_index = run_index
                 manifest = _validate_focused_timing_manifest(
-                    csv_path, case, args, strategy, resource, timing_identity, metrics)
+                    csv_path, case, args, strategy, resource, timing_identity, metrics, run_index)
                 observed_environment = {"machine": manifest.get("machine"),
                                         "cpu_affinity": manifest.get("affinity")}
                 if host_environment is None:
@@ -3052,7 +3049,7 @@ def run_incremental_capture(args, strategy_selection: str) -> dict:
         raise CaptureError("Every explicit probe/stock-runner path must be an executable file")
     validate_incremental_phase_roots(args.phase, args.validation_root, args.resource_root, args.output)
 
-    asset_root = args.asset_root or (Path(__file__).resolve().parent / "assets")
+    asset_root = args.asset_root or DEFAULT_ASSET_ROOT
     all_cases = incremental_matrix(args.multiworker_count, args.workers, asset_root)
     cases = all_cases[:args.case_limit] if args.case_limit is not None else all_cases
     control_ids = frozen_control_case_ids(cases)
@@ -3433,9 +3430,9 @@ def main(argv=None) -> int:
         for root in roots:
             if root.exists():
                 raise CaptureError(f"Refusing to reuse an existing output path: {root}")
-        budget = CaptureBudget(roots, args.max_output_mib, args.max_seconds)
+        budget = CaptureLimits(roots, args.max_output_mib, args.max_seconds)
         try:
-            with capture_budget(budget, check_on_exit=(comparison != "render-order-culling")):
+            with enforce_capture_limits(budget, check_on_exit=(comparison != "render-order-culling")):
                 if comparison == "render-order-culling":
                     run_render_order_culling(args)
                 elif comparison == "incremental":

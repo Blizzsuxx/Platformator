@@ -13,7 +13,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "engine/benchmarks"))
 sys.path.insert(0, str(REPOSITORY_ROOT / "editor/benchmarks"))
 
-from capture_budget import BudgetExceeded, CaptureBudget  # noqa: E402
+from sweep_scaling import BudgetExceeded, CaptureLimits  # noqa: E402
 import capture_editor  # noqa: E402
 
 
@@ -227,7 +227,7 @@ class CaptureBudgetContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             file_path = Path(temporary) / "raw.json"
             file_path.write_bytes(b"z" * 2048)
-            budget = CaptureBudget([file_path], max_mib=0.001, max_seconds=60)
+            budget = CaptureLimits([file_path], max_mib=0.001, max_seconds=60)
             with self.assertRaises(BudgetExceeded):
                 budget.check()
 

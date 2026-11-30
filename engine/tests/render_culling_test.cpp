@@ -1,4 +1,5 @@
 #include "render_culling_fixture.h"
+#include "render_readback.h"
 
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
@@ -69,55 +70,12 @@ struct CapturedImage
         capture->width = outputWidth;
         capture->height = outputHeight;
         const SDL_Rect readbackRect{0, 0, outputWidth, outputHeight};
-        SDL_Surface *raw = SDL_RenderReadPixels(renderer, &readbackRect);
-        if (raw == nullptr)
+        if (const auto size = platformator_test::readRendererRgba(
+                renderer, &readbackRect, capture->rgba, outputWidth, outputHeight, capture->failure))
         {
-            capture->failure = std::string("SDL_RenderReadPixels failed: ") + SDL_GetError();
-            return;
+            capture->width = size->x;
+            capture->height = size->y;
         }
-
-        SDL_Surface *converted = raw;
-        if (raw->format != SDL_PIXELFORMAT_RGBA32)
-        {
-            converted = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32);
-            SDL_DestroySurface(raw);
-            if (converted == nullptr)
-            {
-                capture->failure = std::string("SDL_ConvertSurface failed: ") + SDL_GetError();
-                return;
-            }
-        }
-
-        if (converted->w > outputWidth || converted->h > outputHeight)
-        {
-            capture->failure = "Readback dimensions exceed the reserved output storage";
-            SDL_DestroySurface(converted);
-            return;
-        }
-        if (capture->rgba.size() != static_cast<size_t>(outputWidth) * outputHeight * 4)
-        {
-            capture->failure = "Readback destination storage was not reserved before rendering";
-            SDL_DestroySurface(converted);
-            return;
-        }
-
-        if (SDL_MUSTLOCK(converted) && !SDL_LockSurface(converted))
-        {
-            capture->failure = std::string("SDL_LockSurface failed: ") + SDL_GetError();
-            SDL_DestroySurface(converted);
-            return;
-        }
-        capture->width = converted->w;
-        capture->height = converted->h;
-        const auto *pixels = static_cast<const uint8_t *>(converted->pixels);
-        for (int row = 0; row < converted->h; ++row)
-        {
-            std::memcpy(capture->rgba.data() + static_cast<size_t>(row) * outputWidth * 4,
-                        pixels + static_cast<size_t>(row) * converted->pitch, static_cast<size_t>(converted->w) * 4);
-        }
-        if (SDL_MUSTLOCK(converted))
-            SDL_UnlockSurface(converted);
-        SDL_DestroySurface(converted);
     }
 };
 

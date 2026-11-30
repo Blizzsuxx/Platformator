@@ -41,31 +41,13 @@ PhysicsManager::~PhysicsManager() = default;
 // ============================================================================
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
-void PhysicsManager::integrateMovementForBenchmark(double timeDelta)
-{
-    PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());
-    const auto integrateBody = [&](Rigidbody *body) { body->integrateForces(timeDelta, gravityVector); };
-    if (awakeDynamicBodies.size() < BODY_INTEGRATION_PARALLEL_THRESHOLD)
-    {
-        for (auto *body : awakeDynamicBodies)
-        {
-            integrateBody(body);
-        }
-    }
-    else
-    {
-        tbb::parallel_for(size_t(0), awakeDynamicBodies.size(), [&](size_t i) { integrateBody(awakeDynamicBodies[i]); });
-    }
-    commitMovedBodies(timeDelta, false);
-}
-
 size_t PhysicsManager::countAwakeDynamicBodies() const
 {
     return awakeDynamicBodies.size();
 }
 #endif
 
-void PhysicsManager::commitMovedBodies(double timeDelta, bool useSolverDeltas)
+void PhysicsManager::commitMovedBodies(double timeDelta)
 {
     const size_t totalMoving = awakeDynamicBodies.size() + movingKinematicBodies.size();
     PLATFORMATOR_WORK_ADD(movingBodies, totalMoving);
@@ -127,11 +109,11 @@ void PhysicsManager::commitMovedBodies(double timeDelta, bool useSolverDeltas)
         publishMoved(body->getGameObject(), (flags & MOVED_TRANSLATED) != 0, (flags & MOVED_ROTATED) != 0);
     };
 
-    const bool hasSolverDeltas = useSolverDeltas && !activeIslandIds.empty();
+    const bool hasSolverDeltas = !activeIslandIds.empty();
     const auto integrateAndClassify = [&](Rigidbody *body, bool isDynamic, Collider *&outFastCollider) -> uint8_t {
         outFastCollider = nullptr;
         uint8_t changes = 0;
-        if (useSolverDeltas && isDynamic)
+        if (isDynamic)
         {
             const uint32_t awakeIndex = body->awakeDynamicIndex;
             if (hasSolverDeltas && awakeIndex < solverBodyDeltas.size() &&

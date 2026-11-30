@@ -9,9 +9,9 @@ EN/SR cross-engine comparison plots.
 Usage:
     python3 engine/benchmarks/compare_box2d.py \
         --box2d-build-dir build/box2d-bench \
-        --platformator-raw engine/benchmarks/results/thesis-20261121/raw \
+        --platformator-raw engine/benchmarks/results/thesis-20261127/raw \
         --godot-json engine/benchmarks/results/godot-comparison-20261122/godot_vs_platformator.json \
-        --output-dir engine/benchmarks/results/cross-engine-20261122
+        --output-dir build/box2d-comparison
 """
 import argparse
 import csv
@@ -26,7 +26,6 @@ from pathlib import Path
 BENCH_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BENCH_DIR.parent.parent
 DEFAULT_BOX2D_BUILD = REPO_ROOT / "build" / "box2d-bench"
-DEFAULT_PLAT_RAW = BENCH_DIR / "results" / "thesis-20261121" / "raw"
 DEFAULT_GODOT_JSON = BENCH_DIR / "results" / "godot-comparison-20261122" / "godot_vs_platformator.json"
 
 DEFAULT_SWEEPS = [
@@ -120,7 +119,7 @@ def run_box2d_point(binary: Path, scenario: str, n: int, workers: int, args, t_s
 def parse_args():
     p = argparse.ArgumentParser(description="Benchmark Box2D v2.4.2 & v3.1.1 against Platformator (+ Godot 4).")
     p.add_argument("--box2d-build-dir", type=Path, default=DEFAULT_BOX2D_BUILD)
-    p.add_argument("--platformator-raw", type=Path, default=DEFAULT_PLAT_RAW)
+    p.add_argument("--platformator-raw", type=Path, required=True)
     p.add_argument("--godot-json", type=Path, default=DEFAULT_GODOT_JSON)
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--reps", type=int, default=3)
@@ -140,6 +139,8 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if not args.platformator_raw.is_dir():
+        raise SystemExit(f"Platformator raw directory does not exist: {args.platformator_raw}")
     v2_bin = args.box2d_build_dir / "box2d_v2_benchmark_runner"
     v3_bin = args.box2d_build_dir / "box2d_v3_benchmark_runner"
     if not v2_bin.is_file() or not v3_bin.is_file():

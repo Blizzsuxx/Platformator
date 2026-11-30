@@ -12,8 +12,7 @@ import statistics
 import subprocess
 import sys
 
-from capture_budget import CaptureBudget
-from sweep_scaling import load_manifest, parse_benchmark_csv
+from sweep_scaling import CaptureLimits, load_manifest, parse_benchmark_csv
 
 
 ENGINES = ("Box2D v3.2.0", "Platformator")
@@ -89,7 +88,7 @@ def capture(args):
     runners = dict(zip(ENGINES, (args.box2d.resolve(strict=True), args.platformator.resolve(strict=True))))
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    budget = CaptureBudget([output])
+    budget = CaptureLimits([output])
     settings = ["--scenario", args.scenario, "--workers", str(args.workers)]
     sdl = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
     commands = {engine: [] for engine in ENGINES}

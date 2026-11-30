@@ -582,96 +582,81 @@ void GameManager::notifyComponentAdded(Component *component)
     queueReconciliation(component);
 }
 
-void GameManager::registerComponentInSystems(Component *component)
+void GameManager::setComponentSystemsRegistration(Component *component, bool registered)
 {
     switch (component->getType())
     {
     case ComponentType::ANIMATOR:
-        membership(animatorComponents, static_cast<Animator *>(component), &Animator::gameManagerIndex, true);
+        membership(animatorComponents, static_cast<Animator *>(component), &Animator::gameManagerIndex, registered);
         break;
     case ComponentType::SCRIPT: {
         auto *script = static_cast<ScriptComponent *>(component);
-        script->setGameManagerIndex(0);
-        syncScriptUpdateLists(script);
-        queueScriptStart(script);
+        if (registered)
+        {
+            script->setGameManagerIndex(0);
+            setScriptUpdateLists(script, script->activeUpdateMask);
+            queueScriptStart(script);
+        }
+        else
+        {
+            setScriptUpdateLists(script, 0);
+            script->setGameManagerIndex(SIZE_MAX);
+        }
         break;
     }
     case ComponentType::AUDIO: {
         auto *audio = static_cast<Audio *>(component);
-        audio->ensureTrack();
-        if (audio->getAutoPlay())
+        if (registered)
         {
-            audio->play();
+            audio->ensureTrack();
+            if (audio->getAutoPlay())
+            {
+                audio->play();
+            }
+        }
+        else
+        {
+            audio->stop();
         }
         break;
     }
     case ComponentType::COLLIDER:
-        physicsManager->addColliderComponent(static_cast<Collider *>(component));
+        if (registered)
+            physicsManager->addColliderComponent(static_cast<Collider *>(component));
+        else
+            physicsManager->removeColliderComponent(static_cast<Collider *>(component));
         break;
     case ComponentType::RIGID_BODY:
-        physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
+        if (registered)
+            physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
+        else
+            physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
         break;
     case ComponentType::SPRITE:
-        window->addSpriteComponent(static_cast<Sprite *>(component));
+        if (registered)
+            window->addSpriteComponent(static_cast<Sprite *>(component));
+        else
+            window->removeSpriteComponent(static_cast<Sprite *>(component));
         break;
-    case ComponentType::CAMERA:
-        window->setMainCamera(static_cast<Camera *>(component));
-        break;
-    default:
-        break;
-    }
-}
-
-void GameManager::unregisterComponentFromSystems(Component *component)
-{
-    switch (component->getType())
-    {
-    case ComponentType::ANIMATOR:
-        membership(animatorComponents, static_cast<Animator *>(component), &Animator::gameManagerIndex, false);
-        break;
-    case ComponentType::SCRIPT: {
-        auto *script = static_cast<ScriptComponent *>(component);
-        removeScriptFromUpdateLists(script);
-        script->setGameManagerIndex(SIZE_MAX);
-        break;
-    }
-    case ComponentType::AUDIO:
-        static_cast<Audio *>(component)->stop();
-        break;
-    case ComponentType::COLLIDER:
-        physicsManager->removeColliderComponent(static_cast<Collider *>(component));
-        break;
-    case ComponentType::RIGID_BODY:
-        physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
-        break;
-    case ComponentType::SPRITE:
-        window->removeSpriteComponent(static_cast<Sprite *>(component));
-        break;
-    case ComponentType::CAMERA:
-        if (window->getMainCamera() == static_cast<Camera *>(component))
-        {
+    case ComponentType::CAMERA: {
+        auto *camera = static_cast<Camera *>(component);
+        if (registered)
+            window->setMainCamera(camera);
+        else if (window->getMainCamera() == camera)
             window->setMainCamera(nullptr);
-        }
         break;
+    }
     default:
         break;
     }
 }
 
-void GameManager::syncScriptUpdateLists(ScriptComponent *script)
+void GameManager::setScriptUpdateLists(ScriptComponent *script, uint8_t mask)
 {
-    const uint8_t mask = script->activeUpdateMask;
     membership(fixedUpdateScripts, script, &ScriptComponent::fixedUpdateListIndex,
                (mask & BEHAVIOR_UPDATE_FIXED) != 0);
     membership(updateScripts, script, &ScriptComponent::updateListIndex, (mask & BEHAVIOR_UPDATE_FRAME) != 0);
     membership(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex, (mask & BEHAVIOR_UPDATE_LATE) != 0);
-}
-
-void GameManager::removeScriptFromUpdateLists(ScriptComponent *script)
-{
-    membership(fixedUpdateScripts, script, &ScriptComponent::fixedUpdateListIndex, false);
-    membership(updateScripts, script, &ScriptComponent::updateListIndex, false);
-    membership(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex, false);
 }
 
 void GameManager::fixedUpdateScriptComponents(double timeDelta)
@@ -720,7 +705,7 @@ void GameManager::startPendingScripts()
         script->startPendingBehaviors(resolver);
         if (script->getGameManagerIndex() != SIZE_MAX)
         {
-            syncScriptUpdateLists(script);
+            setScriptUpdateLists(script, script->activeUpdateMask);
         }
         cancelScriptStart(script);
     }

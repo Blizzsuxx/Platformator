@@ -1,6 +1,4 @@
-#define main platformator_benchmark_runner_entrypoint
-#include "../src/benchmark/benchmark_main.cpp"
-#undef main
+#include "benchmark/benchmark_runner.h"
 
 #include "test_support.h"
 
@@ -12,6 +10,9 @@
 
 namespace
 {
+using platformator_benchmark::parseBenchmarkRunnerOptions;
+using platformator_benchmark::renderCullingMetadata;
+
 class ScopedEnvSelector
 {
   public:

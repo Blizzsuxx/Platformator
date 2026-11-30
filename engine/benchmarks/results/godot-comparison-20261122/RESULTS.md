@@ -1,5 +1,7 @@
 # Platformator vs. Godot 4 (`GodotPhysics2D`) Benchmark Comparison
 
+The original Platformator raw inputs for the recorded commands are archived in Git at `f4df8d89`.
+
 ## Hardware, Software & Reproducibility
 
 - **CPU**: AMD Ryzen 5 7535HS (6 physical cores / 12 threads, pinned via `taskset -c 0,2,4,6,8,10`)

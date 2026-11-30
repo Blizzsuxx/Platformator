@@ -210,14 +210,7 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                     continue;
                 }
 
-                if (desired)
-                {
-                    registerComponentInSystems(component);
-                }
-                else
-                {
-                    unregisterComponentFromSystems(component);
-                }
+                setComponentSystemsRegistration(component, desired);
                 component->systemsRegistered = desired;
             }
             reconciliationDrain.clear();

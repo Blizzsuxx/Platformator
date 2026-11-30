@@ -102,7 +102,7 @@ SDL_RENDER_DRIVER=software python3 engine/benchmarks/capture_linear_render.py \
   --focused-cases authored-static,sparse-camera-pan,dense-z-edit \
   --candidate-validation-probe "$PWD/build/render-order-validation/platformator_linear_render_probe" \
   --candidate-probe "$PWD/build/render-order-timing/platformator_linear_render_probe" \
-  --asset-root "$PWD/engine/benchmarks/assets" \
+  --asset-root "$PWD/engine/tests/fixtures/assets" \
   --workers 1 --multiworker-count 4 --seed 0 \
   --output "$RENDER_REPORT_ROOT"
 ```

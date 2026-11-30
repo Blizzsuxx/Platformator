@@ -9,10 +9,10 @@ Configure `cmake --preset benchmark`, then build `cmake --build --preset benchma
 python3 engine/benchmarks/sweep_scaling.py --runner build/benchmark/platformator_benchmark_runner \
   --scenario broad_phase --counts 100 --workers 1 --seed 0 \
   --warmup-frames 5 --measure-frames 30 --dt 0.008333333333333333 \
-  --repetitions 3 --raw-output-dir /tmp/broad-runs --output /tmp/broad.csv
+  --repetitions 5 --raw-output-dir /tmp/broad-runs --output /tmp/broad.csv
 ```
 
-Each repetition starts a new process. On Linux pin the sweep with `taskset -c <CPUs>` so children inherit affinity; record CPU topology/governor, contention and the chosen logical CPUs. Worker control is set once before runtime creation. Seed zero preserves deterministic original layouts. `--warmup-frames` and `--measure-frames` mean simulation **steps**; explicit caller dt is used. `--render` adds independent rendering samples and stops immediately on quit; incomplete captures cannot enter an aggregate.
+Each repetition starts a new process. The sweep stops after 600 seconds or 50 MiB of output and retains partial data. On Linux, pin the sweep with `taskset -c <CPUs>` so children inherit affinity. Record CPU topology, governor, contention and the chosen logical CPUs. Worker control is set once before runtime creation. Seed zero preserves deterministic original layouts. `--warmup-frames` and `--measure-frames` count simulation steps. `--render` adds independent rendering samples and stops immediately on quit. Incomplete captures cannot enter an aggregate.
 
 Use `--validate-invariants --repetitions 1` for separate correctness runs. This mode recomputes contact/support invariants after each step and records final body/contact snapshots. It is explicitly labeled `per-step`, `timing_eligible=false`; its durations must never be presented as uninstrumented performance. Ordinary captures check finite final state, possible support ranges, population and per-step population counters outside measured scopes. Compare serial/multiworker validation snapshots with declared tolerances before accepting timings. General lifecycle/geometry/sleep tests remain separate correctness gates.
 
@@ -42,11 +42,13 @@ Aggregate `*_avg_ms` is the mean of independent run means; `*_run_median_ms`, `*
 
 Reference populations are broad lanes 100/500/1000, dense broad boxes 50/150/300, narrow elements 10/100/200 (four colliders per element), rigid bodies 100/500/1000 (equal boxes/circles plus four walls), and both static/moving churn 10/100/1000 per step with 1,000 steady bodies. Headless mode has no camera; rendered mode adds one. Use the resolved parameters in manifests rather than guessing geometry from labels. Odd rigid populations split floor/remaining without dropping a body.
 
-The original [pre-cleanup capture](baselines/pre-cleanup-e01526b/RESULTS.md) is preserved unchanged. Its `legacy_frame` is a partial boundary; `host_step` includes outer call/recording overhead. Neither is identical to schema-v2 `complete_step`. It also flags support-range failures and worker nondeterminism. Corrected captures under `results/cpp-cleanup` establish a new reference after correctness changes; they cannot establish a causal optimization ratio against buggy physics. Existing graphs remain historical artifacts.
+The original pre-cleanup report is available through Git history at `f4df8d89^:engine/benchmarks/baselines/pre-cleanup-e01526b/RESULTS.md`. Its `legacy_frame` is a partial boundary; `host_step` includes outer call/recording overhead. Neither is identical to schema-v2 `complete_step`. It also flags support-range failures and worker nondeterminism. Corrected captures under `results/cpp-cleanup` establish a new reference after correctness changes; they cannot establish a causal optimization ratio against buggy physics. Existing graphs remain historical artifacts.
 
 The Godot host in [benchmark_case.gd](godot/benchmark_case.gd) samples `Performance.TIME_PROCESS` and `Performance.TIME_PHYSICS_PROCESS` inside its physics-driven capture path, plus engine object/node/collision-pair monitors. These are Godot engine monitor values, not clocks bracketing the C++ complete-step/cleanup boundary; Godot object/node counts also differ from GameObject counts. No equivalent complete-step boundary or synchronized sampling has been established. Present these measurements separately; do not infer a cross-engine speed ratio from similarly named scopes.
 
 The 18-case Linux reference is a historical full campaign, not the default procedure. Do not restart it automatically or retain new source/build bundles. For a current question, choose one relevant workload and a small worker/count comparison, retain compact provenance and raw timing samples, and stop on failure or the time/output budget. Deleted historical raw artifacts remain historical observations and cannot be reverified from report summaries alone.
+
+The older thesis and tier-attribution raw campaigns remain available in Git at `f4df8d89`. Their reports and aggregates here are historical observations. The historical comparison drivers require an explicit `--platformator-raw` input. Selected generated thesis figures can be recreated with [the plot script](results/thesis-20261127/render_plots.sh).
 
 ## Linear render culling evidence
 
@@ -66,7 +68,7 @@ SDL_RENDER_DRIVER=software python3 engine/benchmarks/capture_linear_render.py \
   --focused-cases mostly-offscreen \
   --candidate-validation-probe "$BUILD_ROOT/candidate-validation/platformator_linear_render_probe" \
   --candidate-probe "$BUILD_ROOT/candidate-timing/platformator_linear_render_probe" \
-  --asset-root "$PWD/engine/benchmarks/assets" --workers 1 --multiworker-count 6 --seed 0 \
+  --asset-root "$PWD/engine/tests/fixtures/assets" --workers 1 --multiworker-count 6 --seed 0 \
   --repetitions 3 --warmup-frames 5 --measure-frames 30 \
   --dt 0.008333333333333333 --output "$REPORT_ROOT/captures/pilot"
 ```
@@ -86,7 +88,7 @@ SDL_RENDER_DRIVER=software python3 engine/benchmarks/capture_linear_render.py \
   --baseline-probe "$PWD/build/render-order-baseline/platformator_linear_render_probe" \
   --candidate-validation-probe "$PWD/build/render-order-validation/platformator_linear_render_probe" \
   --candidate-probe "$PWD/build/render-order-timing/platformator_linear_render_probe" \
-  --asset-root "$PWD/engine/benchmarks/assets" \
+  --asset-root "$PWD/engine/tests/fixtures/assets" \
   --workers 1 --multiworker-count 4 --seed 0 \
   --output "$PWD/specs/019-sprite-z-ordering/evidence/<run-id>"
 ```

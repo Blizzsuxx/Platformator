@@ -2,6 +2,7 @@
 #include "benchmarkbuildconfig.h"
 #include "benchmark/benchmark.h"
 #include "render_culling_fixture.h"
+#include "render_readback.h"
 #include "core/runtimeaccess.h"
 #include "rendering/sdlwindow.h"
 
@@ -435,56 +436,17 @@ struct Readback
     int height = OUTPUT_HEIGHT;
     int storageWidth = OUTPUT_WIDTH;
     int storageHeight = OUTPUT_HEIGHT;
-    static void capture(SDL_Renderer *renderer, int width, int height, void *context)
+    static void capture(SDL_Renderer *renderer, int, int, void *context)
     {
         auto *self = static_cast<Readback *>(context);
         ++self->callbacks;
-        SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
-        if (surface == nullptr)
-        {
-            self->error = std::string("SDL_RenderReadPixels: ") + SDL_GetError();
+        // SDL can resize its output before the window's next event pump.
+        const auto size = platformator_test::readRendererRgba(
+            renderer, nullptr, self->pixels, self->storageWidth, self->storageHeight, self->error);
+        if (!size)
             return;
-        }
-        SDL_Surface *rgba = surface;
-        if (surface->format != SDL_PIXELFORMAT_RGBA32)
-        {
-            rgba = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
-            SDL_DestroySurface(surface);
-            if (rgba == nullptr)
-            {
-                self->error = std::string("SDL_ConvertSurface: ") + SDL_GetError();
-                return;
-            }
-        }
-        const int capturedWidth = rgba->w;
-        const int capturedHeight = rgba->h;
-        // A resize can update SDL's renderer output before the next event pump
-        // refreshes SDLWindow's cached size. Capture the actual surface now;
-        // the cached selection falls back conservatively during that frame.
-        if (capturedWidth > self->storageWidth || capturedHeight > self->storageHeight ||
-            self->pixels.size() != static_cast<size_t>(self->storageWidth) * self->storageHeight * 4)
-        {
-            self->error = "Unexpected renderer readback dimensions or unreserved destination: requested=" +
-                          std::to_string(width) + "x" + std::to_string(height) + " raw=" +
-                          std::to_string(rgba->w) + "x" + std::to_string(rgba->h) + " storage=" +
-                          std::to_string(self->storageWidth) + "x" + std::to_string(self->storageHeight);
-            SDL_DestroySurface(rgba);
-            return;
-        }
-        if (SDL_MUSTLOCK(rgba) && !SDL_LockSurface(rgba))
-        {
-            self->error = std::string("SDL_LockSurface: ") + SDL_GetError();
-            SDL_DestroySurface(rgba);
-            return;
-        }
-        for (int row = 0; row < capturedHeight; ++row)
-            std::memcpy(self->pixels.data() + static_cast<size_t>(row) * self->storageWidth * 4,
-                        static_cast<const uint8_t *>(rgba->pixels) + static_cast<size_t>(row) * rgba->pitch,
-                        static_cast<size_t>(capturedWidth) * 4);
-        if (SDL_MUSTLOCK(rgba)) SDL_UnlockSurface(rgba);
-        SDL_DestroySurface(rgba);
-        self->width = capturedWidth;
-        self->height = capturedHeight;
+        self->width = size->x;
+        self->height = size->y;
         uint64_t hash = 14695981039346656037ull;
         for (int row = 0; row < self->height; ++row)
             for (int column = 0; column < self->width * 4; ++column)

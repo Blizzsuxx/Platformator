@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 SPEC = importlib.util.spec_from_file_location("sweep_scaling", Path(__file__).resolve().parents[1] / "sweep_scaling.py")
 sweep = importlib.util.module_from_spec(SPEC)
@@ -151,14 +151,19 @@ class SweepContract(unittest.TestCase):
             runner = Path(directory) / "runner"
             runner.touch()
             calls = []
-            def run(command, **kwargs):
+            def start_process(command, **kwargs):
                 calls.append(command)
                 self.assertIn("--workers", command)
                 self.assertIn("--seed", command)
                 path = Path(command[command.index("--csv-output") + 1])
                 fixture(path, value=len(calls), workers=6, seed=19,
                     warmup=int(command[command.index("--warmup-frames") + 1]), repetition=int(command[command.index("--run-index") + 1]))
-            with patch.object(sweep.subprocess, "run", side_effect=run):
+                process = MagicMock()
+                process.__enter__.return_value = process
+                process.wait.return_value = 0
+                process.poll.return_value = 0
+                return process
+            with patch.object(sweep.subprocess, "Popen", side_effect=start_process):
                 self.assertEqual(sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--step-size", "10", "--ending-step", "20",
                     "--workers", "6", "--seed", "19", "--repetitions", "5", "--measure-frames", "10", "--output", str(output)]), 0)
             self.assertEqual(len(calls), 10)
@@ -185,12 +190,43 @@ class PlotAndFailureContract(unittest.TestCase):
             runner = Path(directory) / "runner"
             runner.touch()
             output = Path(directory) / "aggregate.csv"
-            with patch.object(sweep.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "runner")):
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.wait.return_value = 1
+            process.poll.return_value = 1
+            with patch.object(sweep.subprocess, "Popen", return_value=process):
                 with self.assertRaises(subprocess.CalledProcessError):
                     sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--counts", "10", "--output", str(output)])
             self.assertFalse(output.exists())
             with self.assertRaises(ValueError):
                 sweep.main(["--scenario", "broad_phase", "--counts", "10", "--repetitions", "4"])
+
+    def test_output_limit_stops_sweep_and_preserves_partial_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "runner"
+            runner.touch()
+            output = root / "aggregate.csv"
+            limits = sweep.CaptureLimits([output, output.with_suffix(".runs")], max_mib=64 / 2**20)
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.poll.return_value = None
+
+            def start(command, *, stdout, **_kwargs):
+                stdout.write("x" * 128)
+                stdout.flush()
+                return process
+
+            with patch.object(sweep, "CaptureLimits", return_value=limits), \
+                    patch.object(sweep.subprocess, "Popen", side_effect=start) as launch:
+                with self.assertRaises(sweep.BudgetExceeded):
+                    sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--counts", "10",
+                                "--output", str(output)])
+
+            launch.assert_called_once()
+            process.kill.assert_called_once()
+            self.assertFalse(output.exists())
+            self.assertEqual((output.with_suffix(".runs") / "population-000010/run-00.log").stat().st_size, 128)
 
     def test_plot_rejects_legacy_missing_metrics_and_validation(self):
         spec = importlib.util.spec_from_file_location("plot_scaling", Path(__file__).resolve().parents[1] / "plot_scaling.py")

@@ -44,7 +44,7 @@ Check out the recorded base commit, then overlay [source.tar.gz](source.tar.gz) 
 
 ## Historical comparison limits
 
-The [original pre-cleanup files](../../baselines/pre-cleanup-e01526b/RESULTS.md) remain unchanged. Their partial `legacy_frame` and outer `host_step` boundaries differ from this complete-step clock (which includes final cleanup/destruction and excludes recorder storage/outer-call overhead). Their physics has flagged support failures/worker nondeterminism; headless setup also included a camera that is now unnecessary. Do not infer a causal speed ratio from the tables.
+The original pre-cleanup report remains available at `f4df8d89^:engine/benchmarks/baselines/pre-cleanup-e01526b/RESULTS.md`. Their partial `legacy_frame` and outer `host_step` boundaries differ from this complete-step clock (which includes final cleanup/destruction and excludes recorder storage/outer-call overhead). Their physics has flagged support failures/worker nondeterminism; headless setup also included a camera that is now unnecessary. Do not infer a causal speed ratio from the tables.
 
 The historical six-worker static-churn range (1.1205–1.1606 ms for its outer host step) is below the new complete-step range (1.3607–1.4376 ms). This was reviewed rather than hidden: current 1,000-churn work is affected-object creation/identity invalidation/reconciliation/free, with about 0.710 ms in final cleanup and no whole-scene repair or idle allocation fallback. The required lifetime/reference contract does more bookkeeping. These scopes/semantics do not provide an equivalent controlled regression measurement; future churn profiling should use this corrected baseline. Broad single-worker ranges overlap the historical reference. No universal speed-up claim is made.
 

@@ -18,7 +18,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine/benchmarks"))
 
-from capture_budget import BudgetExceeded, CaptureBudget
+from sweep_scaling import BudgetExceeded, CaptureLimits
 
 
 SCHEMA_VERSION = 1
@@ -34,7 +34,7 @@ SOURCE_PATHS = (
     "engine/include", "engine/src", "vendored/imgui-1.92.9b", "vendored/SDL3_image-3.4.8/src",
 )
 HARNESS_PATHS = (
-    "editor/benchmarks/capture_gui.py", "engine/benchmarks/capture_budget.py", "editor/benchmarks/gui_probe.cpp",
+    "editor/benchmarks/capture_gui.py", "engine/benchmarks/sweep_scaling.py", "editor/benchmarks/gui_probe.cpp",
     "editor/src/editorapp.cpp", "editor/src/editorapp.h", "editor/tests/CMakeLists.txt",
 )
 METRIC_NAMES = {
@@ -238,7 +238,7 @@ def _terminate_owned(process: subprocess.Popen) -> None:
 
 
 def _run_probe(command: list[str], cwd: Path, stdout_path: Path, stderr_path: Path,
-               budget: CaptureBudget) -> None:
+               budget: CaptureLimits) -> None:
     env = dict(os.environ)
     env.update({"SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software",
                 "SDL_AUDIODRIVER": "dummy"})
@@ -298,7 +298,7 @@ def run_capture(args: argparse.Namespace) -> dict[str, Any]:
         "runs": [],
         "raw_samples": {"cold_preparation_us": [], "frames": [], "event_present": []},
     }
-    budget = CaptureBudget([output], max_mib=args.max_output_mib,
+    budget = CaptureLimits([output], max_mib=args.max_output_mib,
                            max_seconds=args.max_seconds)
     _write_report(report_path, report)
     try:

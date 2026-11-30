@@ -61,7 +61,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
         for value in (0, -1, float("inf"), float("nan")):
             for field in ("max_mib", "max_seconds"):
                 with self.subTest(value=value, field=field), self.assertRaises(ValueError):
-                    capture.CaptureBudget([], **{field: value})
+                    capture.CaptureLimits([], **{field: value})
 
     def test_size_budget_counts_nested_phase_roots_once_and_preserves_partial_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -70,7 +70,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
             phase.mkdir()
             data = phase / "frames.jsonl"
             data.write_bytes(b"x" * 1024)
-            budget = capture.CaptureBudget([root, phase], max_mib=1536 / 1024**2)
+            budget = capture.CaptureLimits([root, phase], max_mib=1536 / 1024**2)
             budget.check()
             data.write_bytes(b"x" * 2048)
             with self.assertRaises(capture.BudgetExceeded):
@@ -83,16 +83,16 @@ class LinearRenderCaptureTests(unittest.TestCase):
             binary = root / "probe"
             binary.write_text("#!/bin/sh\necho diagnostic >&2\nprintf '%s\\n' '{\"work_probes\": true}'\n")
             binary.chmod(0o755)
-            with capture.capture_budget(capture.CaptureBudget([root])):
+            with capture.enforce_capture_limits(capture.CaptureLimits([root])):
                 identity = capture._read_probe_identity(binary, root / "identity.log", os.environ.copy())
             self.assertEqual(identity, {"work_probes": True})
             self.assertIn("diagnostic", (root / "identity.log").read_text())
 
     def test_time_budget_stops_owned_process(self):
         with tempfile.TemporaryDirectory() as directory:
-            budget = capture.CaptureBudget([Path(directory)], max_seconds=0.1)
+            budget = capture.CaptureLimits([Path(directory)], max_seconds=0.1)
             with mock.patch.object(capture, "_stop_owned_process", wraps=capture._stop_owned_process) as stop:
-                with self.assertRaises(capture.BudgetExceeded), capture.capture_budget(budget):
+                with self.assertRaises(capture.BudgetExceeded), capture.enforce_capture_limits(budget):
                     capture._run([sys.executable, "-c", "import time; time.sleep(30)"],
                                  Path(directory) / "run.log", os.environ.copy())
                 self.assertEqual(stop.call_count, 1)
@@ -101,8 +101,8 @@ class LinearRenderCaptureTests(unittest.TestCase):
     def test_size_budget_also_checks_fast_finished_processes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            budget = capture.CaptureBudget([root], max_mib=1024 / 1024**2)
-            with self.assertRaises(capture.BudgetExceeded), capture.capture_budget(budget):
+            budget = capture.CaptureLimits([root], max_mib=1024 / 1024**2)
+            with self.assertRaises(capture.BudgetExceeded), capture.enforce_capture_limits(budget):
                 capture._run([sys.executable, "-c", "print('x' * 4096)"], root / "run.log", os.environ.copy())
 
     def test_final_budget_failure_removes_success_markers(self):
@@ -183,13 +183,13 @@ class LinearRenderCaptureTests(unittest.TestCase):
                         "resource_observation": {"sha256": resource["_sha256"]}}
             csv_path.with_suffix(".manifest.json").write_text(json.dumps(manifest))
             args_values = vars(self.args).copy()
-            args_values.update({"repetitions": 3, "_pilot_run_index": 0})
+            args_values["repetitions"] = 3
             args = types.SimpleNamespace(**args_values)
             metrics = {"scope.render.avg": 1.0, "scope.complete_step.avg": 2.0}
             result = capture._validate_focused_timing_manifest(
                 csv_path, self.case, args, "cached-linear", resource,
                 {"source_sha256": self.identity, "fixture_sha256": self.identity,
-                 "harness_sha256": "b" * 64}, metrics)
+                 "harness_sha256": "b" * 64}, metrics, run_index=0)
             self.assertTrue(result["timing_eligible"])
             manifest["repetition_index"] = 1
             csv_path.with_suffix(".manifest.json").write_text(json.dumps(manifest))
@@ -197,7 +197,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
                 capture._validate_focused_timing_manifest(
                     csv_path, self.case, args, "cached-linear", resource,
                     {"source_sha256": self.identity, "fixture_sha256": self.identity,
-                     "harness_sha256": "b" * 64}, metrics)
+                     "harness_sha256": "b" * 64}, metrics, run_index=0)
 
     def test_cancellation_stops_owned_process_group(self):
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
@@ -822,7 +822,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
                 capture.read_incremental_timing_samples(raw, paired, 2, 2, False)
 
     def test_incremental_matrix_contains_loaded_scenes_and_giant_motion_contract(self):
-        cases = capture.incremental_matrix(6, 1, Path(__file__).resolve().parents[1] / "assets")
+        cases = capture.incremental_matrix(6, 1, capture.DEFAULT_ASSET_ROOT)
         scenes = {(case["profile"], case["workers"], case["sprite_count"]) for case in cases
                   if case["profile"].startswith("scene-")}
         self.assertEqual(scenes, {("scene-default", 1, 6), ("scene-default", 6, 6),
@@ -833,7 +833,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
         self.assertEqual(len(capture.frozen_control_case_ids(cases)), 4)
 
     def test_incremental_matrix_covers_required_population_fraction_and_inactive_controls(self):
-        cases = capture.incremental_matrix(6, 1, Path(__file__).resolve().parents[1] / "assets")
+        cases = capture.incremental_matrix(6, 1, capture.DEFAULT_ASSET_ROOT)
         def selected(profile, workers=1, headless=False):
             return {(case["sprite_count"], case["changed_percent"], case["layout"])
                     for case in cases if case["profile"] == profile and case["workers"] == workers and
@@ -904,7 +904,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
                 capture.validate_incremental_phase_roots("time", validation, resources, output)
 
     def test_incremental_phase_inventory_rejects_stale_cases_and_missing_frozen_controls(self):
-        cases = capture.incremental_matrix(6, 1, Path(__file__).resolve().parents[1] / "assets")
+        cases = capture.incremental_matrix(6, 1, capture.DEFAULT_ASSET_ROOT)
         control_ids = capture.frozen_control_case_ids(cases)
         entries = []
         for case in cases:
@@ -951,7 +951,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
 
     def test_incremental_mismatch_recovery_uses_matching_candidate_and_frozen_probes(self):
         case = next(case for case in capture.incremental_matrix(
-            2, 1, Path(__file__).resolve().parents[1] / "assets")
+            2, 1, capture.DEFAULT_ASSET_ROOT)
                     if case["profile"] == "crossing" and case["sprite_count"] == 10000 and
                     case["workers"] == 1 and not case["headless"])
         candidate = {"fixture_sha256": "a" * 64, "harness_sha256": "b" * 64,
@@ -1685,7 +1685,7 @@ class LinearRenderCaptureTests(unittest.TestCase):
                 clock["now"] = 1000.0
                 return res
 
-            with mock.patch("capture_budget.time.monotonic", side_effect=lambda: clock["now"]), \
+            with mock.patch("sweep_scaling.time.monotonic", side_effect=lambda: clock["now"]), \
                     mock.patch.object(capture, "_read_probe_identity", side_effect=make_identity), \
                     mock.patch.object(capture, "_run", side_effect=fake_race_ok), \
                     mock.patch.object(capture, "run_render_order_culling", side_effect=run_and_expire):
@@ -1703,15 +1703,15 @@ class LinearRenderCaptureTests(unittest.TestCase):
             # check_on_exit=False skips post-yield check while preserving entry check.
             b_root = root / "budget_ctx"; b_root.mkdir()
             times = iter([100.0, 100.0, 200.0])
-            with mock.patch("capture_budget.time.monotonic", side_effect=lambda: next(times)):
-                b = capture.CaptureBudget([b_root], max_seconds=10.0)
+            with mock.patch("sweep_scaling.time.monotonic", side_effect=lambda: next(times)):
+                b = capture.CaptureLimits([b_root], max_seconds=10.0)
                 with self.assertRaises(capture.BudgetExceeded):
-                    with capture.capture_budget(b):
+                    with capture.enforce_capture_limits(b):
                         pass
             times2 = iter([100.0, 100.0, 200.0])
-            with mock.patch("capture_budget.time.monotonic", side_effect=lambda: next(times2)):
-                b2 = capture.CaptureBudget([b_root], max_seconds=10.0)
-                with capture.capture_budget(b2, check_on_exit=False):
+            with mock.patch("sweep_scaling.time.monotonic", side_effect=lambda: next(times2)):
+                b2 = capture.CaptureLimits([b_root], max_seconds=10.0)
+                with capture.enforce_capture_limits(b2, check_on_exit=False):
                     pass
 
             # 14. T081: Optional frozen endpoint for authored-static and sparse-camera-pan.

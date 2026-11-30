@@ -19,7 +19,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine/benchmarks"))
 
-from capture_budget import BudgetExceeded, CaptureBudget
+from sweep_scaling import BudgetExceeded, CaptureLimits
 
 
 SCHEMA_VERSION = 1
@@ -58,7 +58,7 @@ SOURCE_PATHS = (
     "editor/benchmarks/editor_probe.cpp", "engine/src", "engine/include", "vendored/imgui-1.92.9b",
 )
 HARNESS_PATHS = (
-    "editor/benchmarks/capture_editor.py", "engine/benchmarks/capture_budget.py",
+    "editor/benchmarks/capture_editor.py", "engine/benchmarks/sweep_scaling.py",
     "engine/benchmarks/capture_linear_render.py", "editor/benchmarks/editor_probe.cpp",
     "editor/CMakeLists.txt", "editor/tests/CMakeLists.txt",
 )
@@ -219,11 +219,11 @@ def _new_session(path: Path, capture_root: Path, identity: dict[str, Any], max_o
     return session
 
 
-def _make_budget(session_path: Path, session: dict[str, Any]) -> CaptureBudget:
+def _make_budget(session_path: Path, session: dict[str, Any]) -> CaptureLimits:
     capture_root = Path(session["capture_root"])
     roots = [capture_root, session_path]
     configured = session["budget"]
-    budget = CaptureBudget(roots, configured["max_output_mib"], configured["max_seconds"])
+    budget = CaptureLimits(roots, configured["max_output_mib"], configured["max_seconds"])
     remaining_by_mono = configured["deadline_monotonic"]
     remaining_by_epoch = time.monotonic() + max(0.0, configured["deadline_epoch"] - time.time())
     budget.deadline = min(remaining_by_mono, remaining_by_epoch)
@@ -363,7 +363,7 @@ def _terminate_owned(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def _run_command(command: list[str], output_path: Path, stderr_path: Path, budget: CaptureBudget,
+def _run_command(command: list[str], output_path: Path, stderr_path: Path, budget: CaptureLimits,
                  session: dict[str, Any]) -> dict[str, Any]:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     record = {"argv": command, "stdout": str(output_path), "stderr": str(stderr_path),
@@ -496,7 +496,7 @@ def _validate_timing_output(value: dict[str, Any]) -> None:
             raise CaptureError("Timing probe contains a malformed raw sample")
 
 
-def _render_command(args: argparse.Namespace, output: Path, budget: CaptureBudget) -> list[str] | None:
+def _render_command(args: argparse.Namespace, output: Path, budget: CaptureLimits) -> list[str] | None:
     supplied = [getattr(args, name) is not None for name in RENDER_ARGUMENTS]
     if not any(supplied):
         return None

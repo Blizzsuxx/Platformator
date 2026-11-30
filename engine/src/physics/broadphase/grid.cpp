@@ -992,38 +992,36 @@ void Grid::flushPendingWork()
         scratch.responseDirtyColliders.clear();
     }
 
-    bool runPairQueueParallel = false;
-    bool useUniformChunks = false;
-    size_t totalAdjacentPairs = 0;
-    if (hasWorkers)
+    queuePendingNarrowPhasePairs(opCount, hasWorkers);
+    pendingColliderOperations.clear();
+}
+
+void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers)
+{
+    if (!hasWorkers)
     {
-        if (opCount >= 1024)
+        queueNarrowPhasePairsSerial();
+        return;
+    }
+    if (operationCount >= 1024)
+    {
+        queueNarrowPhasePairsParallel(/*useUniformChunks=*/true, 0);
+        return;
+    }
+
+    size_t totalAdjacentPairs = 0;
+    for (auto *collider : pendingColliderOperations)
+    {
+        if (collider->desiredInGrid)
         {
-            runPairQueueParallel = true;
-            useUniformChunks = true;
-        }
-        else
-        {
-            for (auto *collider : pendingColliderOperations)
-            {
-                if (collider->desiredInGrid)
-                {
-                    totalAdjacentPairs += collider->adjacentPairs.size();
-                }
-            }
-            runPairQueueParallel = totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD;
+            totalAdjacentPairs += collider->adjacentPairs.size();
         }
     }
 
-    if (runPairQueueParallel)
-    {
-        queueNarrowPhasePairsParallel(useUniformChunks, totalAdjacentPairs);
-    }
+    if (totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD)
+        queueNarrowPhasePairsParallel(/*useUniformChunks=*/false, totalAdjacentPairs);
     else
-    {
         queueNarrowPhasePairsSerial();
-    }
-    pendingColliderOperations.clear();
 }
 
 void Grid::clearAll()

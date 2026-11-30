@@ -14,7 +14,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "engine/benchmarks"))
 sys.path.insert(0, str(REPOSITORY_ROOT / "editor/benchmarks"))
 
-from capture_budget import BudgetExceeded, CaptureBudget  # noqa: E402
+from sweep_scaling import BudgetExceeded, CaptureLimits  # noqa: E402
 import capture_editor  # noqa: E402
 
 
@@ -64,8 +64,8 @@ class GuiCaptureBudgetTest(unittest.TestCase):
             output = root / "partial.raw"
             output.write_bytes(b"x" * 2048)
             with self.assertRaises(BudgetExceeded):
-                CaptureBudget([root], max_mib=0.001, max_seconds=60).check()
-            expired = CaptureBudget([root], max_mib=1, max_seconds=60)
+                CaptureLimits([root], max_mib=0.001, max_seconds=60).check()
+            expired = CaptureLimits([root], max_mib=1, max_seconds=60)
             expired.deadline = 0
             with self.assertRaises(BudgetExceeded):
                 expired.check()
@@ -98,7 +98,7 @@ class GuiCaptureBudgetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             session_path, _, session = self.make_session(root)
-            budget = CaptureBudget([root], max_mib=1, max_seconds=0.05)
+            budget = CaptureLimits([root], max_mib=1, max_seconds=0.05)
             original_popen = subprocess.Popen
             children = []
 

@@ -33,3 +33,5 @@ Once `matplotlib` is installed in Python (e.g. `sudo pacman -S python-matplotlib
 ```sh
 bash engine/benchmarks/results/thesis-20261127/render_plots.sh
 ```
+
+The script writes the regenerated plots to `build/thesis-20261127-plots/` by default.

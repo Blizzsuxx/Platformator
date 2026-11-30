@@ -45,9 +45,6 @@ public:
     PhysicsManager();
     ~PhysicsManager();
 
-#if PLATFORMATOR_ENABLE_BENCHMARKS
-    void integrateMovementForBenchmark(double timeDelta);
-#endif
     void stepDynamics(double timeDelta);
 
     void checkForCollisions();
@@ -196,7 +193,7 @@ private:
     size_t countAwakeDynamicBodies() const;
 #endif
 
-    void commitMovedBodies(double timeDelta, bool useSolverDeltas);
+    void commitMovedBodies(double timeDelta);
     void updateSleepingStates(double timeDelta);
 
     struct SoftStepParams

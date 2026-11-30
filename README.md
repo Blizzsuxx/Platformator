@@ -83,7 +83,7 @@ cmake --preset benchmark
 cmake --build --preset benchmark --target platformator_benchmark_runner --parallel 4
 python3 engine/benchmarks/sweep_scaling.py --runner build/benchmark/platformator_benchmark_runner \
   --scenario broad_phase --counts 100 --workers 1 --seed 0 --warmup-frames 5 \
-  --measure-frames 30 --repetitions 3 --raw-output-dir /tmp/broad-runs --output /tmp/broad.csv
+  --measure-frames 30 --repetitions 5 --raw-output-dir /tmp/broad-runs --output /tmp/broad.csv
 ```
 
-[Benchmark documentation](engine/benchmarks/README.md) explains schema v3, complete-step boundaries, independent repetitions, validation instrumentation and historical-result limitations. Use focused captures within the current size/time limits; preserve the original [pre-cleanup reference](engine/benchmarks/baselines/pre-cleanup-e01526b/RESULTS.md) as a historical observation.
+The [benchmark documentation](engine/benchmarks/README.md) covers focused capture limits, schema v3, timing boundaries, validation instrumentation and historical campaigns.

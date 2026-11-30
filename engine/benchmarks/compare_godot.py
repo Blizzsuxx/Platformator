@@ -4,13 +4,12 @@
 Runs Godot 4 (GodotPhysics2D) using the clean headless comparison project in
 `engine/benchmarks/godot/comparison/` on the exact same scenarios, layouts,
 physics constants, and CPU core pinning as Platformator, and compares against
-either an existing Platformator sweep directory (`--platformator-raw`) or fresh
-runs of `platformator_benchmark_runner`.
+an existing Platformator sweep directory supplied with `--platformator-raw`.
 
 Usage:
     python3 engine/benchmarks/compare_godot.py \
-        --platformator-raw engine/benchmarks/results/thesis-20261121/raw \
-        --output-dir engine/benchmarks/results/godot-comparison-20261122
+        --platformator-raw engine/benchmarks/results/thesis-20261127/raw \
+        --output-dir build/godot-comparison
 """
 import argparse
 import csv
@@ -25,7 +24,6 @@ from pathlib import Path
 
 BENCH_DIR = Path(__file__).resolve().parent
 DEFAULT_GODOT_PROJECT = BENCH_DIR / "godot" / "comparison"
-DEFAULT_PLAT_RAW = BENCH_DIR / "results" / "thesis-20261121" / "raw"
 
 DEFAULT_SWEEPS = [
     ("broad_phase", [50, 100, 200, 500, 1000, 2000, 4000]),
@@ -162,7 +160,7 @@ def parse_args():
     p = argparse.ArgumentParser(description="Compare Godot 4 (GodotPhysics2D) against Platformator.")
     p.add_argument("--godot-bin", default="godot", help="Path to Godot 4 binary (default: godot)")
     p.add_argument("--godot-project", type=Path, default=DEFAULT_GODOT_PROJECT)
-    p.add_argument("--platformator-raw", type=Path, default=DEFAULT_PLAT_RAW)
+    p.add_argument("--platformator-raw", type=Path, required=True)
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--modes", default="node,server", help="Comma-separated Godot modes to sweep: node,server (default: node,server)")
     p.add_argument("--merge-existing", action="store_true", help="Preserve existing JSON entries for modes not listed in --modes")
@@ -179,6 +177,8 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if not args.platformator_raw.is_dir():
+        raise SystemExit(f"Platformator raw directory does not exist: {args.platformator_raw}")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     out_json = args.output_dir / "godot_vs_platformator.json"
     modes = {m.strip().lower() for m in args.modes.split(",") if m.strip()}

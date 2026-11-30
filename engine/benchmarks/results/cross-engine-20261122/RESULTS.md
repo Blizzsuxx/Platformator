@@ -1,5 +1,7 @@
 # Cross-Engine 2D Physics Comparison: Platformator vs. Godot 4.7 vs. Unity 6.3 vs. Box2D (v2.4.2 & v3.1.1)
 
+The original Platformator raw inputs for the recorded commands are archived in Git at `f4df8d89`.
+
 ## Hardware, Build Provenance & Methodology
 
 - **CPU**: AMD Ryzen 5 7535HS (6 physical cores / 12 threads, pinned via `taskset -c 0,2,4,6,8,10`)

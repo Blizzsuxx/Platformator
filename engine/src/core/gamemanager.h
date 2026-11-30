@@ -229,10 +229,8 @@ class GameManager
     void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
     void queueReconciliation(Component *component);
     void retireComponent(Component *component);
-    void syncScriptUpdateLists(ScriptComponent *script);
-    void removeScriptFromUpdateLists(ScriptComponent *script);
-    void registerComponentInSystems(Component *component);
-    void unregisterComponentFromSystems(Component *component);
+    void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
+    void setComponentSystemsRegistration(Component *component, bool registered);
 
     // Transform synchronization
     void queueTransform(GameObject *object, bool refreshImmediate = true);

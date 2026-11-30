@@ -123,7 +123,7 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState *states, size_t be
 void PhysicsManager::stepDynamics(double timeDelta)
 {
     solveDynamics(timeDelta);
-    commitMovedBodies(timeDelta, /*useSolverDeltas=*/true);
+    commitMovedBodies(timeDelta);
     reconcileChangedBodies();
     updateSleepingStates(timeDelta);
 

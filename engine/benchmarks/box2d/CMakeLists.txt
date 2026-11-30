@@ -12,7 +12,7 @@ add_library(box2d_v2 STATIC ${box2d_v2_sources})
 target_include_directories(box2d_v2
     PUBLIC "${box2d_v2_dir}/include"
     PRIVATE "${box2d_v2_dir}/src")
-add_executable(box2d_v2_benchmark_runner bench_box2d_v2.cpp)
+add_executable(box2d_v2_benchmark_runner bench_box2d.cpp)
 target_link_libraries(box2d_v2_benchmark_runner PRIVATE box2d_v2)
 
 # Cross-engine and upstream workloads share one uninstrumented 3.2.0 library.
@@ -26,7 +26,8 @@ add_subdirectory("${box2d_v3_dir}" upstream-library EXCLUDE_FROM_ALL)
 add_subdirectory("${box2d_v3_dir}/shared" upstream-shared EXCLUDE_FROM_ALL)
 add_subdirectory("${box2d_v3_dir}/benchmark" upstream-benchmark EXCLUDE_FROM_ALL)
 
-add_executable(box2d_v3_benchmark_runner bench_box2d_v3.cpp)
+add_executable(box2d_v3_benchmark_runner bench_box2d.cpp)
+target_compile_definitions(box2d_v3_benchmark_runner PRIVATE BOX2D_BENCHMARK_V3)
 target_link_libraries(box2d_v3_benchmark_runner PRIVATE box2d Threads::Threads)
 
 add_executable(box2d_upstream_reference_runner upstream/box2d_runner.cpp)

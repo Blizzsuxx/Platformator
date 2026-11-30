@@ -1,3 +1,5 @@
+#include "../box2d_v3_world.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -9,7 +11,6 @@
 #include <string_view>
 #include <vector>
 
-#include <box2d/box2d.h>
 #include <benchmarks.h>
 #include <json.hpp>
 
@@ -77,20 +78,6 @@ Options parseOptions(int argc, char **argv)
     return options;
 }
 
-struct World
-{
-    explicit World(const b2WorldDef &def) : id(b2CreateWorld(&def))
-    {
-        if (!b2World_IsValid(id))
-            throw std::runtime_error("Could not create Box2D world");
-    }
-
-    ~World() { b2DestroyWorld(id); }
-    World(const World &) = delete;
-    World &operator=(const World &) = delete;
-
-    b2WorldId id;
-};
 } // namespace
 
 int main(int argc, char **argv)
@@ -104,9 +91,7 @@ int main(int argc, char **argv)
         auto worldDef = b2DefaultWorldDef();
         worldDef.capacity = fixture.capacity();
         worldDef.workerCount = options.workers;
-        const World world(worldDef);
-        if (b2World_GetWorkerCount(world.id) != options.workers)
-            throw std::runtime_error("Box2D could not provide the requested worker count");
+        const box2d_bench::WorldV3 world(worldDef);
         fixture.create(world.id);
         constexpr int subSteps = 4;
         const auto inspect = [&] {

@@ -244,7 +244,7 @@ def capture(args):
     start = time.monotonic()
     sweeps = {s: POPULATIONS[s] for s in (args.scenario or POPULATIONS)}
     sources = ("run_cross_engine.py", "sweep_scaling.py", "box2d/CMakeLists.txt",
-               "box2d/bench_common.h", "box2d/bench_box2d_v2.cpp", "box2d/bench_box2d_v3.cpp",
+               "box2d/bench_box2d.cpp", "box2d/box2d_v3_world.h",
                "godot/comparison/bench.gd", "godot/comparison/bench.tscn", "godot/comparison/project.godot")
     if args.unity_player:
         sources += ("unity/Assets/Scripts/BenchmarkRunner.cs", "unity/ProjectSettings/Physics2DSettings.asset",

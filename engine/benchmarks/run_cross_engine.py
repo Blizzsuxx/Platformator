@@ -292,8 +292,7 @@ def main():
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Fresh capture directory (default: build/cross-engine)")
     args = parser.parse_args()
     if args.godot is None:
-        local_godot = ROOT / "build/cross-engine-tools/godot"
-        godot = shutil.which("godot") or shutil.which("godot4") or shutil.which(str(local_godot))
+        godot = shutil.which("godot") or shutil.which("godot4")
         if godot is None:
             parser.error("Godot 4.7.2 is required. Install it on PATH or pass --godot.")
         args.godot = Path(godot)

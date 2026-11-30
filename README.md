@@ -29,7 +29,7 @@ ctest --preset benchmark
 ```
 
 The test profile enables engine/editor tests and their observation counters.
-The benchmark profile uses Release without those counters and fetches Box2D on the first configure. It requires CMake 3.22+. The test preset
+The benchmark profile uses Release without those counters and builds the bundled Box2D sources. It requires CMake 3.22+. The test preset
 excludes the heavyweight SDK installation/relocation smoke test; run it explicitly
 with `ctest --test-dir build/test -R platformator_package_smoke --output-on-failure`.
 

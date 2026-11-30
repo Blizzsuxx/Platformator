@@ -45,7 +45,7 @@ def read_box2d_run(path, args):
     identity = run["identity"]
     if (identity["engine"] != "Box2D v3.2.0" or identity["configuration"] != "Release"
             or identity["commit"] != BOX2D_COMMIT):
-        raise RuntimeError("Expected a Release build of the pinned Box2D v3.2.0 checkout")
+        raise RuntimeError("Expected a Release build of the bundled Box2D v3.2.0 sources")
 
     dynamic, static_shapes = SCENES[args.scenario]
     static_bodies = min(static_shapes, 1)

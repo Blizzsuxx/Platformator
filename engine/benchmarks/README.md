@@ -4,7 +4,7 @@ The capture drivers use a 50 MiB output budget and a 600-second time budget. Use
 
 ## Cross-engine quick start
 
-On Linux, use CMake 3.22+, Ninja, Git, and Python 3.11+. Install Godot 4.7.2 as `godot` or `godot4` on your PATH and install Matplotlib and NumPy for plotting. The first configuration fetches Box2D. [Godot 4.7.2 downloads](https://godotengine.org/download/archive/4.7.2-stable/)
+On Linux, use CMake 3.22+, Ninja, and Python 3.11+. Install Godot 4.7.2 as `godot` or `godot4` on your PATH and install Matplotlib and NumPy for plotting. Use `--godot` to select a binary outside PATH. [Godot 4.7.2 downloads](https://godotengine.org/download/archive/4.7.2-stable/)
 
 From the repository root, build the runners once and then capture and plot.
 
@@ -15,11 +15,11 @@ python3 engine/benchmarks/run_cross_engine.py
 python3 engine/benchmarks/plot_cross_engine.py
 ```
 
-The build puts the Platformator runner, both Box2D comparison runners, and the native Box2D benchmark tools in `build/benchmark/`. The comparison and native tools share one Box2D 3.2.0 build. Box2D 2.4.2 is also built as a single-threaded comparison baseline.
+The build uses the Box2D sources checked into `engine/benchmarks/box2d/` and writes the runners to `build/benchmark/`. The comparison and native tools share one Box2D 3.2.0 build. Box2D 2.4.2 is built as a single-threaded comparison baseline.
 
 The default capture writes `build/cross-engine/cross_engine_comparison.json`, commands, and raw timing samples. The plotter reads that report and writes the scenario charts and overview to `build/cross-engine/plots/en/`. Use `--lang sr` for Serbian plots. Schema 3 is the current format for engine benchmark data.
 
-Each workload uses three populations and three fresh processes per point, with 120 warmup steps and 30 measured steps at 120 Hz. Use `--scenario broad_phase` to run just that workload, or `--godot /path/to/godot` to select a Godot executable. For repeat captures, give the runner a fresh directory with `--output build/my-comparison` and pass `--input build/my-comparison/cross_engine_comparison.json` to the plotter. It writes plots beside that report by default.
+Each workload uses three populations and three fresh processes per point, with 120 warmup steps and 30 measured steps at 120 Hz. Use `--scenario broad_phase` to run just that workload. For repeat captures, give the runner a fresh directory with `--output build/my-comparison` and pass `--input build/my-comparison/cross_engine_comparison.json` to the plotter. It writes plots beside that report by default.
 
 The coordinator defaults to one worker. Pass `--single-core 4 --worker-cores 0,2,4,6,8,10` for one- and six-worker variants when those CPU IDs belong to distinct physical cores and are available. Check the topology with `lscpu -e=CPU,CORE`. Pass `--unity-player /path/to/UnityBench.x86_64` to include a player built from [the Unity project](unity/) with editor version 6000.3.22f1 and build method `BuildBench.BuildLinux64`.
 

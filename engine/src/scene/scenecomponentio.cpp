@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/inputvalidation.h"
 #include "platformator/animationclip.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
@@ -116,6 +117,21 @@ template <typename T> void deserializeWithActiveRuntime(const nlohmann::json &j,
 {
     platformator_detail::ActiveReferenceResolver resolver(platformator::Runtime::current());
     deserialize(j, target, resolver);
+}
+
+template <typename T> std::unique_ptr<Component> readComponent(const nlohmann::json &entry)
+{
+    auto component = std::make_unique<T>();
+    from_json(entry, *component);
+    return component;
+}
+
+template <typename T>
+std::unique_ptr<Component> readComponent(const nlohmann::json &entry, platformator::ReferenceResolver &resolver)
+{
+    auto component = std::make_unique<T>();
+    deserialize(entry, *component, resolver);
+    return component;
 }
 } // namespace
 
@@ -433,6 +449,40 @@ void deserialize(const nlohmann::json &j, Sprite &sprite, platformator::Referenc
 void from_json(const nlohmann::json &j, Sprite &sprite)
 {
     deserializeWithActiveRuntime(j, sprite);
+}
+
+std::unique_ptr<Component> platformator_detail::deserializeComponent(const nlohmann::json &entry,
+                                                                     platformator::ReferenceResolver &resolver)
+{
+    switch (entry.at("type").get<int>())
+    {
+    case ANIMATOR:
+        return readComponent<Animator>(entry, resolver);
+    case AUDIO:
+        return readComponent<Audio>(entry, resolver);
+    case CAMERA:
+        positive(entry.at("width").get<float>(), "camera.width");
+        positive(entry.at("height").get<float>(), "camera.height");
+        return readComponent<Camera>(entry);
+    case COLLIDER:
+        switch (entry.at("colliderType").get<int>())
+        {
+        case static_cast<int>(ColliderType::BoxCollider):
+            return readComponent<BoxCollider>(entry);
+        case static_cast<int>(ColliderType::CircleCollider):
+            return readComponent<CircleCollider>(entry);
+        default:
+            throw std::invalid_argument("Unknown collider shape");
+        }
+    case RIGID_BODY:
+        return readComponent<Rigidbody>(entry);
+    case SCRIPT:
+        return readComponent<ScriptComponent>(entry);
+    case SPRITE:
+        return readComponent<Sprite>(entry, resolver);
+    default:
+        throw std::invalid_argument("Unknown component type");
+    }
 }
 
 // --- GameObject ---

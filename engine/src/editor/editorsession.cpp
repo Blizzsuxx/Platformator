@@ -536,8 +536,7 @@ bool EditorSessionService::accept_request(editor_session::Message message, std::
         }
         const auto slotIndex = slot->get<std::uint64_t>();
         const auto frameSequence = sequence->get<std::uint64_t>();
-        if (slotIndex >= frameSlotBusy_.size() || !frameSlotBusy_[slotIndex] ||
-            frameSlotSequences_[slotIndex] != frameSequence)
+        if (slotIndex >= frameSlotSequences_.size() || frameSlotSequences_[slotIndex] != frameSequence)
         {
             fail("frame release names a free, reused, or stale frame slot", runtimeSerial);
             return false;
@@ -551,8 +550,7 @@ bool EditorSessionService::accept_request(editor_session::Message message, std::
             fail("could not acknowledge release of a completed frame slot", runtimeSerial);
             return false;
         }
-        frameSlotBusy_[slotIndex] = false;
-        frameSlotSequences_[slotIndex] = 0;
+        frameSlotSequences_[slotIndex].reset();
         return true;
     }
     if (const auto inputResult = try_handle_input_request(message, window))
@@ -564,7 +562,7 @@ bool EditorSessionService::accept_request(editor_session::Message message, std::
     return false;
 }
 
-std::optional<std::size_t> EditorSessionService::try_acquire_frame_slot(
+std::optional<std::size_t> EditorSessionService::find_available_frame_slot(
     std::chrono::steady_clock::time_point now) const noexcept
 {
     if (lastFrameCapture_ != std::chrono::steady_clock::time_point{} &&
@@ -574,9 +572,9 @@ std::optional<std::size_t> EditorSessionService::try_acquire_frame_slot(
         outgoing_.bytes() >= editor_session::MaximumQueuedBytes - ReservedFrameBytes - 512)
         return std::nullopt;
 
-    for (std::size_t index = 0; index < frameSlotBusy_.size(); ++index)
+    for (std::size_t index = 0; index < frameSlotSequences_.size(); ++index)
     {
-        if (!frameSlotBusy_[index])
+        if (!frameSlotSequences_[index])
             return index;
     }
     return std::nullopt;
@@ -651,10 +649,7 @@ void EditorSessionService::publish_frame_ready(std::uint64_t runtimeSerial, std:
                        {"stride", FrameStride}, {"format", "rgba8"}},
         runtimeSerial, false);
     if (!queued)
-    {
-        frameSlotBusy_[slotIndex] = false;
         return;
-    }
 
     frameSlotSequences_[slotIndex] = frameSequence;
     nextFrameSequence_ =
@@ -669,17 +664,13 @@ void EditorSessionService::capture_frame(std::uint64_t runtimeSerial, ::SDL_Rend
     if (!captureVisible_ || !capabilities_.frameStream || failed_ || stopRequested_ || renderer == nullptr)
         return;
     const auto now = std::chrono::steady_clock::now();
-    const auto slotIndex = try_acquire_frame_slot(now);
+    const auto slotIndex = find_available_frame_slot(now);
     if (!slotIndex)
         return;
 
-    frameSlotBusy_[*slotIndex] = true;
-    if (!readback_frame_to_slot(runtimeSerial, renderer, width, height, *slotIndex))
-    {
-        frameSlotBusy_[*slotIndex] = false;
-        return;
-    }
-    publish_frame_ready(runtimeSerial, *slotIndex, now);
+    // Readback and publication are synchronous on the owner thread.
+    if (readback_frame_to_slot(runtimeSerial, renderer, width, height, *slotIndex))
+        publish_frame_ready(runtimeSerial, *slotIndex, now);
 }
 
 bool EditorSessionService::enqueue_event(std::string type, nlohmann::json body,

@@ -121,6 +121,9 @@ class Grid
     void addColliderInternal(Collider *collider);
     void syncColliderInternal(Collider *collider);
     void removeColliderInternal(Collider *collider);
+    void queueCellAdd(GridCell &cell, Collider *collider, bool cacheCell);
+    void queueCellRemove(GridCell &cell, Collider *collider);
+    void queueCellSync(GridCell &cell, Collider *collider);
     bool removeGridCellIfEmpty(GridCell *cell);
 
     // Pair tracking & narrow-phase queueing

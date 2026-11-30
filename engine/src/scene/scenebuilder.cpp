@@ -1,82 +1,24 @@
 #include "scene/scenebuilder.h"
 
 #include <algorithm>
-#include <cmath>
 #include <fstream>
 #include <limits>
-#include <memory>
 #include <stdexcept>
 #include <unordered_set>
 
 #include "core/gamemanager.h"
+#include "core/objectregistry.h"
 #include "core/pathmanager.h"
+#include "platformator/behavior.h"
+#include "platformator/camera.h"
+#include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
 #include "scene/scenecomponentio.h"
-#include "core/inputvalidation.h"
-#include "platformator/animator.h"
-#include "platformator/audio.h"
-#include "platformator/boxcollider.h"
-#include "platformator/camera.h"
-#include "platformator/circlecollider.h"
-#include "platformator/scriptcomponent.h"
-#include "platformator/sprite.h"
-#include "platformator/template.h"
 
 namespace
 {
 using Json = nlohmann::json;
 using Kind = platformator_detail::ObjectKind;
-using platformator_detail::positive;
-using platformator_detail::objectKind;
-
-template <typename T> std::pair<std::unique_ptr<Component>, Kind> readComponent(const Json &entry)
-{
-    auto component = std::make_unique<T>();
-    from_json(entry, *component);
-    return {std::move(component), objectKind<T>()};
-}
-
-template <typename T>
-std::pair<std::unique_ptr<Component>, Kind> readComponent(const Json &entry, platformator::ReferenceResolver &resolver)
-{
-    auto component = std::make_unique<T>();
-    deserialize(entry, *component, resolver);
-    return {std::move(component), objectKind<T>()};
-}
-
-std::pair<std::unique_ptr<Component>, Kind> buildComponentFromJson(
-    const Json &entry, platformator::ReferenceResolver &resolver)
-{
-    switch (entry.at("type").get<int>())
-    {
-    case ANIMATOR:
-        return readComponent<Animator>(entry, resolver);
-    case AUDIO:
-        return readComponent<Audio>(entry, resolver);
-    case CAMERA:
-        positive(entry.at("width").get<float>(), "camera.width");
-        positive(entry.at("height").get<float>(), "camera.height");
-        return readComponent<Camera>(entry);
-    case COLLIDER:
-        switch (entry.at("colliderType").get<int>())
-        {
-        case static_cast<int>(ColliderType::BoxCollider):
-            return readComponent<BoxCollider>(entry);
-        case static_cast<int>(ColliderType::CircleCollider):
-            return readComponent<CircleCollider>(entry);
-        default:
-            throw std::invalid_argument("Unknown collider shape");
-        }
-    case RIGID_BODY:
-        return readComponent<Rigidbody>(entry);
-    case SCRIPT:
-        return readComponent<ScriptComponent>(entry);
-    case SPRITE:
-        return readComponent<Sprite>(entry, resolver);
-    default:
-        throw std::invalid_argument("Unknown component type");
-    }
-}
 } // namespace
 
 namespace platformator_detail
@@ -125,11 +67,11 @@ GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolv
     object->setActive(record.at("active").get<bool>());
     for (const auto &entry : record.at("components"))
     {
-        auto [component, kind] = buildComponentFromJson(entry, resolver);
+        auto component = deserializeComponent(entry, resolver);
         object->addComponent(component.get());
         auto *raw = component.release();
         if (sink.onIdentity)
-            sink.onIdentity(sink.context, *raw, kind);
+            sink.onIdentity(sink.context, *raw, componentObjectKind(*raw));
     }
     for (const auto &child : record.at("children"))
         buildObjectSubtree(child, resolver, sink, object);

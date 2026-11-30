@@ -80,7 +80,7 @@ class EditorSessionService
     bool enqueue_inspection_event(std::string type, nlohmann::json body, std::uint64_t runtimeSerial);
     void reset_hierarchy_snapshot() noexcept;
     bool pump_impl(std::uint64_t runtimeSerial, ::SDLWindow *window);
-    std::optional<std::size_t> try_acquire_frame_slot(std::chrono::steady_clock::time_point now) const noexcept;
+    std::optional<std::size_t> find_available_frame_slot(std::chrono::steady_clock::time_point now) const noexcept;
     bool readback_frame_to_slot(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer, int width, int height,
                                 std::size_t slotIndex) noexcept;
     void publish_frame_ready(std::uint64_t runtimeSerial, std::size_t slotIndex,
@@ -113,8 +113,7 @@ class EditorSessionService
     std::uint64_t playGeneration_ = 0;
     std::uint64_t nextEventSequence_ = 1;
     std::optional<std::uint64_t> pendingStepSequence_;
-    std::array<bool, 2> frameSlotBusy_{};
-    std::array<std::uint64_t, 2> frameSlotSequences_{};
+    std::array<std::optional<std::uint64_t>, 2> frameSlotSequences_{};
     std::uint64_t nextFrameSequence_ = 1;
     std::chrono::steady_clock::time_point lastFrameCapture_{};
     bool captureVisible_ = false;

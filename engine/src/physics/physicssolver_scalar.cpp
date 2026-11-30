@@ -1,9 +1,10 @@
 #include "physics/physicsmanager.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
+
+#include "physics/solvercontactmath.h"
 
 // ============================================================================
 // Scalar Single-Island Soft-Step Solver
@@ -148,23 +149,21 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
     ClipPointsWithData &contactPoints = collision->getContactPoints();
     const uint8_t pointCount = static_cast<uint8_t>(std::min<size_t>(contactPoints.count, 2));
 
-    const float frictionA = rbA->getFriction();
-    const float frictionB = rbB->getFriction();
-    const float combinedFriction = (frictionA == frictionB) ? frictionA : std::sqrt(frictionA * frictionB);
-    const float combinedRestitution = std::max(rbA->getRestitution(), rbB->getRestitution());
+    const auto material = platformator_detail::mixContactMaterial(
+        rbA->getFriction(), rbB->getFriction(), rbA->getRestitution(), rbB->getRestitution());
 
     outConstraint.contactPoints = &contactPoints;
     outConstraint.bodyIndexA = job.bodyIndexA;
     outConstraint.bodyIndexB = job.bodyIndexB;
     outConstraint.normal = normal;
-    outConstraint.solverFriction = combinedFriction;
-    outConstraint.solverRestitution = combinedRestitution;
+    outConstraint.solverFriction = material.friction;
+    outConstraint.solverRestitution = material.restitution;
     outConstraint.pointCount = pointCount;
 
     float dvN = 0.0f;
     float angVelA = 0.0f;
     float angVelB = 0.0f;
-    if (combinedRestitution > 0.0f)
+    if (material.restitution > 0.0f)
     {
         Eigen::Vector2f velA = rbA->getVelocity();
         Eigen::Vector2f velB = rbB->getVelocity();
@@ -187,7 +186,7 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
                 angVelB += fB.angAccel * params.h;
             }
         }
-        dvN = (velB.x() - velA.x()) * nX + (velB.y() - velA.y()) * nY;
+        dvN = platformator_detail::relativeLinearNormalVelocity(velA.x(), velA.y(), velB.x(), velB.y(), nX, nY);
     }
 
     for (uint8_t i = 0; i < pointCount; ++i)
@@ -200,10 +199,8 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
         const float rBx = activeB ? (px - positionB.x()) : 0.0f;
         const float rBy = activeB ? (py - positionB.y()) : 0.0f;
 
-        const float rnA = rAx * nY - rAy * nX;
-        const float rnB = rBx * nY - rBy * nX;
-        const float rtA = rAx * nX + rAy * nY;
-        const float rtB = rBx * nX + rBy * nY;
+        const auto [rnA, rtA] = platformator_detail::projectContactOffset(rAx, rAy, nX, nY);
+        const auto [rnB, rtB] = platformator_detail::projectContactOffset(rBx, rBy, nX, nY);
         outConstraint.rnA[i] = rnA;
         outConstraint.rnB[i] = rnB;
         outConstraint.rtA[i] = rtA;
@@ -216,7 +213,10 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
         outConstraint.massTangent[i] = kTangent > 0.0f ? 1.0f / kTangent : 0.0f;
 
         outConstraint.baseSeparation[i] = cp.separation;
-        outConstraint.relativeVelocity[i] = combinedRestitution > 0.0f ? (dvN + angVelB * rnB - angVelA * rnA) : 0.0f;
+        outConstraint.relativeVelocity[i] = material.restitution > 0.0f
+                                                ? platformator_detail::contactPointNormalVelocity(
+                                                      dvN, angVelA, angVelB, rnA, rnB)
+                                                : 0.0f;
         outConstraint.accumulatedNormalImpulse[i] = cp.accumulatedNormalImpulse;
         outConstraint.accumulatedTangentImpulse[i] = cp.accumulatedTangentImpulse;
     }

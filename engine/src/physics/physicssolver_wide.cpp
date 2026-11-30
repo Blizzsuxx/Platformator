@@ -1,9 +1,9 @@
 #include "physics/physicsmanager.h"
 
 #include "physics/physicstaskcontext.h"
+#include "physics/solvercontactmath.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -37,8 +37,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     const float frictionB = idxB != 0 ? bodyPrep[idxB].friction : rbB->getFriction();
     const float restitutionA = idxA != 0 ? bodyPrep[idxA].restitution : rbA->getRestitution();
     const float restitutionB = idxB != 0 ? bodyPrep[idxB].restitution : rbB->getRestitution();
-    const float combinedFriction = (frictionA == frictionB) ? frictionA : std::sqrt(frictionA * frictionB);
-    const float combinedRestitution = std::max(restitutionA, restitutionB);
+    const auto material = platformator_detail::mixContactMaterial(frictionA, frictionB, restitutionA, restitutionB);
 
     const Eigen::Vector2f &normal = collision->getNormal();
     const float nX = normal.x();
@@ -48,7 +47,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     wide.bodyIndexB[lane] = idxB;
     wide.normalX[lane] = nX;
     wide.normalY[lane] = nY;
-    wide.friction[lane] = combinedFriction;
+    wide.friction[lane] = material.friction;
     wide.invIA[lane] = bA.inverseMomentOfInertia;
     wide.invIB[lane] = bB.inverseMomentOfInertia;
     if (idxA != 0)
@@ -70,7 +69,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
 
     cold.contactPoints[lane] = &contactPoints;
     cold.pointCount[lane] = pointCount;
-    cold.restitution[lane] = combinedRestitution;
+    cold.restitution[lane] = material.restitution;
 
     const ClipPointWithData &cp0 = contactPoints.points[0];
     const float p0x = cp0.point.point.x();
@@ -79,12 +78,12 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     const float rAy0 = idxA != 0 ? (p0y - posAy) : 0.0f;
     const float rBx0 = idxB != 0 ? (p0x - posBx) : 0.0f;
     const float rBy0 = idxB != 0 ? (p0y - posBy) : 0.0f;
-    const float rnA0 = rAx0 * nY - rAy0 * nX;
-    const float rnB0 = rBx0 * nY - rBy0 * nX;
+    const auto [rnA0, rtA0] = platformator_detail::projectContactOffset(rAx0, rAy0, nX, nY);
+    const auto [rnB0, rtB0] = platformator_detail::projectContactOffset(rBx0, rBy0, nX, nY);
     wide.rnA0[lane] = rnA0;
     wide.rnB0[lane] = rnB0;
-    wide.rtA0[lane] = rAx0 * nX + rAy0 * nY;
-    wide.rtB0[lane] = rBx0 * nX + rBy0 * nY;
+    wide.rtA0[lane] = rtA0;
+    wide.rtB0[lane] = rtB0;
     wide.baseSep0[lane] = cp0.separation;
     wide.accumNormal0[lane] = cp0.accumulatedNormalImpulse;
     wide.accumTangent0[lane] = cp0.accumulatedTangentImpulse;
@@ -100,12 +99,14 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
         const float rAy1 = idxA != 0 ? (p1y - posAy) : 0.0f;
         const float rBx1 = idxB != 0 ? (p1x - posBx) : 0.0f;
         const float rBy1 = idxB != 0 ? (p1y - posBy) : 0.0f;
-        rnA1 = rAx1 * nY - rAy1 * nX;
-        rnB1 = rBx1 * nY - rBy1 * nX;
+        const auto armA = platformator_detail::projectContactOffset(rAx1, rAy1, nX, nY);
+        const auto armB = platformator_detail::projectContactOffset(rBx1, rBy1, nX, nY);
+        rnA1 = armA.normal;
+        rnB1 = armB.normal;
         wide.rnA1[lane] = rnA1;
         wide.rnB1[lane] = rnB1;
-        wide.rtA1[lane] = rAx1 * nX + rAy1 * nY;
-        wide.rtB1[lane] = rBx1 * nX + rBy1 * nY;
+        wide.rtA1[lane] = armA.tangent;
+        wide.rtB1[lane] = armB.tangent;
         wide.baseSep1[lane] = cp1.separation;
         wide.accumNormal1[lane] = cp1.accumulatedNormalImpulse;
         wide.accumTangent1[lane] = cp1.accumulatedTangentImpulse;
@@ -124,7 +125,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
         wide.accumTangent1[lane] = 0.0f;
     }
 
-    if (combinedRestitution > 0.0f)
+    if (material.restitution > 0.0f)
     {
         float vAx = bA.vx;
         float vAy = bA.vy;
@@ -142,10 +143,11 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
             vBy += bodyForces[idxB].accelY * h;
             wB += bodyForces[idxB].angAccel * h;
         }
-        const float dvN = (vBx - vAx) * nX + (vBy - vAy) * nY;
-        const float rv0 = dvN + wB * rnB0 - wA * rnA0;
+        const float dvN = platformator_detail::relativeLinearNormalVelocity(vAx, vAy, vBx, vBy, nX, nY);
+        const float rv0 = platformator_detail::contactPointNormalVelocity(dvN, wA, wB, rnA0, rnB0);
         cold.relVel0[lane] = rv0;
-        const float rv1 = pointCount == 2 ? (dvN + wB * rnB1 - wA * rnA1) : 0.0f;
+        const float rv1 =
+            pointCount == 2 ? platformator_detail::contactPointNormalVelocity(dvN, wA, wB, rnA1, rnB1) : 0.0f;
         cold.relVel1[lane] = rv1;
         if (rv0 < -params.restitutionThreshold || (pointCount == 2 && rv1 < -params.restitutionThreshold))
         {

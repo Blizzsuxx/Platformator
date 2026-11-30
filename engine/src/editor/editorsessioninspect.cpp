@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "core/flatset.h"
+#include "core/objectregistry.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
 #include "platformator/boxcollider.h"
@@ -286,26 +287,12 @@ nlohmann::json camera_snapshot(const Camera &value)
             {"rect", rect_json(value.getCamera())}};
 }
 
-nlohmann::json collider_snapshot(const Collider &value, platformator_detail::ObjectKind &outKind)
+nlohmann::json collider_snapshot(const Collider &value)
 {
-    nlohmann::json properties = {{"trigger", value.getIsTrigger()},
-                                 {"collision_group", value.getCollisionGroup()},
-                                 {"collision_mask", value.getCollisionMask()},
-                                 {"offset", vec2_json(value.getOffset())}};
-    if (value.getColliderType() == ColliderType::BoxCollider)
-    {
-        const auto &box = static_cast<const BoxCollider &>(value);
-        outKind = platformator_detail::ObjectKind::BoxCollider;
-        properties["width"] = safe_number(box.getWidthWithoutScale());
-        properties["height"] = safe_number(box.getHeightWithoutScale());
-    }
-    else
-    {
-        const auto &circle = static_cast<const CircleCollider &>(value);
-        outKind = platformator_detail::ObjectKind::CircleCollider;
-        properties["radius"] = safe_number(circle.getRadiusWithoutScale());
-    }
-    return properties;
+    return {{"trigger", value.getIsTrigger()},
+            {"collision_group", value.getCollisionGroup()},
+            {"collision_mask", value.getCollisionMask()},
+            {"offset", vec2_json(value.getOffset())}};
 }
 
 nlohmann::json rigidbody_snapshot(const Rigidbody &value)
@@ -340,41 +327,45 @@ nlohmann::json sprite_snapshot(const Sprite &value)
     return properties;
 }
 
-nlohmann::json component_snapshot(Component &component)
+nlohmann::json component_snapshot(const Component &component)
 {
     using platformator_detail::ObjectKind;
-    ObjectKind kind = ObjectKind::Component;
+    const ObjectKind kind = platformator_detail::componentObjectKind(component);
     nlohmann::json properties = nlohmann::json::object();
-    switch (component.getType())
+    switch (kind)
     {
-    case ANIMATOR:
-        kind = ObjectKind::Animator;
+    case ObjectKind::Animator:
         properties = animator_snapshot(static_cast<const Animator &>(component));
         break;
-    case AUDIO:
-        kind = ObjectKind::Audio;
+    case ObjectKind::Audio:
         properties = audio_snapshot(static_cast<const Audio &>(component));
         break;
-    case CAMERA:
-        kind = ObjectKind::Camera;
+    case ObjectKind::Camera:
         properties = camera_snapshot(static_cast<const Camera &>(component));
         break;
-    case COLLIDER:
-        properties = collider_snapshot(static_cast<const Collider &>(component), kind);
+    case ObjectKind::BoxCollider: {
+        const auto &box = static_cast<const BoxCollider &>(component);
+        properties = collider_snapshot(box);
+        properties["width"] = safe_number(box.getWidthWithoutScale());
+        properties["height"] = safe_number(box.getHeightWithoutScale());
         break;
-    case RIGID_BODY:
-        kind = ObjectKind::Rigidbody;
+    }
+    case ObjectKind::CircleCollider: {
+        const auto &circle = static_cast<const CircleCollider &>(component);
+        properties = collider_snapshot(circle);
+        properties["radius"] = safe_number(circle.getRadiusWithoutScale());
+        break;
+    }
+    case ObjectKind::Rigidbody:
         properties = rigidbody_snapshot(static_cast<const Rigidbody &>(component));
         break;
-    case SCRIPT:
-        kind = ObjectKind::ScriptComponent;
+    case ObjectKind::ScriptComponent:
         properties = script_component_snapshot(static_cast<const ScriptComponent &>(component));
         break;
-    case SPRITE:
-        kind = ObjectKind::Sprite;
+    case ObjectKind::Sprite:
         properties = sprite_snapshot(static_cast<const Sprite &>(component));
         break;
-    case COMPONENT_TYPE_COUNT:
+    default:
         break;
     }
     const char *typeName = kind == ObjectKind::Component ? "unknown" : object_kind_name(kind);

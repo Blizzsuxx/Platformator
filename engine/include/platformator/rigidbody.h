@@ -121,7 +121,7 @@ class Rigidbody : public Component
 
     bool getIsRegisteredInPhysicsManager() const
     {
-        return isRegisteredInPhysicsManager;
+        return physicsManagerIndex != INVALID_INDEX;
     }
     size_t getPhysicsManagerIndex() const
     {
@@ -154,7 +154,6 @@ class Rigidbody : public Component
     BodyType bodyType;
     bool gravity;
     bool sleeping;
-    bool isRegisteredInPhysicsManager;
     uint32_t movingKinematicIndex = INVALID_INDEX;
     uint32_t sleepCandidateIndex = INVALID_INDEX;
     uint32_t participationQueueIndex = INVALID_INDEX;
@@ -181,15 +180,6 @@ class Rigidbody : public Component
     {
         return bodyType != BodyType::STATIC && !sleeping;
     }
-    void setIsRegisteredInPhysicsManager(bool registered) noexcept
-    {
-        isRegisteredInPhysicsManager = registered;
-    }
-    void setPhysicsManagerIndex(size_t index) noexcept
-    {
-        physicsManagerIndex = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
-    }
-
     void initialize();
     uint8_t integrateLocal(double timeDelta);
     uint8_t integrateDelta(float dx, float dy, float dAngle);

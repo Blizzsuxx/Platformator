@@ -407,7 +407,7 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
     try
     {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        audioManager->update(window->shouldUseFixedStepDelta());
+        audioManager->update(window->isSimulationPaused());
         commitMutations();
     }
     catch (...)
@@ -456,7 +456,7 @@ void GameManager::loop(const std::function<bool(SDLWindow &)> &ownerThreadServic
         {
             break;
         }
-        const bool paused = window->shouldUseFixedStepDelta();
+        const bool paused = window->isSimulationPaused();
         const auto steps = clock.advance(elapsed, paused, paused && window->shouldSimulateFrame());
         for (unsigned i = 0; i < steps && window->isRunning(); ++i)
         {
@@ -472,16 +472,7 @@ void GameManager::loop(const std::function<bool(SDLWindow &)> &ownerThreadServic
             window->clearAdvanceFrameRequest();
             break;
         }
-        // Simulation steps update audio themselves; paused and zero-step frames still need it.
-        if (steps == 0)
-        {
-            audioManager->update(window->shouldUseFixedStepDelta());
-        }
-        {
-            PhaseGuard renderPhase(*this, Phase::Rendering);
-            window->render();
-        }
-        window->clearAdvanceFrameRequest();
+        finishRenderedFrame(steps != 0);
         std::this_thread::sleep_until(now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                                 std::chrono::duration<double>(FRAME_TIME)));
     }
@@ -501,19 +492,28 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
         return false;
     }
 
-    if (window->shouldSimulateFrame())
+    const bool shouldSimulate = window->shouldSimulateFrame();
+    if (shouldSimulate)
     {
         window->clearDebugObjects();
         runSimulationStep(timeDelta, customCallback);
     }
-    else
-    {
-        audioManager->update(window->shouldUseFixedStepDelta());
-    }
-    PhaseGuard renderPhase(*this, Phase::Rendering);
-    window->render();
-    window->clearAdvanceFrameRequest();
+    finishRenderedFrame(shouldSimulate);
     return window->isRunning();
+}
+
+void GameManager::finishRenderedFrame(bool ranSimulationStep)
+{
+    // Simulation steps update audio themselves. Frames without a step still need an update.
+    if (!ranSimulationStep)
+    {
+        audioManager->update(window->isSimulationPaused());
+    }
+    {
+        PhaseGuard renderPhase(*this, Phase::Rendering);
+        window->render();
+    }
+    window->clearAdvanceFrameRequest();
 }
 
 // ============================================================================
@@ -522,17 +522,7 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
 
 void GameManager::registerComponentIdentity(Component *component)
 {
-    using enum platformator_detail::ObjectKind;
-    static constexpr platformator_detail::ObjectKind kinds[] = {
-        Animator, Audio, Camera, Collider, Rigidbody, ScriptComponent, Sprite};
-    auto kind = kinds[component->getType()];
-    if (kind == Collider)
-    {
-        kind = static_cast<::Collider *>(component)->getColliderType() == ColliderType::BoxCollider
-                   ? BoxCollider
-                   : CircleCollider;
-    }
-    registerIdentity(*component, kind);
+    registerIdentity(*component, platformator_detail::componentObjectKind(*component));
 }
 
 void GameManager::prepareComponentAttachment(GameObject &object, Component &component, Component *old)

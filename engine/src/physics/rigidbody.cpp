@@ -23,7 +23,7 @@ Rigidbody::Rigidbody(GameObject *gameObject, BodyType bodyType, bool gravity)
     : Component(gameObject, ComponentType::RIGID_BODY), velocity(0.0f, 0.0f), angularVelocity(0.0f),
       inverseMass(1.0f), inverseMomentOfInertia(1.0f), friction(1.0f), restitution(0.0f),
       physicsManagerIndex(INVALID_INDEX), bodyType(bodyType), gravity(gravity), sleeping(false),
-      isRegisteredInPhysicsManager(false), sleepTimer(0.0), force(0.0f, 0.0f), torque(0.0f), mass(1.0f),
+      sleepTimer(0.0), force(0.0f, 0.0f), torque(0.0f), mass(1.0f),
       momentOfInertia(1.0f), supportContactCount(0)
 {
     initialize();
@@ -366,7 +366,7 @@ Rigidbody *Rigidbody::setIsSleeping(bool sleeping)
 void Rigidbody::queueParticipationChange()
 {
     // Setters affecting active/sleep lists coalesce here. Awake dynamic solver impulses need no refresh.
-    if (isRegisteredInPhysicsManager)
+    if (getIsRegisteredInPhysicsManager())
     {
         platformator_detail::RuntimeAccess::physicsManager()->queueBodyParticipationChange(this);
     }

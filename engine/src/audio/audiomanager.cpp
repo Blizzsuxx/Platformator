@@ -131,7 +131,7 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
     return true;
 }
 
-void AudioManager::update(bool fixedStepDelta)
+void AudioManager::update(bool simulationPaused)
 {
     size_t index = 0;
     while (index < transientAudioPlaybacks.size())
@@ -155,7 +155,7 @@ void AudioManager::update(bool fixedStepDelta)
             audio->cancelPendingReplay();
             continue;
         }
-        if (fixedStepDelta || audio->isPlaying() || audio->isPaused())
+        if (simulationPaused || audio->isPlaying() || audio->isPaused())
         {
             ++index;
             continue;

@@ -134,7 +134,6 @@ class Grid
 
     // Cell lookup & internal queues
     GridCell *findCell(const GridCellKey &key);
-    const GridCell *findCell(const GridCellKey &key) const;
     GridCell &getOrCreateCell(const GridCellKey &key);
     void queueForEmptyCheck(GridCell *cell);
     void queueForOperations(GridCell *cell);

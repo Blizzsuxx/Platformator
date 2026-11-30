@@ -240,6 +240,7 @@ class GameManager
     void publishRenderGeometryChange(GameObject *object);
 
     // Simulation step & script dispatch
+    void finishRenderedFrame(bool ranSimulationStep);
     PhysicsManager *getPhysicsManager() const;
     void fixedUpdateScriptComponents(double timeDelta);
     void updateScriptComponents(double timeDelta);

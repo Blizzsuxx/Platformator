@@ -1,4 +1,5 @@
 #include "core/membership.h"
+#include "physics/physicsmanager.h"
 #include "test_support.h"
 
 #include <platformator/boxcollider.h>
@@ -8,6 +9,7 @@
 #include <iostream>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace
@@ -106,6 +108,50 @@ bool checkComponentAttachment(bool replace, bool typed, size_t allocation)
     return failed;
 }
 
+void checkPhysicsRegistrationFailure(auto &component, auto add, auto remove, size_t allocation)
+{
+    using test_support::require;
+    PhysicsManager physics;
+    bool failed = false;
+    allocationsUntilFailure = allocation;
+    try
+    {
+        (physics.*add)(&component);
+    }
+    catch (const std::bad_alloc &)
+    {
+        failed = true;
+    }
+    allocationsUntilFailure = 0;
+    require(failed && !component.getIsRegisteredInPhysicsManager() && component.getPhysicsManagerIndex() == SIZE_MAX,
+            "Failed physics registration must leave the component unpublished");
+    if constexpr (std::is_base_of_v<Collider, std::remove_reference_t<decltype(component)>>)
+        require(physics.getColliders().empty() && !component.getIsQueuedForSync() && !component.getIsQueuedForRemove(),
+                "Failed collider registration must leave the grid queue unchanged");
+
+    (physics.*add)(&component);
+    require(component.getIsRegisteredInPhysicsManager() && component.getPhysicsManagerIndex() == 0,
+            "Retry must register the component in the first slot");
+    (physics.*remove)(&component);
+    require(!component.getIsRegisteredInPhysicsManager() && component.getPhysicsManagerIndex() == SIZE_MAX,
+            "Removal after retry must clear membership");
+}
+
+void checkPhysicsRegistrationAllocations()
+{
+    platformator::Runtime runtime(test_support::physicsOnly());
+    auto *owner = runtime.createGameObject();
+    for (size_t allocation : {1, 2})
+    {
+        BoxCollider collider(owner, 10.f, 20.f);
+        checkPhysicsRegistrationFailure(collider, &PhysicsManager::addColliderComponent,
+                                        &PhysicsManager::removeColliderComponent, allocation);
+        Rigidbody body(owner, DYNAMIC, false);
+        checkPhysicsRegistrationFailure(body, &PhysicsManager::addRigidBodyComponent,
+                                        &PhysicsManager::removeRigidBodyComponent, allocation);
+    }
+}
+
 void checkRegistrationCapacity()
 {
     using namespace test_support;
@@ -153,6 +199,7 @@ int main()
                                       "The attachment sweep must exercise failures and the successful boundary");
             }
         }
+        checkPhysicsRegistrationAllocations();
         checkRegistrationCapacity();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;

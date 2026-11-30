@@ -23,7 +23,7 @@ class AudioManager
 
     bool playAndForget(AudioWrapper *audioWrapper, float gain = 1.0f, int loopCount = 0);
     static bool playTrackWithLoops(MIX_Track *track, int loopCount) noexcept;
-    void update(bool fixedStepDelta);
+    void update(bool simulationPaused);
     void clearTransientAudio();
     void scheduleReplay(Audio *audio);
     void cancelReplay(Audio *audio);

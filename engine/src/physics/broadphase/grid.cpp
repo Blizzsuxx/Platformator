@@ -203,11 +203,6 @@ GridCell *Grid::findCell(const GridCellKey &key)
     return cells.find(key);
 }
 
-const GridCell *Grid::findCell(const GridCellKey &key) const
-{
-    return cells.find(key);
-}
-
 GridCell &Grid::getOrCreateCell(const GridCellKey &key)
 {
     return cells.getOrCreate(key, this);
@@ -1078,16 +1073,16 @@ void Grid::queueForOperations(GridCell *cell)
 
 void Grid::queueAddCollider(Collider *collider)
 {
+    queueCollider(collider);
     collider->desiredInGrid = true;
     collider->dirty |= Collider::Geometry;
-    queueCollider(collider);
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
 
 void Grid::queueRemoveCollider(Collider *collider)
 {
-    collider->desiredInGrid = false;
     queueCollider(collider);
+    collider->desiredInGrid = false;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
 }
 
@@ -1102,7 +1097,8 @@ bool Grid::queueCollider(Collider *collider)
 {
     if (collider->gridQueueIndex != Collider::INVALID_INDEX)
         return false;
-    collider->gridQueueIndex = static_cast<uint32_t>(pendingColliderOperations.size());
+    const auto index = static_cast<uint32_t>(pendingColliderOperations.size());
     pendingColliderOperations.push_back(collider);
+    collider->gridQueueIndex = index;
     return true;
 }

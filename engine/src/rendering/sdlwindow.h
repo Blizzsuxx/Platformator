@@ -131,7 +131,7 @@ class SDLWindow
     void clearSceneComponents() noexcept;
 
     bool shouldSimulateFrame() const;
-    bool shouldUseFixedStepDelta() const;
+    bool isSimulationPaused() const;
     void clearAdvanceFrameRequest();
     bool enableEditorSessionControls() noexcept;
     bool setEditorSessionPaused(bool paused) noexcept;

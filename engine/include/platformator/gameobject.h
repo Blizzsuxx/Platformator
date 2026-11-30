@@ -20,14 +20,15 @@ class SceneBuildContext;
 
 enum ComponentType
 {
+    // Serialized scene and template component slots.
     ANIMATOR = 0,
-    AUDIO,
-    CAMERA,
-    COLLIDER,
-    RIGID_BODY,
-    SCRIPT,
-    SPRITE,
-    COMPONENT_TYPE_COUNT
+    AUDIO = 1,
+    CAMERA = 2,
+    COLLIDER = 3,
+    RIGID_BODY = 4,
+    SCRIPT = 5,
+    SPRITE = 6,
+    COMPONENT_TYPE_COUNT = 7
 };
 
 class Component : public BaseObject

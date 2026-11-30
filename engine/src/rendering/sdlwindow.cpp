@@ -424,14 +424,14 @@ bool SDLWindow::pauseControlsEnabled() const noexcept
 #endif
 }
 
-bool SDLWindow::shouldUseFixedStepDelta() const
+bool SDLWindow::isSimulationPaused() const
 {
     return pauseControlsEnabled() && paused;
 }
 
 bool SDLWindow::shouldSimulateFrame() const
 {
-    return !pauseControlsEnabled() || !paused || advanceFrameRequested;
+    return !isSimulationPaused() || advanceFrameRequested;
 }
 
 void SDLWindow::clearAdvanceFrameRequest()

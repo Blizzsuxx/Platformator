@@ -16,15 +16,16 @@ class Grid;
 
 enum class ColliderType : uint8_t
 {
-    CircleCollider,
-    BoxCollider
+    // Serialized shape IDs.
+    CircleCollider = 0,
+    BoxCollider = 1
 };
 
 enum ColliderFlags : uint8_t
 {
     IS_TRIGGER = 1 << 0,
     IS_REGISTERED_IN_GRID = 1 << 1,
-    IS_REGISTERED_IN_PHYSICS_MANAGER = 1 << 2,
+    IS_REGISTERED_IN_PHYSICS_MANAGER = 1 << 2, // Legacy bit kept for SDK source compatibility.
     IS_OWNER_ACTIVE = 1 << 3,
     HAS_NONSTATIC_RIGIDBODY = 1 << 4
 };
@@ -159,7 +160,7 @@ class Collider : public Component
     }
     bool getIsRegisteredInPhysicsManager() const
     {
-        return (flags & IS_REGISTERED_IN_PHYSICS_MANAGER) != 0;
+        return physicsManagerIndex != INVALID_INDEX;
     }
     bool getIsOwnerActive() const noexcept
     {
@@ -247,11 +248,6 @@ class Collider : public Component
         flags = static_cast<ColliderFlags>(isRegisteredInGrid ? (flags | IS_REGISTERED_IN_GRID)
                                                               : (flags & ~IS_REGISTERED_IN_GRID));
     }
-    void setIsRegisteredInPhysicsManager(bool isRegisteredInPhysicsManager) noexcept
-    {
-        flags = static_cast<ColliderFlags>(isRegisteredInPhysicsManager ? (flags | IS_REGISTERED_IN_PHYSICS_MANAGER)
-                                                                        : (flags & ~IS_REGISTERED_IN_PHYSICS_MANAGER));
-    }
     void setOwnerActive(bool ownerActive) noexcept
     {
         flags = static_cast<ColliderFlags>(ownerActive ? (flags | IS_OWNER_ACTIVE) : (flags & ~IS_OWNER_ACTIVE));
@@ -260,10 +256,6 @@ class Collider : public Component
     {
         flags = static_cast<ColliderFlags>(hasNonStatic ? (flags | HAS_NONSTATIC_RIGIDBODY)
                                                         : (flags & ~HAS_NONSTATIC_RIGIDBODY));
-    }
-    void setPhysicsManagerIndex(size_t index) noexcept
-    {
-        physicsManagerIndex = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
     }
 
     void prepareSyncFromCache();

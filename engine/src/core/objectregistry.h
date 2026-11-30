@@ -9,6 +9,8 @@
 
 namespace platformator_detail
 {
+ObjectKind componentObjectKind(const Component &component) noexcept;
+
 class ObjectRegistry
 {
   public:

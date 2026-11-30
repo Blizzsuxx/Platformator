@@ -6,6 +6,7 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
+#include "core/vectorcapacity.h"
 #include "platformator/sprite.h"
 
 #include <oneapi/tbb/blocked_range.h>
@@ -238,10 +239,10 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
         return;
     }
 
-    rigidBodyComponent->setPhysicsManagerIndex(registeredBodies.size());
-    rigidBodyComponent->setIsRegisteredInPhysicsManager(true);
-    registeredBodies.push_back(rigidBodyComponent);
+    // Reserve the list before enqueuing so successful queueing can publish membership without allocating.
+    platformator_detail::reserveForAppend(registeredBodies, 1);
     queueBodyParticipationChange(rigidBodyComponent);
+    membership(registeredBodies, rigidBodyComponent, &Rigidbody::physicsManagerIndex, true);
 }
 
 void PhysicsManager::addColliderComponent(Collider *colliderComponent)
@@ -252,11 +253,9 @@ void PhysicsManager::addColliderComponent(Collider *colliderComponent)
         return;
     }
 
-    colliderComponent->setPhysicsManagerIndex(colliderComponents.size());
-    colliderComponent->setIsRegisteredInPhysicsManager(true);
-    colliderComponents.push_back(colliderComponent);
-
+    platformator_detail::reserveForAppend(colliderComponents, 1);
     grid.queueAddCollider(colliderComponent);
+    membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, true);
 }
 
 void PhysicsManager::queueColliderSync(Collider *colliderComponent)
@@ -271,10 +270,7 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody *rigidBodyComponent)
         return;
     }
 
-    swapRemoveIndexed(
-        registeredBodies, rigidBodyComponent, [](const Rigidbody *rb) { return rb->getPhysicsManagerIndex(); },
-        [](Rigidbody *rb, size_t idx) { rb->setPhysicsManagerIndex(idx); });
-    rigidBodyComponent->setIsRegisteredInPhysicsManager(false);
+    membership(registeredBodies, rigidBodyComponent, &Rigidbody::physicsManagerIndex, false);
     cancelBodyParticipationChange(rigidBodyComponent);
     reconcileBodyParticipation(rigidBodyComponent);
 }
@@ -286,12 +282,8 @@ void PhysicsManager::removeColliderComponent(Collider *colliderComponent)
         return;
     }
 
-    swapRemoveIndexed(
-        colliderComponents, colliderComponent, [](const Collider *c) { return c->getPhysicsManagerIndex(); },
-        [](Collider *c, size_t idx) { c->setPhysicsManagerIndex(idx); });
-    colliderComponent->setIsRegisteredInPhysicsManager(false);
-
     grid.queueRemoveCollider(colliderComponent);
+    membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, false);
 }
 
 void PhysicsManager::flushPendingColliderOperations()
@@ -307,8 +299,7 @@ void PhysicsManager::clearAll()
 {
     for (Rigidbody *body : registeredBodies)
     {
-        body->setIsRegisteredInPhysicsManager(false);
-        body->setPhysicsManagerIndex(SIZE_MAX);
+        body->physicsManagerIndex = Rigidbody::INVALID_INDEX;
         body->awakeDynamicIndex = Rigidbody::INVALID_INDEX;
         body->movingKinematicIndex = Rigidbody::INVALID_INDEX;
         body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
@@ -333,8 +324,7 @@ void PhysicsManager::clearAll()
     }
     for (Collider *collider : colliderComponents)
     {
-        collider->setIsRegisteredInPhysicsManager(false);
-        collider->setPhysicsManagerIndex(SIZE_MAX);
+        collider->physicsManagerIndex = Collider::INVALID_INDEX;
         collider->setIsRegisteredInGrid(false);
         collider->desiredInGrid = false;
         collider->gridQueueIndex = Collider::INVALID_INDEX;

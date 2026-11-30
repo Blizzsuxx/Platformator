@@ -20,8 +20,9 @@ void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)
         return;
     }
 
-    body->participationQueueIndex = static_cast<uint32_t>(pendingBodyChanges.size());
+    const auto index = static_cast<uint32_t>(pendingBodyChanges.size());
     pendingBodyChanges.push_back(body);
+    body->participationQueueIndex = index;
     PLATFORMATOR_WORK_ADD(bodyParticipationEnqueues, 1);
 }
 

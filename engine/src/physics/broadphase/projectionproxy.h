@@ -82,9 +82,9 @@ class ProjectionProxy
     {
         chunkIndex = index == SIZE_MAX ? INVALID_CHUNK_INDEX : static_cast<uint8_t>(index);
     }
-    void updateCachedProjectedPosition() noexcept
+    void setCachedProjectedPosition(float position) noexcept
     {
-        cachedProjectedPosition = getProjectedPosition();
+        cachedProjectedPosition = position;
     }
 
     Collider *getCollider() const noexcept

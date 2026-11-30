@@ -34,6 +34,7 @@
 #include "physics/broadphase/aabb.h"
 #include "platformator/audio.h"
 #include "physics/broadphase/localsortarray.h"
+#include "physics/broadphase/segmentedintervallist.h"
 #include "core/pathmanager.h"
 #include "physics/physicsgeometry.h"
 #include "physics/physicsmanager.h"
@@ -644,6 +645,49 @@ void testGridRejectsOutOfRangeColliderPositions()
         require(grid.containsCellPair(anchor->getComponent<BoxCollider>(), moving->getComponent<BoxCollider>()),
                 "The grid must track overlaps after a collider returns to a valid position");
     }
+}
+
+void testLocalSortArrayFullChunkPolarity()
+{
+    BoxCollider collider;
+    SegmentedIntervalList owner(nullptr, false);
+    LocalSortArray left(&owner);
+    std::vector<platformator_detail::ProjectionProxy> endpoints;
+    endpoints.reserve(MAX_CHUNK_SIZE);
+    for (size_t index = 0; index < MAX_CHUNK_SIZE; ++index)
+    {
+        auto &endpoint = endpoints.emplace_back(&collider, index % 2 != 0, false);
+        endpoint.setCachedProjectedPosition(static_cast<float>(index / 2));
+    }
+    for (auto it = endpoints.rbegin(); it != endpoints.rend(); ++it)
+        left.add(&*it);
+
+    const auto check = [&](LocalSortArray &chunk, size_t start, size_t end) {
+        require(chunk.getSize() == end - start, "Unexpected endpoint chunk size");
+        for (size_t index = start; index < end; ++index)
+        {
+            auto &endpoint = endpoints[index];
+            const size_t slot = index - start;
+            require(chunk.get(slot) == &endpoint && chunk.getPosition(slot) == endpoint.getCachedProjectedPosition() &&
+                        chunk.getIsMaxima(slot) == endpoint.getIsMaxima() && endpoint.getChunkIndex() == slot &&
+                        endpoint.getChunk() == &chunk,
+                    "Endpoint key, polarity and chunk membership must stay in sync");
+        }
+    };
+    check(left, 0, MAX_CHUNK_SIZE);
+    require(left.remove(0) == &endpoints[0], "Removing the first slot must return its endpoint");
+    check(left, 1, MAX_CHUNK_SIZE);
+    left.add(&endpoints[0]);
+    check(left, 0, MAX_CHUNK_SIZE);
+
+    LocalSortArray right(&left);
+    check(left, 0, MAX_CHUNK_SIZE / 2);
+    check(right, MAX_CHUNK_SIZE / 2, MAX_CHUNK_SIZE);
+    constexpr size_t removals = MAX_CHUNK_SIZE - CHUNK_MERGE_THRESHOLD;
+    for (size_t i = 0; i < removals; ++i)
+        left.remove(0);
+    require(left.tryMergeWithRightChunk() == &right, "Underfull endpoint chunks must merge");
+    check(left, removals, MAX_CHUNK_SIZE);
 }
 
 void testCheckpointFastMotionCancellation()
@@ -2135,6 +2179,7 @@ int main()
         {"broad_phase_pair_tracking", testBroadPhasePairTracking},
         {"grid_rejects_out_of_range_collider_positions", testGridRejectsOutOfRangeColliderPositions},
         {"checkpoint_fast_motion_cancellation", testCheckpointFastMotionCancellation},
+        {"local_sort_array_full_chunk_polarity", testLocalSortArrayFullChunkPolarity},
         {"parallel_broad_and_narrow_phase_stress", testParallelBroadAndNarrowPhaseStress},
         {"segmented_interval_fast_motion_across_chunks", testSegmentedIntervalListFastMotionAcrossChunks},
         {"segmented_interval_merges_underfull_chunks", testSegmentedIntervalListMergesUnderfullChunks},

@@ -321,12 +321,12 @@ void AABB::repairAxis(SegmentedIntervalList &list, platformator_detail::Projecti
     {
         if (maxChanged)
         {
-            axisBinding.maxProxy.updateCachedProjectedPosition();
+            axisBinding.maxProxy.setCachedProjectedPosition(newMax);
             list.repairProjection(&axisBinding.maxProxy);
         }
         if (minChanged)
         {
-            axisBinding.minProxy.updateCachedProjectedPosition();
+            axisBinding.minProxy.setCachedProjectedPosition(newMin);
             list.repairProjection(&axisBinding.minProxy);
         }
     }
@@ -334,12 +334,12 @@ void AABB::repairAxis(SegmentedIntervalList &list, platformator_detail::Projecti
     {
         if (minChanged)
         {
-            axisBinding.minProxy.updateCachedProjectedPosition();
+            axisBinding.minProxy.setCachedProjectedPosition(newMin);
             list.repairProjection(&axisBinding.minProxy);
         }
         if (maxChanged)
         {
-            axisBinding.maxProxy.updateCachedProjectedPosition();
+            axisBinding.maxProxy.setCachedProjectedPosition(newMax);
             list.repairProjection(&axisBinding.maxProxy);
         }
     }

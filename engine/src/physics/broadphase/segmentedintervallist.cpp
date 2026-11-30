@@ -534,9 +534,6 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::find(ProjectionProxy 
 void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyIndex,
                                  ProjectionProxy *rightProxy, size_t rightProxyIndex)
 {
-    Collider *colliderA = leftProxy->getCollider();
-    Collider *colliderB = rightProxy->getCollider();
-
     LocalSortArray *leftChunk = leftProxy->getChunk();
     LocalSortArray *rightChunk = rightProxy->getChunk();
 
@@ -550,24 +547,27 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
     rightProxy->setChunkIndex(leftProxyIndex);
     leftProxy->setChunkIndex(rightProxyIndex);
 
-    if (colliderA != colliderB)
+    const bool changesOverlap = leftMax != rightMax;
+    const bool crossesChunk = leftChunk != rightChunk;
+    const bool updateCheckpoints = crossesChunk && isPrimary;
+    const bool needsColliders = changesOverlap || updateCheckpoints;
+    Collider *colliderA = needsColliders ? leftProxy->getCollider() : nullptr;
+    Collider *colliderB = needsColliders ? rightProxy->getCollider() : nullptr;
+
+    if (changesOverlap && colliderA != colliderB)
     {
-        if (!leftMax && rightMax)
-        {
-            owner->axisOverlapEnd(colliderA, colliderB);
-        }
-        else if (leftMax && !rightMax)
-        {
+        if (leftMax)
             owner->axisOverlapBegin(colliderA, colliderB);
-        }
+        else
+            owner->axisOverlapEnd(colliderA, colliderB);
     }
 
-    if (leftChunk != rightChunk)
+    if (crossesChunk)
     {
         leftProxy->setChunk(rightChunk);
         rightProxy->setChunk(leftChunk);
 
-        if (!isPrimary)
+        if (!updateCheckpoints)
         {
             return;
         }

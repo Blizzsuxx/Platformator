@@ -59,13 +59,8 @@ SOURCE_PATHS = (
 )
 HARNESS_PATHS = (
     "editor/benchmarks/capture_editor.py", "engine/benchmarks/sweep_scaling.py",
-    "engine/benchmarks/capture_linear_render.py", "editor/benchmarks/editor_probe.cpp",
+    "editor/benchmarks/editor_probe.cpp",
     "editor/CMakeLists.txt", "editor/tests/CMakeLists.txt",
-)
-RENDER_ARGUMENTS = (
-    "render_baseline_probe", "render_candidate_probe", "render_baseline_runner",
-    "render_candidate_runner", "render_baseline_validation_probe",
-    "render_candidate_validation_probe", "render_multiworker_count",
 )
 
 
@@ -496,34 +491,6 @@ def _validate_timing_output(value: dict[str, Any]) -> None:
             raise CaptureError("Timing probe contains a malformed raw sample")
 
 
-def _render_command(args: argparse.Namespace, output: Path, budget: CaptureLimits) -> list[str] | None:
-    supplied = [getattr(args, name) is not None for name in RENDER_ARGUMENTS]
-    if not any(supplied):
-        return None
-    if not all(supplied):
-        raise CaptureError("A rendering comparison requires every baseline/candidate probe, runner, and worker-count argument")
-    remaining_bytes = budget.max_bytes - sum(
-        path.stat().st_size for root in budget.roots if root.exists()
-        for path in ([root] if root.is_file() else root.rglob("*")) if path.is_file() and not path.is_symlink())
-    remaining_seconds = max(0.001, budget.deadline - time.monotonic())
-    if remaining_bytes <= 0:
-        raise BudgetExceeded("No output budget remains for rendering; partial files are retained")
-    command = [sys.executable, str(Path(__file__).with_name("capture_linear_render.py")),
-               "--baseline-probe", str(args.render_baseline_probe),
-               "--candidate-probe", str(args.render_candidate_probe),
-               "--baseline-runner", str(args.render_baseline_runner),
-               "--candidate-runner", str(args.render_candidate_runner),
-               "--baseline-validation-probe", str(args.render_baseline_validation_probe),
-               "--candidate-validation-probe", str(args.render_candidate_validation_probe),
-               "--multiworker-count", str(args.render_multiworker_count),
-               "--output", str(output),
-               "--max-output-mib", format(remaining_bytes / (1024 * 1024), ".9g"),
-               "--max-seconds", format(remaining_seconds, ".9g")]
-    if args.render_asset_root is not None:
-        command.extend(("--asset-root", str(args.render_asset_root)))
-    return command
-
-
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=__doc__)
     command.add_argument("--mode", choices=("resources", "timing"), required=True)
@@ -538,14 +505,6 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS)
     command.add_argument("--cycles", type=int, default=RESOURCE_CYCLES,
                          help="Frozen resource cycle count (must remain 20)")
-    command.add_argument("--render-baseline-probe", type=Path)
-    command.add_argument("--render-candidate-probe", type=Path)
-    command.add_argument("--render-baseline-runner", type=Path)
-    command.add_argument("--render-candidate-runner", type=Path)
-    command.add_argument("--render-baseline-validation-probe", type=Path)
-    command.add_argument("--render-candidate-validation-probe", type=Path)
-    command.add_argument("--render-multiworker-count", type=int)
-    command.add_argument("--render-asset-root", type=Path)
     return command
 
 
@@ -635,12 +594,6 @@ def execute(args: argparse.Namespace, root: Path) -> None:
             _validate_timing_output(timing_output)
             if timing_output.get("identity") != probe_build_identity:
                 raise CaptureError("Timing samples carry a different build identity")
-            render_command = _render_command(args, capture_root / "render-pilot", budget)
-            if render_command is not None:
-                render_log = capture_root / "render-pilot.driver.log"
-                _run_command(render_command, render_log, render_log.with_suffix(".stderr.log"), budget, session)
-                if not (capture_root / "render-pilot" / "report.json").is_file():
-                    raise CaptureError("Rendering pilot did not produce its compact success report")
 
         budget.check()
         phase["status"] = "complete"

@@ -700,7 +700,7 @@ def main() -> int:
     parser.add_argument("--compare", help="Optional second schema-v3 CSV (e.g. multi-worker sweep) to overlay")
     parser.add_argument("--primary-label", default="", help="Label prefix for primary CSV when --compare is used")
     parser.add_argument("--compare-label", default="", help="Label prefix for compare CSV when --compare is used")
-    parser.add_argument("--render-report", help="Plot a render-order-culling report.json from capture_linear_render.py")
+    parser.add_argument("--render-report", help="Plot an archived render-order-culling report.json")
     parser.add_argument("--output", default="benchmark_scaling.png", help="Output image path (PNG).")
     parser.add_argument("--lang", choices=("en", "sr"), default="en", help="Plot label language (en or sr).")
     parser.add_argument("--dpi", type=int, default=180, help="Output PNG DPI (default: 180; 300 recommended for print).")

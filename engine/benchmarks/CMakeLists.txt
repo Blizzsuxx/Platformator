@@ -19,14 +19,10 @@ target_include_directories(platformator_benchmark_runner_support PRIVATE
     "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
 add_executable(platformator_benchmark_runner
     "${PLATFORMATOR_ENGINE_DIR}/src/benchmark/benchmark_main.cpp")
-target_link_libraries(platformator_benchmark_runner PRIVATE platformator_benchmark_runner_support)
-add_executable(platformator_linear_render_probe linear_render_probe.cpp)
-foreach(probe platformator_benchmark_runner platformator_linear_render_probe)
-    target_link_libraries(${probe} PRIVATE Platformator::platformator)
-    target_include_directories(${probe} PRIVATE
-        "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
-endforeach()
-target_include_directories(platformator_linear_render_probe PRIVATE "${PLATFORMATOR_ENGINE_DIR}/tests")
+target_link_libraries(platformator_benchmark_runner PRIVATE
+    platformator_benchmark_runner_support Platformator::platformator)
+target_include_directories(platformator_benchmark_runner PRIVATE
+    "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
 
 file(COPY "${PLATFORMATOR_ENGINE_DIR}/tests/fixtures/assets/" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets")
 include("${PLATFORMATOR_ROOT_DIR}/cmake/PlatformatorTests.cmake")
@@ -35,17 +31,6 @@ set_tests_properties(platformator_benchmark_contract_test PROPERTIES SKIP_RETURN
 platformator_add_test(platformator_benchmark_render_culling_cli_test
     tests/benchmark_render_culling_cli_test.cpp INTERNAL LABELS benchmark rendering)
 target_link_libraries(platformator_benchmark_render_culling_cli_test PRIVATE platformator_benchmark_runner_support)
-
-if(PLATFORMATOR_ENABLE_WORK_PROBES)
-    add_test(NAME platformator_linear_render_allocation_observer_test
-        COMMAND platformator_linear_render_probe --allocation-observer-self-test)
-    set_tests_properties(platformator_linear_render_allocation_observer_test
-        PROPERTIES LABELS "platformator;benchmark;allocation")
-    add_test(NAME platformator_linear_render_z_oracle_test
-        COMMAND platformator_linear_render_probe --z-edit-oracle-self-test)
-    set_tests_properties(platformator_linear_render_z_oracle_test
-        PROPERTIES LABELS "platformator;benchmark;rendering")
-endif()
 
 add_test(NAME platformator_benchmark_persistent_zero_warmup
     COMMAND platformator_benchmark_runner --scenario persistent_contacts --contact-pair-count 10

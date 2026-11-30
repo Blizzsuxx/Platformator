@@ -1,5 +1,7 @@
 # Quickstart: Linear Rendering Culling Validation
 
+> The standalone rendering performance tools described here are archived at Git commit `82620557`. The rendering correctness tests remain available in the current tree.
+
 > **Historical workflow:** Do not restart this exhaustive campaign or recreate its deleted artifacts. Use the [compact rendering quickstart](../009-incremental-render-culling/quickstart.md) and [benchmark policy](../../AGENTS.md). Legacy campaigns now require explicit opt-in and larger sample counts must be specified deliberately.
 
 

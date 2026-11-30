@@ -180,10 +180,11 @@ public sealed class BenchmarkRunner : MonoBehaviour
             sum += samplesMs[i];
         double meanMs = sum / samplesMs.Length;
 
-        Array.Sort(samplesMs);
-        double medianMs = samplesMs[samplesMs.Length / 2];
-        int p95Idx = Math.Clamp((int)Math.Ceiling(0.95 * samplesMs.Length) - 1, 0, samplesMs.Length - 1);
-        double p95Ms = samplesMs[p95Idx];
+        double[] sortedSamples = (double[])samplesMs.Clone();
+        Array.Sort(sortedSamples);
+        double medianMs = sortedSamples[sortedSamples.Length / 2];
+        int p95Idx = Math.Clamp((int)Math.Ceiling(0.95 * sortedSamples.Length) - 1, 0, sortedSamples.Length - 1);
+        double p95Ms = sortedSamples[p95Idx];
         double avgAwake = awakeSum / _measureFrames;
 
         string json = string.Format(
@@ -209,7 +210,9 @@ public sealed class BenchmarkRunner : MonoBehaviour
             p95Ms,
             avgAwake
         );
-        Console.WriteLine(json);
+        string samplesJson = string.Join(",", Array.ConvertAll(samplesMs,
+            sample => sample.ToString("R", CultureInfo.InvariantCulture)));
+        Console.WriteLine(json[..^1] + ",\"step_samples_ms\":[" + samplesJson + "]}");
         Application.Quit(0);
     }
 

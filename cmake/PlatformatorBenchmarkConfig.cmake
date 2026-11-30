@@ -16,13 +16,7 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/CMakeLists.txt"
         "${PLATFORMATOR_ROOT_DIR}/vendored/SDL3_mixer-3.2.4/src/decoder_wav.c"
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/linear_render_probe.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/capture_linear_render.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/tests/test_linear_render.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_readback.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_culling_fixture.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_work_probe.h")
+        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py")
     file(GLOB_RECURSE platformator_loaded_asset_inputs CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/assets/*")
     list(APPEND platformator_fingerprint_inputs ${platformator_loaded_asset_inputs})
@@ -50,14 +44,7 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
     string(SHA256 PLATFORMATOR_BENCH_SOURCE_SHA256 "${platformator_source_hashes}")
     file(APPEND "${platformator_source_hash_manifest}"
         "aggregate:${PLATFORMATOR_BENCH_SOURCE_SHA256}\n")
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_culling_fixture.h" PLATFORMATOR_LINEAR_FIXTURE_SHA256)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/linear_render_probe.cpp" platformator_probe_sha)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/capture_linear_render.py" platformator_capture_driver_sha)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_work_probe.h" platformator_work_probe_sha)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_readback.h" platformator_readback_sha)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py" platformator_sweep_sha)
-    string(SHA256 PLATFORMATOR_LINEAR_HARNESS_SHA256
-        "fixture:${PLATFORMATOR_LINEAR_FIXTURE_SHA256}\nprobe:${platformator_probe_sha}\ndriver:${platformator_capture_driver_sha}\nwork:${platformator_work_probe_sha}\nreadback:${platformator_readback_sha}\nsweep:${platformator_sweep_sha}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${platformator_fingerprint_inputs})
     string(TOUPPER "${CMAKE_BUILD_TYPE}" platformator_config_upper)
     set(PLATFORMATOR_BENCH_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${platformator_config_upper}}")

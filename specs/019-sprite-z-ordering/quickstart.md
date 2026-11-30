@@ -1,5 +1,7 @@
 # Validation Guide: Render Culling Cleanup and Sprite Z Ordering
 
+> The standalone rendering performance tools described here are archived at Git commit `82620557`. The rendering correctness tests remain available in the current tree.
+
 Run these checks for the combined culling and ordering implementation. The feature tests, probe workloads, and driver comparison described here are implemented in the repository.
 
 ## 1. Record the pre-change baseline

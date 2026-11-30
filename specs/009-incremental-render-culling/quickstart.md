@@ -1,5 +1,7 @@
 # Compact rendering performance comparisons
 
+> The standalone rendering performance tools described here are archived at Git commit `82620557`. The rendering correctness tests remain available in the current tree.
+
 The default is a focused exploratory pilot. The historical exhaustive acceptance campaign is suspended; unchecked campaign tasks are not instructions to restart it. See the repository [benchmark policy](../../AGENTS.md).
 
 The user deleted the two October 29 artifact bundles on October 30, along with `bin/` and `build/`. The written [results](evidence/RESULTS.md) remain historical observations. Their raw captures, saved binaries and replay/verifier scripts are no longer available. Do not regenerate that archive automatically.

@@ -65,6 +65,7 @@ class GameManager
         Animation,
         LateUpdate,
         MutationCommit,
+        PreparingScene,
         DestructionCallbacks,
         Rendering,
         Saving,
@@ -97,7 +98,7 @@ class GameManager
 
     void assertCanMutate() const
     {
-        if (std::this_thread::get_id() != mainThread || shuttingDown || preparingScene ||
+        if (std::this_thread::get_id() != mainThread || shuttingDown || phase == Phase::PreparingScene ||
             phase == Phase::DestructionCallbacks || phase == Phase::Saving)
         {
             throwCannotMutate();
@@ -174,7 +175,6 @@ class GameManager
 
     std::optional<SceneRequest> pendingSceneRequest;
     std::string currentSceneFilePath;
-    bool preparingScene = false;
     int64_t nextFileId = 0;
 
     // Owned subsystems

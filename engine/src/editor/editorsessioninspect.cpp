@@ -390,71 +390,10 @@ bool EditorSessionService::enqueue_inspection_event(std::string type, nlohmann::
     return false;
 }
 
-bool EditorSessionService::enqueue_inspection_response(const char *eventType, std::uint64_t requestSequence,
-                                                       std::string status, nlohmann::json details,
-                                                       std::uint64_t runtimeSerial)
+template <typename Respond>
+bool EditorSessionService::handle_list_objects(const editor_session::Message &message, Runtime &runtime,
+                                               const Respond &respond)
 {
-    details["status"] = std::move(status);
-    details["request_sequence"] = requestSequence;
-    return enqueue_inspection_event(eventType, std::move(details), runtimeSerial);
-}
-
-bool EditorSessionService::begin_inspection_request(const editor_session::Message &message,
-                                                    std::uint64_t runtimeSerial, const char *responseEvent,
-                                                    bool resetSnapshotOnStale, Runtime *&outRuntime, bool &outOk)
-{
-    outRuntime = nullptr;
-    if (!inspectionPageGate_.try_begin())
-    {
-        outOk = enqueue_inspection_event("inspection_busy",
-                                         {{"request_sequence", message.sequence},
-                                          {"message", "wait for the outstanding inspection response"}},
-                                         runtimeSerial);
-        return false;
-    }
-
-    auto respond = [&](std::string status, nlohmann::json details = nlohmann::json::object()) {
-        return enqueue_inspection_response(responseEvent, message.sequence, std::move(status), std::move(details),
-                                           runtimeSerial);
-    };
-    if (!capabilities_.runtimeInspection)
-    {
-        outOk = respond("unsupported", {{"message", "runtime inspection is not advertised"}});
-        return false;
-    }
-    const auto serialValue = message.body.find("runtime_serial");
-    std::uint64_t requestedRuntimeSerial = 0;
-    if (serialValue == message.body.end() || !read_unsigned(*serialValue, requestedRuntimeSerial))
-    {
-        outOk = respond("invalid", {{"message", "runtime_serial must be an unsigned integer"}});
-        return false;
-    }
-    auto *runtime = platformator::Runtime::tryGetCurrent();
-    if (runtime == nullptr || runtime->getRuntimeSerial() != runtimeSerial || requestedRuntimeSerial != runtimeSerial)
-    {
-        if (resetSnapshotOnStale)
-            reset_hierarchy_snapshot();
-        outOk = respond("stale", {{"runtime_serial", runtimeSerial},
-                                  {"message", "request belongs to another Runtime"}});
-        return false;
-    }
-    outRuntime = runtime;
-    outOk = true;
-    return true;
-}
-
-bool EditorSessionService::handle_list_objects(const editor_session::Message &message, std::uint64_t runtimeSerial)
-{
-    Runtime *runtime = nullptr;
-    bool ok = false;
-    if (!begin_inspection_request(message, runtimeSerial, "object_page", true, runtime, ok))
-        return ok;
-
-    auto respond = [&](std::string status, nlohmann::json details = nlohmann::json::object()) {
-        return enqueue_inspection_response("object_page", message.sequence, std::move(status), std::move(details),
-                                           runtimeSerial);
-    };
-
     std::uint64_t cursor = 0;
     std::uint64_t snapshotRevision = 0;
     const auto cursorValue = message.body.find("cursor");
@@ -481,7 +420,7 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
             return respond("unavailable", {{"message", "inspection revision space is exhausted"}});
         std::vector<HierarchySnapshotEntry> newSnapshot;
         std::string snapshotError;
-        if (!build_hierarchy_snapshot(*runtime, newSnapshot, snapshotError))
+        if (!build_hierarchy_snapshot(runtime, newSnapshot, snapshotError))
         {
             reset_hierarchy_snapshot();
             return respond("limit_exceeded", {{"message", std::move(snapshotError)}});
@@ -503,7 +442,7 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
         }
         std::vector<HierarchySnapshotEntry> currentSnapshot;
         std::string snapshotError;
-        if (!build_hierarchy_snapshot(*runtime, currentSnapshot, snapshotError) ||
+        if (!build_hierarchy_snapshot(runtime, currentSnapshot, snapshotError) ||
             currentSnapshot != hierarchySnapshot_)
         {
             reset_hierarchy_snapshot();
@@ -523,7 +462,7 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
         objects.push_back(hierarchy_entry_json(hierarchySnapshot_[index]));
     const bool hasMore = finish < hierarchySnapshot_.size();
     nlohmann::json nextCursor = hasMore ? nlohmann::json(finish) : nlohmann::json(nullptr);
-    const bool enqueued = respond("ok", {{"runtime_serial", runtimeSerial},
+    const bool enqueued = respond("ok", {{"runtime_serial", runtime.getRuntimeSerial()},
                                           {"snapshot_revision", snapshotRevision},
                                           {"cursor", start}, {"next_cursor", nextCursor},
                                           {"objects", std::move(objects)}});
@@ -536,17 +475,10 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
     return true;
 }
 
-bool EditorSessionService::handle_inspect_object(const editor_session::Message &message, std::uint64_t runtimeSerial)
+template <typename Respond>
+bool EditorSessionService::handle_inspect_object(const editor_session::Message &message, Runtime &runtime,
+                                                 const Respond &respond)
 {
-    Runtime *runtime = nullptr;
-    bool ok = false;
-    if (!begin_inspection_request(message, runtimeSerial, "object_snapshot", false, runtime, ok))
-        return ok;
-
-    auto respond = [&](std::string status, nlohmann::json details = nlohmann::json::object()) {
-        return enqueue_inspection_response("object_snapshot", message.sequence, std::move(status), std::move(details),
-                                           runtimeSerial);
-    };
     const auto handleValue = message.body.find("handle");
     std::uint64_t slot = 0;
     std::uint64_t generation = 0;
@@ -559,8 +491,9 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
         (*handleValue)["kind"].get<std::string>() != "game_object")
         return respond("invalid", {{"message", "inspect_object requires a game_object handle"}});
 
+    const auto runtimeSerial = runtime.getRuntimeSerial();
     const platformator::ObjectHandle handle{static_cast<std::uint32_t>(slot), generation, runtimeSerial};
-    auto *base = runtime->resolveHandle(handle, platformator_detail::ObjectKind::GameObject);
+    auto *base = runtime.resolveHandle(handle, platformator_detail::ObjectKind::GameObject);
     auto *object = base == nullptr ? nullptr : static_cast<GameObject *>(base);
     if (object == nullptr || object->getLifecycle() != ObjectLifecycle::Live)
         return respond("stale", {{"runtime_serial", runtimeSerial},
@@ -608,5 +541,41 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
     details["omitted_child_count"] = objectChildren.size() - childCount;
     details["components"] = std::move(components);
     return respond("ok", std::move(details));
+}
+
+bool EditorSessionService::handle_inspection_request(const editor_session::Message &message,
+                                                     std::uint64_t runtimeSerial)
+{
+    if (!inspectionPageGate_.try_begin())
+        return enqueue_inspection_event("inspection_busy",
+                                        {{"request_sequence", message.sequence},
+                                         {"message", "wait for the outstanding inspection response"}},
+                                        runtimeSerial);
+
+    const bool listObjects = message.type == "list_objects";
+    auto respond = [&](std::string status, nlohmann::json details) {
+        details["status"] = std::move(status);
+        details["request_sequence"] = message.sequence;
+        return enqueue_inspection_event(listObjects ? "object_page" : "object_snapshot", std::move(details),
+                                        runtimeSerial);
+    };
+    if (!capabilities_.runtimeInspection)
+        return respond("unsupported", {{"message", "runtime inspection is not advertised"}});
+
+    const auto serialValue = message.body.find("runtime_serial");
+    std::uint64_t requestedRuntimeSerial = 0;
+    if (serialValue == message.body.end() || !read_unsigned(*serialValue, requestedRuntimeSerial))
+        return respond("invalid", {{"message", "runtime_serial must be an unsigned integer"}});
+
+    auto *runtime = Runtime::tryGetCurrent();
+    if (runtime == nullptr || runtime->getRuntimeSerial() != runtimeSerial || requestedRuntimeSerial != runtimeSerial)
+    {
+        if (listObjects)
+            reset_hierarchy_snapshot();
+        return respond("stale", {{"runtime_serial", runtimeSerial}, {"message", "request belongs to another Runtime"}});
+    }
+    if (listObjects)
+        return handle_list_objects(message, *runtime, respond);
+    return handle_inspect_object(message, *runtime, respond);
 }
 } // namespace platformator

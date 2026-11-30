@@ -4,12 +4,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <SDL3/SDL.h>
 
 #include "buildconfig.h"
+#include "core/vectorcapacity.h"
 #include "platformator/audio.h"
-#include "platformator/audiowrapper.h"
 #include "platformator/gameobject.h"
 
 AudioManager::AudioManager(bool headless) : mixer(nullptr), mixerInitialized(false)
@@ -125,9 +126,8 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
         return false;
     }
 
-    transientAudioPlaybacks.push_back({track.get(), audioWrapper});
-    audioWrapper->addReference();
-    track.release();
+    platformator_detail::reserveForAppend(transientAudioPlaybacks, 1);
+    transientAudioPlaybacks.push_back({AudioWrapper::retain(audioWrapper), std::move(track)});
     return true;
 }
 
@@ -136,7 +136,7 @@ void AudioManager::update(bool simulationPaused)
     size_t index = 0;
     while (index < transientAudioPlaybacks.size())
     {
-        MIX_Track *track = transientAudioPlaybacks[index].track;
+        MIX_Track *track = transientAudioPlaybacks[index].track.get();
         if (!MIX_TrackPlaying(track))
         {
             releaseTransientAudioPlayback(index);
@@ -183,22 +183,17 @@ void AudioManager::cancelReplay(Audio *audio)
 
 void AudioManager::clearTransientAudio()
 {
-    while (!transientAudioPlaybacks.empty())
-    {
-        releaseTransientAudioPlayback(transientAudioPlaybacks.size() - 1);
-    }
+    transientAudioPlaybacks.clear();
 }
 
 void AudioManager::releaseTransientAudioPlayback(size_t index)
 {
-    TransientAudioPlayback playback = transientAudioPlaybacks[index];
+    // Take ownership before overwriting the slot so its track is destroyed before its audio reference.
+    auto playback = std::move(transientAudioPlaybacks[index]);
     const size_t lastIndex = transientAudioPlaybacks.size() - 1;
     if (index != lastIndex)
     {
-        transientAudioPlaybacks[index] = transientAudioPlaybacks[lastIndex];
+        transientAudioPlaybacks[index] = std::move(transientAudioPlaybacks[lastIndex]);
     }
     transientAudioPlaybacks.pop_back();
-
-    MIX_DestroyTrack(playback.track);
-    playback.audioWrapper->removeReferenceAndFreeIfNoReferences();
 }

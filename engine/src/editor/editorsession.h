@@ -72,14 +72,12 @@ class EditorSessionService
     bool handle_pause_state_request(const editor_session::Message &message, std::uint64_t runtimeSerial,
                                     ::SDLWindow *window, bool pause);
     std::optional<bool> try_handle_input_request(const editor_session::Message &message, ::SDLWindow *window);
-    bool handle_list_objects(const editor_session::Message &message, std::uint64_t runtimeSerial);
-    bool handle_inspect_object(const editor_session::Message &message, std::uint64_t runtimeSerial);
+    bool handle_inspection_request(const editor_session::Message &message, std::uint64_t runtimeSerial);
+    template <typename Respond>
+    bool handle_list_objects(const editor_session::Message &message, Runtime &runtime, const Respond &respond);
+    template <typename Respond>
+    bool handle_inspect_object(const editor_session::Message &message, Runtime &runtime, const Respond &respond);
     bool enqueue_inspection_event(std::string type, nlohmann::json body, std::uint64_t runtimeSerial);
-    bool enqueue_inspection_response(const char *eventType, std::uint64_t requestSequence, std::string status,
-                                     nlohmann::json details, std::uint64_t runtimeSerial);
-    bool begin_inspection_request(const editor_session::Message &message, std::uint64_t runtimeSerial,
-                                  const char *responseEvent, bool resetSnapshotOnStale,
-                                  Runtime *&outRuntime, bool &outOk);
     void reset_hierarchy_snapshot() noexcept;
     bool pump_impl(std::uint64_t runtimeSerial, ::SDLWindow *window);
     std::optional<std::size_t> try_acquire_frame_slot(std::chrono::steady_clock::time_point now) const noexcept;

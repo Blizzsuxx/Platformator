@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include <SDL3_mixer/SDL_mixer.h>
 
+#include "platformator/audiowrapper.h"
+
 class Audio;
-class AudioWrapper;
 
 class AudioManager
 {
@@ -31,8 +33,8 @@ class AudioManager
   private:
     struct TransientAudioPlayback
     {
-        MIX_Track *track;
-        AudioWrapper *audioWrapper;
+        AudioWrapper::Reference audio;
+        std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track;
     };
 
     void close();

@@ -127,12 +127,12 @@ void GameManager::queueReconciliation(Component *component)
     {
         return;
     }
+    reconciliations.push_back(component);
+    component->reconcileQueued = true;
     if (component->getType() == ComponentType::SCRIPT)
     {
         cancelScriptStart(static_cast<ScriptComponent *>(component));
     }
-    component->reconcileQueued = true;
-    reconciliations.push_back(component);
 }
 
 void GameManager::retireComponent(Component *component)
@@ -189,29 +189,37 @@ void GameManager::reconcilePending(std::exception_ptr &error)
 {
     do
     {
-        if (!reconciliations.empty())
+        while (!reconciliationDrain.empty() || !reconciliations.empty())
         {
-            reconciliationDrain.swap(reconciliations);
-            for (auto *component : reconciliationDrain)
+            if (reconciliationDrain.empty())
+                reconciliationDrain.swap(reconciliations);
+            auto current = reconciliationDrain.begin();
+            try
             {
-                PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                component->reconcileQueued = false;
-
-                const auto *owner = component->getGameObject();
-                const bool desired = !component->isRetired() && owner->getActive() && !owner->isRetired();
-                component->callbackEligible = desired;
-
-                if (desired == component->systemsRegistered)
+                for (; current != reconciliationDrain.end(); ++current)
                 {
-                    if (desired && component->getType() == ComponentType::SCRIPT)
+                    auto *component = *current;
+                    PLATFORMATOR_WORK_ADD(reconciliations, 1);
+                    const auto *owner = component->getGameObject();
+                    const bool desired = !component->isRetired() && owner->getActive() && !owner->isRetired();
+                    if (desired != component->systemsRegistered)
+                    {
+                        setComponentSystemsRegistration(component, desired);
+                        component->systemsRegistered = desired;
+                    }
+                    else if (desired && component->getType() == ComponentType::SCRIPT)
                     {
                         queueScriptStart(static_cast<ScriptComponent *>(component));
                     }
-                    continue;
+                    component->callbackEligible = desired;
+                    component->reconcileQueued = false;
                 }
-
-                setComponentSystemsRegistration(component, desired);
-                component->systemsRegistered = desired;
+            }
+            catch (...)
+            {
+                // Keep this entry and the remaining batch queued ahead of newly requested work.
+                reconciliationDrain.erase(reconciliationDrain.begin(), current);
+                throw;
             }
             reconciliationDrain.clear();
         }

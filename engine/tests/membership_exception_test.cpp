@@ -1,8 +1,11 @@
+#include "core/gamemanager.h"
 #include "core/membership.h"
+#include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
 
 #include <platformator/boxcollider.h>
+#include <platformator/camera.h>
 #include <platformator/rigidbody.h>
 
 #include <cstdlib>
@@ -152,6 +155,54 @@ void checkPhysicsRegistrationAllocations()
     }
 }
 
+void checkDeferredReconciliationRetry()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    auto &manager = platformator_detail::RuntimeAccess::gameManager();
+    auto *cameraOwner = runtime.createGameObject();
+    auto *firstOwner = runtime.createGameObject();
+    auto *secondOwner = runtime.createGameObject();
+    auto *thirdOwner = runtime.createGameObject();
+    {
+        GameManager::PhaseGuard defer(manager, GameManager::Phase::StepHook);
+        cameraOwner->addComponent<Camera>();
+        firstOwner->addComponent<Rigidbody>(DYNAMIC, false);
+        secondOwner->addComponent<Rigidbody>(DYNAMIC, false);
+    }
+    auto *camera = cameraOwner->getComponent<Camera>();
+    auto *first = firstOwner->getComponent<Rigidbody>();
+    auto *second = secondOwner->getComponent<Rigidbody>();
+    bool failed = false;
+    allocationsUntilFailure = 1;
+    try
+    {
+        manager.commitMutations();
+    }
+    catch (const std::bad_alloc &)
+    {
+        failed = true;
+    }
+    allocationsUntilFailure = 0;
+    require(failed && camera->getIsCallbackEligible(), "The completed prefix must survive the failed commit");
+    for (auto *body : {first, second})
+        require(!body->getIsCallbackEligible() && !body->getIsRegisteredInPhysicsManager(),
+                "Unfinished components must remain unpublished until retry");
+
+    {
+        GameManager::PhaseGuard defer(manager, GameManager::Phase::StepHook);
+        thirdOwner->addComponent<Rigidbody>(DYNAMIC, false);
+    }
+    auto *third = thirdOwner->getComponent<Rigidbody>();
+    manager.commitMutations();
+    manager.commitMutations();
+    size_t index = 0;
+    for (auto *body : {first, second, third})
+        require(body->getIsCallbackEligible() && body->getIsRegisteredInPhysicsManager() &&
+                    body->getPhysicsManagerIndex() == index++,
+                "Retry must register unfinished components exactly once, ahead of new work");
+}
+
 void checkRegistrationCapacity()
 {
     using namespace test_support;
@@ -200,6 +251,7 @@ int main()
             }
         }
         checkPhysicsRegistrationAllocations();
+        checkDeferredReconciliationRetry();
         checkRegistrationCapacity();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;

@@ -557,10 +557,8 @@ bool EditorSessionService::accept_request(editor_session::Message message, std::
     }
     if (const auto inputResult = try_handle_input_request(message, window))
         return *inputResult;
-    if (message.type == "list_objects")
-        return handle_list_objects(message, runtimeSerial);
-    if (message.type == "inspect_object")
-        return handle_inspect_object(message, runtimeSerial);
+    if (message.type == "list_objects" || message.type == "inspect_object")
+        return handle_inspection_request(message, runtimeSerial);
 
     fail("unsupported editor-session command: " + message.type, runtimeSerial);
     return false;

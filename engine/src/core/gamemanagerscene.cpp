@@ -169,7 +169,7 @@ void GameManager::commitSceneTransition(SceneRequest selected)
     std::unique_ptr<SceneBuildContext> prepared;
     if (selected.path)
     {
-        preparingScene = true;
+        PhaseGuard preparePhase(*this, Phase::PreparingScene);
         try
         {
             auto candidate = std::make_unique<SceneBuildContext>(*this);
@@ -183,7 +183,6 @@ void GameManager::commitSceneTransition(SceneRequest selected)
         {
             error = std::current_exception();
         }
-        preparingScene = false;
     }
 
     const bool clearing = !selected.path;

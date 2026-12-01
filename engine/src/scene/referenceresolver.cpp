@@ -30,20 +30,20 @@ Template *RuntimeReferenceResolver::loadTemplate(const std::string &path)
     return manager.assetStore().loadTemplate(path, true);
 }
 
-ActiveReferenceResolver::ActiveReferenceResolver(platformator::Runtime &runtime)
-    : RuntimeReferenceResolver(RuntimeAccess::gameManager()), runtime(runtime)
+ActiveReferenceResolver::ActiveReferenceResolver(platformator::Runtime &)
+    : RuntimeReferenceResolver(RuntimeAccess::gameManager())
 {
 }
 
 BaseObject *ActiveReferenceResolver::findObject(int id, ObjectKind kind)
 {
-    auto *object = runtime.getObjectById(id);
-    return object ? runtime.resolveHandle(object->getHandle(), kind) : nullptr;
+    auto *object = manager.getObjectById(id);
+    return object ? manager.resolveHandle(object->getHandle(), kind) : nullptr;
 }
 
 BaseObject *ActiveReferenceResolver::findHandle(platformator::ObjectHandle handle, ObjectKind kind)
 {
-    return runtime.resolveHandle(handle, kind);
+    return manager.resolveHandle(handle, kind);
 }
 
 AssetRetentionLedger::AssetRetentionLedger() = default;

@@ -161,7 +161,9 @@ class LocalSortArray
     // Checkpoints store colliders overlapping the trailing edge of the chunk
     // (minima within this chunk or left, maxima in a chunk to the right).
     FlatPointerSet<Collider> checkpoints;
-    // An unmatched remove can precede its corresponding add when endpoints cross a chunk boundary.
+    // Defensive cancellation set for standalone LocalSortArray callers/tests where a remove can
+    // precede its matching add across a chunk boundary (AABB::repairAxis avoids this by moving the
+    // leading endpoint first).
     FlatPointerSet<Collider> pendingCheckpointRemovals;
 
     LocalSortArray *leftChunk;

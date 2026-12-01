@@ -1354,13 +1354,13 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const R
                        {"moving", settings.movingBodies},
                        {"body_type", bodyTypeName(settings.bodyType)}});
     }
-    if (options.scenario == BenchmarkScenario::PersistentContacts)
+    else if (options.scenario == BenchmarkScenario::PersistentContacts)
         result.update({{"contact_pair_count", options.contactPairCount},
                        {"scripted_endpoints", options.scriptedEndpoints},
                        {"box_size", {4, 4}},
                        {"pair_spacing", 80},
                        {"triggers", true}});
-    if (options.scenario == BenchmarkScenario::IdealWorld)
+    else if (options.scenario == BenchmarkScenario::IdealWorld)
     {
         const size_t chambers = idealWorldChamberCount(options.idealWorldBodyCount);
         result.update({{"dynamic_body_count", options.idealWorldBodyCount},
@@ -1372,7 +1372,7 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const R
                        {"friction", 0.8f},
                        {"restitution", 0.15f}});
     }
-    if (const auto *scene = findBox2DScenario(options.scenario))
+    else if (const auto *scene = findBox2DScenario(options.scenario))
     {
         const bool smash = options.scenario == BenchmarkScenario::Smash;
         result.update({{"box2d_release", "v3.2.0"},

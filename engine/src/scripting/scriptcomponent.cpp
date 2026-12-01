@@ -177,11 +177,6 @@ void ScriptComponent::dispatchCollisionExit(Collider *other, double timeDelta)
         behaviors[i]->onCollisionExit(other, timeDelta);
 }
 
-size_t ScriptComponent::getGameManagerIndex() const
-{
-    return isRegisteredWithSystems() ? 0 : SIZE_MAX;
-}
-
 bool ScriptComponent::canDispatch() const
 {
     if (!getIsCallbackEligible())

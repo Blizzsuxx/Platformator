@@ -126,22 +126,22 @@ namespace metadata_detail
 // Field Descriptor Traits (editor schema)
 // ============================================================================
 
-template <typename T, typename Enable = void> struct ScriptFieldTraits
+template <ScriptFieldKind Kind> struct SimpleScriptFieldTraits
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::OpaqueJson;
+    static constexpr ScriptFieldKind kind = Kind;
     static ScriptFieldDescriptor describe(std::string_view name)
     {
         return {std::string(name), kind};
     }
 };
 
-template <> struct ScriptFieldTraits<bool>
+template <typename T, typename Enable = void>
+struct ScriptFieldTraits : SimpleScriptFieldTraits<ScriptFieldKind::OpaqueJson>
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Boolean;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
+};
+
+template <> struct ScriptFieldTraits<bool> : SimpleScriptFieldTraits<ScriptFieldKind::Boolean>
+{
 };
 
 template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>>>
@@ -170,22 +170,14 @@ struct ScriptFieldTraits<T, std::enable_if_t<std::is_integral_v<T> && std::is_un
     }
 };
 
-template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<std::is_floating_point_v<T>>>
+template <typename T>
+struct ScriptFieldTraits<T, std::enable_if_t<std::is_floating_point_v<T>>>
+    : SimpleScriptFieldTraits<ScriptFieldKind::Number>
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Number;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
 };
 
-template <> struct ScriptFieldTraits<std::string>
+template <> struct ScriptFieldTraits<std::string> : SimpleScriptFieldTraits<ScriptFieldKind::String>
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::String;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
 };
 
 template <typename T> std::vector<ScriptEnumValue> known_enum_values()
@@ -215,22 +207,12 @@ template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<std::is_enum_
     }
 };
 
-template <> struct ScriptFieldTraits<Eigen::Vector2f>
+template <> struct ScriptFieldTraits<Eigen::Vector2f> : SimpleScriptFieldTraits<ScriptFieldKind::Vector2>
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Vector2;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
 };
 
-template <> struct ScriptFieldTraits<SDL_FRect>
+template <> struct ScriptFieldTraits<SDL_FRect> : SimpleScriptFieldTraits<ScriptFieldKind::Rectangle>
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Rectangle;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
 };
 
 template <typename T> struct IsBoundedSequence : std::false_type
@@ -406,75 +388,8 @@ template <typename T> struct IsAssetReference<::AssetReference<T>> : std::true_t
     using Target = T;
 };
 
-inline std::string bounded_utf8_prefix(std::string_view text, std::size_t byteLimit, bool &truncated)
-{
-    std::string result;
-    result.reserve(std::min(text.size(), byteLimit));
-    constexpr std::string_view replacement = "\xef\xbf\xbd";
-    std::size_t offset = 0;
-    while (offset < text.size())
-    {
-        const auto first = static_cast<unsigned char>(text[offset]);
-        std::size_t width = 1;
-        if (first >= 0xc2 && first <= 0xdf)
-            width = 2;
-        else if (first >= 0xe0 && first <= 0xef)
-            width = 3;
-        else if (first >= 0xf0 && first <= 0xf4)
-            width = 4;
-
-        const bool validLeading = first <= 0x7f || (first >= 0xc2 && first <= 0xf4);
-        bool valid = validLeading && offset + width <= text.size();
-        for (std::size_t index = 1; valid && index < width; ++index)
-        {
-            const auto continuation = static_cast<unsigned char>(text[offset + index]);
-            valid = continuation >= 0x80 && continuation <= 0xbf;
-        }
-        if (valid && width == 3)
-        {
-            const auto second = static_cast<unsigned char>(text[offset + 1]);
-            valid = !((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0));
-        }
-        if (valid && width == 4)
-        {
-            const auto second = static_cast<unsigned char>(text[offset + 1]);
-            valid = !((first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90));
-        }
-
-        const auto appendWidth = valid ? width : replacement.size();
-        if (appendWidth > byteLimit - result.size())
-        {
-            truncated = true;
-            break;
-        }
-        if (valid)
-            result.append(text.substr(offset, width));
-        else
-            result.append(replacement);
-        offset += valid ? width : 1;
-    }
-    if (offset < text.size())
-        truncated = true;
-    return result;
-}
-
-inline ScriptInspectionLimits normalize_inspection_limits(ScriptInspectionLimits limits) noexcept
-{
-    limits.maxFields = std::min<std::size_t>(limits.maxFields, 64);
-    limits.maxStringBytes = std::min<std::size_t>(limits.maxStringBytes, 1024);
-    limits.maxArrayItems = std::min<std::size_t>(limits.maxArrayItems, 32);
-    limits.maxOutputBytes = std::clamp<std::size_t>(limits.maxOutputBytes, 256, 64 * 1024);
-    return limits;
-}
-
-inline nlohmann::json inspect_script_float(double value)
-{
-    if (std::isfinite(value))
-        return value;
-    if (std::isnan(value))
-        return "NaN";
-    return value < 0.0 ? nlohmann::json("-Infinity") : nlohmann::json("Infinity");
-}
+std::string bounded_utf8_prefix(std::string_view text, std::size_t byteLimit, bool &truncated);
+nlohmann::json inspect_script_float(double value);
 
 template <typename T>
 nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits &limits,
@@ -589,7 +504,7 @@ template <typename T>
 void append_script_field(ScriptInspectionResult &result, std::string_view name, const T &value,
                          const ScriptInspectionLimits &requestedLimits)
 {
-    const auto limits = normalize_inspection_limits(requestedLimits);
+    const auto limits = bounded_script_inspection_limits(requestedLimits);
     if (result.fields.size() >= limits.maxFields || result.outputTruncated)
     {
         ++result.omittedFieldCount;
@@ -609,7 +524,8 @@ void append_script_field(ScriptInspectionResult &result, std::string_view name, 
     const std::string_view kindName(script_field_kind_name(ScriptFieldTraits<Value>::kind));
     const std::size_t projectedBytes = name.size() + kindName.size() +
         reason.size() + jsonValue.dump().size() + 64;
-    if (projectedBytes > limits.maxOutputBytes - result.retainedOutputBytes)
+    if (result.retainedOutputBytes >= limits.maxOutputBytes ||
+        projectedBytes > limits.maxOutputBytes - result.retainedOutputBytes)
     {
         ++result.omittedFieldCount;
         result.outputTruncated = true;
@@ -626,10 +542,5 @@ template <typename Owner, typename T> ScriptFieldDescriptor describe_script_fiel
                                                                                   T Owner::*member)
 {
     return metadata_detail::describe_script_field(name, member);
-}
-
-inline ScriptInspectionLimits bounded_script_inspection_limits(ScriptInspectionLimits limits) noexcept
-{
-    return metadata_detail::normalize_inspection_limits(limits);
 }
 } // namespace platformator

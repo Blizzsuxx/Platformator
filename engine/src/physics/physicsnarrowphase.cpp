@@ -4,11 +4,9 @@
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
 #include "physics/physicsgeometry.h"
+#include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "rendering/debugdraw.h"
-
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/task_group.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -90,7 +88,7 @@ void PhysicsManager::emitNarrowPhaseDebugDraw() const
 #if PLATFORMATOR_ENABLE_DEBUG_TOOLS
     for (int32_t islandId : activeIslandIds)
     {
-        for (const ColliderPair *pair : persistentIslands[static_cast<size_t>(islandId)].contacts)
+        for (const ColliderPair *pair : scratch->persistentIslands[static_cast<size_t>(islandId)].contacts)
         {
             if (auto *collision = pair->getCollision())
             {
@@ -136,6 +134,7 @@ void PhysicsManager::narrowPhase()
     }
     else
     {
+        auto &narrowScratch = scratch->narrow;
         const size_t chunkCount = std::min<size_t>(32, (pairCount + 63) / 64);
         if (narrowScratch.transitionChunks.size() < chunkCount)
         {
@@ -144,44 +143,36 @@ void PhysicsManager::narrowPhase()
 #if PLATFORMATOR_ENABLE_WORK_PROBES
         narrowScratch.geometryCounts.assign(chunkCount, 0);
 #endif
-        const size_t base = pairCount / chunkCount;
-        const size_t rem = pairCount % chunkCount;
-
-        tbb::task_group_context context(tbb::task_group_context::isolated);
-        tbb::parallel_for(
-            size_t(0), chunkCount,
-            [&](size_t chunkIdx) {
-                auto &transitions = narrowScratch.transitionChunks[chunkIdx];
-                transitions.clear();
-                const size_t start = chunkIdx * base + std::min(chunkIdx, rem);
-                const size_t end = start + base + (chunkIdx < rem ? 1 : 0);
+        platformator_detail::parallelForIndexIsolated(size_t(0), chunkCount, [&](size_t chunkIdx) {
+            auto &transitions = narrowScratch.transitionChunks[chunkIdx];
+            transitions.clear();
+            const auto [start, end] = platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-                uint64_t tested = 0;
+            uint64_t tested = 0;
 #endif
-                for (size_t i = start; i < end; ++i)
+            for (size_t i = start; i < end; ++i)
+            {
+                if (i + 4 < end)
                 {
-                    if (i + 4 < end)
-                    {
-                        platformator_detail::prefetchColliderPair(pendingPairs[i + 4]);
-                    }
-                    ColliderPair *pair = pendingPairs[i];
-                    processNarrowPhasePair(pair);
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-                    if (pair->resultTestedGeometry)
-                    {
-                        ++tested;
-                    }
-#endif
-                    if (needsNarrowPhaseTransition(pair, noPendingBodyChanges))
-                    {
-                        transitions.push_back(pair);
-                    }
+                    platformator_detail::prefetchColliderPair(pendingPairs[i + 4]);
                 }
+                ColliderPair *pair = pendingPairs[i];
+                processNarrowPhasePair(pair);
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-                narrowScratch.geometryCounts[chunkIdx] = tested;
+                if (pair->resultTestedGeometry)
+                {
+                    ++tested;
+                }
 #endif
-            },
-            context);
+                if (needsNarrowPhaseTransition(pair, noPendingBodyChanges))
+                {
+                    transitions.push_back(pair);
+                }
+            }
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+            narrowScratch.geometryCounts[chunkIdx] = tested;
+#endif
+        });
 
 #if PLATFORMATOR_ENABLE_WORK_PROBES
         uint64_t totalTested = 0;

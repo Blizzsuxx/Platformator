@@ -155,12 +155,11 @@ Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 Rigidbody *Rigidbody::addForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (getIsSleeping() && force.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
+    this->force += force;
+    if (getIsSleeping() && this->force.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
     {
         wakeUp();
     }
-
-    this->force += force;
     return this;
 }
 
@@ -248,11 +247,17 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
     {
         platformator_detail::positive(mass, "dynamic mass");
     }
+    const bool wasNonDynamic = this->bodyType != BodyType::DYNAMIC;
     this->bodyType = bodyType;
     queueParticipationChange();
     if (bodyType != BodyType::DYNAMIC)
     {
         setIsSleeping(false);
+    }
+    else if (wasNonDynamic)
+    {
+        force = Eigen::Vector2f::Zero();
+        torque = 0.0f;
     }
     initialize();
     if (auto *object = getGameObject())
@@ -383,6 +388,7 @@ Rigidbody *Rigidbody::wakeUp()
 
 Rigidbody *Rigidbody::setSleepTimer(double sleepTimer)
 {
+    platformator_detail::nonnegative(sleepTimer, "body.sleepTimer");
     this->sleepTimer = sleepTimer;
     return this;
 }

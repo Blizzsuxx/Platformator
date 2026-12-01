@@ -369,7 +369,7 @@ void SegmentedIntervalList::repairProjectionFromIndexInternal(ProjectionProxy *p
         if (isProjectionKeyGreater(previousChunk->getPosition(previousIndex), previousChunk->getIsMaxima(previousIndex),
                                    pos, maxFlag))
         {
-            swap(previousChunk->get(previousIndex), previousIndex, projection, arrayIndex);
+            swap(previousChunk, previousChunk->get(previousIndex), previousIndex, chunk, projection, arrayIndex);
             chunk = previousChunk;
             arrayIndex = previousIndex;
             movedLeft = true;
@@ -394,7 +394,7 @@ void SegmentedIntervalList::repairProjectionFromIndexInternal(ProjectionProxy *p
 
         if (isProjectionKeyGreater(pos, maxFlag, nextChunk->getPosition(nextIndex), nextChunk->getIsMaxima(nextIndex)))
         {
-            swap(projection, arrayIndex, nextChunk->get(nextIndex), nextIndex);
+            swap(chunk, projection, arrayIndex, nextChunk, nextChunk->get(nextIndex), nextIndex);
             chunk = nextChunk;
             arrayIndex = nextIndex;
             continue;
@@ -497,10 +497,11 @@ void SegmentedIntervalList::remove(LocalSortArray *array, size_t index)
         return;
     }
 
+    LocalSortArray *leftChunk = array->getLeftChunk();
     LocalSortArray *chunkToDelete = array->tryMergeWithLeftChunk();
     if (chunkToDelete != nullptr)
     {
-        array = array->getLeftChunk();
+        array = leftChunk;
         eraseChunkFromList(chunkToDelete);
     }
     chunkToDelete = array->tryMergeWithRightChunk();
@@ -528,12 +529,9 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::find(ProjectionProxy 
     return {nullptr, SIZE_MAX};
 }
 
-void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyIndex,
-                                 ProjectionProxy *rightProxy, size_t rightProxyIndex)
+void SegmentedIntervalList::swap(LocalSortArray *leftChunk, ProjectionProxy *leftProxy, size_t leftProxyIndex,
+                                 LocalSortArray *rightChunk, ProjectionProxy *rightProxy, size_t rightProxyIndex)
 {
-    LocalSortArray *leftChunk = leftProxy->getChunk();
-    LocalSortArray *rightChunk = rightProxy->getChunk();
-
     const auto left = leftChunk->readSlot(leftProxyIndex, leftProxy);
     const auto right = rightChunk->readSlot(rightProxyIndex, rightProxy);
     leftChunk->swapSlots(leftProxyIndex, left, *rightChunk, rightProxyIndex, right);
@@ -656,11 +654,7 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
     {
         if (lowerChunk->getIsMaxima(i))
         {
-            Collider *other = lowerArr[i]->getCollider();
-            if (other != collider)
-            {
-                emit(collider, other);
-            }
+            emit(collider, lowerArr[i]->getCollider());
         }
     }
 
@@ -673,11 +667,7 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
         {
             if (!currentChunk->getIsMaxima(i))
             {
-                Collider *other = chunkArr[i]->getCollider();
-                if (other != collider)
-                {
-                    emit(collider, other);
-                }
+                emit(collider, chunkArr[i]->getCollider());
             }
         }
     }
@@ -687,11 +677,7 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
     {
         if (!upperChunk->getIsMaxima(i))
         {
-            Collider *other = upperArr[i]->getCollider();
-            if (other != collider)
-            {
-                emit(collider, other);
-            }
+            emit(collider, upperArr[i]->getCollider());
         }
     }
 }

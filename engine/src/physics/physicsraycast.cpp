@@ -76,8 +76,7 @@ bool rayIntersectsAABBInterval(const Eigen::Vector2f &origin, const Eigen::Vecto
     double tMin = 0.0;
     double tMax = dLimit;
     if (!clipRayToSlab(static_cast<double>(origin.x()), dir.x(), minX - tol, maxX + tol, tMin, tMax) ||
-        !clipRayToSlab(static_cast<double>(origin.y()), dir.y(), minY - tol, maxY + tol, tMin, tMax) ||
-        tMin > dLimit || tMax < 0.0)
+        !clipRayToSlab(static_cast<double>(origin.y()), dir.y(), minY - tol, maxY + tol, tMin, tMax))
     {
         return false;
     }
@@ -106,6 +105,9 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     if (originDistSq <= rSq)
     {
         // Origin starts inside or on the boundary of the circle: immediate hit at t = 0.
+        hitDistance = 0.0f;
+        hitPoint = origin;
+        hitNormal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
         return true;
     }
 
@@ -172,6 +174,9 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     if (std::abs(ox) <= dHalfW && std::abs(oy) <= dHalfH)
     {
         // Origin starts inside or on the boundary of the OBB: immediate hit at t = 0.
+        hitDistance = 0.0f;
+        hitPoint = origin;
+        hitNormal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
         return true;
     }
 
@@ -183,8 +188,7 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     double hitSign = 0.0;
 
     if (!clipRayToSlab(ox, dx, -dHalfW, dHalfW, tMin, tMax, 0, &hitAxis, &hitSign) ||
-        !clipRayToSlab(oy, dy, -dHalfH, dHalfH, tMin, tMax, 1, &hitAxis, &hitSign) ||
-        tMin > maxDist + maxTol || hitAxis < 0)
+        !clipRayToSlab(oy, dy, -dHalfH, dHalfH, tMin, tMax, 1, &hitAxis, &hitSign) || hitAxis < 0)
     {
         return false;
     }
@@ -241,10 +245,10 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
     const double aabbTol = std::max(1e-4, 1e-6 * maxCoord);
     const double maxDist = static_cast<double>(maxDistance);
     const double dLimit = std::min(maxDist, limit);
-    double aabbTMin = 0.0;
-    double aabbTMax = 0.0;
-    if (!rayIntersectsAABBInterval(origin, dir, dLimit, aabbMinX, aabbMaxX, aabbMinY, aabbMaxY, aabbTol, aabbTMin,
-                                   aabbTMax))
+    double unusedTMin = 0.0;
+    double unusedTMax = 0.0;
+    if (!rayIntersectsAABBInterval(origin, dir, dLimit, aabbMinX, aabbMaxX, aabbMinY, aabbMaxY, aabbTol, unusedTMin,
+                                   unusedTMax))
     {
         return false;
     }
@@ -257,8 +261,8 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
 
     const double maxTol = 1e-8 * std::max(1.0, maxDist);
     float hitDistance = 0.0f;
-    Eigen::Vector2f hitPoint = origin;
-    Eigen::Vector2f hitNormal(static_cast<float>(-dir.x()), static_cast<float>(-dir.y()));
+    Eigen::Vector2f hitPoint{};
+    Eigen::Vector2f hitNormal{};
 
     const ColliderType shape = collider->getColliderType();
     bool hit = false;
@@ -295,36 +299,58 @@ inline std::int64_t clampRayCellIndex(double position, double cellSize) noexcept
     return static_cast<std::int64_t>(std::clamp(std::floor(position / cellSize), minKey, maxKey));
 }
 
-template <typename CellVisitor>
-void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBounds, double cellSize, double ox,
-                      double oy, double dx, double dy, double tStart, double tEnd, const double &limit,
-                      double startX, double startY, double endX, double endY, std::int64_t startCx,
-                      std::int64_t startCy, std::int64_t endCx, std::int64_t endCy, std::int64_t maxSteps,
-                      const CellVisitor &visitCell)
+struct RayGridSegment
 {
-    const int stepX = (dx > 0.0) ? 1 : (dx < 0.0 ? -1 : 0);
-    const int stepY = (dy > 0.0) ? 1 : (dy < 0.0 ? -1 : 0);
+    double ox;
+    double oy;
+    double dx;
+    double dy;
+    double tStart;
+    double tEnd;
+    double startX;
+    double startY;
+    double endX;
+    double endY;
+    std::int64_t startCx;
+    std::int64_t startCy;
+    std::int64_t endCx;
+    std::int64_t endCy;
+    std::int64_t maxSteps;
+
+    double clampedEnd(double limit) const noexcept
+    {
+        return std::max(tStart, std::min(limit, tEnd));
+    }
+};
+
+template <typename CellVisitor>
+void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBounds, double cellSize,
+                      const RayGridSegment &seg, const double &limit, const CellVisitor &visitCell)
+{
+    const int stepX = (seg.dx > 0.0) ? 1 : (seg.dx < 0.0 ? -1 : 0);
+    const int stepY = (seg.dy > 0.0) ? 1 : (seg.dy < 0.0 ? -1 : 0);
     const double inf = std::numeric_limits<double>::infinity();
     double tDeltaX = inf;
     double tMaxX = inf;
     if (stepX != 0)
     {
-        tDeltaX = cellSize / std::abs(dx);
-        const double nextX = static_cast<double>(stepX > 0 ? (startCx + 1) : startCx) * cellSize;
-        tMaxX = std::max(tStart, (nextX - ox) / dx);
+        tDeltaX = cellSize / std::abs(seg.dx);
+        const double nextX = static_cast<double>(stepX > 0 ? (seg.startCx + 1) : seg.startCx) * cellSize;
+        tMaxX = std::max(seg.tStart, (nextX - seg.ox) / seg.dx);
     }
     double tDeltaY = inf;
     double tMaxY = inf;
     if (stepY != 0)
     {
-        tDeltaY = cellSize / std::abs(dy);
-        const double nextY = static_cast<double>(stepY > 0 ? (startCy + 1) : startCy) * cellSize;
-        tMaxY = std::max(tStart, (nextY - oy) / dy);
+        tDeltaY = cellSize / std::abs(seg.dy);
+        const double nextY = static_cast<double>(stepY > 0 ? (seg.startCy + 1) : seg.startCy) * cellSize;
+        tMaxY = std::max(seg.tStart, (nextY - seg.oy) / seg.dy);
     }
 
-    const double maxAbsCoord = std::max({1.0, std::abs(startX), std::abs(startY), std::abs(endX), std::abs(endY)});
+    const double maxAbsCoord =
+        std::max({1.0, std::abs(seg.startX), std::abs(seg.startY), std::abs(seg.endX), std::abs(seg.endY)});
     const double boundaryCoordEps = std::max(1e-4, 1e-6 * maxAbsCoord);
-    const double tCornerEps = 1e-7 * std::max(1.0, tEnd) + 1e-12;
+    const double tCornerEps = 1e-7 * std::max(1.0, seg.tEnd) + 1e-12;
 
     std::array<GridCellKey, 16> recentCells{};
     size_t recentCount = 0;
@@ -354,41 +380,41 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
         }
     };
 
-    const auto sMinCx = clampRayCellIndex(startX - boundaryCoordEps, cellSize);
-    const auto sMaxCx = clampRayCellIndex(startX + boundaryCoordEps, cellSize);
-    const auto sMinCy = clampRayCellIndex(startY - boundaryCoordEps, cellSize);
-    const auto sMaxCy = clampRayCellIndex(startY + boundaryCoordEps, cellSize);
+    const auto sMinCx = clampRayCellIndex(seg.startX - boundaryCoordEps, cellSize);
+    const auto sMaxCx = clampRayCellIndex(seg.startX + boundaryCoordEps, cellSize);
+    const auto sMinCy = clampRayCellIndex(seg.startY - boundaryCoordEps, cellSize);
+    const auto sMaxCy = clampRayCellIndex(seg.startY + boundaryCoordEps, cellSize);
     for (auto bx = std::max(sMinCx, std::int64_t{activeBounds.minX}); bx <= sMaxCx && bx <= activeBounds.maxX; ++bx)
     {
         for (auto by = std::max(sMinCy, std::int64_t{activeBounds.minY}); by <= sMaxCy && by <= activeBounds.maxY; ++by)
         {
-            const bool behindX = stepX != 0 && (bx - startCx) * stepX < 0;
-            const bool behindY = stepY != 0 && (by - startCy) * stepY < 0;
+            const bool behindX = stepX != 0 && (bx - seg.startCx) * stepX < 0;
+            const bool behindY = stepY != 0 && (by - seg.startCy) * stepY < 0;
             if (behindX || behindY)
             {
-                visitOnce(bx, by, tStart, tStart);
+                visitOnce(bx, by, seg.tStart, seg.tStart);
             }
         }
     }
-    const auto parallelAltCx = sMinCx == startCx ? sMaxCx : sMinCx;
+    const auto parallelAltCx = sMinCx == seg.startCx ? sMaxCx : sMinCx;
     const bool hasParallelAltX = (stepX == 0 && sMinCx != sMaxCx);
-    const auto parallelAltCy = sMinCy == startCy ? sMaxCy : sMinCy;
+    const auto parallelAltCy = sMinCy == seg.startCy ? sMaxCy : sMinCy;
     const bool hasParallelAltY = (stepY == 0 && sMinCy != sMaxCy);
 
-    auto cx = startCx;
-    auto cy = startCy;
-    double tCellEnter = tStart;
-    const std::int64_t stepBudget = maxSteps + 4;
+    auto cx = seg.startCx;
+    auto cy = seg.startCy;
+    double tCellEnter = seg.tStart;
+    const std::int64_t stepBudget = seg.maxSteps + 4;
     for (std::int64_t step = 0; step <= stepBudget; ++step)
     {
-        const double activeEnd = std::clamp(std::min(limit, tEnd), tStart, tEnd);
+        const double activeEnd = seg.clampedEnd(limit);
         const double tLimitEnd = activeEnd + tCornerEps;
         if (tCellEnter > tLimitEnd)
         {
             break;
         }
 
-        const double t0 = std::clamp(tCellEnter, tStart, activeEnd);
+        const double t0 = std::clamp(tCellEnter, seg.tStart, activeEnd);
         const double t1 = std::clamp(std::min({activeEnd, tMaxX, tMaxY}), t0, activeEnd);
         visitOnce(cx, cy, t0, t1);
         if (hasParallelAltX)
@@ -400,9 +426,9 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
             visitOnce(cx, parallelAltCy, t0, t1);
         }
 
-        const double postHitEnd = std::clamp(std::min(limit, tEnd), tStart, tEnd);
+        const double postHitEnd = seg.clampedEnd(limit);
         const double postHitLimit = postHitEnd + tCornerEps;
-        if (cx == endCx && cy == endCy && tMaxX > postHitLimit && tMaxY > postHitLimit)
+        if (cx == seg.endCx && cy == seg.endCy && tMaxX > postHitLimit && tMaxY > postHitLimit)
         {
             break;
         }
@@ -413,7 +439,7 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
             {
                 break;
             }
-            const double tC0 = std::clamp(std::min(tMaxX, tMaxY), tStart, postHitEnd);
+            const double tC0 = std::clamp(std::min(tMaxX, tMaxY), seg.tStart, postHitEnd);
             const double tC1 = std::clamp(std::max(tMaxX, tMaxY), tC0, postHitEnd);
             visitOnce(cx + stepX, cy, tC0, tC1);
             visitOnce(cx, cy + stepY, tC0, tC1);
@@ -445,9 +471,9 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
         }
     }
 
-    const double finalEnd = std::clamp(std::min(limit, tEnd), tStart, tEnd);
-    const double finalX = ox + finalEnd * dx;
-    const double finalY = oy + finalEnd * dy;
+    const double finalEnd = seg.clampedEnd(limit);
+    const double finalX = seg.ox + finalEnd * seg.dx;
+    const double finalY = seg.oy + finalEnd * seg.dy;
     const auto eMinCx = std::max(clampRayCellIndex(finalX - boundaryCoordEps, cellSize), std::int64_t{activeBounds.minX});
     const auto eMaxCx = std::min(clampRayCellIndex(finalX + boundaryCoordEps, cellSize), std::int64_t{activeBounds.maxX});
     const auto eMinCy = std::max(clampRayCellIndex(finalY - boundaryCoordEps, cellSize), std::int64_t{activeBounds.minY});
@@ -500,10 +526,9 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     const double gridMinY = static_cast<double>(activeBounds.minY) * cellSize;
     const double gridMaxY = static_cast<double>(activeBounds.maxY + 1) * cellSize;
 
-    double tGridStart = 0.0;
-    double tGridEnd = 0.0;
-    if (!rayIntersectsAABBInterval(origin, dir, limit, gridMinX, gridMaxX, gridMinY, gridMaxY, 1.0, tGridStart,
-                                   tGridEnd))
+    double tStart = 0.0;
+    double tEnd = 0.0;
+    if (!rayIntersectsAABBInterval(origin, dir, limit, gridMinX, gridMaxX, gridMinY, gridMaxY, 1.0, tStart, tEnd))
     {
         return;
     }
@@ -512,19 +537,10 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     const double oy = static_cast<double>(origin.y());
     const double dx = dir.x();
     const double dy = dir.y();
-
-    const double tStart = std::max(0.0, tGridStart);
-    const double tEnd = std::min(limit, tGridEnd);
-    if (tStart > tEnd)
-    {
-        return;
-    }
-
     const double startX = ox + tStart * dx;
     const double startY = oy + tStart * dy;
     const double endX = ox + tEnd * dx;
     const double endY = oy + tEnd * dy;
-
     const auto startCx = clampRayCellIndex(startX, cellSize);
     const auto startCy = clampRayCellIndex(startY, cellSize);
     const auto endCx = clampRayCellIndex(endX, cellSize);
@@ -534,8 +550,9 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     constexpr std::int64_t kMaxGridDdaSteps = 65536;
     if (maxSteps <= kMaxGridDdaSteps)
     {
-        visitRayCellsDDA(cells, activeBounds, cellSize, ox, oy, dx, dy, tStart, tEnd, limit, startX, startY, endX,
-                         endY, startCx, startCy, endCx, endCy, maxSteps, visitCell);
+        const RayGridSegment seg{ox,     oy,     dx,      dy,      tStart, tEnd,   startX,  startY,
+                                 endX,   endY,   startCx, startCy, endCx,  endCy,  maxSteps};
+        visitRayCellsDDA(cells, activeBounds, cellSize, seg, limit, visitCell);
         return;
     }
 

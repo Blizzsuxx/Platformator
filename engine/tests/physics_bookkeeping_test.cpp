@@ -1,5 +1,6 @@
 #include "core/gamemanager.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicssolver_simd.h"
 #include "core/runtimeaccess.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES

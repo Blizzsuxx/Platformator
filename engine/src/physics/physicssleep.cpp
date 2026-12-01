@@ -2,10 +2,10 @@
 
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
+#include "physics/physicssolvertypes.h"
+#include "physics/physicstaskcontext.h"
 
 #include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/task_group.h>
 
 #include <algorithm>
 #include <atomic>
@@ -32,7 +32,7 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
                                               bool hasMovingKinematics, SleepScratch &scratch,
                                               std::vector<Rigidbody *> &toSleep)
 {
-    // Mixed island (some bodies supported, some unsupported): preserve exact sleep-candidate connectivity.
+    // Mixed island (some bodies unsupported or already sleeping): preserve exact sleep-candidate connectivity.
     const size_t bodyCount = island.bodies.size();
     scratch.dsu.reset(bodyCount);
     scratch.compQuiet.assign(bodyCount, 1);
@@ -67,29 +67,29 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
         scratch.compTimer[root] = std::min(scratch.compTimer[root], body->getSleepTimer());
     }
 
-    if (hasMovingKinematics)
+    const auto disturbsCandidate = [hasMovingKinematics](const Rigidbody *rb) {
+        return (hasMovingKinematics && rb->isMovingKinematic()) || (rb->isAwakeDynamic() && !isBodyQuiet(rb));
+    };
+    for (const ColliderPair *pair : island.contacts)
     {
-        for (const ColliderPair *pair : island.contacts)
+        if (pair->getCollision() == nullptr)
         {
-            if (pair->getCollision() == nullptr)
-            {
-                continue;
-            }
-            const auto [rbA, rbB] = pairRigidbodies(pair);
-            if (rbA == nullptr || rbB == nullptr)
-            {
-                continue;
-            }
-            if (rbA->isMovingKinematic() && rbB->solverIslandId == island.id &&
-                rbB->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
-            {
-                scratch.compQuiet[scratch.dsu.find(rbB->solverIslandBodyIndex)] = 0;
-            }
-            if (rbB->isMovingKinematic() && rbA->solverIslandId == island.id &&
-                rbA->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
-            {
-                scratch.compQuiet[scratch.dsu.find(rbA->solverIslandBodyIndex)] = 0;
-            }
+            continue;
+        }
+        const auto [rbA, rbB] = pairRigidbodies(pair);
+        if (rbA == nullptr || rbB == nullptr)
+        {
+            continue;
+        }
+        if (rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX && disturbsCandidate(rbA) &&
+            rbB->solverIslandId == island.id && rbB->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
+        {
+            scratch.compQuiet[scratch.dsu.find(rbB->solverIslandBodyIndex)] = 0;
+        }
+        if (rbB->sleepCandidateIndex == Rigidbody::INVALID_INDEX && disturbsCandidate(rbB) &&
+            rbA->solverIslandId == island.id && rbA->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
+        {
+            scratch.compQuiet[scratch.dsu.find(rbA->solverIslandBodyIndex)] = 0;
         }
     }
 
@@ -187,7 +187,8 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
         return;
     }
 
-    auto &bodiesToSleep = bodiesToSleepScratch;
+    auto &persistentIslands = scratch->persistentIslands;
+    auto &bodiesToSleep = scratch->bodiesToSleep;
     bodiesToSleep.clear();
     size_t visitedCandidates = 0;
     const bool runParallel = activeIslandIds.size() >= 32 && hasParallelPhysicsWorkers();
@@ -198,20 +199,19 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
         for (int32_t islandId : activeIslandIds)
         {
             visitedCandidates += evaluateIslandSleep(persistentIslands[static_cast<size_t>(islandId)], timeDelta,
-                                                     hasMovingKinematics, serialSleepScratch, bodiesToSleep);
+                                                     hasMovingKinematics, scratch->serialSleep, bodiesToSleep);
         }
     }
     else
     {
+        auto &parallelSleepScratch = scratch->parallelSleep;
         for (auto &local : parallelSleepScratch)
         {
             local.toSleep.clear();
         }
         std::atomic<size_t> parallelVisited{0};
-        tbb::task_group_context context(tbb::task_group_context::isolated);
-        tbb::parallel_for(
-            tbb::blocked_range<size_t>(0, activeIslandIds.size(), 16),
-            [&](const auto &range) {
+        platformator_detail::parallelForIsolated(
+            tbb::blocked_range<size_t>(0, activeIslandIds.size(), 16), [&](const auto &range) {
                 auto &localScratch = parallelSleepScratch.local();
                 size_t localCount = 0;
                 for (size_t i = range.begin(); i != range.end(); ++i)
@@ -224,8 +224,7 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
                 {
                     parallelVisited.fetch_add(localCount, std::memory_order_relaxed);
                 }
-            },
-            context);
+            });
         visitedCandidates = parallelVisited.load(std::memory_order_relaxed);
         for (auto &local : parallelSleepScratch)
         {

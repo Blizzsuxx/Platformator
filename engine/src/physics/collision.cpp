@@ -88,7 +88,7 @@ bool Collision::isVerticalCollision() const
 {
     const Eigen::Vector2f &gravityVectorNormalized =
         platformator_detail::RuntimeAccess::physicsManager()->getGravityVectorNormalized();
-    return std::abs(normal.dot(-gravityVectorNormalized)) >= SUPPORT_NORMAL_THRESHOLD;
+    return std::abs(normal.dot(gravityVectorNormalized)) >= SUPPORT_NORMAL_THRESHOLD;
 }
 
 bool Collision::isHorizontalCollision() const

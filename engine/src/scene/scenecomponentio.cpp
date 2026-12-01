@@ -71,15 +71,6 @@ nlohmann::json serializeColliderBase(const Collider &collider)
                           {"collisionMask", collider.getCollisionMask()}};
 }
 
-void deserializeColliderBase(const nlohmann::json &j, Collider &collider)
-{
-    collider.setId(j.at("id").get<int>());
-    collider.setOffset(j.at("offset").get<Eigen::Vector2f>());
-    collider.setIsTrigger(j.at("trigger").get<bool>());
-    collider.setCollisionGroup(j.at("collisionGroup").get<uint64_t>());
-    collider.setCollisionMask(j.at("collisionMask").get<uint64_t>());
-}
-
 template <typename IntT>
 IntT parseCheckedJsonInt(const nlohmann::json &value, const std::string &fieldName, const char *rangeText)
 {
@@ -97,12 +88,34 @@ IntT parseCheckedJsonInt(const nlohmann::json &value, const std::string &fieldNa
         return static_cast<IntT>(unsignedValue);
     }
     const auto signedValue = value.get<std::int64_t>();
-    if (signedValue < static_cast<std::int64_t>(std::numeric_limits<IntT>::min()) ||
-        signedValue > static_cast<std::int64_t>(std::numeric_limits<IntT>::max()))
+    if constexpr (std::is_unsigned_v<IntT>)
     {
-        throw std::out_of_range(fieldName + " is outside " + rangeText);
+        if (signedValue < 0 || static_cast<std::uint64_t>(signedValue) > std::numeric_limits<IntT>::max())
+        {
+            throw std::out_of_range(fieldName + " is outside " + rangeText);
+        }
+        return static_cast<IntT>(signedValue);
     }
-    return static_cast<IntT>(signedValue);
+    else
+    {
+        if (signedValue < static_cast<std::int64_t>(std::numeric_limits<IntT>::min()) ||
+            signedValue > static_cast<std::int64_t>(std::numeric_limits<IntT>::max()))
+        {
+            throw std::out_of_range(fieldName + " is outside " + rangeText);
+        }
+        return static_cast<IntT>(signedValue);
+    }
+}
+
+void deserializeColliderBase(const nlohmann::json &j, Collider &collider)
+{
+    collider.setId(j.at("id").get<int>());
+    collider.setOffset(j.at("offset").get<Eigen::Vector2f>());
+    collider.setIsTrigger(j.at("trigger").get<bool>());
+    collider.setCollisionGroup(
+        parseCheckedJsonInt<uint64_t>(j.at("collisionGroup"), "collider.collisionGroup", "[0, uint64_max]"));
+    collider.setCollisionMask(
+        parseCheckedJsonInt<uint64_t>(j.at("collisionMask"), "collider.collisionMask", "[0, uint64_max]"));
 }
 
 template <typename T> void pushComponentIfPresent(nlohmann::json &components, const GameObject &gameObject)
@@ -229,7 +242,8 @@ void deserialize(const nlohmann::json &j, Animator &animator, platformator::Refe
         animationClipFilePath.empty() ? nullptr : resolver.loadAnimationClip(animationClipFilePath);
     animator.setCurrentClip(clip);
 
-    animator.setCurrentFrameIndex(j.at("currentFrameIndex").get<size_t>());
+    animator.setCurrentFrameIndex(
+        parseCheckedJsonInt<size_t>(j.at("currentFrameIndex"), "animator.currentFrameIndex", "[0, size_max]"));
     animator.setPlaybackSpeed(j.at("playbackSpeed").get<float>());
     bool playing;
     j.at("playing").get_to(playing);
@@ -483,8 +497,6 @@ std::unique_ptr<Component> platformator_detail::deserializeComponent(const nlohm
     case AUDIO:
         return readComponent<Audio>(entry, resolver);
     case CAMERA:
-        positive(entry.at("width").get<float>(), "camera.width");
-        positive(entry.at("height").get<float>(), "camera.height");
         return readComponent<Camera>(entry);
     case COLLIDER:
         switch (entry.at("colliderType").get<int>())

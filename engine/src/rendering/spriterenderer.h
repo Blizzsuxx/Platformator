@@ -10,10 +10,6 @@
 
 #include "rendering/renderculling.h"
 
-#ifndef PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-#define PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES 0
-#endif
-
 class Camera;
 class Sprite;
 
@@ -22,21 +18,6 @@ namespace platformator_detail
 class SpriteRenderer
 {
   public:
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    enum class BenchmarkSpriteOrderMode
-    {
-        DefaultRebuild,
-        ForcedFullSort,
-        SingleEntryRepair
-    };
-
-    struct BenchmarkOrderTiming
-    {
-        std::uint64_t calls = 0;
-        std::uint64_t totalNs = 0;
-    };
-#endif
-
     struct RenderFallbackCounts
     {
         std::size_t mappingFallbacks = 0;
@@ -54,12 +35,6 @@ class SpriteRenderer
     void publishCapacityObservation() const noexcept;
     void render(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera, const SpriteRenderView &view);
     RenderFallbackCounts getObservedFallbackCounts() const noexcept;
-
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    void setBenchmarkSpriteOrderMode(BenchmarkSpriteOrderMode mode) noexcept;
-    BenchmarkOrderTiming consumeBenchmarkOrderTiming() noexcept;
-    BenchmarkOrderTiming consumeBenchmarkSelectionTiming() noexcept;
-#endif
 
   private:
     struct SpriteDrawEntry
@@ -111,21 +86,12 @@ class SpriteRenderer
         std::vector<SpriteDrawEntry> entries;
         uint64_t nextSequence = 1;
         Selection preparedSelection;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-        BenchmarkSpriteOrderMode orderMode = BenchmarkSpriteOrderMode::DefaultRebuild;
-        size_t singleEditSlot = 0;
-        BenchmarkOrderTiming benchmarkTiming{};
-        bool singleEditCandidateValid = false;
-#endif
         bool orderDirty = true;
 
         void invalidateForPopulationChange() noexcept
         {
             entries.clear();
             orderDirty = true;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-            singleEditCandidateValid = false;
-#endif
             preparedSelection = {};
         }
 
@@ -135,28 +101,18 @@ class SpriteRenderer
             std::vector<uint64_t>().swap(sequenceBySlot);
             std::vector<SpriteDrawEntry>().swap(entries);
             nextSequence = 1;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-            singleEditSlot = 0;
-            benchmarkTiming = {};
-#endif
         }
     };
 
     RenderFallbackCounts observedFallbackCounts{};
     std::unique_ptr<RenderCullingState> renderCullingState;
     std::optional<SpriteDrawOrder> spriteDrawOrder;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    BenchmarkOrderTiming benchmarkSelectionTiming{};
-#endif
 
     // Sprite slots also index the culling records and draw-order registration sequences when enabled.
     std::vector<Sprite *> spriteComponents;
     std::vector<SDL_Vertex> spriteBatchVertices;
     std::vector<int> spriteBatchIndices;
 
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    bool trySingleEntryRepair(SpriteDrawOrder &order, size_t population);
-#endif
     Sprite *resolveCullingRecordSprite(RenderCullingState::RecordIndex index,
                                        const RenderCullingState::Record &record) const;
     Sprite *refreshCullingRecord(Camera &camera, const SpriteRenderView &view, RenderCullingState::RecordIndex index);

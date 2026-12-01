@@ -26,11 +26,6 @@ class SDLWindow
         bool headless = false;
     };
 
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    using BenchmarkSpriteOrderMode = platformator_detail::SpriteRenderer::BenchmarkSpriteOrderMode;
-    using BenchmarkOrderTiming = platformator_detail::SpriteRenderer::BenchmarkOrderTiming;
-#endif
-
     using RenderFallbackCounts = platformator_detail::SpriteRenderer::RenderFallbackCounts;
 
     SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
@@ -114,20 +109,6 @@ class SDLWindow
     {
         spriteRenderer.orderChanged(sprite);
     }
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    void setBenchmarkSpriteOrderMode(BenchmarkSpriteOrderMode mode) noexcept
-    {
-        spriteRenderer.setBenchmarkSpriteOrderMode(mode);
-    }
-    BenchmarkOrderTiming consumeBenchmarkOrderTiming() noexcept
-    {
-        return spriteRenderer.consumeBenchmarkOrderTiming();
-    }
-    BenchmarkOrderTiming consumeBenchmarkSelectionTiming() noexcept
-    {
-        return spriteRenderer.consumeBenchmarkSelectionTiming();
-    }
-#endif
     void clearSceneComponents() noexcept;
 
     bool shouldSimulateFrame() const;

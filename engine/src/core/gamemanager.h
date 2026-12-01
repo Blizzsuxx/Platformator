@@ -216,10 +216,11 @@ class GameManager
     void clearAllSceneObjects(std::exception_ptr &error);
     void commitSceneTransition(SceneRequest selected);
     void reconcilePending(std::exception_ptr &error);
-    void drainRetirements(std::exception_ptr &error);
-    bool hasRetiredScripts() const;
-    void deliverRetirementDestructionCallbacks(std::exception_ptr &error);
-    void deleteRetiredEntities();
+    void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
+    bool hasRetiredScripts(const std::vector<GameObject *> *extraObjects = nullptr) const;
+    void deliverRetirementDestructionCallbacks(std::exception_ptr &error,
+                                               const std::vector<GameObject *> *extraObjects = nullptr);
+    void deleteRetiredEntities(const std::vector<GameObject *> *extraObjects = nullptr);
     void runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error);
 
     // Component subsystem registration

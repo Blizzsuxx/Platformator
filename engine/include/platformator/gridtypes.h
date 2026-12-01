@@ -54,8 +54,7 @@ struct GridCellRange
 
     bool getIsValid() const
     {
-        return minX != INT_MAX && maxX != INT_MIN && minY != INT_MAX && maxY != INT_MIN &&
-               minX <= maxX && minY <= maxY;
+        return minX > INT_MIN && maxX < INT_MAX && minY > INT_MIN && maxY < INT_MAX && minX <= maxX && minY <= maxY;
     }
 
     bool operator==(const GridCellRange &other) const
@@ -102,28 +101,19 @@ struct GridCellRange
     template <typename Fn>
     void forEachDifference(const GridCellRange &other, Fn &&fn) const
     {
-        if (!intersects(other))
+        const GridCellRange overlap = intersection(other);
+        if (!overlap.getIsValid())
         {
             forEachCell(std::forward<Fn>(fn));
             return;
         }
 
-        GridCellRange overlap = intersection(other);
-
-        auto emitBand = [&](int bandMinX, int bandMaxX, int bandMinY, int bandMaxY)
-        {
+        auto emitBand = [&](int bandMinX, int bandMaxX, int bandMinY, int bandMaxY) {
             if (bandMinX > bandMaxX || bandMinY > bandMaxY)
             {
                 return;
             }
-
-            for (int x = bandMinX; x <= bandMaxX; ++x)
-            {
-                for (int y = bandMinY; y <= bandMaxY; ++y)
-                {
-                    fn(GridCellKey(x, y));
-                }
-            }
+            GridCellRange(bandMinX, bandMaxX, bandMinY, bandMaxY).forEachCell(fn);
         };
 
         emitBand(minX, overlap.minX - 1, minY, maxY);

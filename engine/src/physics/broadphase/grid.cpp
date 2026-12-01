@@ -324,14 +324,11 @@ void Grid::recomputeActiveCellBounds() const noexcept
 
 void Grid::dequeuePairFromNarrowPhase(ColliderPair *pair)
 {
-    if (pair == nullptr || !pair->getIsQueuedForNarrowPhase())
+    if (pair == nullptr)
     {
         return;
     }
-
-    swapRemoveIndexed(
-        pendingNarrowPhasePairs, pair, [](const ColliderPair *p) { return p->getNarrowPhaseQueueIndex(); },
-        [](ColliderPair *p, size_t idx) { p->setNarrowPhaseQueueIndex(idx); });
+    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, false);
 }
 
 namespace
@@ -361,13 +358,11 @@ void Grid::queuePairsForCollider(Collider *collider)
 
 void Grid::queuePairForNarrowPhase(ColliderPair *pair)
 {
-    if (pair == nullptr || pair->getIsQueuedForNarrowPhase())
+    if (pair == nullptr)
     {
         return;
     }
-
-    pair->setNarrowPhaseQueueIndex(pendingNarrowPhasePairs.size());
-    pendingNarrowPhasePairs.push_back(pair);
+    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
 }
 
 const std::vector<ColliderPair *> *Grid::getPendingNarrowPhasePairs() const
@@ -742,11 +737,8 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
     }
     else
     {
-        const size_t base = opCount / prepChunkCount;
-        const size_t rem = opCount % prepChunkCount;
         tbb::parallel_for(size_t(0), prepChunkCount, [&](size_t chunkIdx) {
-            const size_t start = chunkIdx * base + std::min(chunkIdx, rem);
-            const size_t end = start + base + (chunkIdx < rem ? 1 : 0);
+            const auto [start, end] = platformator_detail::balancedChunkRange(chunkIdx, opCount, prepChunkCount);
             prepRange(start, end, scratch.structuralWorkChunks[chunkIdx]);
         });
     }
@@ -756,14 +748,28 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
         const float desiredCellSize = selectQuantizedCellSize(pendingColliderOperations);
         if (desiredCellSize != cellSize)
         {
-            cellSize = desiredCellSize;
-            forEachIndexParallelOrSerial(opCount, GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD, [&](size_t i) {
-                Collider *collider = pendingColliderOperations[i];
-                if (collider->desiredInGrid)
-                {
-                    collider->calculateGridCellRange(cellSize);
-                }
-            });
+            const float previousCellSize = cellSize;
+            try
+            {
+                forEachIndexParallelOrSerial(opCount, GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD, [&](size_t i) {
+                    Collider *collider = pendingColliderOperations[i];
+                    if (collider->desiredInGrid)
+                    {
+                        collider->calculateGridCellRange(desiredCellSize);
+                    }
+                });
+                cellSize = desiredCellSize;
+            }
+            catch (const std::out_of_range &)
+            {
+                forEachIndexParallelOrSerial(opCount, GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD, [&](size_t i) {
+                    Collider *collider = pendingColliderOperations[i];
+                    if (collider->desiredInGrid)
+                    {
+                        collider->calculateGridCellRange(previousCellSize);
+                    }
+                });
+            }
         }
     }
     return prepChunkCount;
@@ -864,14 +870,9 @@ void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs
     if (useUniformChunks)
     {
         const size_t chunkCount = std::min<size_t>(32, (opCount + 127) / 128);
-        const size_t base = opCount / chunkCount;
-        const size_t rem = opCount % chunkCount;
-        size_t cursor = 0;
         for (size_t c = 0; c < chunkCount; ++c)
         {
-            const size_t len = base + (c < rem ? 1 : 0);
-            scratch.pairQueueRanges.emplace_back(cursor, cursor + len);
-            cursor += len;
+            scratch.pairQueueRanges.push_back(platformator_detail::balancedChunkRange(c, opCount, chunkCount));
         }
     }
     else
@@ -1069,16 +1070,15 @@ void Grid::clearAll()
         collider->gridQueueIndex = Collider::INVALID_INDEX;
         collider->cachedCellCount = 0;
     }
-    for (auto &cellEntry : cells)
-    {
-        cellEntry.second.getAABB()->forEachRegisteredCollider([](Collider *collider) {
+    cells.forEach([](const GridCellKey &, GridCell &cell) {
+        cell.getAABB()->forEachRegisteredCollider([](Collider *collider) {
             collider->setIsRegisteredInGrid(false);
             collider->invalidateFatBounds();
             collider->desiredInGrid = false;
             collider->dirty = 0;
             collider->cachedCellCount = 0;
         });
-    }
+    });
     candidateCollisions.forEach([](const ColliderPair &pair) {
         pair.getObjectA()->adjacentPairs.clear();
         pair.getObjectB()->adjacentPairs.clear();

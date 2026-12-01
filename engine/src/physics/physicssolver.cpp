@@ -5,16 +5,16 @@
 #include "core/constants.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
-
-#include <oneapi/tbb/global_control.h>
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
+#include "physics/physicssolvertypes.h"
+#include "physics/physicstaskcontext.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <numbers>
+
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64)
+#include <xmmintrin.h>
+#endif
 
 // ============================================================================
 // Soft-Step Parameters & Body Integration Helpers
@@ -51,17 +51,10 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
     return params;
 }
 
-PhysicsManager::SolverBodyForce PhysicsManager::makeBodyForce(const Rigidbody *rb) const noexcept
-{
-    const Eigen::Vector2f accel =
-        rb->getForce() * rb->getInverseMass() + (rb->getGravity() ? gravityVector : Eigen::Vector2f::Zero());
-    const float angAccel = rb->getTorque() * rb->getInverseMomentOfInertia();
-    return SolverBodyForce{accel.x(), accel.y(), angAccel, 0.0f};
-}
-
 void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> &writable,
                                           const std::vector<SolverBodyState> &states) noexcept
 {
+    auto &solverBodyDeltas = scratch->solverBodyDeltas;
     for (const WritableSolverBody &entry : writable)
     {
         const SolverBodyState &state = states[entry.localIndex];
@@ -78,7 +71,7 @@ void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> 
 void PhysicsManager::integrateSolverVelocities(SolverBodyState *states, const SolverBodyForce *forces,
                                                size_t begin, size_t end, float h) noexcept
 {
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64)
     const __m128 hVec = _mm_setr_ps(h, h, h, 0.0f);
     for (size_t i = begin; i < end; ++i)
     {
@@ -98,7 +91,7 @@ void PhysicsManager::integrateSolverVelocities(SolverBodyState *states, const So
 
 void PhysicsManager::integrateSolverPositions(SolverBodyState *states, size_t begin, size_t end, float h) noexcept
 {
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64)
     const __m128 hVec = _mm_setr_ps(h, h, h, 0.0f);
     for (size_t i = begin; i < end; ++i)
     {
@@ -124,11 +117,10 @@ void PhysicsManager::stepDynamics(double timeDelta)
 {
     solveDynamics(timeDelta);
     commitMovedBodies(timeDelta);
-    reconcileChangedBodies();
     updateSleepingStates(timeDelta);
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
-    PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, countAwakeDynamicBodies());
+    PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
 #endif
 }
 
@@ -136,11 +128,13 @@ void PhysicsManager::solveDynamics(double timeDelta)
 {
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     resolveKinematicPairs();
+    reconcileChangedBodies();
     splitDirtyIslands();
     wakePersistentIslandEndpoints();
     reconcileChangedBodies();
 
     PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());
+    auto &solverBodyDeltas = scratch->solverBodyDeltas;
     // Only deltas written during this solve may be committed by the movement pass.
     // Contact loss and reused registration slots both fall back to fresh integration.
     if (++solverStep == 0)
@@ -168,8 +162,9 @@ void PhysicsManager::solveDynamics(double timeDelta)
 
 void PhysicsManager::buildIslandWorkUnits()
 {
-    auto &bucketed = scheduleScratch.bucketedIslandIds;
-    auto &workUnits = scheduleScratch.islandWorkUnits;
+    const auto &persistentIslands = scratch->persistentIslands;
+    auto &bucketed = scratch->schedule.bucketedIslandIds;
+    auto &workUnits = scratch->schedule.islandWorkUnits;
     const size_t n = activeIslandIds.size();
     bucketed.resize(n);
     workUnits.clear();
@@ -221,29 +216,30 @@ void PhysicsManager::buildIslandWorkUnits()
             }
             if (minCount >= 2 && maxCount <= minCount * 2 + 12)
             {
-                workUnits.push_back(IslandWorkUnit{static_cast<uint32_t>(idx), static_cast<uint8_t>(groupSize),
-                                                   static_cast<uint32_t>(sumCount)});
+                workUnits.push_back(platformator_detail::IslandWorkUnit{
+                    static_cast<uint32_t>(idx), static_cast<uint8_t>(groupSize), static_cast<uint32_t>(sumCount)});
                 idx += groupSize;
                 continue;
             }
         }
         const size_t c = persistentIslands[static_cast<size_t>(bucketed[idx])].contacts.size();
-        workUnits.push_back(IslandWorkUnit{static_cast<uint32_t>(idx), 1, static_cast<uint32_t>(c)});
+        workUnits.push_back(platformator_detail::IslandWorkUnit{static_cast<uint32_t>(idx), 1, static_cast<uint32_t>(c)});
         ++idx;
     }
 }
 
 void PhysicsManager::executeIslandWorkUnits(size_t beginUnit, size_t endUnit, const SoftStepParams &params,
-                                            IslandSolverScratch &scratch)
+                                            IslandSolverScratch &solverScratch)
 {
-    const auto &bucketed = scheduleScratch.bucketedIslandIds;
-    const auto &workUnits = scheduleScratch.islandWorkUnits;
+    const auto &persistentIslands = scratch->persistentIslands;
+    const auto &bucketed = scratch->schedule.bucketedIslandIds;
+    const auto &workUnits = scratch->schedule.islandWorkUnits;
     for (size_t u = beginUnit; u < endUnit; ++u)
     {
-        const IslandWorkUnit &unit = workUnits[u];
+        const auto &unit = workUnits[u];
         if (unit.count > 1)
         {
-            if (solvePersistentIslandGroup8(bucketed.data() + unit.begin, unit.count, params, scratch))
+            if (solvePersistentIslandGroup8(bucketed.data() + unit.begin, unit.count, params, solverScratch))
             {
                 continue;
             }
@@ -251,7 +247,7 @@ void PhysicsManager::executeIslandWorkUnits(size_t beginUnit, size_t endUnit, co
         for (size_t k = 0; k < unit.count; ++k)
         {
             const int32_t islandId = bucketed[unit.begin + k];
-            solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params, scratch);
+            solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params, solverScratch);
         }
     }
 }
@@ -263,6 +259,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams &params)
         return;
     }
 
+    auto &persistentIslands = scratch->persistentIslands;
     size_t totalContacts = 0;
     size_t largestIslandContacts = 0;
     for (int32_t islandId : activeIslandIds)
@@ -288,7 +285,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams &params)
                 anyColored = true;
                 continue;
             }
-            solvePersistentIsland(island, params, serialSolverScratch);
+            solvePersistentIsland(island, params, scratch->serialSolver);
         }
         if (anyColored && allowParallel)
         {
@@ -309,18 +306,17 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams &params)
 void PhysicsManager::solveConstraintsSerial(const SoftStepParams &params)
 {
     buildIslandWorkUnits();
-    executeIslandWorkUnits(0, scheduleScratch.islandWorkUnits.size(), params, serialSolverScratch);
+    executeIslandWorkUnits(0, scratch->schedule.islandWorkUnits.size(), params, scratch->serialSolver);
 }
 
 void PhysicsManager::solveIslands(const SoftStepParams &params, size_t totalContacts)
 {
     buildIslandWorkUnits();
-    const auto workers = std::min(tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism),
-                                  static_cast<size_t>(tbb::this_task_arena::max_concurrency()));
+    const size_t workers = parallelPhysicsWorkerCount();
     const size_t target = std::max(size_t{1}, totalContacts / workers / 4);
 
-    auto &jobEnds = scheduleScratch.jobEnds;
-    const auto &workUnits = scheduleScratch.islandWorkUnits;
+    auto &jobEnds = scratch->schedule.jobEnds;
+    const auto &workUnits = scratch->schedule.islandWorkUnits;
     jobEnds.clear();
     size_t jobSize = 0;
     const size_t unitCount = workUnits.size();
@@ -340,16 +336,12 @@ void PhysicsManager::solveIslands(const SoftStepParams &params, size_t totalCont
     PLATFORMATOR_WORK_ADD(solverIslandJobs, jobEnds.size());
 
     // A simulation step must finish applying impulses even if the caller's task group is cancelled.
-    tbb::task_group_context context(tbb::task_group_context::isolated);
-    tbb::parallel_for(
-        size_t{0}, jobEnds.size(),
-        [&](size_t job) {
-            auto &scratch = solverIslandScratch.local();
-            const size_t begin = job == 0 ? 0 : jobEnds[job - 1];
-            const size_t end = jobEnds[job];
-            executeIslandWorkUnits(begin, end, params, scratch);
-        },
-        context);
+    platformator_detail::parallelForIndexIsolated(size_t{0}, jobEnds.size(), [&](size_t job) {
+        auto &localScratch = scratch->parallelSolver.local();
+        const size_t begin = job == 0 ? 0 : jobEnds[job - 1];
+        const size_t end = jobEnds[job];
+        executeIslandWorkUnits(begin, end, params, localScratch);
+    });
 }
 
 // ============================================================================

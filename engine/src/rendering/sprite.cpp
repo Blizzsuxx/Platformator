@@ -22,17 +22,10 @@ Sprite::Sprite(GameObject *gameObject, const char *filePath, float width, float 
 }
 
 Sprite::Sprite(GameObject *gameObject, const char *filePath, SDL_FlipMode flip, float width, float height)
-    : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height)
+    : Sprite(gameObject,
+             filePath != nullptr ? platformator_detail::RuntimeAccess::loadTexture(filePath) : nullptr, flip, width,
+             height)
 {
-    if (filePath != nullptr)
-    {
-        TextureWrapper *newTextureWrapper = platformator_detail::RuntimeAccess::loadTexture(filePath);
-        if (newTextureWrapper != nullptr && width == 0 && height == 0)
-        {
-            SDL_GetTextureSize(newTextureWrapper->getTexture(), &this->width, &this->height);
-        }
-        setTextureWrapper(newTextureWrapper);
-    }
 }
 
 Sprite::Sprite(GameObject *gameObject, TextureWrapper *textureWrapper, SDL_FlipMode flip, float width, float height)

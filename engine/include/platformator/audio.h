@@ -55,12 +55,13 @@ class Audio : public Component
     friend class AudioManager;
     AudioWrapper::Reference audioWrapper;
     AudioWrapper::Reference pendingReplay;
-    std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track{nullptr, MIX_DestroyTrack};
+    mutable std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track{nullptr, MIX_DestroyTrack};
     float gain;
     int loopCount;
     bool autoPlay;
+    bool pendingStopClear = false;
 
-    void ensureTrack();
+    void ensureTrack() const;
     void freeAudio();
     void cancelPendingReplay();
     void finishPendingReplay();

@@ -37,6 +37,54 @@ constexpr std::size_t ReservedFrameMessages = 8;
 constexpr std::size_t ReservedFrameBytes = 16U * 1024U;
 constexpr std::size_t FrameReadyEventHeadroomBytes = 512;
 
+bool readOptionalInt(const nlohmann::json &body, const char *key, int defaultValue, int &out)
+{
+    const auto it = body.find(key);
+    if (it == body.end())
+    {
+        out = defaultValue;
+        return true;
+    }
+    if (it->is_boolean() || !it->is_number_integer())
+        return false;
+    const auto raw = it->get<std::int64_t>();
+    if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
+        return false;
+    out = static_cast<int>(raw);
+    return true;
+}
+
+bool readOptionalFloat(const nlohmann::json &body, const char *key, float defaultValue, float &out)
+{
+    const auto it = body.find(key);
+    if (it == body.end())
+    {
+        out = defaultValue;
+        return true;
+    }
+    if (it->is_boolean() || !it->is_number())
+        return false;
+    const double raw = it->get<double>();
+    if (!std::isfinite(raw) || std::abs(raw) > static_cast<double>(std::numeric_limits<float>::max()))
+        return false;
+    out = static_cast<float>(raw);
+    return true;
+}
+
+bool readOptionalBool(const nlohmann::json &body, const char *key, bool defaultValue, bool &out)
+{
+    const auto it = body.find(key);
+    if (it == body.end())
+    {
+        out = defaultValue;
+        return true;
+    }
+    if (!it->is_boolean())
+        return false;
+    out = it->get<bool>();
+    return true;
+}
+
 #if !defined(_WIN32)
 std::string system_error(const char *operation, int error)
 {
@@ -409,49 +457,6 @@ bool EditorSessionService::handle_pause_state_request(const editor_session::Mess
 std::optional<bool> EditorSessionService::try_handle_input_request(const editor_session::Message &message,
                                                                    std::uint64_t runtimeSerial, ::SDLWindow *window)
 {
-    const auto readOptionalInt = [&](const char *key, int defaultValue, int &out) -> bool {
-        const auto it = message.body.find(key);
-        if (it == message.body.end())
-        {
-            out = defaultValue;
-            return true;
-        }
-        if (it->is_boolean() || !it->is_number_integer())
-            return false;
-        const auto raw = it->get<std::int64_t>();
-        if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
-            return false;
-        out = static_cast<int>(raw);
-        return true;
-    };
-    const auto readOptionalFloat = [&](const char *key, float defaultValue, float &out) -> bool {
-        const auto it = message.body.find(key);
-        if (it == message.body.end())
-        {
-            out = defaultValue;
-            return true;
-        }
-        if (it->is_boolean() || !it->is_number())
-            return false;
-        const double raw = it->get<double>();
-        if (!std::isfinite(raw) || std::abs(raw) > static_cast<double>(std::numeric_limits<float>::max()))
-            return false;
-        out = static_cast<float>(raw);
-        return true;
-    };
-    const auto readOptionalBool = [&](const char *key, bool defaultValue, bool &out) -> bool {
-        const auto it = message.body.find(key);
-        if (it == message.body.end())
-        {
-            out = defaultValue;
-            return true;
-        }
-        if (!it->is_boolean())
-            return false;
-        out = it->get<bool>();
-        return true;
-    };
-
     if (message.type == "release_all_inputs")
     {
         if (window)
@@ -490,8 +495,9 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         int scancode = 0;
         int keycode = 0;
         int modifiers = 0;
-        if (!readOptionalInt("scancode", 0, scancode) || !readOptionalInt("keycode", 0, keycode) ||
-            !readOptionalInt("modifiers", 0, modifiers) || scancode < 0 || scancode >= SDL_SCANCODE_COUNT)
+        if (!readOptionalInt(message.body, "scancode", 0, scancode) ||
+            !readOptionalInt(message.body, "keycode", 0, keycode) ||
+            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode < 0 || scancode >= SDL_SCANCODE_COUNT)
         {
             fail("malformed key input request", runtimeSerial);
             return false;
@@ -529,7 +535,7 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         }
         float x = 0.0f;
         float y = 0.0f;
-        if (!readOptionalFloat("x", 0.0f, x) || !readOptionalFloat("y", 0.0f, y))
+        if (!readOptionalFloat(message.body, "x", 0.0f, x) || !readOptionalFloat(message.body, "y", 0.0f, y))
         {
             fail("malformed mouse_move input request", runtimeSerial);
             return false;
@@ -556,9 +562,9 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         bool down = true;
         float x = 0.0f;
         float y = 0.0f;
-        if (!readOptionalInt("button", 1, button) || button < 1 || button > 255 ||
-            !readOptionalBool("down", true, down) || !readOptionalFloat("x", 0.0f, x) ||
-            !readOptionalFloat("y", 0.0f, y))
+        if (!readOptionalInt(message.body, "button", 1, button) || button < 1 || button > 255 ||
+            !readOptionalBool(message.body, "down", true, down) || !readOptionalFloat(message.body, "x", 0.0f, x) ||
+            !readOptionalFloat(message.body, "y", 0.0f, y))
         {
             fail("malformed mouse_button input request", runtimeSerial);
             return false;

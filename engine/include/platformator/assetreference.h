@@ -129,7 +129,7 @@ template <typename T> class AssetReference
         assertLifetime();
         if (object == value)
         {
-            if (value == nullptr)
+            if (value == nullptr || value->getFilePath().empty())
             {
                 filePath.reset();
             }
@@ -146,7 +146,8 @@ template <typename T> class AssetReference
         std::optional<std::string> newPath;
         try
         {
-            if (value) newPath = value->getFilePath();
+            if (value && !value->getFilePath().empty())
+                newPath = value->getFilePath();
         }
         catch (...)
         {
@@ -192,7 +193,7 @@ template <typename T> class AssetReference
             return nullptr;
         }
 
-        set(loadAsset(runtime, *resolvedFilePath));
+        set(loadFrom(runtime, *resolvedFilePath));
         return object;
     }
 
@@ -267,11 +268,6 @@ template <typename T> class AssetReference
                           "AssetReference does not know how to load this asset type.");
     }
 
-    static T *loadAsset(platformator::Runtime &runtime, const std::string &assetPath)
-    {
-        return loadFrom(runtime, assetPath);
-    }
-
     void assertLifetime() const
     {
 #ifndef NDEBUG
@@ -320,14 +316,14 @@ using TemplateAssetRef = AssetReference<Template>;
 
 namespace detail
 {
-inline Template *requireTemplateAsset(const AssetReference<Template> &tmpl)
+inline Asset::Reference<Template> requireTemplateAsset(const AssetReference<Template> &tmpl)
 {
     if (Template *resolved = tmpl.get())
-        return resolved;
+        return Asset::retain(resolved);
     const auto path = tmpl.getFilePath();
     if (!path || path->empty())
         throw std::invalid_argument("Cannot instantiate an unset template reference");
-    return Runtime::current().loadTemplate(*path);
+    return Asset::retain(Runtime::current().loadTemplate(*path));
 }
 } // namespace detail
 

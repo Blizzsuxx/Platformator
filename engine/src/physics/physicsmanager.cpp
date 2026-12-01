@@ -7,13 +7,13 @@
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
 #include "core/vectorcapacity.h"
+#include "physics/physicssolvertypes.h"
+#include "physics/physicstaskcontext.h"
 #include "platformator/sprite.h"
 
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/global_control.h>
-#include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
 
 #include <algorithm>
 #include <exception>
@@ -23,14 +23,24 @@
 // Lifecycle & Worker Detection
 // ============================================================================
 
+size_t PhysicsManager::parallelPhysicsWorkerCount() noexcept
+{
+    const size_t allowed = tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism);
+    if (allowed <= 1)
+    {
+        return allowed;
+    }
+    return std::min(allowed, static_cast<size_t>(tbb::this_task_arena::max_concurrency()));
+}
+
 bool PhysicsManager::hasParallelPhysicsWorkers() noexcept
 {
-    return tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism) > 1 &&
-           tbb::this_task_arena::max_concurrency() > 1;
+    return parallelPhysicsWorkerCount() > 1;
 }
 
 PhysicsManager::PhysicsManager()
-    : registeredBodies(), colliderComponents(), pendingPhysicsEvents(), grid(this),
+    : registeredBodies(), colliderComponents(), pendingPhysicsEvents(),
+      scratch(std::make_unique<platformator_detail::PhysicsScratch>()), grid(this),
       gravityVector(GRAVITY_VECTOR_X, GRAVITY_VECTOR_Y), gravityVectorNormalized(gravityVector.normalized())
 {
 }
@@ -40,13 +50,6 @@ PhysicsManager::~PhysicsManager() = default;
 // ============================================================================
 // Body Movement Commit & Transform Publication
 // ============================================================================
-
-#if PLATFORMATOR_ENABLE_BENCHMARKS
-size_t PhysicsManager::countAwakeDynamicBodies() const
-{
-    return awakeDynamicBodies.size();
-}
-#endif
 
 void PhysicsManager::commitMovedBodies(double timeDelta)
 {
@@ -111,6 +114,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
     };
 
     const bool hasSolverDeltas = !activeIslandIds.empty();
+    const auto &solverBodyDeltas = scratch->solverBodyDeltas;
     const auto integrateAndClassify = [&](Rigidbody *body, bool isDynamic, Collider *&outFastCollider) -> uint8_t {
         outFastCollider = nullptr;
         uint8_t changes = 0;
@@ -190,21 +194,18 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         return;
     }
 
+    auto &moveScratch = scratch->move;
     moveScratch.bodyChanges.resize(totalMoving);
     moveScratch.fastColliders.resize(totalMoving);
     const size_t awakeCount = awakeDynamicBodies.size();
-    tbb::task_group_context context(tbb::task_group_context::isolated);
-    tbb::parallel_for(
-        tbb::blocked_range<size_t>(0, totalMoving, 64),
-        [&](const auto &range) {
-            for (size_t i = range.begin(); i != range.end(); ++i)
-            {
-                const bool isDynamic = i < awakeCount;
-                auto *body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-                moveScratch.bodyChanges[i] = integrateAndClassify(body, isDynamic, moveScratch.fastColliders[i]);
-            }
-        },
-        context);
+    platformator_detail::parallelForIsolated(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto &range) {
+        for (size_t i = range.begin(); i != range.end(); ++i)
+        {
+            const bool isDynamic = i < awakeCount;
+            auto *body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+            moveScratch.bodyChanges[i] = integrateAndClassify(body, isDynamic, moveScratch.fastColliders[i]);
+        }
+    });
 
     for (size_t i = 0; i < totalMoving; ++i)
     {
@@ -320,6 +321,7 @@ void PhysicsManager::clearAll()
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;
         body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
         body->supportDelta = 0;
+        body->supportContactCount = 0;
         body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
         body->solverColorMask = 0;
@@ -332,6 +334,7 @@ void PhysicsManager::clearAll()
     {
         body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
         body->supportDelta = 0;
+        body->supportContactCount = 0;
         body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
         body->solverColorMask = 0;
@@ -357,31 +360,13 @@ void PhysicsManager::clearAll()
     supportDeltaBodies.clear();
     pendingPhysicsEvents.clear();
 
-    persistentIslands.clear();
     freeIslandIds.clear();
     activeIslandIds.clear();
     dirtySplitIslandIds.clear();
     kinematicSolverPairs.clear();
 
-    splitScratch.clear();
-    coloredScratch.clear();
-    scheduleScratch.clear();
-    narrowScratch.clear();
-    moveScratch.clear();
-    solverBodyDeltas.clear();
+    scratch->clear();
     solverStep = 0;
-
-    serialSolverScratch.clear();
-    for (auto &scratch : solverIslandScratch)
-    {
-        scratch.clear();
-    }
-    serialSleepScratch.clear();
-    for (auto &scratch : parallelSleepScratch)
-    {
-        scratch.clear();
-    }
-    bodiesToSleepScratch.clear();
     grid.clearAll();
 }
 
@@ -468,7 +453,7 @@ const Eigen::Vector2f &PhysicsManager::getGravityVectorNormalized() const
 }
 
 PhysicsEvent PhysicsManager::makePhysicsEvent(PhysicsEvent::EventType type, const ColliderPair *pair,
-                                              Collision *collision)
+                                              Collision *collision) noexcept
 {
     return PhysicsEvent{type, collision, pair->getObjectA(), pair->getObjectB()};
 }

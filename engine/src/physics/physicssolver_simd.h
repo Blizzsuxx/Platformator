@@ -294,7 +294,20 @@ __attribute__((target("avx2,fma"))) inline void scatterBodyVels8AVX2(const uint3
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void applyWarmStartWide8AVX2(const WideConstraint8 &c,
+__attribute__((target("avx2,fma"))) inline void applyAndScatterLinearImpulse8AVX2(
+    const WideConstraint8 &c, BodyStateT *bodies, __m256 vAx, __m256 vAy, __m256 wA, __m256 invMA, __m256 vBx,
+    __m256 vBy, __m256 wB, __m256 invMB, __m256 impX, __m256 impY) noexcept
+{
+    vAx = _mm256_fnmadd_ps(impX, invMA, vAx);
+    vAy = _mm256_fnmadd_ps(impY, invMA, vAy);
+    vBx = _mm256_fmadd_ps(impX, invMB, vBx);
+    vBy = _mm256_fmadd_ps(impY, invMB, vBy);
+    scatterBodyVels8AVX2(c.bodyIndexA, bodies, vAx, vAy, wA, invMA, c.writeMaskA);
+    scatterBodyVels8AVX2(c.bodyIndexB, bodies, vBx, vBy, wB, invMB, c.writeMaskB);
+}
+
+template <typename BodyStateT>
+__attribute__((target("avx2,fma"), always_inline)) inline void applyWarmStartWide8AVX2(const WideConstraint8 &c,
                                                                         BodyStateT *bodies) noexcept
 {
     __m256 vAx, vAy, wA, invMA, vBx, vBy, wB, invMB;
@@ -327,18 +340,20 @@ __attribute__((target("avx2,fma"))) inline void applyWarmStartWide8AVX2(const Wi
 
     const __m256 impX = _mm256_fnmadd_ps(sumT, nY, _mm256_mul_ps(sumN, nX));
     const __m256 impY = _mm256_fmadd_ps(sumT, nX, _mm256_mul_ps(sumN, nY));
-
-    vAx = _mm256_fnmadd_ps(impX, invMA, vAx);
-    vAy = _mm256_fnmadd_ps(impY, invMA, vAy);
     wA = _mm256_fnmadd_ps(invIA, angA, wA);
-
-    vBx = _mm256_fmadd_ps(impX, invMB, vBx);
-    vBy = _mm256_fmadd_ps(impY, invMB, vBy);
     wB = _mm256_fmadd_ps(invIB, angB, wB);
-
-    scatterBodyVels8AVX2(c.bodyIndexA, bodies, vAx, vAy, wA, invMA, c.writeMaskA);
-    scatterBodyVels8AVX2(c.bodyIndexB, bodies, vBx, vBy, wB, invMB, c.writeMaskB);
+    applyAndScatterLinearImpulse8AVX2(c, bodies, vAx, vAy, wA, invMA, vBx, vBy, wB, invMB, impX, impY);
 }
+
+struct SoftStepBroadcast8
+{
+    __m256 invH;
+    __m256 biasRate;
+    __m256 massScale;
+    __m256 impulseScale;
+    __m256 negMaxPush;
+    __m256 slop;
+};
 
 struct SoftStepVec8
 {
@@ -349,12 +364,7 @@ struct SoftStepVec8
     __m256 dAngA;
     __m256 dAngB;
     __m256 fric;
-    __m256 invH;
-    __m256 biasRate;
-    __m256 massScale;
-    __m256 impulseScale;
-    __m256 negMaxPush;
-    __m256 slop;
+    SoftStepBroadcast8 params;
 };
 
 template <bool UseBias>
@@ -375,12 +385,13 @@ __attribute__((target("avx2,fma"))) inline void solvePointSoftAVX2(
         const __m256 sep =
             _mm256_fmadd_ps(step.dAngB, rnB,
                             _mm256_fnmadd_ps(step.dAngA, rnA, _mm256_add_ps(_mm256_load_ps(pt.baseSep), step.dpN)));
-        const __m256 posBias = _mm256_mul_ps(sep, step.invH);
-        const __m256 penDepth = _mm256_min_ps(zero, _mm256_add_ps(sep, step.slop));
-        const __m256 negBias = _mm256_max_ps(_mm256_mul_ps(step.biasRate, penDepth), step.negMaxPush);
+        const __m256 posBias = _mm256_mul_ps(sep, step.params.invH);
+        const __m256 penDepth = _mm256_min_ps(zero, _mm256_add_ps(sep, step.params.slop));
+        const __m256 negBias = _mm256_max_ps(_mm256_mul_ps(step.params.biasRate, penDepth), step.params.negMaxPush);
         const __m256 bias = _mm256_blendv_ps(negBias, posBias, _mm256_cmp_ps(sep, zero, _CMP_GT_OQ));
 
-        const __m256 rhs = _mm256_fmadd_ps(step.massScale, _mm256_add_ps(vn, bias), _mm256_mul_ps(step.impulseScale, aN));
+        const __m256 rhs =
+            _mm256_fmadd_ps(step.params.massScale, _mm256_add_ps(vn, bias), _mm256_mul_ps(step.params.impulseScale, aN));
         deltaN = _mm256_mul_ps(_mm256_load_ps(pt.massNormal), _mm256_sub_ps(zero, rhs));
     }
     else
@@ -415,9 +426,9 @@ __attribute__((target("avx2,fma"))) inline void solvePointSoftAVX2(
     _mm256_store_ps(pt.accumTangent, aT);
 }
 
-template <bool UseBias, typename BodyStateT, typename ParamsT>
-__attribute__((target("avx2,fma"))) inline void solveWide8SoftAVX2(WideConstraint8 &c, BodyStateT *bodies,
-                                                                   const ParamsT &params) noexcept
+template <bool UseBias, typename BodyStateT>
+__attribute__((target("avx2,fma"), always_inline)) inline void solveWide8SoftAVX2(
+    WideConstraint8 &c, BodyStateT *bodies, const SoftStepBroadcast8 &broadcast) noexcept
 {
     __m256 vAx, vAy, wA, invMA, vBx, vBy, wB, invMB;
     gatherBodyVels8AVX2(c.bodyIndexA, bodies, c.readMaskA, vAx, vAy, wA, invMA);
@@ -452,19 +463,7 @@ __attribute__((target("avx2,fma"))) inline void solveWide8SoftAVX2(WideConstrain
     __m256 dvT = _mm256_fmsub_ps(dvY, nX, _mm256_mul_ps(dvX, nY));
 
     const SoftStepVec8 step{
-        _mm256_add_ps(invMA, invMB),
-        invIA,
-        invIB,
-        dpN,
-        dAngA,
-        dAngB,
-        _mm256_load_ps(c.friction),
-        UseBias ? _mm256_set1_ps(params.invH) : zero,
-        UseBias ? _mm256_set1_ps(params.biasRate) : zero,
-        UseBias ? _mm256_set1_ps(params.massScale) : zero,
-        UseBias ? _mm256_set1_ps(params.impulseScale) : zero,
-        UseBias ? _mm256_set1_ps(params.negMaxPushSpeed) : zero,
-        UseBias ? _mm256_set1_ps(params.slop) : zero,
+        _mm256_add_ps(invMA, invMB), invIA, invIB, dpN, dAngA, dAngB, _mm256_load_ps(c.friction), broadcast,
     };
 
     __m256 totalN = zero;
@@ -478,13 +477,7 @@ __attribute__((target("avx2,fma"))) inline void solveWide8SoftAVX2(WideConstrain
 
     const __m256 impX = _mm256_fnmadd_ps(totalT, nY, _mm256_mul_ps(totalN, nX));
     const __m256 impY = _mm256_fmadd_ps(totalT, nX, _mm256_mul_ps(totalN, nY));
-    vAx = _mm256_fnmadd_ps(impX, invMA, vAx);
-    vAy = _mm256_fnmadd_ps(impY, invMA, vAy);
-    vBx = _mm256_fmadd_ps(impX, invMB, vBx);
-    vBy = _mm256_fmadd_ps(impY, invMB, vBy);
-
-    scatterBodyVels8AVX2(c.bodyIndexA, bodies, vAx, vAy, wA, invMA, c.writeMaskA);
-    scatterBodyVels8AVX2(c.bodyIndexB, bodies, vBx, vBy, wB, invMB, c.writeMaskB);
+    applyAndScatterLinearImpulse8AVX2(c, bodies, vAx, vAy, wA, invMA, vBx, vBy, wB, invMB, impX, impY);
 }
 
 __attribute__((target("avx2,fma"))) inline bool bouncePointSoftAVX2(
@@ -514,11 +507,9 @@ __attribute__((target("avx2,fma"))) inline bool bouncePointSoftAVX2(
     return true;
 }
 
-template <typename BodyStateT, typename ParamsT>
-__attribute__((target("avx2,fma"))) inline void applyRestitutionWide8AVX2(const WideConstraint8 &c,
-                                                                          const WideConstraint8Cold &cold,
-                                                                          BodyStateT *bodies,
-                                                                          const ParamsT &params) noexcept
+template <typename BodyStateT>
+__attribute__((target("avx2,fma"), always_inline)) inline void applyRestitutionWide8AVX2(
+    const WideConstraint8 &c, const WideConstraint8Cold &cold, BodyStateT *bodies, __m256 negThreshold) noexcept
 {
     if (c.restitutionMask == 0)
     {
@@ -534,7 +525,6 @@ __attribute__((target("avx2,fma"))) inline void applyRestitutionWide8AVX2(const 
     const __m256 nX = _mm256_load_ps(c.normalX);
     const __m256 nY = _mm256_load_ps(c.normalY);
     const __m256 rest = _mm256_load_ps(cold.restitution);
-    const __m256 negThreshold = _mm256_set1_ps(-params.restitutionThreshold);
 
     const __m256 dvX = _mm256_sub_ps(vBx, vAx);
     const __m256 dvY = _mm256_sub_ps(vBy, vAy);
@@ -554,12 +544,51 @@ __attribute__((target("avx2,fma"))) inline void applyRestitutionWide8AVX2(const 
     {
         const __m256 impX = _mm256_mul_ps(totalN, nX);
         const __m256 impY = _mm256_mul_ps(totalN, nY);
-        vAx = _mm256_fnmadd_ps(impX, invMA, vAx);
-        vAy = _mm256_fnmadd_ps(impY, invMA, vAy);
-        vBx = _mm256_fmadd_ps(impX, invMB, vBx);
-        vBy = _mm256_fmadd_ps(impY, invMB, vBy);
-        scatterBodyVels8AVX2(c.bodyIndexA, bodies, vAx, vAy, wA, invMA, c.writeMaskA);
-        scatterBodyVels8AVX2(c.bodyIndexB, bodies, vBx, vBy, wB, invMB, c.writeMaskB);
+        applyAndScatterLinearImpulse8AVX2(c, bodies, vAx, vAy, wA, invMA, vBx, vBy, wB, invMB, impX, impY);
+    }
+}
+
+// Target-attributed range wrappers keep the inner loop inside AVX2+FMA codegen so kernels inline
+// without per-block calls or vzeroupper transitions and SoftStepParams broadcasts hoist out of loops.
+template <typename BodyStateT>
+__attribute__((target("avx2,fma"))) void applyWarmStartWide8RangeAVX2(const WideConstraint8 *blocks, size_t begin,
+                                                                      size_t end, BodyStateT *bodies) noexcept
+{
+    for (size_t i = begin; i < end; ++i)
+    {
+        applyWarmStartWide8AVX2(blocks[i], bodies);
+    }
+}
+
+template <bool UseBias, typename BodyStateT, typename ParamsT>
+__attribute__((target("avx2,fma"))) void solveWide8SoftRangeAVX2(WideConstraint8 *blocks, size_t begin, size_t end,
+                                                                 BodyStateT *bodies, const ParamsT &params) noexcept
+{
+    const __m256 zero = _mm256_setzero_ps();
+    const SoftStepBroadcast8 broadcast{
+        UseBias ? _mm256_set1_ps(params.invH) : zero,
+        UseBias ? _mm256_set1_ps(params.biasRate) : zero,
+        UseBias ? _mm256_set1_ps(params.massScale) : zero,
+        UseBias ? _mm256_set1_ps(params.impulseScale) : zero,
+        UseBias ? _mm256_set1_ps(params.negMaxPushSpeed) : zero,
+        UseBias ? _mm256_set1_ps(params.slop) : zero,
+    };
+    for (size_t i = begin; i < end; ++i)
+    {
+        solveWide8SoftAVX2<UseBias>(blocks[i], bodies, broadcast);
+    }
+}
+
+template <typename BodyStateT, typename ParamsT>
+__attribute__((target("avx2,fma"))) void applyRestitutionWide8RangeAVX2(const WideConstraint8 *blocks,
+                                                                        const WideConstraint8Cold *colds, size_t begin,
+                                                                        size_t end, BodyStateT *bodies,
+                                                                        const ParamsT &params) noexcept
+{
+    const __m256 negThreshold = _mm256_set1_ps(-params.restitutionThreshold);
+    for (size_t i = begin; i < end; ++i)
+    {
+        applyRestitutionWide8AVX2(blocks[i], colds[i], bodies, negThreshold);
     }
 }
 

@@ -14,9 +14,7 @@ Animator::Animator(GameObject *gameObject)
 {
 }
 
-Animator::Animator()
-    : Component(ComponentType::ANIMATOR), currentAnimationClip(), currentFrameIndex(0), accumulatedTime(0.0),
-      playbackSpeed(1.0f), playing(false), gameManagerIndex(SIZE_MAX), onClipEndCallbacks()
+Animator::Animator() : Animator(nullptr)
 {
 }
 
@@ -111,7 +109,7 @@ void Animator::setPlaybackSpeed(float playbackSpeed)
 
 void Animator::update(double timeDelta)
 {
-    if (std::isnan(timeDelta))
+    if (!std::isfinite(timeDelta))
         throw std::invalid_argument("Animation timeDelta must be finite");
     if (timeDelta <= 0.0)
         return;

@@ -35,9 +35,10 @@ void PhysicsManager::reconcilePairSupport(ColliderPair *pair)
         a = nullptr;
     if (!isActiveSolverBody(b))
         b = nullptr;
+    const bool bothActive = a != nullptr && b != nullptr;
     const auto [supportsA, supportsB] = pairSupportFlags(pair, collision);
-    reconcileSupportContribution(pair->contributedSupportBodyA, supportsA ? a : nullptr);
-    reconcileSupportContribution(pair->contributedSupportBodyB, supportsB ? b : nullptr);
+    reconcileSupportContribution(pair->contributedSupportBodyA, (bothActive && supportsA) ? a : nullptr);
+    reconcileSupportContribution(pair->contributedSupportBodyB, (bothActive && supportsB) ? b : nullptr);
 }
 
 void PhysicsManager::reconcileSupportContribution(Rigidbody *&contributor, Rigidbody *desired)

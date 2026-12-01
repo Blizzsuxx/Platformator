@@ -169,15 +169,14 @@ bool SDLWindow::init()
         return false;
     }
 
-    if (!setPaused(paused))
-        return false;
-
     SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE;
     if (windowSettings.hidden)
         windowFlags |= SDL_WINDOW_HIDDEN;
     if (windowSettings.highPixelDensity)
         windowFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    window = SDL_CreateWindow("Platformator", windowSettings.width, windowSettings.height, windowFlags);
+    const int windowWidth = std::max(1, windowSettings.width);
+    const int windowHeight = std::max(1, windowSettings.height);
+    window = SDL_CreateWindow("Platformator", windowWidth, windowHeight, windowFlags);
     if (window == nullptr)
     {
         PLATFORMATOR_LOG("Window could not be created! SDL_Error: %s\n", SDL_GetError());
@@ -186,7 +185,7 @@ bool SDLWindow::init()
 
     if (windowSettings.keepAspectRatio)
     {
-        const float aspectRatio = static_cast<float>(windowSettings.width) / static_cast<float>(windowSettings.height);
+        const float aspectRatio = static_cast<float>(windowWidth) / static_cast<float>(windowHeight);
         SDL_SetWindowAspectRatio(window, aspectRatio, aspectRatio);
     }
 

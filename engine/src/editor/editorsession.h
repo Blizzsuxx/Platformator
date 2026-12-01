@@ -75,10 +75,10 @@ class EditorSessionService
     std::optional<bool> try_handle_input_request(const editor_session::Message &message, std::uint64_t runtimeSerial,
                                                  ::SDLWindow *window);
     bool handle_inspection_request(const editor_session::Message &message, std::uint64_t runtimeSerial);
-    template <typename Respond>
-    bool handle_list_objects(const editor_session::Message &message, Runtime &runtime, const Respond &respond);
-    template <typename Respond>
-    bool handle_inspect_object(const editor_session::Message &message, Runtime &runtime, const Respond &respond);
+    bool send_inspection_response(const char *eventType, std::uint64_t requestSequence, std::uint64_t runtimeSerial,
+                                  std::string status, nlohmann::json details);
+    bool handle_list_objects(const editor_session::Message &message, Runtime &runtime, std::uint64_t runtimeSerial);
+    bool handle_inspect_object(const editor_session::Message &message, Runtime &runtime, std::uint64_t runtimeSerial);
     bool enqueue_inspection_event(std::string type, nlohmann::json body, std::uint64_t runtimeSerial);
     void reset_hierarchy_snapshot() noexcept;
     bool pump_impl(std::uint64_t runtimeSerial, ::SDLWindow *window);

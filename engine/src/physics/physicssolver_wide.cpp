@@ -1,5 +1,6 @@
 #include "physics/physicsmanager.h"
 
+#include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "physics/solvercontactmath.h"
 
@@ -103,28 +104,14 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
 
     if (material.restitution > 0.0f)
     {
-        float vAx = bA.vx;
-        float vAy = bA.vy;
-        float wA = bA.w;
-        float vBx = bB.vx;
-        float vBy = bB.vy;
-        float wB = bB.w;
-        const float h = params.h;
-        if (h > 0.0f)
-        {
-            vAx += bodyForces[idxA].accelX * h;
-            vAy += bodyForces[idxA].accelY * h;
-            wA += bodyForces[idxA].angAccel * h;
-            vBx += bodyForces[idxB].accelX * h;
-            vBy += bodyForces[idxB].accelY * h;
-            wB += bodyForces[idxB].angAccel * h;
-        }
-        const float dvN = platformator_detail::relativeLinearNormalVelocity(vAx, vAy, vBx, vBy, nX, nY);
-        const float rv0 = platformator_detail::contactPointNormalVelocity(dvN, wA, wB, wide.points[0].rnA[lane],
-                                                                          wide.points[0].rnB[lane]);
+        const auto predicted =
+            platformator_detail::predictContactVelocity(bA, bodyForces[idxA], bB, bodyForces[idxB], nX, nY, params.h);
+        const float rv0 = platformator_detail::contactPointNormalVelocity(
+            predicted.dvN, predicted.wA, predicted.wB, wide.points[0].rnA[lane], wide.points[0].rnB[lane]);
         cold.relVel[0][lane] = rv0;
         const float rv1 = pointCount == 2 ? platformator_detail::contactPointNormalVelocity(
-                                                dvN, wA, wB, wide.points[1].rnA[lane], wide.points[1].rnB[lane])
+                                                predicted.dvN, predicted.wA, predicted.wB, wide.points[1].rnA[lane],
+                                                wide.points[1].rnB[lane])
                                           : 0.0f;
         cold.relVel[1][lane] = rv1;
         if (rv0 < -params.restitutionThreshold || (pointCount == 2 && rv1 < -params.restitutionThreshold))
@@ -142,18 +129,14 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
 }
 
 bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_t groupSize,
-                                                 const SoftStepParams &params, IslandSolverScratch &scratch)
+                                                 const SoftStepParams &params, IslandSolverScratch &solverScratch)
 {
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
     using namespace platformator_solver_simd;
-    auto &bodies = scratch.bodies;
-    auto &bodyForces = scratch.bodyForces;
-    auto &bodyPrep = scratch.bodyPrep;
-    auto &writable = scratch.writableBodies;
-    auto &localIndices = scratch.bodyLocalIndices;
-    auto &kinematics = scratch.kinematicBodies;
-    auto &wideSteps = scratch.wideSteps;
-    auto &wideCold = scratch.wideCold;
+    const auto &persistentIslands = scratch->persistentIslands;
+    auto &buf = solverScratch.bodies;
+    auto &wideSteps = solverScratch.wideSteps;
+    auto &wideCold = solverScratch.wideCold;
 
     size_t maxPossibleSteps = 0;
     size_t laneBodyOffset[8] = {};
@@ -170,22 +153,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
         return true;
     }
 
-    bodies.clear();
-    bodyForces.clear();
-    bodyPrep.clear();
-    if (bodies.capacity() < totalLaneBodies + 1)
-    {
-        bodies.reserve(totalLaneBodies + 1);
-        bodyForces.reserve(totalLaneBodies + 1);
-        bodyPrep.reserve(totalLaneBodies + 1);
-        writable.reserve(totalLaneBodies);
-    }
-    bodies.push_back(SolverBodyState{}); // STATIC_SOLVER_BODY_SLOT (0): shared static/sleeping zero-velocity body
-    bodyForces.push_back(SolverBodyForce{});
-    bodyPrep.push_back(BodyPrepCache{});
-    writable.clear();
-    kinematics.clear();
-    localIndices.assign(totalLaneBodies, UNMAPPED_SOLVER_BODY);
+    buf.reset(totalLaneBodies, totalLaneBodies, true);
 
     // Pre-populate dynamic body slots once per island to eliminate per-contact GameObject pointer chasing.
     for (size_t lane = 0; lane < groupSize; ++lane)
@@ -199,7 +167,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
             {
                 continue;
             }
-            localIndices[bodyBase + bi] = appendDynamicSolverBody(rb, bodies, bodyForces, writable, &bodyPrep);
+            buf.localIndices[bodyBase + bi] = buf.appendDynamic(rb, gravityVector, true);
         }
     }
 
@@ -207,11 +175,10 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
     const auto mapBody = [&](const PersistentIsland &island, size_t bodyBase, Rigidbody *rb) -> uint32_t {
         if (!rb->isAwakeDynamic())
         {
-            return rb->isMovingKinematic() ? findOrAddKinematicBody(rb, bodies, bodyForces, kinematics, &bodyPrep)
-                                           : STATIC_SOLVER_BODY_SLOT;
+            return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, true) : STATIC_SOLVER_BODY_SLOT;
         }
         const uint32_t mapped =
-            lookupIslandBodySlot(rb, island.id, island.bodies.size(), localIndices.data() + bodyBase);
+            lookupIslandBodySlot(rb, island.id, island.bodies.size(), buf.localIndices.data() + bodyBase);
         if (mapped == UNMAPPED_SOLVER_BODY)
         {
             allIndexed = false;
@@ -292,7 +259,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
             }
 
             anyRestitution |= packWideContactLane(wide, cold, lane, contact.collision, contact.refBody, contact.incBody,
-                                                  idxA, idxB, bodies.data(), bodyForces.data(), bodyPrep.data(),
+                                                  idxA, idxB, buf.states.data(), buf.forces.data(), buf.prep.data(),
                                                   params);
         }
 
@@ -300,7 +267,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
         {
             break;
         }
-        finalizeWideEffectiveMasses8AVX2(wide, bodies.data());
+        finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
         ++stepCount;
         if (stepCount == maxPossibleSteps)
         {
@@ -315,44 +282,31 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
 
     wideSteps.resize(stepCount);
     wideCold.resize(stepCount);
-    SolverBodyState *bodyData = bodies.data();
-    const size_t bodyCount = bodies.size();
+    SolverBodyState *bodyData = buf.states.data();
+    const size_t bodyCount = buf.states.size();
 
-    runSoftSteps(
+    platformator_detail::runSoftSteps(
         params, anyRestitution,
-        [&] { integrateSolverVelocities(bodyData, bodyForces.data(), 1, bodyCount, h); },
-        [&] {
-            for (auto &wide : wideSteps)
-            {
-                applyWarmStartWide8AVX2(wide, bodyData);
-            }
-        },
+        [&] { integrateSolverVelocities(bodyData, buf.forces.data(), 1, bodyCount, h); },
+        [&] { applyWarmStartWide8RangeAVX2(wideSteps.data(), 0, stepCount, bodyData); },
         [&](auto useBias) {
-            for (auto &wide : wideSteps)
-            {
-                solveWide8SoftAVX2<decltype(useBias)::value>(wide, bodyData, params);
-            }
+            solveWide8SoftRangeAVX2<decltype(useBias)::value>(wideSteps.data(), 0, stepCount, bodyData, params);
         },
         [&] { integrateSolverPositions(bodyData, 1, bodyCount, h); },
-        [&] {
-            for (size_t step = 0; step < stepCount; ++step)
-            {
-                applyRestitutionWide8AVX2(wideSteps[step], wideCold[step], bodyData, params);
-            }
-        });
+        [&] { applyRestitutionWide8RangeAVX2(wideSteps.data(), wideCold.data(), 0, stepCount, bodyData, params); });
 
     for (size_t step = 0; step < stepCount; ++step)
     {
         storeWideImpulses(wideSteps[step], wideCold[step]);
     }
 
-    commitWritableBodies(writable, bodies);
+    commitWritableBodies(buf.writable, buf.states);
     return true;
 #else
     (void)islandIds;
     (void)groupSize;
     (void)params;
-    (void)scratch;
+    (void)solverScratch;
     return false;
 #endif
 }

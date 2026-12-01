@@ -320,7 +320,7 @@ void AssetStore::freeAudio(AudioWrapper *audioWrapper)
 
 AnimationClip *AssetStore::loadAnimationClip(const std::string &filePath)
 {
-    ActiveReferenceResolver resolver(platformator::Runtime::current());
+    ActiveReferenceResolver resolver(owner);
     return loadAnimationClip(filePath, resolver, false);
 }
 
@@ -415,7 +415,7 @@ AnimationClip *AssetStore::reloadAnimationClip(const std::string &filePath, cons
     }
     return reloadCached(animations, filePath, [&](const auto &resolved) {
         auto replacement = std::make_unique<AnimationClip>();
-        ActiveReferenceResolver resolver(platformator::Runtime::current());
+        ActiveReferenceResolver resolver(owner);
         try
         {
             deserialize(preparedDocument, *replacement, resolver);

@@ -189,9 +189,6 @@ struct NarrowPhaseScenarioLayout
     float columnWidth = 26.0f;
     float rowHeight = 26.0f;
     float bandThickness = 18.0f;
-    float staticLaneSpacing = 44.0f;
-    float bandLaneSpacing = 36.0f;
-    float linePadding = 96.0f;
     float cameraMargin = 120.0f;
     float lineWidth = 0.0f;
     float lineHeight = 0.0f;

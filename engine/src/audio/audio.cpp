@@ -36,10 +36,9 @@ Audio::Audio(GameObject *gameObject, AudioWrapper *audioWrapper, float gain, boo
     if (gameObject != nullptr)
         ensureTrack();
     setAudio(audioWrapper);
-    setGain(this->gain);
 }
 
-void Audio::ensureTrack()
+void Audio::ensureTrack() const
 {
     if (track)
         return;
@@ -87,7 +86,7 @@ void Audio::freeAudio()
 
 MIX_Track *Audio::getTrack() const
 {
-    const_cast<Audio *>(this)->ensureTrack();
+    ensureTrack();
     return track.get();
 }
 
@@ -133,11 +132,12 @@ bool Audio::replay(AudioWrapper *audioWrapper, Sint64 fadeOutFrames)
     // Retain before cancellation: the argument may be the pending target's only reference.
     auto retained = AudioWrapper::retain(audioWrapper);
     cancelPendingReplay();
-    if (audioWrapper && track && fadeOutFrames > 0 && MIX_TrackPlaying(track.get()))
+    if (track && fadeOutFrames > 0 && MIX_TrackPlaying(track.get()))
     {
         auto *audioManager = platformator_detail::RuntimeAccess::audioManager();
         audioManager->scheduleReplay(this);
         pendingReplay = std::move(retained);
+        pendingStopClear = (audioWrapper == nullptr);
         if (!MIX_StopTrack(track.get(), fadeOutFrames))
         {
             cancelPendingReplay();
@@ -202,21 +202,28 @@ void Audio::setAudio(AudioWrapper *audio)
 
 void Audio::cancelPendingReplay()
 {
-    if (!pendingReplay)
+    if (!pendingReplay && !pendingStopClear)
     {
         return;
     }
 
     platformator_detail::RuntimeAccess::audioManager()->cancelReplay(this);
     pendingReplay.reset();
+    pendingStopClear = false;
 }
 
 void Audio::finishPendingReplay()
 {
     auto pending = std::move(pendingReplay);
+    const bool clearAfterStop = pendingStopClear;
+    pendingStopClear = false;
     if (pending)
     {
         play(pending.get());
+    }
+    else if (clearAfterStop)
+    {
+        setAudio(nullptr);
     }
 }
 

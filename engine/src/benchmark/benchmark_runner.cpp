@@ -596,7 +596,7 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
                         {"initial_state", initial}});
     if (box2dScenario)
         recorder.updateMetadata({{"scene_start_state", sceneStart}});
-    if (renderScenario)
+    if (renderScenario || options.renderFrames)
         recorder.updateMetadata({{"render_backend", renderBackend}});
     for (int i = 0; running && i < options.measureFrameCount; ++i)
         running = step();

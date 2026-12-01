@@ -165,7 +165,9 @@ inline double absoluteMaximum(double current, float value)
     return std::max(current, std::abs(static_cast<double>(value)));
 }
 
-// Match SDL_RenderTextureRotated's degree-to-radian float conversion and float sin/cos.
+// Match SDL's degree-to-radian float conversion and float sin/cos (used by
+// Camera::render's SDL_RenderTextureRotated path and mirrored for culling bounds
+// alongside SpriteBatcher's SDL_RenderGeometryRaw quad submission).
 inline bool computeRotationSinCos(float angleDegrees, float &sine, float &cosine) noexcept
 {
     const float radians = static_cast<float>((SDL_PI_D * static_cast<double>(angleDegrees)) / 180.0);
@@ -210,8 +212,8 @@ inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, S
         minimumY = std::numeric_limits<float>::infinity();
         maximumX = -std::numeric_limits<float>::infinity();
         maximumY = -std::numeric_limits<float>::infinity();
-        maximumMagnitude = std::max(maximumMagnitude, std::abs(static_cast<double>(centerX)));
-        maximumMagnitude = std::max(maximumMagnitude, std::abs(static_cast<double>(centerY)));
+        maximumMagnitude = absoluteMaximum(maximumMagnitude, centerX);
+        maximumMagnitude = absoluteMaximum(maximumMagnitude, centerY);
 
         for (int index = 0; index < 4; ++index)
         {

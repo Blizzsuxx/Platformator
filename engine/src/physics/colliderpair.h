@@ -92,6 +92,22 @@ class ColliderPair
         position = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
     }
 
+    void clearColorState() noexcept
+    {
+        solverColor = UNCOLORED;
+        solverColorSlot = INVALID_INDEX;
+        solverColoredMask = 0;
+    }
+
+    void clearIslandState() noexcept
+    {
+        solverIslandId = INVALID_ISLAND_ID;
+        solverIslandContactIndex = INVALID_INDEX;
+        cachedRbA = nullptr;
+        cachedRbB = nullptr;
+        clearColorState();
+    }
+
     // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver endpoints.
     Collider *objectA;
     Collider *objectB;

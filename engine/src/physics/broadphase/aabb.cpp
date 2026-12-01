@@ -90,22 +90,20 @@ void AABB::discardAddedPairs(std::span<const PairDelta> deltas) noexcept
 }
 
 template <typename FnX, typename FnY>
-void AABB::runAxesInParallelOrSerial(bool parallel, FnX &&fnX, FnY &&fnY)
+void AABB::runAxesInParallelOrSerial(bool parallel, std::vector<PairDelta> *overrideSink, FnX &&fnX, FnY &&fnY)
 {
+    auto *savedSink = activeDeltaSink;
+    activeDeltaSink = overrideSink;
+    struct RestoreSink
+    {
+        std::vector<PairDelta> *&slot;
+        std::vector<PairDelta> *saved;
+        ~RestoreSink() noexcept { slot = saved; }
+    } restore{activeDeltaSink, savedSink};
+
     if (parallel && PhysicsManager::hasParallelPhysicsWorkers())
     {
-        auto *savedSink = activeDeltaSink;
-        activeDeltaSink = nullptr;
-        try
-        {
-            tbb::parallel_invoke(std::forward<FnX>(fnX), std::forward<FnY>(fnY));
-        }
-        catch (...)
-        {
-            activeDeltaSink = savedSink;
-            throw;
-        }
-        activeDeltaSink = savedSink;
+        tbb::parallel_invoke(std::forward<FnX>(fnX), std::forward<FnY>(fnY));
     }
     else
     {
@@ -130,7 +128,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
     added.reserve(colliders.size());
     // Only X emits deltas. Stage them until both axes finish, even if X runs on another worker.
     std::vector<PairDelta> deltas;
-    auto *savedSink = activeDeltaSink;
     try
     {
         for (Collider *collider : colliders)
@@ -156,9 +153,8 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
             }
 
             runAxesInParallelOrSerial(
-                added.size() >= 64,
+                added.size() >= 64, &deltas,
                 [&] {
-                    activeDeltaSink = &deltas;
                     std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
                     intervalListX.addBulkEmpty(xProxies);
                 },
@@ -170,9 +166,8 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
         else
         {
             runAxesInParallelOrSerial(
-                added.size() >= 64,
+                added.size() >= 64, &deltas,
                 [&] {
-                    activeDeltaSink = &deltas;
                     for (auto *binding : added)
                         intervalListX.add(&binding->xBinding);
                 },
@@ -182,7 +177,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
                 });
         }
 
-        activeDeltaSink = savedSink;
         if (!deltas.empty())
         {
             if (auto *sink = getPairDeltaSink())
@@ -194,7 +188,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
     }
     catch (...)
     {
-        activeDeltaSink = savedSink;
         discardAddedPairs(deltas);
         for (auto *binding : added)
             discardFailedAdd(binding);
@@ -218,7 +211,7 @@ void AABB::recordDelta(Collider *colliderA, Collider *colliderB, int delta)
     {
         PairDeltaCollector::recordTo(*activeDeltaSink, colliderA, colliderB, delta);
     }
-    else
+    else if (owner != nullptr)
     {
         owner->recordPairDelta(colliderA, colliderB, delta);
     }
@@ -248,31 +241,8 @@ void AABB::remove(ColliderBinding *binding)
     bindingPool.destroy(binding);
 }
 
-bool AABB::tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched,
-                              bool &outScanned)
+void AABB::clearAllMatchedBindings(std::vector<ColliderBinding *> &matched)
 {
-    outScanned = false;
-    if (bindingMap.size() < 16 || colliders.size() < bindingMap.size())
-    {
-        return false;
-    }
-
-    outScanned = true;
-    outMatched.reserve(bindingMap.size());
-    for (Collider *collider : colliders)
-    {
-        if (ColliderBinding *binding = bindingMap.find(collider); binding != nullptr && !binding->pendingRemoval)
-        {
-            binding->pendingRemoval = true;
-            outMatched.push_back(binding);
-        }
-    }
-
-    if (outMatched.size() != bindingMap.size())
-    {
-        return false;
-    }
-
     for (const PairKey &pair : pairsWithBothAxisOverlapping)
     {
         recordDelta(pair.a, pair.b, -1);
@@ -281,12 +251,11 @@ bool AABB::tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vec
     intervalListX.resetToEmpty();
     intervalListY.resetToEmpty();
     bindingMap.clear();
-    for (ColliderBinding *binding : outMatched)
+    for (ColliderBinding *binding : matched)
     {
         bindingPool.destroy(binding);
     }
-    outMatched.clear();
-    return true;
+    matched.clear();
 }
 
 void AABB::removeBatch(const std::vector<Collider *> &colliders)
@@ -295,47 +264,8 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
     {
         return;
     }
-    std::vector<ColliderBinding *> toRemove;
-    struct PendingRemovalResetGuard
+    if (colliders.size() < 16 || (colliders.size() < 64 && colliders.size() < bindingMap.size()))
     {
-        std::vector<ColliderBinding *> &bindings;
-        bool active = true;
-        ~PendingRemovalResetGuard()
-        {
-            if (!active)
-                return;
-            for (ColliderBinding *binding : bindings)
-                binding->pendingRemoval = false;
-        }
-    } resetGuard{toRemove};
-
-    bool scanned = false;
-    if (tryClearAllRemoved(colliders, toRemove, scanned))
-    {
-        resetGuard.active = false;
-        return;
-    }
-    if (colliders.size() < 64)
-    {
-        if (scanned)
-        {
-            resetGuard.active = false;
-            for (size_t i = 0; i < toRemove.size(); ++i)
-            {
-                try
-                {
-                    remove(toRemove[i]);
-                }
-                catch (...)
-                {
-                    for (size_t j = i; j < toRemove.size(); ++j)
-                        toRemove[j]->pendingRemoval = false;
-                    throw;
-                }
-            }
-            return;
-        }
-        resetGuard.active = false;
         for (Collider *collider : colliders)
         {
             remove(collider);
@@ -343,16 +273,28 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
         return;
     }
 
-    if (!scanned)
+    std::vector<ColliderBinding *> toRemove;
+    struct PendingRemovalResetGuard
     {
-        toRemove.reserve(colliders.size());
-        for (Collider *collider : colliders)
+        std::vector<ColliderBinding *> &bindings;
+        size_t startIndex = 0;
+        bool active = true;
+        ~PendingRemovalResetGuard() noexcept
         {
-            if (ColliderBinding *binding = bindingMap.find(collider); binding != nullptr && !binding->pendingRemoval)
-            {
-                binding->pendingRemoval = true;
-                toRemove.push_back(binding);
-            }
+            if (!active)
+                return;
+            for (size_t i = startIndex; i < bindings.size(); ++i)
+                bindings[i]->pendingRemoval = false;
+        }
+    } resetGuard{toRemove};
+
+    toRemove.reserve(std::min(colliders.size(), bindingMap.size()));
+    for (Collider *collider : colliders)
+    {
+        if (ColliderBinding *binding = bindingMap.find(collider); binding != nullptr && !binding->pendingRemoval)
+        {
+            binding->pendingRemoval = true;
+            toRemove.push_back(binding);
         }
     }
     if (toRemove.empty())
@@ -360,9 +302,25 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
         resetGuard.active = false;
         return;
     }
+    if (bindingMap.size() >= 16 && toRemove.size() == bindingMap.size())
+    {
+        clearAllMatchedBindings(toRemove);
+        resetGuard.active = false;
+        return;
+    }
+    if (colliders.size() < 64)
+    {
+        for (size_t i = 0; i < toRemove.size(); ++i)
+        {
+            resetGuard.startIndex = i;
+            remove(toRemove[i]);
+        }
+        resetGuard.active = false;
+        return;
+    }
 
     runAxesInParallelOrSerial(
-        true,
+        true, nullptr,
         [&]() {
             for (ColliderBinding *binding : toRemove)
             {
@@ -408,32 +366,24 @@ void AABB::repairAxis(SegmentedIntervalList &list, platformator_detail::Projecti
         return;
     }
 
+    const auto move = [&](platformator_detail::ProjectionProxy &proxy, float position) {
+        proxy.setCachedProjectedPosition(position);
+        list.repairProjection(&proxy);
+    };
+
     // Move the leading endpoint first so fast motion never inverts [min, max] mid-repair.
     if (newMax > oldMax)
     {
-        if (maxChanged)
-        {
-            axisBinding.maxProxy.setCachedProjectedPosition(newMax);
-            list.repairProjection(&axisBinding.maxProxy);
-        }
+        move(axisBinding.maxProxy, newMax);
         if (minChanged)
-        {
-            axisBinding.minProxy.setCachedProjectedPosition(newMin);
-            list.repairProjection(&axisBinding.minProxy);
-        }
+            move(axisBinding.minProxy, newMin);
     }
     else
     {
         if (minChanged)
-        {
-            axisBinding.minProxy.setCachedProjectedPosition(newMin);
-            list.repairProjection(&axisBinding.minProxy);
-        }
+            move(axisBinding.minProxy, newMin);
         if (maxChanged)
-        {
-            axisBinding.maxProxy.setCachedProjectedPosition(newMax);
-            list.repairProjection(&axisBinding.maxProxy);
-        }
+            move(axisBinding.maxProxy, newMax);
     }
 }
 

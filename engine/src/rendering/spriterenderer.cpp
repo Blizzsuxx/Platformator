@@ -2,9 +2,6 @@
 
 #include <algorithm>
 #include <cassert>
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-#include <chrono>
-#endif
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -21,23 +18,6 @@ namespace platformator_detail
 {
 namespace
 {
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-struct ScopedBenchmarkTiming
-{
-    SpriteRenderer::BenchmarkOrderTiming &timing;
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-
-    ~ScopedBenchmarkTiming() noexcept
-    {
-        const auto elapsed =
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
-        const std::uint64_t ns = elapsed > 0 ? static_cast<std::uint64_t>(elapsed) : 0;
-        ++timing.calls;
-        timing.totalNs += ns;
-    }
-};
-#endif
-
 template <typename Entry>
 bool spriteDrawEntryLess(const Entry &left, const Entry &right) noexcept
 {
@@ -393,9 +373,6 @@ void SpriteRenderer::updateDirtyVisibleRecords(Camera &camera, const SpriteRende
 
 bool SpriteRenderer::prepareVisibleSelection(Camera &camera, const SpriteRenderView &view)
 {
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    ScopedBenchmarkTiming scopedSelectionTiming{benchmarkSelectionTiming};
-#endif
     if (!view.cullingEligible)
     {
         ++observedFallbackCounts.mappingFallbacks;
@@ -439,92 +416,19 @@ bool SpriteRenderer::prepareVisibleSelection(Camera &camera, const SpriteRenderV
 // Draw Ordering
 // ============================================================================
 
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-bool SpriteRenderer::trySingleEntryRepair(SpriteDrawOrder &order, size_t population)
-{
-    if (order.orderMode != BenchmarkSpriteOrderMode::SingleEntryRepair || !order.orderDirty ||
-        !order.singleEditCandidateValid || order.singleEditSlot >= population)
-        return false;
-
-    const size_t targetRank = order.singleEditSlot;
-    size_t oldPos = order.entries.size();
-    size_t lookupVisits = 0;
-    for (size_t idx = 0; idx < order.entries.size(); ++idx)
-    {
-        ++lookupVisits;
-        if (order.entries[idx].rank == targetRank)
-        {
-            oldPos = idx;
-            break;
-        }
-    }
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderLookupVisits, lookupVisits);
-    if (oldPos >= order.entries.size())
-        return false;
-
-    const SpriteDrawEntry updated{targetRank, spriteComponents[targetRank]->getZOrder(),
-                                  order.sequenceBySlot[targetRank]};
-    size_t moves = 0;
-    if (oldPos > 0 && spriteDrawEntryLess(updated, order.entries[oldPos - 1]))
-    {
-        auto it = std::lower_bound(order.entries.begin(),
-                                   order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos), updated,
-                                   spriteDrawEntryLess<SpriteDrawEntry>);
-        const size_t newPos = static_cast<size_t>(it - order.entries.begin());
-        std::move_backward(it, order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos),
-                           order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos + 1));
-        order.entries[newPos] = updated;
-        moves = oldPos - newPos;
-    }
-    else if (oldPos + 1 < order.entries.size() && spriteDrawEntryLess(order.entries[oldPos + 1], updated))
-    {
-        auto it = std::lower_bound(order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos + 1),
-                                   order.entries.end(), updated, spriteDrawEntryLess<SpriteDrawEntry>);
-        const size_t newPos = static_cast<size_t>(it - order.entries.begin()) - 1;
-        std::move(order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos + 1), it,
-                  order.entries.begin() + static_cast<std::ptrdiff_t>(oldPos));
-        order.entries[newPos] = updated;
-        moves = newPos - oldPos;
-    }
-    else
-    {
-        order.entries[oldPos] = updated;
-    }
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderPreparations, 1);
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderEntries, 1);
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderRepairs, 1);
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderMoves, moves);
-    order.orderDirty = false;
-    order.singleEditCandidateValid = false;
-    return true;
-}
-#endif
-
 void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
 {
     if (!spriteDrawOrder)
         return;
 
     auto &order = *spriteDrawOrder;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    ScopedBenchmarkTiming scopedTiming{order.benchmarkTiming};
-#endif
-
     const size_t population = spriteComponents.size();
     const auto selection = SpriteDrawOrder::Selection::forFrame(useCachedSelection ? renderCullingState.get() : nullptr,
                                                                 population);
     const bool membershipChanged = order.preparedSelection != selection;
 
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    if (order.orderMode != BenchmarkSpriteOrderMode::ForcedFullSort && !order.orderDirty && !membershipChanged)
-        return;
-
-    if (!membershipChanged && trySingleEntryRepair(order, population))
-        return;
-#else
     if (!order.orderDirty && !membershipChanged)
         return;
-#endif
 
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderPreparations, 1);
     order.entries.clear();
@@ -551,9 +455,6 @@ void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
 
     order.preparedSelection = selection;
     order.orderDirty = false;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    order.singleEditCandidateValid = false;
-#endif
 }
 
 void SpriteRenderer::publishOrderCapacityObservation() const noexcept
@@ -660,68 +561,19 @@ void SpriteRenderer::orderChanged(const Sprite &sprite) noexcept
     if (!spriteDrawOrder)
         return;
     auto &order = *spriteDrawOrder;
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    if (order.orderDirty && order.orderMode != BenchmarkSpriteOrderMode::SingleEntryRepair)
-        return;
-#else
     if (order.orderDirty)
         return;
-#endif
     const auto *culling = renderCullingState.get();
     if (slot >= spriteComponents.size() || !order.preparedSelection.isCurrent(culling))
     {
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-        order.singleEditCandidateValid = false;
-#endif
         order.orderDirty = true;
         return;
     }
     if (!order.preparedSelection.includes(slot, culling))
         return;
 
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    if (order.orderMode == BenchmarkSpriteOrderMode::SingleEntryRepair)
-    {
-        if (!order.orderDirty && !order.entries.empty())
-        {
-            order.singleEditCandidateValid = true;
-            order.singleEditSlot = slot;
-        }
-        else if (!order.singleEditCandidateValid || order.singleEditSlot != slot)
-        {
-            order.singleEditCandidateValid = false;
-        }
-    }
-#endif
     order.orderDirty = true;
 }
-
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-void SpriteRenderer::setBenchmarkSpriteOrderMode(BenchmarkSpriteOrderMode mode) noexcept
-{
-    if (!spriteDrawOrder || spriteDrawOrder->orderMode == mode)
-        return;
-    spriteDrawOrder->orderMode = mode;
-    spriteDrawOrder->singleEditCandidateValid = false;
-    spriteDrawOrder->orderDirty = true;
-}
-
-SpriteRenderer::BenchmarkOrderTiming SpriteRenderer::consumeBenchmarkOrderTiming() noexcept
-{
-    if (!spriteDrawOrder)
-        return {};
-    const BenchmarkOrderTiming current = spriteDrawOrder->benchmarkTiming;
-    spriteDrawOrder->benchmarkTiming = {};
-    return current;
-}
-
-SpriteRenderer::BenchmarkOrderTiming SpriteRenderer::consumeBenchmarkSelectionTiming() noexcept
-{
-    const BenchmarkOrderTiming current = benchmarkSelectionTiming;
-    benchmarkSelectionTiming = {};
-    return current;
-}
-#endif
 
 // ============================================================================
 // Batched Sprite Submission & Storage Lifecycle
@@ -777,7 +629,8 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
 
-        if (!platformator_detail::isSafeSpriteRenderDestination(dst))
+        if (!platformator_detail::isSafeSpriteRenderDestination(dst) || !std::isfinite(object->getCosRotation()) ||
+            !std::isfinite(object->getSinRotation()))
             continue;
 
         const SDL_Color color = sprite->getColor();
@@ -805,9 +658,6 @@ void SpriteRenderer::clear() noexcept
     std::vector<int>().swap(spriteBatchIndices);
     if (renderCullingState)
         renderCullingState->releaseStorage();
-#if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
-    benchmarkSelectionTiming = {};
-#endif
     if (spriteDrawOrder)
         spriteDrawOrder->releaseStorage();
     publishOrderCapacityObservation();

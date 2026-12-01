@@ -45,6 +45,11 @@ void DebugDraw::setSettings(const DebugSettings &debugSettings)
 
 void DebugDraw::render(SDL_Renderer *renderer, const platformator_detail::SpriteRenderView &view)
 {
+    if (physicsDebugObjectsBuffer.empty() && debugObjectsBuffer.empty() && !showFps)
+    {
+        return;
+    }
+
     SDL_BlendMode prevBlend = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(renderer, &prevBlend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);

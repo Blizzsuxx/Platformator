@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "core/flatmap.h"
-#include "core/membership.h"
 #include "core/slotpool.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/projectionproxy.h"
@@ -19,60 +18,65 @@ class Grid;
 class FlatCellMap
 {
   public:
-    struct Node
-    {
-        GridCellKey first;
-        GridCell second;
-        size_t activeIndex = SIZE_MAX;
+    using Table = FlatHashMap<GridCellKey, GridCell *, GridCellKey::Hash, std::equal_to<GridCellKey>, 32>;
 
-        Node(GridCellKey key, Grid *owner) : first(key), second(key, owner), activeIndex(SIZE_MAX)
-        {
-        }
+    template <bool IsConst> struct EntryRef
+    {
+        const GridCellKey &first;
+        std::conditional_t<IsConst, const GridCell &, GridCell &> second;
     };
 
     template <bool IsConst> class Iterator
     {
       public:
         using iterator_category = std::forward_iterator_tag;
-        using value_type = std::conditional_t<IsConst, const Node, Node>;
+        using value_type = EntryRef<IsConst>;
         using difference_type = std::ptrdiff_t;
-        using pointer = value_type *;
-        using reference = value_type &;
+        using pointer = void;
+        using reference = EntryRef<IsConst>;
 
-        explicit Iterator(Node *const *ptr = nullptr) noexcept : ptr(ptr)
+        Iterator(const Table::Entry *cursor = nullptr, const Table::Entry *end = nullptr) noexcept
+            : cursor(cursor), end(end)
         {
+            skipEmpty();
         }
 
         reference operator*() const noexcept
         {
-            return **ptr;
-        }
-        pointer operator->() const noexcept
-        {
-            return *ptr;
+            return {cursor->key, *cursor->value};
         }
         Iterator &operator++() noexcept
         {
-            ++ptr;
+            ++cursor;
+            skipEmpty();
             return *this;
         }
         Iterator operator++(int) noexcept
         {
             Iterator copy = *this;
-            ++ptr;
+            ++(*this);
             return copy;
         }
         bool operator==(const Iterator &other) const noexcept
         {
-            return ptr == other.ptr;
+            return cursor == other.cursor;
         }
         bool operator!=(const Iterator &other) const noexcept
         {
-            return ptr != other.ptr;
+            return cursor != other.cursor;
         }
 
       private:
-        Node *const *ptr;
+        void skipEmpty() noexcept
+        {
+            while (cursor != end && cursor->value == nullptr)
+            {
+                ++cursor;
+            }
+        }
+
+        const Table::Entry *cursor;
+        const Table::Entry *end;
     };
 
     using iterator = Iterator<false>;
@@ -90,123 +94,110 @@ class FlatCellMap
 
     size_t size() const noexcept
     {
-        return activeNodes.size();
+        return table.size();
     }
 
     bool empty() const noexcept
     {
-        return activeNodes.empty();
+        return table.empty();
     }
 
     iterator begin() noexcept
     {
-        return iterator(activeNodes.data());
+        return iterator(table.data(), table.data() + table.slotCount());
     }
     iterator end() noexcept
     {
-        return iterator(activeNodes.data() + activeNodes.size());
+        const auto *finish = table.data() + table.slotCount();
+        return iterator(finish, finish);
     }
     const_iterator begin() const noexcept
     {
-        return const_iterator(activeNodes.data());
+        return const_iterator(table.data(), table.data() + table.slotCount());
     }
     const_iterator end() const noexcept
     {
-        return const_iterator(activeNodes.data() + activeNodes.size());
+        const auto *finish = table.data() + table.slotCount();
+        return const_iterator(finish, finish);
+    }
+
+    template <typename Fn>
+    void forEach(Fn &&fn)
+    {
+        table.forEach([&](const GridCellKey &key, GridCell *cell) { fn(key, *cell); });
+    }
+
+    template <typename Fn>
+    void forEach(Fn &&fn) const
+    {
+        table.forEach([&](const GridCellKey &key, GridCell *cell) { fn(key, static_cast<const GridCell &>(*cell)); });
     }
 
     GridCell *find(const GridCellKey &key) noexcept
     {
-        Node *node = table.find(key);
-        return node != nullptr ? &node->second : nullptr;
+        return table.find(key);
     }
 
     const GridCell *find(const GridCellKey &key) const noexcept
     {
-        const Node *node = table.find(key);
-        return node != nullptr ? &node->second : nullptr;
+        return table.find(key);
     }
 
     GridCell &getOrCreate(const GridCellKey &key, Grid *owner)
     {
-        Node *node = table.findOrEmplace(key, [&]() {
-            Node *created = nullptr;
-            if (!recycledNodes.empty())
+        return *table.findOrEmplace(key, [&]() {
+            if (!recycledCells.empty())
             {
-                created = recycledNodes.back();
-                recycledNodes.pop_back();
-                created->first = key;
-                created->second.resetKey(key);
+                GridCell *cell = recycledCells.back();
+                recycledCells.pop_back();
+                cell->resetKey(key);
+                return cell;
             }
-            else
-            {
-                created = nodePool.create(key, owner);
-            }
-
-            try
-            {
-                activeNodes.push_back(created);
-                created->activeIndex = activeNodes.size() - 1;
-            }
-            catch (...)
-            {
-                created->activeIndex = SIZE_MAX;
-                nodePool.destroy(created);
-                throw;
-            }
-            return created;
+            return cellPool.create(key, owner);
         });
-        return node->second;
     }
 
     bool eraseAndMaybeRecycle(const GridCellKey &key, size_t maxRecycled) noexcept
     {
-        Node *node = table.extract(key);
-        if (node == nullptr)
+        GridCell *cell = table.extract(key);
+        if (cell == nullptr)
         {
             return false;
         }
 
-        membership(activeNodes, node, &Node::activeIndex, false);
-
-        if (recycledNodes.size() < maxRecycled)
+        if (recycledCells.size() < maxRecycled)
         {
             try
             {
-                recycledNodes.push_back(node);
+                recycledCells.push_back(cell);
                 return true;
             }
             catch (...)
             {
-                // Fall back to releasing the node to the slot pool if recycling storage cannot grow.
+                // Fall back to releasing the cell to the slot pool if recycling storage cannot grow.
             }
         }
 
-        nodePool.destroy(node);
+        cellPool.destroy(cell);
         return true;
     }
 
     void clear() noexcept
     {
-        for (Node *node : activeNodes)
+        table.forEach([this](const GridCellKey &, GridCell *cell) { cellPool.destroy(cell); });
+        for (GridCell *cell : recycledCells)
         {
-            nodePool.destroy(node);
+            cellPool.destroy(cell);
         }
-        for (Node *node : recycledNodes)
-        {
-            nodePool.destroy(node);
-        }
-        activeNodes.clear();
-        recycledNodes.clear();
+        recycledCells.clear();
         table.clearAndRelease();
-        nodePool.clear();
+        cellPool.clear();
     }
 
   private:
-    platformator_detail::ChunkedSlotPool<Node, 16, 256> nodePool;
-    std::vector<Node *> recycledNodes;
-    std::vector<Node *> activeNodes;
-    FlatHashMap<GridCellKey, Node *, GridCellKey::Hash, std::equal_to<GridCellKey>, 32> table;
+    platformator_detail::ChunkedSlotPool<GridCell, 16, 256> cellPool;
+    std::vector<GridCell *> recycledCells;
+    Table table;
 };
 
 class FlatCandidatePairPool

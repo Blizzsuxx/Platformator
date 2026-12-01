@@ -41,6 +41,16 @@ class FlatHashMap
         return table.size();
     }
 
+    const Entry *data() const noexcept
+    {
+        return table.data();
+    }
+
+    size_t slotCount() const noexcept
+    {
+        return table.slotCount();
+    }
+
     ValuePtr find(const Key &key) const noexcept
     {
         const Entry *entry = table.find(key);

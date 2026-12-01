@@ -29,12 +29,12 @@ class RuntimeReferenceResolver : public platformator::ReferenceResolver
 class ActiveReferenceResolver : public RuntimeReferenceResolver
 {
   public:
+    explicit ActiveReferenceResolver(GameManager &manager) noexcept : RuntimeReferenceResolver(manager)
+    {
+    }
     explicit ActiveReferenceResolver(platformator::Runtime &runtime);
     BaseObject *findObject(int id, ObjectKind kind) override;
     BaseObject *findHandle(platformator::ObjectHandle handle, ObjectKind kind) override;
-
-  private:
-    platformator::Runtime &runtime;
 };
 
 struct AssetRetentionLedger

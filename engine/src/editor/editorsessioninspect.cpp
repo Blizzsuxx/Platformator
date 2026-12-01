@@ -399,10 +399,22 @@ bool EditorSessionService::enqueue_inspection_event(std::string type, nlohmann::
     return false;
 }
 
-template <typename Respond>
-bool EditorSessionService::handle_list_objects(const editor_session::Message &message, Runtime &runtime,
-                                               const Respond &respond)
+bool EditorSessionService::send_inspection_response(const char *eventType, std::uint64_t requestSequence,
+                                                    std::uint64_t runtimeSerial, std::string status,
+                                                    nlohmann::json details)
 {
+    details["status"] = std::move(status);
+    details["request_sequence"] = requestSequence;
+    return enqueue_inspection_event(eventType, std::move(details), runtimeSerial);
+}
+
+bool EditorSessionService::handle_list_objects(const editor_session::Message &message, Runtime &runtime,
+                                               std::uint64_t runtimeSerial)
+{
+    const auto respond = [&](std::string status, nlohmann::json details) {
+        return send_inspection_response("object_page", message.sequence, runtimeSerial, std::move(status),
+                                        std::move(details));
+    };
     std::uint64_t cursor = 0;
     std::uint64_t snapshotRevision = 0;
     const auto cursorValue = message.body.find("cursor");
@@ -484,10 +496,13 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
     return true;
 }
 
-template <typename Respond>
 bool EditorSessionService::handle_inspect_object(const editor_session::Message &message, Runtime &runtime,
-                                                 const Respond &respond)
+                                                 std::uint64_t runtimeSerial)
 {
+    const auto respond = [&](std::string status, nlohmann::json details) {
+        return send_inspection_response("object_snapshot", message.sequence, runtimeSerial, std::move(status),
+                                        std::move(details));
+    };
     const auto handleValue = message.body.find("handle");
     std::uint64_t slot = 0;
     std::uint64_t generation = 0;
@@ -500,7 +515,6 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
         (*handleValue)["kind"].get<std::string>() != "game_object")
         return respond("invalid", {{"message", "inspect_object requires a game_object handle"}});
 
-    const auto runtimeSerial = runtime.getRuntimeSerial();
     if (const auto handleSerialIt = handleValue->find("runtime_serial"); handleSerialIt != handleValue->end())
     {
         std::uint64_t handleRuntimeSerial = 0;
@@ -576,11 +590,10 @@ bool EditorSessionService::handle_inspection_request(const editor_session::Messa
                                         runtimeSerial);
 
     const bool listObjects = message.type == "list_objects";
-    auto respond = [&](std::string status, nlohmann::json details) {
-        details["status"] = std::move(status);
-        details["request_sequence"] = message.sequence;
-        return enqueue_inspection_event(listObjects ? "object_page" : "object_snapshot", std::move(details),
-                                        runtimeSerial);
+    const char *eventType = listObjects ? "object_page" : "object_snapshot";
+    const auto respond = [&](std::string status, nlohmann::json details) {
+        return send_inspection_response(eventType, message.sequence, runtimeSerial, std::move(status),
+                                        std::move(details));
     };
     if (!capabilities_.runtimeInspection)
         return respond("unsupported", {{"message", "runtime inspection is not advertised"}});
@@ -598,7 +611,7 @@ bool EditorSessionService::handle_inspection_request(const editor_session::Messa
         return respond("stale", {{"runtime_serial", runtimeSerial}, {"message", "request belongs to another Runtime"}});
     }
     if (listObjects)
-        return handle_list_objects(message, *runtime, respond);
-    return handle_inspect_object(message, *runtime, respond);
+        return handle_list_objects(message, *runtime, runtimeSerial);
+    return handle_inspect_object(message, *runtime, runtimeSerial);
 }
 } // namespace platformator

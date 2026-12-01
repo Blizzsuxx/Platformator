@@ -555,9 +555,14 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
 
 void GameManager::finishRenderedFrame(bool ranSimulationStep)
 {
-    // Simulation steps update audio themselves. Frames without a step still need an update.
+    // Simulation steps synchronize transforms and update audio themselves.
+    // Frames without a step still publish queued transform edits and update audio.
     if (!ranSimulationStep)
     {
+        if (!dirtyTransforms.empty())
+        {
+            synchronizeTransforms();
+        }
         audioManager->update(window->isSimulationPaused());
     }
     {
@@ -741,7 +746,7 @@ void GameManager::startPendingScripts()
     {
         return;
     }
-    platformator_detail::ActiveReferenceResolver resolver(platformator::Runtime::current());
+    platformator_detail::ActiveReferenceResolver resolver(*this);
     // Callbacks can append or cancel script entries, so retain no queue iterators.
     for (size_t i = 0; i < pendingStartScripts.size(); ++i)
     {

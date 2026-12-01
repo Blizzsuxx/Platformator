@@ -106,15 +106,16 @@ class Runtime
 
     // --- Physics queries ---------------------------------------------------
     // Queries the synchronized physics world (Grid + AABB and published collider
-    // geometry from the latest step commit, scene load, or idle reconciliation).
+    // geometry from the latest step commit or scene load; raycast itself is
+    // read-only and does not flush pending idle transform/collider edits).
     // Synced entry points: Behavior::fixedUpdate(double) (observes the prior step's
     // committed physics/script state and supports normal mutations such as destroy()),
     // run_with_owner_service(..., afterSimulationStep), or owner-thread callers after
     // simulateFrame* / simulateAndRenderFrame* returns. The custom callback in
     // simulate*WithCustomCallback runs before fixedUpdate/physics and also observes
-    // the previously committed sync state. Geometry edits queued during a step become
-    // visible after the next sync point (broadPhase or end-of-step commit). Thread-safe
-    // for concurrent read-only queries on a stable scene while no mutations occur.
+    // the previously committed sync state. Geometry edits queued outside or during a
+    // step become visible after the next sync point (broadPhase or end-of-step commit).
+    // Thread-safe for concurrent read-only queries on a stable scene while no mutations occur.
     std::optional<RaycastHit> raycast(const Eigen::Vector2f &origin, const Eigen::Vector2f &direction,
                                       float maxDistance, uint64_t collisionMask = ~uint64_t{0},
                                       bool includeTriggers = false) const;

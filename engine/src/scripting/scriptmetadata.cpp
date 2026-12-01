@@ -1,9 +1,84 @@
 #include "platformator/scriptmetadata.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace platformator
 {
+ScriptInspectionLimits bounded_script_inspection_limits(ScriptInspectionLimits limits) noexcept
+{
+    limits.maxFields = std::min<std::size_t>(limits.maxFields, 64);
+    limits.maxStringBytes = std::min<std::size_t>(limits.maxStringBytes, 1024);
+    limits.maxArrayItems = std::min<std::size_t>(limits.maxArrayItems, 32);
+    limits.maxOutputBytes = std::clamp<std::size_t>(limits.maxOutputBytes, 256, 64 * 1024);
+    return limits;
+}
+
+namespace metadata_detail
+{
+std::string bounded_utf8_prefix(std::string_view text, std::size_t byteLimit, bool &truncated)
+{
+    std::string result;
+    result.reserve(std::min(text.size(), byteLimit));
+    constexpr std::string_view replacement = "\xef\xbf\xbd";
+    std::size_t offset = 0;
+    while (offset < text.size())
+    {
+        const auto first = static_cast<unsigned char>(text[offset]);
+        std::size_t width = 1;
+        if (first >= 0xc2 && first <= 0xdf)
+            width = 2;
+        else if (first >= 0xe0 && first <= 0xef)
+            width = 3;
+        else if (first >= 0xf0 && first <= 0xf4)
+            width = 4;
+
+        const bool validLeading = first <= 0x7f || (first >= 0xc2 && first <= 0xf4);
+        bool valid = validLeading && offset + width <= text.size();
+        for (std::size_t index = 1; valid && index < width; ++index)
+        {
+            const auto continuation = static_cast<unsigned char>(text[offset + index]);
+            valid = continuation >= 0x80 && continuation <= 0xbf;
+        }
+        if (valid && width == 3)
+        {
+            const auto second = static_cast<unsigned char>(text[offset + 1]);
+            valid = !((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0));
+        }
+        if (valid && width == 4)
+        {
+            const auto second = static_cast<unsigned char>(text[offset + 1]);
+            valid = !((first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90));
+        }
+
+        const auto appendWidth = valid ? width : replacement.size();
+        if (appendWidth > byteLimit - result.size())
+        {
+            truncated = true;
+            break;
+        }
+        if (valid)
+            result.append(text.substr(offset, width));
+        else
+            result.append(replacement);
+        offset += valid ? width : 1;
+    }
+    if (offset < text.size())
+        truncated = true;
+    return result;
+}
+
+nlohmann::json inspect_script_float(double value)
+{
+    if (std::isfinite(value))
+        return value;
+    if (std::isnan(value))
+        return "NaN";
+    return value < 0.0 ? nlohmann::json("-Infinity") : nlohmann::json("Infinity");
+}
+} // namespace metadata_detail
+
 const char *script_field_kind_name(ScriptFieldKind kind) noexcept
 {
     switch (kind)

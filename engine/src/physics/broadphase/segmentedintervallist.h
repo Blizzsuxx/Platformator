@@ -29,16 +29,20 @@ class SegmentedIntervalList
     }
     bool getIsEmpty() const
     {
-        return chunks.size() == 1 && chunks[0]->getSize() == 0;
+        return chunks.empty() || (chunks.size() == 1 && chunks[0]->getSize() == 0);
     }
     size_t getChunkCount() const
     {
         return chunks.size();
     }
 
+    // Primary-axis candidate superset query: relies on leftChunk->getCheckpoints() (maintained only
+    // when isPrimary == true) and may visit non-overlapping intervals in startChunk; callers must
+    // re-test exact AABB overlap.
     template <typename Visitor>
     void forEachOverlappingInterval(float minCoord, float maxCoord, Visitor &&visitor) const
     {
+        assert(isPrimary);
         if (chunks.empty() || (chunks.size() == 1 && chunks[0]->getSize() == 0))
             return;
 
@@ -111,8 +115,8 @@ class SegmentedIntervalList
 
     void repairProjectionFromIndexInternal(platformator_detail::ProjectionProxy *projection, LocalSortArray *chunk,
                                            size_t arrayIndex);
-    void swap(platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
-              platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
+    void swap(LocalSortArray *leftChunk, platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
+              LocalSortArray *rightChunk, platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
 
     std::unique_ptr<LocalSortArray> allocateEmptyChunk();
     void recycleChunk(std::unique_ptr<LocalSortArray> chunk) noexcept;

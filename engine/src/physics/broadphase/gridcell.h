@@ -16,31 +16,37 @@ class GridCell
     GridCell(GridCell &&) = delete;
     GridCell &operator=(GridCell &&) = delete;
 
-    AABB *getAABB();
-    const AABB *getAABB() const;
-    const GridCellKey &getCellKey() const;
-    void resetKey(GridCellKey newKey) noexcept
+    AABB *getAABB() noexcept { return &aabb; }
+    const AABB *getAABB() const noexcept { return &aabb; }
+    const GridCellKey &getCellKey() const noexcept { return key; }
+    void resetKey(GridCellKey newKey) noexcept { key = newKey; }
+
+    bool isQueuedForEmpty() const noexcept { return queuedForEmpty; }
+    void markQueuedForEmpty() noexcept { queuedForEmpty = true; }
+    void clearQueuedForEmpty() noexcept { queuedForEmpty = false; }
+
+    bool isQueuedForOperations() const noexcept { return queuedForOperations; }
+    void markQueuedForOperations() noexcept { queuedForOperations = true; }
+
+    void queueRemoveCollider(Collider *collider)
     {
-        key = newKey;
+        if (collider != nullptr)
+            collidersToRemove.push_back(collider);
     }
-    bool isQueuedForEmpty() const noexcept
+    void queueAddCollider(Collider *collider)
     {
-        return queuedForEmpty;
+        if (collider != nullptr)
+            collidersToAdd.push_back(collider);
     }
-    bool markQueuedForEmpty();
-    void clearQueuedForEmpty();
-    bool isQueuedForOperations() const noexcept
+    void queueSyncCollider(Collider *collider)
     {
-        return queuedForOperations;
+        if (collider != nullptr)
+            collidersToSync.push_back(collider);
     }
-    bool markQueuedForOperations();
-    void queueRemoveCollider(Collider *collider);
-    void queueAddCollider(Collider *collider);
-    void queueSyncCollider(Collider *collider);
     void flushPendingOperations();
 
   private:
-    void clearQueuedForOperations();
+    void clearQueuedForOperations() noexcept { queuedForOperations = false; }
     AABB aabb;
     GridCellKey key;
     bool queuedForEmpty;

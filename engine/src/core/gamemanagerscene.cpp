@@ -109,8 +109,10 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
         }
     }
 
-    gameObjectsToDelete.reserve(gameObjectsToDelete.size() + gameObjects.size());
-    for (GameObject *object : gameObjects)
+    // Swap out gameObjects without allocating so shutdown/destructor teardown stays noexcept.
+    std::vector<GameObject *> clearingObjects;
+    clearingObjects.swap(gameObjects);
+    for (GameObject *object : clearingObjects)
     {
         registry.retire(*object);
         object->setGameManagerIteratorIndex(SIZE_MAX);
@@ -123,17 +125,8 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
             }
             registry.retire(*component);
             silenceComponent(component);
-            if (component->getType() == ComponentType::SCRIPT)
-            {
-                auto *script = static_cast<ScriptComponent *>(component);
-                script->fixedUpdateListIndex = SIZE_MAX;
-                script->updateListIndex = SIZE_MAX;
-                script->lateUpdateListIndex = SIZE_MAX;
-            }
         }
-        gameObjectsToDelete.push_back(object);
     }
-    gameObjects.clear();
     idToObjectMap.clear();
     dirtyTransforms.clear();
     reconciliations.clear();
@@ -146,6 +139,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
         animator->setGameManagerIndex(SIZE_MAX);
     }
     animatorComponents.clear();
+    // Clear pendingStartIndex before drainRetirements() because onDestroy() calls cancelScriptStart().
     for (ScriptComponent *script : pendingStartScripts)
     {
         if (script)
@@ -157,7 +151,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
 
     physicsManager->clearAll();
     window->clearSceneComponents();
-    drainRetirements(error);
+    drainRetirements(error, &clearingObjects);
 }
 
 void GameManager::commitSceneTransition(SceneRequest selected)
@@ -175,7 +169,6 @@ void GameManager::commitSceneTransition(SceneRequest selected)
             auto candidate = std::make_unique<SceneBuildContext>(*this);
             candidate->prepare(*selected.path);
             reconciliations.reserve(std::max(reconciliations.size(), candidate->componentCount));
-            gameObjectsToDelete.reserve(gameObjectsToDelete.size() + gameObjects.size());
             animatorComponents.reserve(std::max(animatorComponents.size(), candidate->animatorCount));
             prepared = std::move(candidate);
         }

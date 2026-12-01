@@ -305,7 +305,7 @@ void GameManager::reconcilePending(std::exception_ptr &error)
     } while (!reconciliations.empty() || !dirtyTransforms.empty());
 }
 
-bool GameManager::hasRetiredScripts() const
+bool GameManager::hasRetiredScripts(const std::vector<GameObject *> *extraObjects) const
 {
     for (auto *component : retiredComponents)
     {
@@ -321,18 +321,23 @@ bool GameManager::hasRetiredScripts() const
             return true;
         }
     }
+    if (extraObjects != nullptr)
+    {
+        for (auto *object : *extraObjects)
+        {
+            if (object->components[ComponentType::SCRIPT] != nullptr)
+            {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
-void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &error)
+void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &error,
+                                                        const std::vector<GameObject *> *extraObjects)
 {
-    // Move the whole batch into the callback phase before invoking any script.
-    for (auto *component : retiredComponents)
-    {
-        component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-    }
-    for (auto *object : gameObjectsToDelete)
-    {
+    const auto enterDestroyCallbacks = [](GameObject *object) {
         object->lifecycle = ObjectLifecycle::DestroyCallbacks;
         for (auto *component : object->components)
         {
@@ -341,7 +346,25 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
                 component->lifecycle = ObjectLifecycle::DestroyCallbacks;
             }
         }
+    };
+
+    // Move the whole batch into the callback phase before invoking any script.
+    for (auto *component : retiredComponents)
+    {
+        component->lifecycle = ObjectLifecycle::DestroyCallbacks;
     }
+    for (auto *object : gameObjectsToDelete)
+    {
+        enterDestroyCallbacks(object);
+    }
+    if (extraObjects != nullptr)
+    {
+        for (auto *object : *extraObjects)
+        {
+            enterDestroyCallbacks(object);
+        }
+    }
+
     for (auto *component : retiredComponents)
     {
         if (component->getType() == ComponentType::SCRIPT)
@@ -356,9 +379,19 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
             runDestructionCallbacks(script, error);
         }
     }
+    if (extraObjects != nullptr)
+    {
+        for (auto *object : *extraObjects)
+        {
+            if (auto *script = object->getComponent<ScriptComponent>())
+            {
+                runDestructionCallbacks(script, error);
+            }
+        }
+    }
 }
 
-void GameManager::deleteRetiredEntities()
+void GameManager::deleteRetiredEntities(const std::vector<GameObject *> *extraObjects)
 {
     for (auto *component : retiredComponents)
     {
@@ -371,8 +404,7 @@ void GameManager::deleteRetiredEntities()
     }
     retiredComponents.clear();
 
-    for (auto *object : gameObjectsToDelete)
-    {
+    const auto deleteObject = [this](GameObject *object) {
         for (auto *component : object->components)
         {
             if (component)
@@ -386,24 +418,37 @@ void GameManager::deleteRetiredEntities()
         }
         registry.erase(*object);
         delete object;
+    };
+
+    for (auto *object : gameObjectsToDelete)
+    {
+        deleteObject(object);
     }
     gameObjectsToDelete.clear();
+
+    if (extraObjects != nullptr)
+    {
+        for (auto *object : *extraObjects)
+        {
+            deleteObject(object);
+        }
+    }
 }
 
-void GameManager::drainRetirements(std::exception_ptr &error)
+void GameManager::drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects)
 {
-    if (retiredComponents.empty() && gameObjectsToDelete.empty())
+    if (retiredComponents.empty() && gameObjectsToDelete.empty() && (extraObjects == nullptr || extraObjects->empty()))
     {
         return;
     }
 
     PLATFORMATOR_BENCH_SCOPE(Retirement);
-    if (hasRetiredScripts())
+    if (hasRetiredScripts(extraObjects))
     {
-        deliverRetirementDestructionCallbacks(error);
+        deliverRetirementDestructionCallbacks(error, extraObjects);
     }
     // All callbacks finish before any batch allocation is freed.
-    deleteRetiredEntities();
+    deleteRetiredEntities(extraObjects);
 }
 
 void GameManager::commitLocalMutations()

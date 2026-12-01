@@ -2,6 +2,7 @@
 
 #include "core/constants.h"
 #include "core/membership.h"
+#include "physics/physicssolvertypes.h"
 
 #include <algorithm>
 #include <bit>
@@ -18,6 +19,11 @@ bool hasWakeMotion(const Rigidbody *other) noexcept
            (other->getBodyType() == BodyType::KINEMATIC &&
             (!other->getVelocity().isZero(0) || other->getAngularVelocity() != 0.0f));
 }
+
+bool hasSleepingBody(const Rigidbody *rbA, const Rigidbody *rbB) noexcept
+{
+    return (rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping());
+}
 } // namespace
 
 // ============================================================================
@@ -26,6 +32,7 @@ bool hasWakeMotion(const Rigidbody *other) noexcept
 
 int32_t PhysicsManager::acquirePersistentIsland()
 {
+    auto &persistentIslands = scratch->persistentIslands;
     int32_t id = ColliderPair::INVALID_ISLAND_ID;
     if (!freeIslandIds.empty())
     {
@@ -62,9 +69,7 @@ void PhysicsManager::clearIslandColorGraph(PersistentIsland &island)
     }
     for (ColliderPair *pair : island.contacts)
     {
-        pair->solverColor = ColliderPair::UNCOLORED;
-        pair->solverColorSlot = ColliderPair::INVALID_INDEX;
-        pair->solverColoredMask = 0;
+        pair->clearColorState();
     }
     island.colorGraph.reset();
 }
@@ -109,23 +114,9 @@ void PhysicsManager::removeContactFromColorGraph(IslandColorGraph &graph, int32_
     {
         return;
     }
-    auto &bucket = graph.buckets[color];
-    const uint32_t slot = pair->solverColorSlot;
-    if (slot < bucket.size())
-    {
-        const uint32_t last = static_cast<uint32_t>(bucket.size() - 1);
-        if (slot != last)
-        {
-            ColliderPair *moved = bucket[last];
-            bucket[slot] = moved;
-            moved->solverColorSlot = slot;
-        }
-        bucket.pop_back();
-    }
     const uint8_t coloredMask = pair->solverColoredMask;
-    pair->solverColor = ColliderPair::UNCOLORED;
-    pair->solverColorSlot = ColliderPair::INVALID_INDEX;
-    pair->solverColoredMask = 0;
+    membership(graph.buckets[color], pair, &ColliderPair::solverColorSlot, false);
+    pair->clearColorState();
     if (color < IslandColorGraph::MAX_PARALLEL_COLORS)
     {
         const uint32_t clearMask = ~(1u << color);
@@ -154,15 +145,14 @@ void PhysicsManager::ensureIslandColorGraph(PersistentIsland &island)
     }
     for (ColliderPair *pair : island.contacts)
     {
-        pair->solverColor = ColliderPair::UNCOLORED;
-        pair->solverColorSlot = ColliderPair::INVALID_INDEX;
-        pair->solverColoredMask = 0;
+        pair->clearColorState();
         insertContactIntoColorGraph(*island.colorGraph, pair);
     }
 }
 
 void PhysicsManager::setPersistentIslandActive(PersistentIsland &island, bool active)
 {
+    auto &persistentIslands = scratch->persistentIslands;
     if (active)
     {
         if (island.activeListIndex == SIZE_MAX)
@@ -182,7 +172,7 @@ void PhysicsManager::setPersistentIslandActive(PersistentIsland &island, bool ac
 
 void PhysicsManager::recyclePersistentIsland(int32_t islandId)
 {
-    PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
+    PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
     island.colorGraph.reset();
     setPersistentIslandActive(island, false);
     for (Rigidbody *body : island.bodies)
@@ -193,13 +183,7 @@ void PhysicsManager::recyclePersistentIsland(int32_t islandId)
     }
     for (ColliderPair *pair : island.contacts)
     {
-        pair->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        pair->solverIslandContactIndex = ColliderPair::INVALID_INDEX;
-        pair->solverColor = ColliderPair::UNCOLORED;
-        pair->solverColorSlot = ColliderPair::INVALID_INDEX;
-        pair->solverColoredMask = 0;
-        pair->cachedRbA = nullptr;
-        pair->cachedRbB = nullptr;
+        pair->clearIslandState();
     }
     island.bodies.clear();
     island.contacts.clear();
@@ -221,7 +205,7 @@ void PhysicsManager::queuePersistentIslandSplit(PersistentIsland &island)
 }
 
 // ============================================================================
-// Body & Contact Island Membership (O(1) amortized on enter/exit)
+// Body & Contact Island Membership (small-to-large merge, deferred split)
 // ============================================================================
 
 void PhysicsManager::addBodyToPersistentIsland(PersistentIsland &island, Rigidbody *body)
@@ -247,8 +231,8 @@ void PhysicsManager::detachBodyFromPersistentIsland(Rigidbody *body)
     {
         return;
     }
-    PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
-    if (body->solverColorMask != 0)
+    PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
+    if (island.colorGraph)
     {
         clearIslandColorGraph(island);
     }
@@ -273,6 +257,7 @@ int32_t PhysicsManager::mergePersistentIslands(int32_t islandIdA, int32_t island
     {
         return islandIdA;
     }
+    auto &persistentIslands = scratch->persistentIslands;
     PersistentIsland &a = persistentIslands[static_cast<size_t>(islandIdA)];
     PersistentIsland &b = persistentIslands[static_cast<size_t>(islandIdB)];
     int32_t keepId = islandIdA;
@@ -329,15 +314,13 @@ void PhysicsManager::removeContactFromPersistentIsland(ColliderPair *pair)
     {
         return;
     }
-    PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
+    PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
     if (island.colorGraph)
     {
         removeContactFromColorGraph(*island.colorGraph, islandId, pair);
     }
     membership(island.contacts, pair, &ColliderPair::solverIslandContactIndex, false);
-    pair->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-    pair->cachedRbA = nullptr;
-    pair->cachedRbB = nullptr;
+    pair->clearIslandState();
 
     if (island.contacts.empty())
     {
@@ -382,6 +365,7 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
         return;
     }
 
+    auto &persistentIslands = scratch->persistentIslands;
     const int32_t existingId = pair->solverIslandId;
     if (existingId != ColliderPair::INVALID_ISLAND_ID)
     {
@@ -394,7 +378,7 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
         {
             pair->cachedRbA = rbA;
             pair->cachedRbB = rbB;
-            if ((rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping()))
+            if (hasSleepingBody(rbA, rbB))
             {
                 persistentIslands[static_cast<size_t>(existingId)].hasSleepingEndpoint = true;
             }
@@ -454,7 +438,7 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
     {
         insertContactIntoColorGraph(*island.colorGraph, pair);
     }
-    if ((rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping()))
+    if (hasSleepingBody(rbA, rbB))
     {
         island.hasSleepingEndpoint = true;
     }
@@ -467,6 +451,7 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
 
 int32_t PhysicsManager::findIslandComponents(PersistentIsland &island)
 {
+    auto &splitScratch = scratch->split;
     const size_t bodyCount = island.bodies.size();
     splitScratch.dsu.reset(bodyCount);
 
@@ -511,11 +496,13 @@ int32_t PhysicsManager::findIslandComponents(PersistentIsland &island)
 
 void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t componentCount)
 {
+    auto &persistentIslands = scratch->persistentIslands;
+    auto &splitScratch = scratch->split;
     PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
     island.splitCooldown = 0;
 
     // Separate bodies and contacts across connected components, preserving relative contact order
-    // and keeping the largest component's existing color graph intact.
+    // and keeping the highest-contact-count component's existing color graph intact.
     auto &remainingContacts = splitScratch.remainingContacts;
     auto &oldBodies = splitScratch.oldBodies;
     auto &componentContactCounts = splitScratch.componentContactCounts;
@@ -587,7 +574,11 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
     IslandColorGraph *preservedColorGraph = reusedPrimary ? primaryIsland.colorGraph.get() : nullptr;
     if (!reusedPrimary && primaryIsland.colorGraph)
     {
-        clearIslandColorGraph(primaryIsland);
+        primaryIsland.colorGraph.reset();
+        for (ColliderPair *pair : remainingContacts)
+        {
+            pair->clearColorState();
+        }
     }
 
     if (preservedColorGraph != nullptr)
@@ -609,7 +600,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         const int32_t targetId = componentIslandIds[static_cast<size_t>(comp)];
         body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-        if (comp != primaryComp)
+        if (!reusedPrimary || comp != primaryComp)
         {
             body->solverColorMask = 0;
         }
@@ -635,7 +626,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
             if (hadSleeping)
             {
                 const auto [rbA, rbB] = pairRigidbodies(pair);
-                if ((rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping()))
+                if (hasSleepingBody(rbA, rbB))
                 {
                     target.hasSleepingEndpoint = true;
                 }
@@ -643,10 +634,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         }
         else
         {
-            pair->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-            pair->solverIslandContactIndex = ColliderPair::INVALID_INDEX;
-            pair->cachedRbA = nullptr;
-            pair->cachedRbB = nullptr;
+            pair->clearIslandState();
         }
     }
 
@@ -666,7 +654,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
 
 void PhysicsManager::splitPersistentIsland(int32_t islandId)
 {
-    PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
+    PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
     island.splitQueued = false;
     if (island.id == ColliderPair::INVALID_ISLAND_ID || !island.maySplit)
     {
@@ -696,6 +684,7 @@ void PhysicsManager::splitDirtyIslands()
     {
         return;
     }
+    auto &persistentIslands = scratch->persistentIslands;
     size_t keepCount = 0;
     const size_t count = dirtySplitIslandIds.size();
     for (size_t i = 0; i < count; ++i)
@@ -720,13 +709,7 @@ void PhysicsManager::splitDirtyIslands()
 
 void PhysicsManager::wakePersistentIslandEndpoints()
 {
-    for (Rigidbody *body : pendingBodyChanges)
-    {
-        if (body->solverIslandId != ColliderPair::INVALID_ISLAND_ID && body->getIsSleeping())
-        {
-            persistentIslands[static_cast<size_t>(body->solverIslandId)].hasSleepingEndpoint = true;
-        }
-    }
+    auto &persistentIslands = scratch->persistentIslands;
     for (int32_t islandId : activeIslandIds)
     {
         PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];

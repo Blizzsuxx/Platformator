@@ -49,8 +49,6 @@ class ScriptComponent : public Component
     void lateUpdate(double timeDelta);
     void setGameObject(GameObject *gameObject) override;
 
-    // Returns 0 for a registered script or SIZE_MAX otherwise.
-    size_t getGameManagerIndex() const;
     bool canDispatch() const;
 
   private:

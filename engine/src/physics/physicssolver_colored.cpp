@@ -33,7 +33,7 @@ void PhysicsManager::populateColoredIslandBodies(const PersistentIsland &island)
         cs.bodyForces.reserve(islandBodyCount + 1);
         cs.bodyPrep.reserve(islandBodyCount + 1);
     }
-    cs.bodyStates.push_back(SolverBodyState{}); // slot 0: static/sleeping read-only
+    cs.bodyStates.push_back(SolverBodyState{}); // STATIC_SOLVER_BODY_SLOT (0): static/sleeping read-only
     cs.bodyForces.push_back(SolverBodyForce{});
     cs.bodyPrep.push_back(BodyPrepCache{});
 
@@ -75,15 +75,11 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
     }
 
     const auto resolveBodySlotReadOnly = [&](Rigidbody *rb) noexcept -> uint32_t {
-        if (rb->isAwakeDynamic())
+        if (!rb->isAwakeDynamic())
         {
-            if (rb->solverIslandId == island.id && rb->solverIslandBodyIndex < islandBodyCount)
-            {
-                return cs.bodyLocalIndices[rb->solverIslandBodyIndex];
-            }
-            return UNMAPPED_SOLVER_BODY;
+            return STATIC_SOLVER_BODY_SLOT;
         }
-        return 0;
+        return lookupIslandBodySlot(rb, island.id, islandBodyCount, cs.bodyLocalIndices.data());
     };
 
     tbb::task_group_context context(tbb::task_group_context::isolated);
@@ -411,17 +407,13 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
     const auto resolveBodySlot = [&](Rigidbody *rb) -> uint32_t {
         if (rb->isAwakeDynamic())
         {
-            if (rb->solverIslandId == island.id && rb->solverIslandBodyIndex < islandBodyCount)
-            {
-                return cs.bodyLocalIndices[rb->solverIslandBodyIndex];
-            }
-            return UNMAPPED_SOLVER_BODY;
+            return lookupIslandBodySlot(rb, island.id, islandBodyCount, cs.bodyLocalIndices.data());
         }
         if (hasMovingKinematic && rb->isMovingKinematic())
         {
             return findOrAddKinematicBody(rb, cs.bodyStates, cs.bodyForces, cs.kinematicBodies);
         }
-        return 0;
+        return STATIC_SOLVER_BODY_SLOT;
     };
 
     std::array<size_t, IslandColorGraph::TOTAL_BUCKETS> colorBegin{};

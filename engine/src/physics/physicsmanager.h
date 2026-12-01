@@ -98,10 +98,32 @@ public:
     static bool hasParallelPhysicsWorkers() noexcept;
 
 private:
+    // Slot 0 in every solver body array is a shared read-only zero-velocity body for static/sleeping endpoints.
+    static constexpr uint32_t STATIC_SOLVER_BODY_SLOT = 0;
     static constexpr uint32_t UNMAPPED_SOLVER_BODY = std::numeric_limits<uint32_t>::max();
     static constexpr size_t PARALLEL_SOLVER_BATCH_SIZE = 128;
     static constexpr size_t PARALLEL_PRESTEP_THRESHOLD = 256;
     static constexpr size_t PARALLEL_BODY_SUBSTEP_THRESHOLD = 512;
+
+    static uint32_t *findIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
+                                        uint32_t *islandLocalIndices) noexcept
+    {
+        if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
+        {
+            return &islandLocalIndices[rb->solverIslandBodyIndex];
+        }
+        return nullptr;
+    }
+
+    static uint32_t lookupIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
+                                         const uint32_t *islandLocalIndices) noexcept
+    {
+        if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
+        {
+            return islandLocalIndices[rb->solverIslandBodyIndex];
+        }
+        return UNMAPPED_SOLVER_BODY;
+    }
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     bool benchmarkSleepingDisabled = false;

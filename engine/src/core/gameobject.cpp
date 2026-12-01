@@ -154,17 +154,28 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 void GameObject::queueTransform(bool refreshImmediate)
 {
     if (getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().queueTransform(this, refreshImmediate);
-    else
     {
-        if (refreshImmediate)
-            refreshImmediatePositions();
-        auto syncPublished = [](auto &&self, GameObject *node) -> void {
-            node->worldPosition = node->immediateWorldPosition;
-            for (auto *child : node->children)
-                self(self, child);
-        };
-        syncPublished(syncPublished, this);
+        platformator_detail::RuntimeAccess::gameManager().queueTransform(this, refreshImmediate);
+        return;
+    }
+
+    if (refreshImmediate)
+        refreshImmediatePositions();
+    worldPosition = immediateWorldPosition;
+    if (children.empty())
+        return;
+
+    std::vector<GameObject *> stack;
+    stack.reserve(children.size());
+    for (auto it = children.rbegin(); it != children.rend(); ++it)
+        stack.push_back(*it);
+    while (!stack.empty())
+    {
+        GameObject *node = stack.back();
+        stack.pop_back();
+        node->worldPosition = node->immediateWorldPosition;
+        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
+            stack.push_back(*it);
     }
 }
 
@@ -175,8 +186,22 @@ void GameObject::refreshImmediatePositions()
     // this walk with main-thread batched subtree publication and an explicit reader boundary.
     PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
     immediateWorldPosition = parent ? (position + parent->immediateWorldPosition).eval() : position;
-    for (auto *child : children)
-        child->refreshImmediatePositions();
+    if (children.empty())
+        return;
+
+    std::vector<GameObject *> stack;
+    stack.reserve(children.size());
+    for (auto it = children.rbegin(); it != children.rend(); ++it)
+        stack.push_back(*it);
+    while (!stack.empty())
+    {
+        GameObject *node = stack.back();
+        stack.pop_back();
+        PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
+        node->immediateWorldPosition = (node->position + node->parent->immediateWorldPosition).eval();
+        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
+            stack.push_back(*it);
+    }
 }
 
 void GameObject::updateCollider()

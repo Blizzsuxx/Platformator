@@ -26,9 +26,14 @@ class SubtreeBuildSink
 
 GameObject *buildObjectSubtree(const nlohmann::json &record, platformator::ReferenceResolver &resolver,
                                SubtreeBuildSink &sink, GameObject *parent = nullptr);
+struct SceneAssetRetentionStorage
+{
+    AssetRetentionLedger ownedRetainedAssets;
+};
 } // namespace platformator_detail
 
-class SceneBuildContext : public platformator_detail::RetainingReferenceResolver,
+class SceneBuildContext : private platformator_detail::SceneAssetRetentionStorage,
+                          public platformator_detail::RetainingReferenceResolver,
                           private platformator_detail::SubtreeBuildSink
 {
     friend class GameManager;
@@ -50,5 +55,4 @@ class SceneBuildContext : public platformator_detail::RetainingReferenceResolver
     int64_t nextFileId = 0;
     size_t componentCount = 0;
     size_t animatorCount = 0;
-    platformator_detail::AssetRetentionLedger retainedAssets;
 };

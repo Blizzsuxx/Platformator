@@ -297,6 +297,100 @@ void SpriteRenderer::render(SDL_Renderer *renderer, bool isSoftwareRenderer, Cam
     renderSpritesBatched(renderer, isSoftwareRenderer, camera, view, useCachedSelection);
 }
 
+Sprite *SpriteRenderer::resolveCullingRecordSprite(RenderCullingState::RecordIndex index,
+                                                   const RenderCullingState::Record &record) const
+{
+    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingHandleResolutions, 1);
+    if (index < spriteComponents.size() && spriteComponents[index]->getHandle() == record.spriteHandle)
+        return spriteComponents[index];
+    return static_cast<Sprite *>(RuntimeAccess::gameManager().resolveHandle(record.spriteHandle, ObjectKind::Sprite));
+}
+
+Sprite *SpriteRenderer::refreshCullingRecord(Camera &camera, const SpriteRenderView &view,
+                                             RenderCullingState::RecordIndex index)
+{
+    auto &record = renderCullingState->recordAt(index);
+    Sprite *sprite = resolveCullingRecordSprite(index, record);
+    if (sprite == nullptr || sprite->getTexture() == nullptr)
+    {
+        record.boundsValid = false;
+        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
+        return sprite;
+    }
+
+    const Eigen::Vector2f &position = camera.getPublishedSpritePosition(sprite);
+    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingProxyCertifications, 1);
+    record.boundsValid = makeCertifiedSpriteRenderProxy(position.x(), position.y(), sprite->getWidth(),
+                                                        sprite->getHeight(),
+                                                        sprite->getGameObject()->getRotationInDegrees(), view.scaleX,
+                                                        view.scaleY, record.bounds);
+    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
+    return sprite;
+}
+
+bool SpriteRenderer::isCullingRecordVisible(Camera &camera, const SpriteRenderView &view,
+                                            const SpriteRenderBounds &query, RenderCullingState::RecordIndex rank,
+                                            Sprite *resolvedSprite, bool hasResolvedSprite) const
+{
+    const auto &record = renderCullingState->recordAt(rank);
+    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingCandidateVisits, 1);
+    if (!record.boundsValid)
+        return true;
+    if (!spriteBoundsOverlap(record.bounds, query))
+        return false;
+
+    Sprite *sprite = hasResolvedSprite ? resolvedSprite : resolveCullingRecordSprite(rank, record);
+    if (sprite == nullptr)
+        return true;
+    SDL_FRect destination{};
+    float angleDegrees = 0.0f;
+    camera.prepareSpriteGeometry(sprite, view, destination, angleDegrees);
+    PLATFORMATOR_RENDER_VISIBILITY_CHECK();
+    return classifySpriteForRender(destination, angleDegrees, view) != SpriteRenderClassification::Reject;
+}
+
+void SpriteRenderer::rebuildVisibleSelection(Camera &camera, const SpriteRenderView &view,
+                                             const SpriteRenderBounds &query, bool projectionChanged)
+{
+    auto &state = *renderCullingState;
+    if (projectionChanged)
+    {
+        for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
+            refreshCullingRecord(camera, view, rank);
+    }
+    else
+    {
+        const auto queuedCount = state.dirtyCount();
+        for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
+            refreshCullingRecord(camera, view, state.dirtyAt(queued));
+    }
+
+    state.beginVisibleSelectionScratch();
+    for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
+    {
+        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingFullPopulationVisits, 1);
+        if (isCullingRecordVisible(camera, view, query, rank, nullptr, false))
+            state.appendVisibleSelectionScratch(rank);
+    }
+    state.publishVisibleSelectionScratch();
+}
+
+void SpriteRenderer::updateDirtyVisibleRecords(Camera &camera, const SpriteRenderView &view,
+                                               const SpriteRenderBounds &query)
+{
+    auto &state = *renderCullingState;
+    const auto queuedCount = state.dirtyCount();
+    assert(queuedCount > 0);
+    state.beginVisibleDelta();
+    for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
+    {
+        const auto rank = state.dirtyAt(queued);
+        Sprite *sprite = refreshCullingRecord(camera, view, rank);
+        state.updateVisibleRank(rank, isCullingRecordVisible(camera, view, query, rank, sprite, true));
+    }
+    state.finishVisibleDelta();
+}
+
 bool SpriteRenderer::prepareVisibleSelection(Camera &camera, const SpriteRenderView &view)
 {
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
@@ -328,94 +422,13 @@ bool SpriteRenderer::prepareVisibleSelection(Camera &camera, const SpriteRenderV
 
     const bool projectionChanged = !sameSpriteRenderProjection(state.projectionKey(), currentView.projection);
     const bool viewChanged = !sameSpriteRenderView(state.viewKey(), currentView);
-    const bool rebuildSelection = projectionChanged || viewChanged || !state.selectionValid();
     if (projectionChanged)
         PLATFORMATOR_RENDER_CULLING_ADD(renderCullingProjectionRebuilds, 1);
 
-    GameManager &manager = RuntimeAccess::gameManager();
-    const auto resolveRecordSprite = [&](RenderCullingState::RecordIndex index,
-                                         const RenderCullingState::Record &record) {
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingHandleResolutions, 1);
-        if (index < spriteComponents.size() && spriteComponents[index]->getHandle() == record.spriteHandle)
-            return spriteComponents[index];
-        return static_cast<Sprite *>(manager.resolveHandle(record.spriteHandle, ObjectKind::Sprite));
-    };
-
-    const auto refreshRecord = [&](RenderCullingState::RecordIndex index) -> Sprite * {
-        auto &record = state.recordAt(index);
-        Sprite *sprite = resolveRecordSprite(index, record);
-        if (sprite == nullptr || sprite->getTexture() == nullptr)
-        {
-            record.boundsValid = false;
-            PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
-            return sprite;
-        }
-
-        const Eigen::Vector2f &position = camera.getPublishedSpritePosition(sprite);
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingProxyCertifications, 1);
-        record.boundsValid = makeCertifiedSpriteRenderProxy(position.x(), position.y(), sprite->getWidth(),
-                                                            sprite->getHeight(),
-                                                            sprite->getGameObject()->getRotationInDegrees(),
-                                                            view.scaleX, view.scaleY, record.bounds);
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
-        return sprite;
-    };
-
-    const auto visibleWithResolvedSprite = [&](RenderCullingState::RecordIndex rank, Sprite *resolvedSprite,
-                                               bool hasResolvedSprite) {
-        const auto &record = state.recordAt(rank);
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingCandidateVisits, 1);
-        if (!record.boundsValid)
-            return true;
-        if (!spriteBoundsOverlap(record.bounds, query))
-            return false;
-
-        Sprite *sprite = hasResolvedSprite ? resolvedSprite : resolveRecordSprite(rank, record);
-        if (sprite == nullptr)
-            return true;
-        SDL_FRect destination{};
-        float angleDegrees = 0.0f;
-        camera.prepareSpriteGeometry(sprite, view, destination, angleDegrees);
-        PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-        return classifySpriteForRender(destination, angleDegrees, view) != SpriteRenderClassification::Reject;
-    };
-
-    if (rebuildSelection)
-    {
-        if (projectionChanged)
-        {
-            for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
-                refreshRecord(rank);
-        }
-        else
-        {
-            const auto queuedCount = state.dirtyCount();
-            for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
-                refreshRecord(state.dirtyAt(queued));
-        }
-
-        state.beginVisibleSelectionScratch();
-        for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
-        {
-            PLATFORMATOR_RENDER_CULLING_ADD(renderCullingFullPopulationVisits, 1);
-            if (visibleWithResolvedSprite(rank, nullptr, false))
-                state.appendVisibleSelectionScratch(rank);
-        }
-        state.publishVisibleSelectionScratch();
-    }
+    if (projectionChanged || viewChanged || !state.selectionValid())
+        rebuildVisibleSelection(camera, view, query, projectionChanged);
     else
-    {
-        const auto queuedCount = state.dirtyCount();
-        assert(queuedCount > 0);
-        state.beginVisibleDelta();
-        for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
-        {
-            const auto rank = state.dirtyAt(queued);
-            Sprite *sprite = refreshRecord(rank);
-            state.updateVisibleRank(rank, visibleWithResolvedSprite(rank, sprite, true));
-        }
-        state.finishVisibleDelta();
-    }
+        updateDirtyVisibleRecords(camera, view, query);
 
     state.setPreparedViewKey(currentView);
     state.clearDirtyQueue();

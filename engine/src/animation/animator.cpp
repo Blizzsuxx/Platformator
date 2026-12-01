@@ -219,7 +219,7 @@ void Animator::advanceFrame()
     for (size_t i = 0; i < callbackCount && getIsCallbackEligible(); ++i)
     {
         assert(!isRetired() && getGameObject()->getActive());
-        (*onClipEndCallbacks[i])();
+        onClipEndCallbacks[i]();
     }
 }
 
@@ -284,5 +284,5 @@ void Animator::setCurrentFrameIndex(size_t frameIndex)
 
 void Animator::addOnClipEndCallback(const std::function<void()> &callback)
 {
-    onClipEndCallbacks.push_back(std::make_unique<std::function<void()>>(callback));
+    onClipEndCallbacks.push_back(callback);
 }

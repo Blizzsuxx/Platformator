@@ -226,15 +226,9 @@ void GameManager::removeGameObject(GameObject *gameObject)
         return;
     }
 
-    size_t objectCount = 0;
     size_t reconcileCount = 0;
     size_t bodyChangeCount = 0;
-    const auto countSubtree = [&](auto &&self, GameObject *node) -> void {
-        if (!node->getIsRegisteredInGameManager())
-        {
-            return;
-        }
-        ++objectCount;
+    const auto countNodeComponents = [&](const GameObject *node) {
         for (const Component *component : node->components)
         {
             if (!component)
@@ -254,31 +248,9 @@ void GameManager::removeGameObject(GameObject *gameObject)
                 }
             }
         }
-        for (GameObject *child : node->getChildren())
-        {
-            self(self, child);
-        }
     };
-    countSubtree(countSubtree, gameObject);
-    platformator_detail::reserveForAppend(gameObjectsToDelete, objectCount);
-    if (reconcileCount > 0)
-    {
-        platformator_detail::reserveForAppend(reconciliations, reconcileCount);
-    }
-    if (physicsManager && bodyChangeCount > 0)
-    {
-        physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
-    }
 
-    const auto detachAndRetire = [&](auto &&self, GameObject *node) -> void {
-        if (!node->getIsRegisteredInGameManager())
-        {
-            return;
-        }
-        while (!node->getChildren().empty())
-        {
-            self(self, node->getChildren().back());
-        }
+    const auto retireNode = [&](GameObject *node) {
         if (node->getParent() != nullptr)
         {
             node->detachFromParent();
@@ -288,7 +260,58 @@ void GameManager::removeGameObject(GameObject *gameObject)
         idToObjectMap.erase(node->getId());
         startDeletingGameObject(node);
     };
-    detachAndRetire(detachAndRetire, gameObject);
+
+    if (gameObject->getChildren().empty())
+    {
+        countNodeComponents(gameObject);
+        platformator_detail::reserveForAppend(gameObjectsToDelete, 1);
+        if (reconcileCount > 0)
+        {
+            platformator_detail::reserveForAppend(reconciliations, reconcileCount);
+        }
+        if (physicsManager && bodyChangeCount > 0)
+        {
+            physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
+        }
+        retireNode(gameObject);
+        return;
+    }
+
+    std::vector<GameObject *> subtree;
+    std::vector<GameObject *> stack;
+    stack.push_back(gameObject);
+    while (!stack.empty())
+    {
+        GameObject *node = stack.back();
+        stack.pop_back();
+        if (!node->getIsRegisteredInGameManager())
+        {
+            continue;
+        }
+        subtree.push_back(node);
+        countNodeComponents(node);
+        const auto &children = node->getChildren();
+        for (auto it = children.rbegin(); it != children.rend(); ++it)
+        {
+            stack.push_back(*it);
+        }
+    }
+
+    platformator_detail::reserveForAppend(gameObjectsToDelete, subtree.size());
+    if (reconcileCount > 0)
+    {
+        platformator_detail::reserveForAppend(reconciliations, reconcileCount);
+    }
+    if (physicsManager && bodyChangeCount > 0)
+    {
+        physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
+    }
+
+    // Reverse pre-order detaches and retires every descendant before its parent.
+    for (auto it = subtree.rbegin(); it != subtree.rend(); ++it)
+    {
+        retireNode(*it);
+    }
 }
 
 void GameManager::startDeletingGameObject(GameObject *gameObject)

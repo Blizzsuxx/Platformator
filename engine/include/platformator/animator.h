@@ -1,10 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
-#include <memory>
 
 #include <json.hpp>
 
@@ -48,7 +49,7 @@ class Animator : public Component
     float playbackSpeed;
     bool playing;
     size_t gameManagerIndex;
-    std::vector<std::unique_ptr<std::function<void()>>> onClipEndCallbacks;
+    std::deque<std::function<void()>> onClipEndCallbacks;
 
     double getCurrentFrameDuration() const;
     void applyCurrentFrame() const;

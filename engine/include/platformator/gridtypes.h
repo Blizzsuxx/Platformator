@@ -54,7 +54,8 @@ struct GridCellRange
 
     bool getIsValid() const
     {
-        return minX != INT_MAX && maxX != INT_MIN && minY != INT_MAX && maxY != INT_MIN;
+        return minX != INT_MAX && maxX != INT_MIN && minY != INT_MAX && maxY != INT_MIN &&
+               minX <= maxX && minY <= maxY;
     }
 
     bool operator==(const GridCellRange &other) const

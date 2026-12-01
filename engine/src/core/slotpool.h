@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -111,20 +112,33 @@ class ChunkedSlotPool
     }
 
   private:
-    union Slot
+    struct Slot
     {
-        alignas(T) std::byte storage[sizeof(T)];
-        Slot *nextFree;
+        static constexpr size_t StorageAlign = alignof(T) > alignof(Slot *) ? alignof(T) : alignof(Slot *);
+        static constexpr size_t StorageSize = sizeof(T) > sizeof(Slot *) ? sizeof(T) : sizeof(Slot *);
+        alignas(StorageAlign) std::byte storage[StorageSize];
     };
 
     static_assert(std::is_standard_layout_v<Slot> && std::is_trivially_destructible_v<Slot>);
+
+    static Slot *loadNextFree(const Slot *slot) noexcept
+    {
+        Slot *next = nullptr;
+        std::memcpy(&next, slot->storage, sizeof(next));
+        return next;
+    }
+
+    static void storeNextFree(Slot *slot, Slot *next) noexcept
+    {
+        std::memcpy(slot->storage, &next, sizeof(next));
+    }
 
     Slot *acquireSlot()
     {
         if (freeHead != nullptr)
         {
             Slot *slot = freeHead;
-            freeHead = slot->nextFree;
+            freeHead = loadNextFree(slot);
             return slot;
         }
         if (tailCursor != tailEnd)
@@ -136,7 +150,7 @@ class ChunkedSlotPool
 
     void releaseSlot(Slot *slot) noexcept
     {
-        slot->nextFree = freeHead;
+        storeNextFree(slot, freeHead);
         freeHead = slot;
     }
 

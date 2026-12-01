@@ -31,9 +31,11 @@ constexpr std::size_t FrameWidth = static_cast<std::size_t>(editor_session::Embe
 constexpr std::size_t FrameHeight = static_cast<std::size_t>(editor_session::EmbeddedFrameHeight);
 constexpr std::size_t FrameStride = editor_session::EmbeddedFrameStride;
 constexpr std::size_t ReadChunkBytes = 16U * 1024U;
-constexpr auto MinimumCaptureInterval = std::chrono::microseconds(16'667);
+constexpr auto MinimumCaptureInterval = std::chrono::microseconds(
+    (1'000'000 + editor_session::EmbeddedFrameMaxHz - 1) / editor_session::EmbeddedFrameMaxHz);
 constexpr std::size_t ReservedFrameMessages = 8;
 constexpr std::size_t ReservedFrameBytes = 16U * 1024U;
+constexpr std::size_t FrameReadyEventHeadroomBytes = 512;
 
 #if !defined(_WIN32)
 std::string system_error(const char *operation, int error)
@@ -679,7 +681,7 @@ std::optional<std::size_t> EditorSessionService::find_available_frame_slot(
         now - lastFrameCapture_ < MinimumCaptureInterval)
         return std::nullopt;
     if (outgoing_.size() >= editor_session::MaximumQueuedMessages - ReservedFrameMessages ||
-        outgoing_.bytes() >= editor_session::MaximumQueuedBytes - ReservedFrameBytes - 512)
+        outgoing_.bytes() >= editor_session::MaximumQueuedBytes - ReservedFrameBytes - FrameReadyEventHeadroomBytes)
         return std::nullopt;
 
     for (std::size_t index = 0; index < frameSlotSequences_.size(); ++index)

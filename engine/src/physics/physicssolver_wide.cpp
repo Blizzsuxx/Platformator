@@ -29,14 +29,14 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     const uint8_t laneBit = static_cast<uint8_t>(1u << lane);
     const SolverBodyState &bA = bodies[idxA];
     const SolverBodyState &bB = bodies[idxB];
-    const float posAx = idxA != 0 ? bodyPrep[idxA].posX : 0.0f;
-    const float posAy = idxA != 0 ? bodyPrep[idxA].posY : 0.0f;
-    const float posBx = idxB != 0 ? bodyPrep[idxB].posX : 0.0f;
-    const float posBy = idxB != 0 ? bodyPrep[idxB].posY : 0.0f;
-    const float frictionA = idxA != 0 ? bodyPrep[idxA].friction : rbA->getFriction();
-    const float frictionB = idxB != 0 ? bodyPrep[idxB].friction : rbB->getFriction();
-    const float restitutionA = idxA != 0 ? bodyPrep[idxA].restitution : rbA->getRestitution();
-    const float restitutionB = idxB != 0 ? bodyPrep[idxB].restitution : rbB->getRestitution();
+    const float posAx = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].posX : 0.0f;
+    const float posAy = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].posY : 0.0f;
+    const float posBx = idxB != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxB].posX : 0.0f;
+    const float posBy = idxB != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxB].posY : 0.0f;
+    const float frictionA = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].friction : rbA->getFriction();
+    const float frictionB = idxB != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxB].friction : rbB->getFriction();
+    const float restitutionA = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].restitution : rbA->getRestitution();
+    const float restitutionB = idxB != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxB].restitution : rbB->getRestitution();
     const auto material = platformator_detail::mixContactMaterial(frictionA, frictionB, restitutionA, restitutionB);
 
     const Eigen::Vector2f &normal = collision->getNormal();
@@ -50,11 +50,11 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     wide.friction[lane] = material.friction;
     wide.invIA[lane] = bA.inverseMomentOfInertia;
     wide.invIB[lane] = bB.inverseMomentOfInertia;
-    if (idxA != 0)
+    if (idxA != STATIC_SOLVER_BODY_SLOT)
     {
         wide.readMaskA |= laneBit;
     }
-    if (idxB != 0)
+    if (idxB != STATIC_SOLVER_BODY_SLOT)
     {
         wide.readMaskB |= laneBit;
     }
@@ -71,58 +71,34 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     cold.pointCount[lane] = pointCount;
     cold.restitution[lane] = material.restitution;
 
-    const ClipPointWithData &cp0 = contactPoints.points[0];
-    const float p0x = cp0.point.point.x();
-    const float p0y = cp0.point.point.y();
-    const float rAx0 = idxA != 0 ? (p0x - posAx) : 0.0f;
-    const float rAy0 = idxA != 0 ? (p0y - posAy) : 0.0f;
-    const float rBx0 = idxB != 0 ? (p0x - posBx) : 0.0f;
-    const float rBy0 = idxB != 0 ? (p0y - posBy) : 0.0f;
-    const auto [rnA0, rtA0] = platformator_detail::projectContactOffset(rAx0, rAy0, nX, nY);
-    const auto [rnB0, rtB0] = platformator_detail::projectContactOffset(rBx0, rBy0, nX, nY);
-    wide.rnA0[lane] = rnA0;
-    wide.rnB0[lane] = rnB0;
-    wide.rtA0[lane] = rtA0;
-    wide.rtB0[lane] = rtB0;
-    wide.baseSep0[lane] = cp0.separation;
-    wide.accumNormal0[lane] = cp0.accumulatedNormalImpulse;
-    wide.accumTangent0[lane] = cp0.accumulatedTangentImpulse;
+    const auto packPoint = [&](size_t pointIndex, const ClipPointWithData &cp) noexcept {
+        const float px = cp.point.point.x();
+        const float py = cp.point.point.y();
+        const float rAx = idxA != STATIC_SOLVER_BODY_SLOT ? (px - posAx) : 0.0f;
+        const float rAy = idxA != STATIC_SOLVER_BODY_SLOT ? (py - posAy) : 0.0f;
+        const float rBx = idxB != STATIC_SOLVER_BODY_SLOT ? (px - posBx) : 0.0f;
+        const float rBy = idxB != STATIC_SOLVER_BODY_SLOT ? (py - posBy) : 0.0f;
+        const auto armA = platformator_detail::projectContactOffset(rAx, rAy, nX, nY);
+        const auto armB = platformator_detail::projectContactOffset(rBx, rBy, nX, nY);
+        auto &pt = wide.points[pointIndex];
+        pt.rnA[lane] = armA.normal;
+        pt.rnB[lane] = armB.normal;
+        pt.rtA[lane] = armA.tangent;
+        pt.rtB[lane] = armB.tangent;
+        pt.baseSep[lane] = cp.separation;
+        pt.accumNormal[lane] = cp.accumulatedNormalImpulse;
+        pt.accumTangent[lane] = cp.accumulatedTangentImpulse;
+    };
 
-    float rnA1 = 0.0f;
-    float rnB1 = 0.0f;
+    packPoint(0, contactPoints.points[0]);
     if (pointCount == 2)
     {
-        const ClipPointWithData &cp1 = contactPoints.points[1];
-        const float p1x = cp1.point.point.x();
-        const float p1y = cp1.point.point.y();
-        const float rAx1 = idxA != 0 ? (p1x - posAx) : 0.0f;
-        const float rAy1 = idxA != 0 ? (p1y - posAy) : 0.0f;
-        const float rBx1 = idxB != 0 ? (p1x - posBx) : 0.0f;
-        const float rBy1 = idxB != 0 ? (p1y - posBy) : 0.0f;
-        const auto armA = platformator_detail::projectContactOffset(rAx1, rAy1, nX, nY);
-        const auto armB = platformator_detail::projectContactOffset(rBx1, rBy1, nX, nY);
-        rnA1 = armA.normal;
-        rnB1 = armB.normal;
-        wide.rnA1[lane] = rnA1;
-        wide.rnB1[lane] = rnB1;
-        wide.rtA1[lane] = armA.tangent;
-        wide.rtB1[lane] = armB.tangent;
-        wide.baseSep1[lane] = cp1.separation;
-        wide.accumNormal1[lane] = cp1.accumulatedNormalImpulse;
-        wide.accumTangent1[lane] = cp1.accumulatedTangentImpulse;
+        packPoint(1, contactPoints.points[1]);
         wide.twoPointMask |= laneBit;
     }
     else
     {
-        wide.rnA1[lane] = 0.0f;
-        wide.rnB1[lane] = 0.0f;
-        wide.rtA1[lane] = 0.0f;
-        wide.rtB1[lane] = 0.0f;
-        wide.massNormal1[lane] = 0.0f;
-        wide.massTangent1[lane] = 0.0f;
-        wide.baseSep1[lane] = 0.0f;
-        wide.accumNormal1[lane] = 0.0f;
-        wide.accumTangent1[lane] = 0.0f;
+        wide.points[1].clearLane(lane);
     }
 
     if (material.restitution > 0.0f)
@@ -144,11 +120,13 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
             wB += bodyForces[idxB].angAccel * h;
         }
         const float dvN = platformator_detail::relativeLinearNormalVelocity(vAx, vAy, vBx, vBy, nX, nY);
-        const float rv0 = platformator_detail::contactPointNormalVelocity(dvN, wA, wB, rnA0, rnB0);
-        cold.relVel0[lane] = rv0;
-        const float rv1 =
-            pointCount == 2 ? platformator_detail::contactPointNormalVelocity(dvN, wA, wB, rnA1, rnB1) : 0.0f;
-        cold.relVel1[lane] = rv1;
+        const float rv0 = platformator_detail::contactPointNormalVelocity(dvN, wA, wB, wide.points[0].rnA[lane],
+                                                                          wide.points[0].rnB[lane]);
+        cold.relVel[0][lane] = rv0;
+        const float rv1 = pointCount == 2 ? platformator_detail::contactPointNormalVelocity(
+                                                dvN, wA, wB, wide.points[1].rnA[lane], wide.points[1].rnB[lane])
+                                          : 0.0f;
+        cold.relVel[1][lane] = rv1;
         if (rv0 < -params.restitutionThreshold || (pointCount == 2 && rv1 < -params.restitutionThreshold))
         {
             wide.restitutionMask |= laneBit;
@@ -157,8 +135,8 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     }
     else
     {
-        cold.relVel0[lane] = 0.0f;
-        cold.relVel1[lane] = 0.0f;
+        cold.relVel[0][lane] = 0.0f;
+        cold.relVel[1][lane] = 0.0f;
     }
     return false;
 }
@@ -202,7 +180,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
         bodyPrep.reserve(totalLaneBodies + 1);
         writable.reserve(totalLaneBodies);
     }
-    bodies.push_back(SolverBodyState{}); // slot 0: shared static/sleeping zero-velocity body
+    bodies.push_back(SolverBodyState{}); // STATIC_SOLVER_BODY_SLOT (0): shared static/sleeping zero-velocity body
     bodyForces.push_back(SolverBodyForce{});
     bodyPrep.push_back(BodyPrepCache{});
     writable.clear();
@@ -229,18 +207,15 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
     const auto mapBody = [&](const PersistentIsland &island, size_t bodyBase, Rigidbody *rb) -> uint32_t {
         if (!rb->isAwakeDynamic())
         {
-            return rb->isMovingKinematic() ? findOrAddKinematicBody(rb, bodies, bodyForces, kinematics, &bodyPrep) : 0u;
+            return rb->isMovingKinematic() ? findOrAddKinematicBody(rb, bodies, bodyForces, kinematics, &bodyPrep)
+                                           : STATIC_SOLVER_BODY_SLOT;
         }
-        if (rb->solverIslandId != island.id || rb->solverIslandBodyIndex >= island.bodies.size())
-        {
-            allIndexed = false;
-            return 0;
-        }
-        const uint32_t mapped = localIndices[bodyBase + rb->solverIslandBodyIndex];
+        const uint32_t mapped =
+            lookupIslandBodySlot(rb, island.id, island.bodies.size(), localIndices.data() + bodyBase);
         if (mapped == UNMAPPED_SOLVER_BODY)
         {
             allIndexed = false;
-            return 0;
+            return STATIC_SOLVER_BODY_SLOT;
         }
         return mapped;
     };

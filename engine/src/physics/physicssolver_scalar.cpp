@@ -26,7 +26,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
     }
     bodies.clear();
     bodyForces.clear();
-    bodies.push_back(SolverBodyState{}); // slot 0: shared zero-velocity read-only body (static/sleeping)
+    bodies.push_back(SolverBodyState{}); // STATIC_SOLVER_BODY_SLOT (0): shared read-only static/sleeping body
     bodyForces.push_back(SolverBodyForce{});
     writable.clear();
     kinematics.clear();
@@ -35,16 +35,16 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
     const auto mapBody = [&](Rigidbody *rb) -> uint32_t {
         if (!rb->isAwakeDynamic())
         {
-            return rb->isMovingKinematic() ? findOrAddKinematicBody(rb, bodies, bodyForces, kinematics) : 0u;
+            return rb->isMovingKinematic() ? findOrAddKinematicBody(rb, bodies, bodyForces, kinematics)
+                                           : STATIC_SOLVER_BODY_SLOT;
         }
-        if (rb->solverIslandId == island.id && rb->solverIslandBodyIndex < localIndices.size())
+        if (uint32_t *mapped = findIslandBodySlot(rb, island.id, localIndices.size(), localIndices.data()))
         {
-            uint32_t &mapped = localIndices[rb->solverIslandBodyIndex];
-            if (mapped == UNMAPPED_SOLVER_BODY)
+            if (*mapped == UNMAPPED_SOLVER_BODY)
             {
-                mapped = appendDynamicSolverBody(rb, bodies, bodyForces, writable);
+                *mapped = appendDynamicSolverBody(rb, bodies, bodyForces, writable);
             }
-            return mapped;
+            return *mapped;
         }
         for (const WritableSolverBody &entry : writable)
         {

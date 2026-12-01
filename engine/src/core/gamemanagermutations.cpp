@@ -45,25 +45,43 @@ void GameManager::cancelTransform(GameObject *object)
 
 void GameManager::synchronizeSubtree(GameObject *object)
 {
-    const auto previous = object->worldPosition;
-    object->worldPosition =
-        object->parent ? (object->parent->worldPosition + object->position).eval() : object->position;
-    object->immediateWorldPosition = object->worldPosition;
-    if (previous != object->worldPosition)
-    {
-        publishRenderGeometryChange(object);
-        if (auto *body = object->getComponent<Rigidbody>())
+    const auto synchronizeNode = [this](GameObject *node) {
+        const auto previous = node->worldPosition;
+        node->worldPosition = node->parent ? (node->parent->worldPosition + node->position).eval() : node->position;
+        node->immediateWorldPosition = node->worldPosition;
+        if (previous != node->worldPosition)
         {
-            body->wakeUp();
+            publishRenderGeometryChange(node);
+            if (auto *body = node->getComponent<Rigidbody>())
+            {
+                body->wakeUp();
+            }
+            node->updateCollider();
         }
-        object->updateCollider();
+        PLATFORMATOR_WORK_ADD(transformVisits, 1);
+    };
+
+    synchronizeNode(object);
+    if (object->children.empty())
+    {
+        return;
     }
 
-    PLATFORMATOR_WORK_ADD(transformVisits, 1);
-
-    for (auto *child : object->children)
+    std::vector<GameObject *> stack;
+    stack.reserve(object->children.size());
+    for (auto it = object->children.rbegin(); it != object->children.rend(); ++it)
     {
-        synchronizeSubtree(child);
+        stack.push_back(*it);
+    }
+    while (!stack.empty())
+    {
+        GameObject *node = stack.back();
+        stack.pop_back();
+        synchronizeNode(node);
+        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
+        {
+            stack.push_back(*it);
+        }
     }
 }
 

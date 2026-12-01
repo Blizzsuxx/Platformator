@@ -77,7 +77,8 @@ GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolv
 }
 } // namespace platformator_detail
 
-SceneBuildContext::SceneBuildContext(GameManager &manager) : RetainingReferenceResolver(manager, retainedAssets)
+SceneBuildContext::SceneBuildContext(GameManager &manager)
+    : SceneAssetRetentionStorage(), RetainingReferenceResolver(manager, ownedRetainedAssets)
 {
 }
 

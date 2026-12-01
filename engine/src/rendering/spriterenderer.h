@@ -157,6 +157,15 @@ class SpriteRenderer
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
     bool trySingleEntryRepair(SpriteDrawOrder &order, size_t population);
 #endif
+    Sprite *resolveCullingRecordSprite(RenderCullingState::RecordIndex index,
+                                       const RenderCullingState::Record &record) const;
+    Sprite *refreshCullingRecord(Camera &camera, const SpriteRenderView &view, RenderCullingState::RecordIndex index);
+    bool isCullingRecordVisible(Camera &camera, const SpriteRenderView &view, const SpriteRenderBounds &query,
+                                RenderCullingState::RecordIndex rank, Sprite *resolvedSprite,
+                                bool hasResolvedSprite) const;
+    void rebuildVisibleSelection(Camera &camera, const SpriteRenderView &view, const SpriteRenderBounds &query,
+                                 bool projectionChanged);
+    void updateDirtyVisibleRecords(Camera &camera, const SpriteRenderView &view, const SpriteRenderBounds &query);
     bool prepareVisibleSelection(Camera &camera, const SpriteRenderView &view);
     void prepareDrawOrder(bool useCachedSelection);
     void renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,

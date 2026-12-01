@@ -398,41 +398,6 @@ void compareFrameDigests(const std::string &name, const FrameDigest &reference, 
                           name + ": enabled order differs from the independent-oracle reference subsequence");
 }
 
-class ScopedRenderCullingMode
-{
-  public:
-    explicit ScopedRenderCullingMode(const char *mode)
-    {
-        if (const char *previous = std::getenv("PLATFORMATOR_RENDER_CULLING_MODE"))
-        {
-            hadPrevious_ = true;
-            previous_ = previous;
-        }
-        if (mode == nullptr)
-        {
-            if (!test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE"))
-                throw std::runtime_error("Could not unset the internal render-culling comparison mode");
-        }
-        else if (!test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", mode))
-            throw std::runtime_error("Could not select the internal render-culling comparison mode");
-    }
-
-    ScopedRenderCullingMode(const ScopedRenderCullingMode &) = delete;
-    ScopedRenderCullingMode &operator=(const ScopedRenderCullingMode &) = delete;
-
-    ~ScopedRenderCullingMode()
-    {
-        if (hadPrevious_)
-            test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", previous_.c_str());
-        else
-            test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
-    }
-
-  private:
-    std::string previous_;
-    bool hadPrevious_ = false;
-};
-
 enum class StaticLayout
 {
     Visible,
@@ -448,7 +413,7 @@ struct StaticModeCapture
 
 StaticModeCapture captureStaticMode(const char *mode, bool enableCulling, size_t count, StaticLayout layout)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     platformator_test::work = {};
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
@@ -554,7 +519,6 @@ void checkStaticCacheReuse()
 
 void checkCachePublicationCoalescing()
 {
-    ScopedRenderCullingMode strategy("cached-linear");
     test_support::headlessEnvironment();
     platformator_test::work = {};
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
@@ -622,7 +586,7 @@ void checkCachePublicationCoalescing()
 
 std::vector<FrameResult> capturePublishedWorldPositionSequence(const char *mode)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
     fixture.reserveSprites(1);
@@ -663,7 +627,7 @@ void checkPublishedWorldPositionBounds()
 
 std::vector<FrameResult> captureDistantTexturelessSequence(const char *mode)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
     fixture.reserveSprites(1);
@@ -705,7 +669,7 @@ void checkDistantTexturelessFallback()
 
 std::vector<FrameResult> captureSimultaneousCrossing(const char *mode)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     constexpr size_t population = 512;
     constexpr size_t half = population / 2;
@@ -767,7 +731,7 @@ void checkSimultaneousCrossingOrderWork()
 
 std::vector<FrameResult> captureCachedPanSequence(const char *mode, bool enableCulling = true)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
     constexpr size_t spreadCount = 400;
@@ -997,7 +961,6 @@ void checkRenderedDynamicSequence()
 
 void checkSceneResetFailurePreservationAndEmptyChurn()
 {
-    ScopedRenderCullingMode strategy("cached-linear");
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
     constexpr size_t population = 96;
@@ -1079,7 +1042,6 @@ void checkSceneResetFailurePreservationAndEmptyChurn()
 
 void checkRuntimeCacheReset()
 {
-    ScopedRenderCullingMode strategy("cached-linear");
     test_support::headlessEnvironment();
     uint64_t firstSerial = 0;
     uint64_t secondSerial = 0;
@@ -1611,7 +1573,7 @@ void checkCustomMappingFallbacksAndDirectCamera()
 
 std::vector<FrameResult> captureConsecutiveMutationSequence(const char *mode, bool enableCulling)
 {
-    ScopedRenderCullingMode strategy(mode);
+    (void)mode;
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
     fixture.reserveSprites(8);
@@ -1775,7 +1737,7 @@ void checkConsecutiveMutationStrategies()
 void checkTexturelessIntervalAndRestoration()
 {
     const auto captureSequence = [](const char *mode) {
-        ScopedRenderCullingMode strategy(mode);
+        (void)mode;
         test_support::headlessEnvironment();
         RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
         fixture.reserveSprites(1);
@@ -1872,7 +1834,7 @@ void checkDefaultCachedLinearAndMixedZCompositingParity()
         platformator_test::WorkCounters setupWork;
     };
     const auto captureMixedZSequence = [](const char *mode, bool enableCulling) {
-        ScopedRenderCullingMode strategy(mode);
+        (void)mode;
         test_support::headlessEnvironment();
         platformator_test::work = {};
         RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
@@ -2052,8 +2014,7 @@ void checkDefaultCachedLinearAndMixedZCompositingParity()
 void checkSharedTextureTintingAndOpacityParity()
 {
     const auto runSequence = [](bool enableCulling) {
-        ScopedRenderCullingMode strategy("cached-linear");
-        test_support::headlessEnvironment();
+            test_support::headlessEnvironment();
         RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
         fixture.reserveSprites(5);
 

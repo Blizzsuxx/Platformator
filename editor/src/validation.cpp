@@ -228,15 +228,7 @@ void validate_asset_reference(const DocumentSession &document, const Json &compo
 void validate_camera(const Json &component, int objectId, int componentId, ValidationResult &result)
 {
     const auto dimensions = interpret_camera_dimensions(component);
-    auto validate_dimension = [&](const std::optional<double> &value, bool conflict,
-                                  bool malformed, const char *name) {
-        if (conflict)
-        {
-            add_issue(result, ValidationSeverity::Error, objectId, componentId, name,
-                      std::string("Conflicting canonical and legacy camera ") + name +
-                          " values require an explicit edit.", true);
-            return;
-        }
+    auto validate_dimension = [&](const std::optional<double> &value, bool malformed, const char *name) {
         if (malformed || !value)
         {
             add_issue(result, ValidationSeverity::Error, objectId, componentId, name,
@@ -248,10 +240,8 @@ void validate_camera(const Json &component, int objectId, int componentId, Valid
             add_issue(result, ValidationSeverity::Error, objectId, componentId, name,
                       "Camera dimensions must be finite and positive.", true);
     };
-    validate_dimension(dimensions.width, dimensions.widthConflict,
-                       dimensions.widthMalformed, "width");
-    validate_dimension(dimensions.height, dimensions.heightConflict,
-                       dimensions.heightMalformed, "height");
+    validate_dimension(dimensions.width, dimensions.widthMalformed, "width");
+    validate_dimension(dimensions.height, dimensions.heightMalformed, "height");
 }
 
 void validate_collider(const Json &component, int objectId, int componentId, ValidationResult &result)

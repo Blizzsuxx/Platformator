@@ -25,9 +25,8 @@ enum ColliderFlags : uint8_t
 {
     IS_TRIGGER = 1 << 0,
     IS_REGISTERED_IN_GRID = 1 << 1,
-    IS_REGISTERED_IN_PHYSICS_MANAGER = 1 << 2, // Legacy bit kept for SDK source compatibility.
-    IS_OWNER_ACTIVE = 1 << 3,
-    HAS_NONSTATIC_RIGIDBODY = 1 << 4
+    IS_OWNER_ACTIVE = 1 << 2,
+    HAS_NONSTATIC_RIGIDBODY = 1 << 3
 };
 
 class Collider : public Component

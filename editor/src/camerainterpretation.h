@@ -10,10 +10,6 @@ struct CameraDimensions
 {
     std::optional<double> width;
     std::optional<double> height;
-    bool widthConflict = false;
-    bool heightConflict = false;
-    bool widthUsesLegacy = false;
-    bool heightUsesLegacy = false;
     bool widthMalformed = false;
     bool heightMalformed = false;
 };

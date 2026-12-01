@@ -52,64 +52,9 @@ bool hasDefaultRenderMapping(SDL_Renderer *renderer, int expectedWidth, int expe
 }
 } // namespace
 
-platformator_detail::RenderCullingMode SDLWindow::resolveRequestedRenderCullingModeFromEnvironment()
+bool SDLWindow::isRenderCullingEnabled() const noexcept
 {
-    // This process-local control is deliberately internal. It is read while
-    // SDLWindow is constructed, before Runtime publishes scene components.
-    const char *value = std::getenv("PLATFORMATOR_RENDER_CULLING_MODE");
-    if (value == nullptr || *value == '\0' || std::string_view(value) == "cached-linear")
-        return platformator_detail::RenderCullingMode::CachedLinear;
-    if (std::string_view(value) == "indexed" || std::string_view(value) == "current-linear")
-        throw std::invalid_argument(
-            "Retired PLATFORMATOR_RENDER_CULLING_MODE '" + std::string(value) +
-            "': render grid and stateless linear culling were removed; unset PLATFORMATOR_RENDER_CULLING_MODE or set 'cached-linear' (then use WindowSettings::enableRenderCulling=false or --no-render-culling if desired)");
-    throw std::invalid_argument("Unknown PLATFORMATOR_RENDER_CULLING_MODE: " + std::string(value) +
-                                " (expected 'cached-linear' or empty)");
-}
-
-SDLWindow::RenderCullingPolicy SDLWindow::resolveRenderCullingPolicy(const WindowSettings &windowSettings)
-{
-    RenderCullingPolicy policy;
-    policy.requestedMode = resolveRequestedRenderCullingModeFromEnvironment();
-    policy.cullingEnabled = windowSettings.enableRenderCulling;
-    policy.headless = windowSettings.headless;
-    policy.effectiveMode = (!windowSettings.headless && windowSettings.enableRenderCulling)
-                               ? policy.requestedMode
-                               : platformator_detail::RenderCullingMode::SubmitAll;
-    return policy;
-}
-
-const char *SDLWindow::renderCullingModeName(platformator_detail::RenderCullingMode mode) noexcept
-{
-    switch (mode)
-    {
-    case platformator_detail::RenderCullingMode::SubmitAll:
-        return "submit-all";
-    case platformator_detail::RenderCullingMode::CachedLinear:
-        return "cached-linear";
-    }
-    return "unknown";
-}
-
-const char *SDLWindow::effectiveRenderPolicyName(const RenderCullingPolicy &policy) noexcept
-{
-    if (policy.headless)
-        return "headless-no-rendering";
-    if (!policy.cullingEnabled || policy.effectiveMode == platformator_detail::RenderCullingMode::SubmitAll)
-        return "submit-all";
-    return renderCullingModeName(policy.effectiveMode);
-}
-
-SDLWindow::RenderCullingPolicy SDLWindow::getRenderCullingPolicy() const noexcept
-{
-    RenderCullingPolicy policy;
-    policy.requestedMode = platformator_detail::RenderCullingMode::CachedLinear;
-    policy.cullingEnabled = windowSettings.enableRenderCulling;
-    policy.headless = windowSettings.headless || renderer == nullptr;
-    policy.effectiveMode = (!policy.headless && policy.cullingEnabled)
-                               ? platformator_detail::RenderCullingMode::CachedLinear
-                               : platformator_detail::RenderCullingMode::SubmitAll;
-    return policy;
+    return !windowSettings.headless && renderer != nullptr && windowSettings.enableRenderCulling;
 }
 
 SDLWindow::RenderFallbackCounts SDLWindow::getObservedRenderFallbackCounts() const noexcept
@@ -125,7 +70,6 @@ SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &
 {
     try
     {
-        const RenderCullingPolicy cullingPolicy = resolveRenderCullingPolicy(windowSettings);
         debugDraw.setSettings(debugSettings);
 
         if (!init())
@@ -136,7 +80,7 @@ SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &
 
         if (renderer != nullptr)
         {
-            spriteRenderer.initialize(cullingPolicy.effectiveMode == platformator_detail::RenderCullingMode::CachedLinear);
+            spriteRenderer.initialize(windowSettings.enableRenderCulling);
         }
     }
     catch (...)

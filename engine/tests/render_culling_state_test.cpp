@@ -469,12 +469,7 @@ void checkCachedLinearGrowthRetryAndRelease()
 
     // 2. Live SDLWindow registration churn and allocation-failure retry in cached-linear mode.
     test_support::headlessEnvironment();
-    for (const char *mode : {static_cast<const char *>(nullptr), "cached-linear"})
     {
-        if (mode == nullptr)
-            test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
-        else
-            test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", mode);
         platformator_test::work = {};
         RuntimeOptions options{};
         options.windowSettings.hidden = true;
@@ -538,7 +533,6 @@ void checkCachedLinearGrowthRetryAndRelease()
                                   platformator_test::work.spriteOrderOwnedRecords == 5,
                               "Retrying SDLWindow::addSpriteComponent after allocation failure must succeed cleanly");
     }
-    test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
 }
 
 void run()

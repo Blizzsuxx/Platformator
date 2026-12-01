@@ -280,10 +280,6 @@ AuthoringObjectDescriptor describe(const DocumentSession &document, int id, cons
         const auto dimensions = interpret_camera_dimensions(*camera);
         descriptor.cameraWidth = static_cast<float>(dimensions.width.value_or(1920.0));
         descriptor.cameraHeight = static_cast<float>(dimensions.height.value_or(1080.0));
-        descriptor.cameraWidthConflict = dimensions.widthConflict;
-        descriptor.cameraHeightConflict = dimensions.heightConflict;
-        descriptor.cameraUsesLegacyWidth = dimensions.widthUsesLegacy;
-        descriptor.cameraUsesLegacyHeight = dimensions.heightUsesLegacy;
     }
 
     Extents spriteBounds;

@@ -466,50 +466,6 @@ int main()
                     isActive("Project and Assets###panel.project") && isActive("Console###panel.console") &&
                     isActive("Project Settings###panel.project_settings") && isActive("Validation###panel.validation"),
                 "View-style reopening must submit the panel windows again on the next frame");
-        auto legacyLayout = seed;
-        const auto stableSceneHeader = legacyLayout.find("[Window][panel.scene]");
-        require(stableSceneHeader != std::string::npos,
-                "startup layout migration fixture must include the stable Scene entry");
-        legacyLayout.replace(stableSceneHeader, std::string("[Window][panel.scene]").size(),
-                             "[Window][Scene]");
-        const auto migratedLayout = migrate_scene_window_identity(legacyLayout);
-        const auto authoredSceneBeforeLayoutReload = document.root;
-        ImGui::LoadIniSettingsFromMemory(migratedLayout.data(), migratedLayout.size());
-        apply_editor_style(1.0f);
-        imgui.draw_one_frame(document, preview, selection, commands, scenePanel, window);
-        imgui.draw_one_frame(document, preview, selection, commands, scenePanel, window);
-        require(dockId("Scene###panel.scene") == 0x00003000 &&
-                    document.root == authoredSceneBeforeLayoutReload,
-                "migrated saved Scene docking must bind the real window without changing scene data");
-
-        const std::string legacyBottomSplitLayout =
-            "[Docking][Data]\n"
-            "DockSpace ID=0x6E706EF3 Pos=0,0 Size=1280,800 Split=Y\n"
-            "  DockNode ID=0x00001000 Parent=0x6E706EF3 SizeRef=1280,500 Split=X\n"
-            "  DockNode ID=0x00001001 Parent=0x6E706EF3 SizeRef=1280,300 Split=X\n"
-            "    DockNode ID=0x00002000 Parent=0x00001000 SizeRef=260,500\n"
-            "    DockNode ID=0x00003000 Parent=0x00001000 SizeRef=1020,500 CentralNode=1\n"
-            "    DockNode ID=0x00004000 Parent=0x00001001 SizeRef=700,300\n"
-            "    DockNode ID=0x00004001 Parent=0x00001001 SizeRef=580,300\n"
-            "[Window][panel.scene]\nPos=260,0\nSize=720,570\nDockId=0x00003000,0\n"
-            "[Window][panel.game]\nPos=260,0\nSize=720,570\nDockId=0x00003000,1\n"
-            "[Window][panel.hierarchy]\nPos=0,0\nSize=260,570\nDockId=0x00002000,0\n"
-            "[Window][panel.project]\nPos=0,500\nSize=700,300\nDockId=0x00004000,0\n"
-            "[Window][panel.console]\nPos=700,500\nSize=580,300\nDockId=0x00004001,0\n"
-            "[Window][panel.run]\nPos=700,500\nSize=580,300\nDockId=0x00004001,1\n"
-            "[Window][panel.validation]\nPos=700,500\nSize=580,300\nDockId=0x00004001,2\n";
-        const auto migratedBottomSplit = migrate_scene_window_identity(legacyBottomSplitLayout);
-        require(migratedBottomSplit.find("0x00004000") == std::string::npos &&
-                migratedBottomSplit.find("0x00004001") == std::string::npos &&
-                migratedBottomSplit.find("DockId=0x00001001,0") != std::string::npos &&
-                migratedBottomSplit.find("DockId=0x00001001,1") != std::string::npos &&
-                migratedBottomSplit.find("DockId=0x00001001,2") != std::string::npos &&
-                migratedBottomSplit.find("DockId=0x00001001,3") != std::string::npos &&
-                migratedBottomSplit.find("DockId=0x00001001,4") != std::string::npos &&
-                migratedBottomSplit.find("[Window][animation-editor]") != std::string::npos,
-                "legacy bottom split layout must migrate to unified 0x00001001 tab dock node with all bottom panels");
-        require(migrate_scene_window_identity(migratedBottomSplit) == migratedBottomSplit,
-                "migrated bottom split layout must be idempotent");
         int openSceneActivations = 0;
         EditorToolbarActions toolbarActions;
         toolbarActions.buildAndRun = [&] { ++openSceneActivations; };

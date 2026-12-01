@@ -973,22 +973,6 @@ void test_duplicate_reference_policies_and_multi_root_identity_map()
             "multi-root duplicate redo must retain exact allocated identities and references");
 }
 
-void test_legacy_settings_migrate_to_preserve_duplicate_targets()
-{
-    TemporaryDirectory temporary;
-    const auto paths = make_project_preference_paths(temporary.path() / "prefs", temporary.path());
-    std::filesystem::create_directories(paths.settingsPath.parent_path());
-    {
-        std::ofstream settings(paths.settingsPath, std::ios::binary);
-        settings << Json{{"version", 1}, {"projectKey", paths.projectKey}}.dump(2);
-    }
-    const auto migrated = load_workspace_preferences(paths.settingsPath, paths.layoutPath,
-                                                      temporary.path());
-    require(migrated.migrated && !migrated.recovered &&
-                migrated.preferences.duplicationReferencePolicy == "preserve-existing-targets",
-            "legacy project preferences without a duplicate policy must migrate to PreserveExistingTargets");
-}
-
 void test_template_v1_is_lossless_and_checks_typed_bindings()
 {
     Json envelope = make_template_envelope("Enemy assembly", valid_template_root(), valid_bindings());
@@ -2502,7 +2486,6 @@ int main()
         test_scene_identity_distinguishes_replaced_files();
         test_template_insert_allocates_maps_and_retains_exact_redo_payload();
         test_duplicate_reference_policies_and_multi_root_identity_map();
-        test_legacy_settings_migrate_to_preserve_duplicate_targets();
         test_instantiated_template_is_consumed_by_game_scene_loader();
         test_linked_templates_flattening_and_live_sync();
         test_template_revert_is_atomic_and_scene_save_as_is_refused();

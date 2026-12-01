@@ -18,24 +18,12 @@ class Sprite;
 class SDLWindow
 {
   public:
-    struct RenderCullingPolicy
-    {
-        platformator_detail::RenderCullingMode requestedMode = platformator_detail::RenderCullingMode::CachedLinear;
-        platformator_detail::RenderCullingMode effectiveMode = platformator_detail::RenderCullingMode::CachedLinear;
-        bool cullingEnabled = true;
-        bool headless = false;
-    };
-
     using RenderFallbackCounts = platformator_detail::SpriteRenderer::RenderFallbackCounts;
 
     SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
     ~SDLWindow();
 
-    static platformator_detail::RenderCullingMode resolveRequestedRenderCullingModeFromEnvironment();
-    static RenderCullingPolicy resolveRenderCullingPolicy(const WindowSettings &windowSettings);
-    static const char *renderCullingModeName(platformator_detail::RenderCullingMode mode) noexcept;
-    static const char *effectiveRenderPolicyName(const RenderCullingPolicy &policy) noexcept;
-    RenderCullingPolicy getRenderCullingPolicy() const noexcept;
+    bool isRenderCullingEnabled() const noexcept;
     RenderFallbackCounts getObservedRenderFallbackCounts() const noexcept;
 
     void handleSDLEvents();

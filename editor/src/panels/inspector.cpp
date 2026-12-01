@@ -1039,9 +1039,6 @@ std::vector<SemanticNode> InspectorPanel::semantic_nodes(const DocumentSession &
         case 2: // Camera
             add("width", "Width", "640");
             add("height", "Height", "480");
-            if (component.contains("camera"))
-                append_point("Legacy camera size", "camera", componentId, componentNodeId,
-                             640.0, 480.0);
             break;
         case 3: // Collider
         {
@@ -3629,36 +3626,10 @@ void InspectorPanel::draw(DocumentSession &document, SelectionModel &selection, 
         {
         if (type == 2)
         {
-            const auto dimensions = interpret_camera_dimensions(*component);
-            if (dimensions.widthConflict || dimensions.heightConflict)
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f),
-                                   "Canonical and legacy camera dimensions differ.");
-            const auto legacy = component->find("camera");
-            const bool hasLegacy = legacy != component->end() && legacy->is_object();
-            const bool hasWidth = component->contains("width");
-            const bool hasHeight = component->contains("height");
-            if (hasWidth || !hasLegacy || !dimensions.widthUsesLegacy)
-                draw_number(document, commands, objectId, componentId, {std::string("width")}, "Width", 640.0f,
-                            std::numeric_limits<float>::min());
-            else
-                draw_number(document, commands, objectId, componentId,
-                            {std::string("camera"), std::string("w")}, "Width", 640.0f,
-                            std::numeric_limits<float>::min());
-            if (hasHeight || !hasLegacy || !dimensions.heightUsesLegacy)
-                draw_number(document, commands, objectId, componentId, {std::string("height")}, "Height", 480.0f,
-                            std::numeric_limits<float>::min());
-            else
-                draw_number(document, commands, objectId, componentId,
-                            {std::string("camera"), std::string("h")}, "Height", 480.0f,
-                            std::numeric_limits<float>::min());
-            if (hasLegacy && hasWidth && legacy->contains("w"))
-                draw_number(document, commands, objectId, componentId,
-                            {std::string("camera"), std::string("w")}, "Legacy width", 640.0f,
-                            std::numeric_limits<float>::min());
-            if (hasLegacy && hasHeight && legacy->contains("h"))
-                draw_number(document, commands, objectId, componentId,
-                            {std::string("camera"), std::string("h")}, "Legacy height", 480.0f,
-                            std::numeric_limits<float>::min());
+            draw_number(document, commands, objectId, componentId, {std::string("width")}, "Width", 640.0f,
+                        std::numeric_limits<float>::min());
+            draw_number(document, commands, objectId, componentId, {std::string("height")}, "Height", 480.0f,
+                        std::numeric_limits<float>::min());
         }
         else if (type == 3)
         {

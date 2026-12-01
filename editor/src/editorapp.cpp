@@ -966,7 +966,7 @@ int run_editor_impl(int argc, char *argv[], std::optional<EditorAppProbeOptions>
                 auto loaded = load_workspace_preferences(preferencePaths->settingsPath,
                                                          preferencePaths->layoutPath, options.projectRoot);
                 preferences = std::move(loaded.preferences);
-                savedLayout = migrate_scene_window_identity(loaded.layout);
+                savedLayout = std::move(loaded.layout);
                 if (!loaded.settingsPresent)
                     apply_known_bundled_run_defaults(preferences, options.projectRoot);
                 if (loaded.recovered)
@@ -3715,7 +3715,7 @@ int run_editor_impl(int argc, char *argv[], std::optional<EditorAppProbeOptions>
                                                               nextPreferencePaths->layoutPath,
                                                               candidate.projectRoot);
                     nextPreferences = std::move(loaded.preferences);
-                    nextLayout = migrate_scene_window_identity(loaded.layout);
+                    nextLayout = std::move(loaded.layout);
                     if (!loaded.settingsPresent)
                         apply_known_bundled_run_defaults(nextPreferences, candidate.projectRoot);
                     if (loaded.recovered)

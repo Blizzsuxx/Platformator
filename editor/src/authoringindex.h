@@ -38,10 +38,6 @@ struct AuthoringObjectDescriptor
     bool emptyMarker = false;
     bool circleCollider = false;
     bool colliderPlaceholder = false;
-    bool cameraWidthConflict = false;
-    bool cameraHeightConflict = false;
-    bool cameraUsesLegacyWidth = false;
-    bool cameraUsesLegacyHeight = false;
     float spriteWidth = 0.0f;
     float spriteHeight = 0.0f;
     float colliderWidth = 0.0f;

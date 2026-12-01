@@ -331,28 +331,8 @@ void run_preference_cases()
                 layoutSeed.find("[Window][panel.behaviors]") == std::string::npos &&
                 layoutSeed.find("[Window][panel.settings]") == std::string::npos,
             "checked-in docking seed must omit retired Behaviors and Editor Settings panels");
-    std::string legacySceneLayout = layoutSeed;
-    const auto sceneHeader = legacySceneLayout.find("[Window][panel.scene]");
-    require(sceneHeader != std::string::npos, "docking seed must contain the stable Scene identity");
-    legacySceneLayout.replace(sceneHeader, std::string("[Window][panel.scene]").size(), "[Window][Scene]");
-    const auto migratedSceneLayout = migrate_scene_window_identity(legacySceneLayout);
-    require(migratedSceneLayout.find("[Window][panel.scene]") != std::string::npos &&
-                migratedSceneLayout.find("[Window][Scene]") == std::string::npos &&
-                migratedSceneLayout.find("DockId=0x00003000") != std::string::npos,
-            "legacy Scene docking preferences must migrate to the stable runtime identity with placement intact");
-    require(migrate_scene_window_identity(migratedSceneLayout) == migratedSceneLayout,
-            "Scene identity migration must be idempotent");
-    const std::string staleBehaviorLayout = layoutSeed +
-                                            "[Window][panel.behaviors]\nPos=20,20\nSize=300,200\n"
-                                            "[Window][panel.settings]\nPos=30,30\nSize=300,200\n";
-    const auto migratedPanelLayout = migrate_scene_window_identity(staleBehaviorLayout);
-    require(migratedPanelLayout.find("[Window][panel.behaviors]") == std::string::npos &&
-                migratedPanelLayout.find("[Window][panel.settings]") == std::string::npos &&
-                migratedPanelLayout.find("[Window][panel.project]") != std::string::npos &&
-                migrate_scene_window_identity(migratedPanelLayout) == migratedPanelLayout,
-            "saved docking layouts must discard the retired Behaviors panel while retaining other panels");
     require(layout_needs_recovery("[Docking][Data]\nDockSpace ID=0x1 Pos=0,0 Size=1280,800\n"
-                                  "[Window][Scene]\nPos=20,20\nSize=600,400\n",
+                                  "[Window][panel.scene]\nPos=20,20\nSize=600,400\n",
                                   1280, 800) == false &&
                 layout_needs_recovery("[Docking][Data]\nnot a valid docking node\n", 1280, 800) &&
                 layout_needs_recovery("[Docking][Data]\n[Window][Floating]\nPos=5000,5000\nSize=200,100\n",
@@ -381,19 +361,6 @@ void run_preference_cases()
             "default-layout.ini must dock [Window][panel.game] alongside [Window][panel.scene] into central node 0x00003000");
     require(loaded.preferences.panelHostAssignments.at("panel.game") == main_host_layout_id,
             "default panelHostAssignments must include panel.game mapped to main host");
-
-    const std::string layoutWithoutGame =
-        "[Docking][Data]\n"
-        "DockSpace ID=0x6E706EF3 Pos=0,0 Size=1280,800 Split=Y\n"
-        "  DockNode ID=0x00003000 CentralNode=1\n"
-        "[Window][panel.scene]\n"
-        "Pos=260,0\n"
-        "Size=720,570\n"
-        "DockId=0x00003000,0\n";
-    const auto migratedWithGame = migrate_scene_window_identity(layoutWithoutGame);
-    require(migratedWithGame.find("[Window][panel.game]") != std::string::npos &&
-                migratedWithGame.find("DockId=0x00003000") != std::string::npos,
-            "migrate_scene_window_identity must dock [Window][panel.game] into central node 0x00003000 if missing");
 
     const auto roundTripPaths = make_project_preference_paths(temporary.path() / "docking-roundtrip", projectRoot);
     auto dockingPrefs = loaded.preferences;
@@ -604,28 +571,6 @@ void run_preference_cases()
     require(retriedFlush.succeeded() && failedWriterCalls == 2 &&
                 retryPersistence.flush(retryPreferences, liveLayout, {}).succeeded() && failedWriterCalls == 2,
             "a failed preference flush must be retryable and successful sections must not be rewritten");
-
-    write_json(paths.settingsPath,
-               Json{{"version", 1}, {"projectKey", paths.projectKey}, {"recentScene", firstScene.string()}, {"panelVisibility", {{"panel.scene", false}}}, {"userScale", 1.5}, {"navigationZoom", 2.0}, {"editorWindow", {{"width", 1440}, {"height", 900}, {"maximized", true}}}, {"run", {{"target", "legacy-game"}, {"buildPreset", "release"}, {"production", true}, {"catalogProtocol", "common-runner-v1"}}}});
-    const std::string legacyLayout = "[Window][Scene]\nPos=10,20\nSize=500,400\n";
-    {
-        std::ofstream legacyLayoutStream(paths.layoutPath, std::ios::binary | std::ios::trunc);
-        legacyLayoutStream << legacyLayout;
-    }
-    auto migrated = load_workspace_preferences(paths.settingsPath, paths.layoutPath, projectRoot);
-    require(migrated.migrated && !migrated.recovered && migrated.preferences.version == 2 &&
-                migrated.preferences.recentScene == firstScene &&
-                migrated.preferences.panelVisibility.at("panel.scene") == false &&
-                migrated.preferences.userScale == 1.5f && migrated.preferences.navigationZoom == 2.0f &&
-                migrated.preferences.editorWindow.width == 1440 && migrated.preferences.editorWindow.maximized &&
-                migrated.preferences.run.target == "legacy-game" &&
-                migrated.preferences.run.buildPreset == "release" && migrated.preferences.run.production &&
-                migrated.preferences.duplicationReferencePolicy == "preserve-existing-targets" &&
-                migrated.preferences.panelHostAssignments.at("panel.scene") == main_host_layout_id &&
-                migrated.preferences.hostGeometry.contains(main_host_layout_id) &&
-                migrated.preferences.hostLayoutSettings.at(main_host_layout_id) ==
-                    "[Window][panel.scene]\nPos=10,20\nSize=500,400\n",
-            "v1 migration must preserve existing settings, seed the main host, and retain the duplicate-policy default");
 
     auto otherProject = make_project_preference_paths(temporary.path() / "prefs", temporary.path());
     require(otherProject.settingsPath != paths.settingsPath,
@@ -944,13 +889,13 @@ void run_known_validation_cases()
     std::filesystem::create_directories(assetRoot);
 
     auto cameraDocument = make_default_document(projectRoot, assetRoot, 31);
-    cameraDocument.root[0]["components"][0]["camera"] = Json{{"w", 320.0}, {"h", 480.0}};
+    cameraDocument.root[0]["components"][0].erase("width");
     const auto cameraIssues = validate_document(cameraDocument);
     require(cameraIssues.blocksRun &&
                 std::any_of(cameraIssues.issues.begin(), cameraIssues.issues.end(),
                             [](const ValidationIssue &issue)
                             { return issue.fieldPath == "width"; }),
-            "conflicting legacy and canonical camera dimensions must be reported without choosing one");
+            "missing canonical camera width must be reported as a blocking validation error");
 
     auto bodyDocument = make_default_document(projectRoot, assetRoot, 32);
     bodyDocument.root[0]["components"].push_back(

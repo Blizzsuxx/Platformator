@@ -35,10 +35,8 @@ Json typed_component(int id, int type, Json fields)
 void all_object_descriptors_and_bounds()
 {
     constexpr double quarterTurn = std::numbers::pi / 2.0;
-    Json cameraLegacy = typed_component(203, CAMERA, Json{{"camera", {{"w", 640.0}, {"h", 360.0}}}});
-    Json cameraConflict = typed_component(204, CAMERA,
-        Json{{"width", 800.0}, {"height", 450.0},
-             {"camera", {{"w", 700.0}, {"h", 450.0}}}});
+    Json cameraPrimary = typed_component(203, CAMERA, Json{{"width", 640.0}, {"height", 360.0}});
+    Json cameraSecondary = typed_component(204, CAMERA, Json{{"width", 800.0}, {"height", 450.0}});
     Json collider = typed_component(202, COLLIDER,
         Json{{"colliderType", 1}, {"width", 10.0}, {"height", 8.0},
              {"offset", {{"x", 4.0}, {"y", -2.0}}}});
@@ -50,13 +48,13 @@ void all_object_descriptors_and_bounds()
                                     3.0, 4.0, quarterTurn);
     Json colliderOnly = positioned_object(20, -10.0, 5.0, Json::array({collider}),
                                           Json::array(), 2.0, 3.0, quarterTurn);
-    Json legacyCamera = positioned_object(30, 7.0, -9.0, Json::array({cameraLegacy}));
-    Json conflictingCamera = positioned_object(40, 0.0, 0.0, Json::array({cameraConflict}));
+    Json primaryCamera = positioned_object(30, 7.0, -9.0, Json::array({cameraPrimary}));
+    Json secondaryCamera = positioned_object(40, 0.0, 0.0, Json::array({cameraSecondary}));
     Json inactiveMissingSprite = positioned_object(50, 4.0, 6.0, Json::array({sprite}),
                                                    Json::array(), 1.0, 1.0, 0.0, false);
 
     DocumentSession document;
-    document.root = Json::array({parent, colliderOnly, legacyCamera, conflictingCamera,
+    document.root = Json::array({parent, colliderOnly, primaryCamera, secondaryCamera,
                                  inactiveMissingSprite});
     document.documentGeneration = 19;
     document.structureRevision = 4;
@@ -92,29 +90,17 @@ void all_object_descriptors_and_bounds()
                 std::abs(box->bounds.height - 20.0f) < 0.001f,
             "collider bounds must include scaled dimensions, rotated offset and object rotation");
 
-    const auto *legacy = index.find(30);
-    require(legacy != nullptr && legacy->hasCamera && legacy->componentIds[CAMERA] == 203 &&
-                legacy->cameraUsesLegacyWidth && legacy->cameraUsesLegacyHeight &&
-                legacy->cameraWidth == 640.0f && legacy->cameraHeight == 360.0f,
-            "legacy-only camera dimensions must be available to authoring geometry with component identity");
-    require(legacy->bounds.x == 7.0f && legacy->bounds.y == -9.0f &&
-                legacy->bounds.width == 640.0f && legacy->bounds.height == 360.0f,
+    const auto *camera = index.find(30);
+    require(camera != nullptr && camera->hasCamera && camera->componentIds[CAMERA] == 203 &&
+                camera->cameraWidth == 640.0f && camera->cameraHeight == 360.0f,
+            "canonical camera dimensions must be available to authoring geometry with component identity");
+    require(camera->bounds.x == 7.0f && camera->bounds.y == -9.0f &&
+                camera->bounds.width == 640.0f && camera->bounds.height == 360.0f,
             "camera bounds must use the saved dimensions and translation");
-    DocumentSession legacyValidationDocument = make_default_document();
-    legacyValidationDocument.root[0]["components"][0].erase("width");
-    legacyValidationDocument.root[0]["components"][0].erase("height");
-    legacyValidationDocument.root[0]["components"][0]["camera"] = {{"w", 640.0}, {"h", 360.0}};
-    const auto legacyValidation = validate_document(legacyValidationDocument);
-    require(std::none_of(legacyValidation.issues.begin(), legacyValidation.issues.end(),
-                         [](const ValidationIssue &issue) {
-                             return (issue.fieldPath == "width" || issue.fieldPath == "height") && issue.blocksRun;
-                         }),
-            "the shared legacy camera dimensions must pass validation without canonical duplicates");
 
-    const auto *conflict = index.find(40);
-    require(conflict != nullptr && conflict->cameraWidth == 800.0f && conflict->cameraHeight == 450.0f &&
-                conflict->cameraWidthConflict && !conflict->cameraHeightConflict,
-            "canonical camera values must win while conflicting legacy dimensions remain detectable");
+    const auto *secondCam = index.find(40);
+    require(secondCam != nullptr && secondCam->cameraWidth == 800.0f && secondCam->cameraHeight == 450.0f,
+            "canonical camera values must be indexed accurately");
     require(index.find(50) != nullptr && !index.find(50)->active && index.find(50)->hasSprite &&
                 index.find(50)->componentIds[SPRITE] == 205,
             "inactive objects and sprites with unavailable assets must remain indexed for authoring");

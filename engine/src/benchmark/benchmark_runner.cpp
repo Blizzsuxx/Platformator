@@ -344,22 +344,17 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
 nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window,
                                      const SDLWindow::RenderFallbackCounts &observedFallbacks)
 {
-    const auto policy = window != nullptr
-                            ? window->getRenderCullingPolicy()
-                            : SDLWindow::resolveRenderCullingPolicy(options.runtimeOptions.windowSettings);
-    const bool rendering = options.renderFrames && !policy.headless;
-    const char *selectorName = SDLWindow::renderCullingModeName(policy.requestedMode);
-    const char *startupStrategy =
-        !rendering ? "headless-no-rendering"
-                   : (!policy.cullingEnabled ? "submit-all" : SDLWindow::renderCullingModeName(policy.effectiveMode));
-    return {{"requested_selector", selectorName},
-            {"resolved_startup_strategy", startupStrategy},
-            {"requested_mode", policy.cullingEnabled ? selectorName : "disabled"},
-            {"requested_enabled", policy.cullingEnabled},
+    const bool cullingEnabled = options.runtimeOptions.windowSettings.enableRenderCulling;
+    const bool headless = window != nullptr ? window->isHeadless() : options.runtimeOptions.windowSettings.headless;
+    const bool rendering = options.renderFrames && !headless;
+    const char *effectivePolicy =
+        !rendering ? "headless-no-rendering" : (cullingEnabled ? "cached-linear" : "submit-all");
+    return {{"requested_mode", cullingEnabled ? "cached-linear" : "disabled"},
+            {"requested_enabled", cullingEnabled},
             {"headless", !rendering},
-            {"disabled", !policy.cullingEnabled},
-            {"effective_policy", startupStrategy},
-            {"effective_enabled", rendering && policy.cullingEnabled},
+            {"disabled", !cullingEnabled},
+            {"effective_policy", effectivePolicy},
+            {"effective_enabled", rendering && cullingEnabled},
             {"observed_mapping_fallbacks", observedFallbacks.mappingFallbacks},
             {"observed_numeric_fallbacks", observedFallbacks.numericFallbacks},
             {"observed_frame_fallbacks",

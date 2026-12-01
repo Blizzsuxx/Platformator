@@ -142,7 +142,6 @@ bool prune_editor_object_ids(std::vector<int> &ids,
                              const std::unordered_set<int> &liveObjectIds);
 void reset_workspace_layout(WorkspacePreferences &preferences);
 bool layout_needs_recovery(std::string_view layout, int displayWidth, int displayHeight);
-std::string migrate_scene_window_identity(std::string_view layout);
 
 struct ProjectPreferencePaths
 {
@@ -157,7 +156,6 @@ struct WorkspacePreferencesLoadResult
     std::string layout;
     bool settingsPresent = false;
     bool recovered = false;
-    bool migrated = false;
     std::string message;
 };
 

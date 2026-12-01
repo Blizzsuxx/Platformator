@@ -10,12 +10,6 @@
 
 namespace platformator_detail
 {
-enum class RenderCullingMode
-{
-    SubmitAll,
-    CachedLinear
-};
-
 // Optional renderer-owned state. SpriteRenderer creates it
 // only for enabled cached-linear culling with a live renderer.
 class RenderCullingState

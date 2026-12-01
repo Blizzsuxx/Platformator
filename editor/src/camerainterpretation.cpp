@@ -29,36 +29,22 @@ const Json *member(const Json &object, const char *key) noexcept
     return found == object.end() ? nullptr : &*found;
 }
 
-void interpret_dimension(const Json &component, const char *canonicalName,
-                         const char *legacyName, std::optional<double> &result,
-                         bool &conflict, bool &usesLegacy, bool &malformed) noexcept
+void interpret_dimension(const Json &component, const char *name, std::optional<double> &result,
+                         bool &malformed) noexcept
 {
-    const Json *canonical = member(component, canonicalName);
-    const Json *legacyObject = member(component, "camera");
-    const Json *legacy = legacyObject != nullptr ? member(*legacyObject, legacyName) : nullptr;
+    const Json *canonical = member(component, name);
     const auto canonicalValue = numeric_value(canonical);
-    const auto legacyValue = numeric_value(legacy);
-    malformed = (canonical != nullptr && !canonicalValue) || (legacy != nullptr && !legacyValue);
+    malformed = canonical != nullptr && !canonicalValue;
     if (canonicalValue)
-    {
         result = canonicalValue;
-        conflict = legacyValue && *canonicalValue != *legacyValue;
-    }
-    else if (legacyValue)
-    {
-        result = legacyValue;
-        usesLegacy = true;
-    }
 }
 } // namespace
 
 CameraDimensions interpret_camera_dimensions(const Json &component) noexcept
 {
     CameraDimensions result;
-    interpret_dimension(component, "width", "w", result.width,
-                        result.widthConflict, result.widthUsesLegacy, result.widthMalformed);
-    interpret_dimension(component, "height", "h", result.height,
-                        result.heightConflict, result.heightUsesLegacy, result.heightMalformed);
+    interpret_dimension(component, "width", result.width, result.widthMalformed);
+    interpret_dimension(component, "height", result.height, result.heightMalformed);
     return result;
 }
 } // namespace platformator_editor

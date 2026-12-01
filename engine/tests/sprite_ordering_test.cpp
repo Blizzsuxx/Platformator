@@ -67,39 +67,6 @@ using render_culling_test::RenderCullingFixture;
 constexpr int kOutputWidth = 320;
 constexpr int kOutputHeight = 240;
 
-class ScopedRenderCullingMode
-{
-  public:
-    explicit ScopedRenderCullingMode(const char *mode)
-    {
-        if (const char *previous = std::getenv("PLATFORMATOR_RENDER_CULLING_MODE"))
-        {
-            hadPrevious_ = true;
-            previous_ = previous;
-        }
-        if (mode == nullptr)
-        {
-            test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
-        }
-        else if (!test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", mode))
-        {
-            throw std::runtime_error("Could not set PLATFORMATOR_RENDER_CULLING_MODE");
-        }
-    }
-
-    ~ScopedRenderCullingMode()
-    {
-        if (hadPrevious_)
-            test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", previous_.c_str());
-        else
-            test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
-    }
-
-  private:
-    bool hadPrevious_ = false;
-    std::string previous_;
-};
-
 struct CapturedFrame
 {
     int width = 0;
@@ -201,9 +168,8 @@ void checkInitialOverlappingRegistrationOrder()
                           "Blended center pixel did not match 50% red over black compositing");
 }
 
-void checkOrderingAcrossModes(const char *modeName, const char *envMode, bool enableCulling)
+void checkOrderingAcrossModes(const char *modeName, bool enableCulling)
 {
-    ScopedRenderCullingMode modeScope(envMode);
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(kOutputWidth, kOutputHeight, 320.0f, 240.0f, enableCulling);
     fixture.reserveSprites(6);
@@ -303,9 +269,8 @@ void checkOrderingAcrossModes(const char *modeName, const char *envMode, bool en
     }
 }
 
-void checkLifecycleStabilityAndChurn(const char *envMode)
+void checkLifecycleStabilityAndChurn()
 {
-    ScopedRenderCullingMode modeScope(envMode);
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(kOutputWidth, kOutputHeight, 320.0f, 240.0f, true);
     fixture.reserveSprites(16);
@@ -499,7 +464,6 @@ struct ScaleRunSummary
 
 ScaleRunSummary checkCachedWorkScaling(size_t population)
 {
-    ScopedRenderCullingMode selection("cached-linear");
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(kOutputWidth, kOutputHeight, 320.0f, 240.0f, true);
     fixture.reserveSprites(population);
@@ -692,7 +656,6 @@ void checkWorkOnlyScalingContracts()
 
     // 7. Headless execution with 1,000 sprites retains zero culling or ordering state.
     {
-        ScopedRenderCullingMode selection("cached-linear");
         test_support::headlessEnvironment();
         RuntimeOptions options;
         options.windowSettings.width = kOutputWidth;
@@ -743,10 +706,9 @@ int main()
     try
     {
         checkInitialOverlappingRegistrationOrder();
-        checkOrderingAcrossModes("default", nullptr, true);
-        checkOrderingAcrossModes("cached-linear", "cached-linear", true);
-        checkOrderingAcrossModes("submit-all", "cached-linear", false);
-        checkLifecycleStabilityAndChurn("cached-linear");
+        checkOrderingAcrossModes("cached-linear", true);
+        checkOrderingAcrossModes("submit-all", false);
+        checkLifecycleStabilityAndChurn();
         checkWorkOnlyScalingContracts();
         std::cout << "[PASS] platformator_sprite_ordering_test\n";
         return 0;

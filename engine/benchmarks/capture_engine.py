@@ -11,8 +11,7 @@ from pathlib import Path
 from sweep_scaling import BENCHMARK_BUILD_DIR, CaptureLimits, RENDER_PROFILES, load_manifest, main as sweep
 
 
-ENVIRONMENT = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software",
-               "PLATFORMATOR_RENDER_CULLING_MODE": "cached-linear"}
+ENVIRONMENT = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
 PHYSICS_WORKLOADS = (("rigid_body_container", 500), ("persistent_contacts", 128), ("moving_add_and_remove", 10))
 
 

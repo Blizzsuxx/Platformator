@@ -28,32 +28,6 @@ using render_culling_test::RenderCullingFixture;
 using render_culling_test::SpriteRecord;
 using platformator_test::SpriteIdentity;
 
-class ScopedStrategy
-{
-  public:
-    explicit ScopedStrategy(const char *mode)
-    {
-        if (const char *current = std::getenv("PLATFORMATOR_RENDER_CULLING_MODE"))
-        {
-            hadPrevious_ = true;
-            previous_ = current;
-        }
-        if (!test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", mode))
-            throw std::runtime_error("Could not set render-culling worker-test mode");
-    }
-    ~ScopedStrategy()
-    {
-        if (hadPrevious_)
-            test_support::setEnvironment("PLATFORMATOR_RENDER_CULLING_MODE", previous_.c_str());
-        else
-            test_support::clearEnvironment("PLATFORMATOR_RENDER_CULLING_MODE");
-    }
-
-  private:
-    bool hadPrevious_ = false;
-    std::string previous_;
-};
-
 struct LateEdit final : test_support::Behavior
 {
     bool armed = false;
@@ -146,9 +120,8 @@ bool resolveIdentity(const Sprite *sprite, SpriteIdentity &identity, void *conte
     return observation->fixture->resolveIdentity(sprite, identity);
 }
 
-Result runWorkerFrame(size_t workers, const char *mode, bool enableCulling)
+Result runWorkerFrame(size_t workers, bool enableCulling)
 {
-    ScopedStrategy strategy(mode);
     test_support::headlessEnvironment();
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     RenderCullingFixture fixture(320, 240, 320.0f, 240.0f, enableCulling);
@@ -272,9 +245,9 @@ int main()
     try
     {
         const size_t physicalWorkers = std::max<size_t>(2, std::thread::hardware_concurrency());
-        const Result single = runWorkerFrame(1, "cached-linear", true);
-        const Result parallel = runWorkerFrame(physicalWorkers, "cached-linear", true);
-        const Result submitAll = runWorkerFrame(physicalWorkers, "cached-linear", false);
+        const Result single = runWorkerFrame(1, true);
+        const Result parallel = runWorkerFrame(physicalWorkers, true);
+        const Result submitAll = runWorkerFrame(physicalWorkers, false);
         compare(single, parallel, "single versus multiworker cached-linear", true);
         compare(submitAll, parallel, "submit-all versus cached-linear multiworker", false);
         test_support::require(!submitAll.submissions.empty() && !parallel.submissions.empty() &&

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -125,8 +126,12 @@ WriteResult write_without_sigpipe(int descriptor, std::span<const std::uint8_t> 
     }
     if (writeError == EPIPE && !wasPending)
     {
-        int signalNumber = 0;
-        ::sigwait(&blocked, &signalNumber);
+        // Use nonblocking sigtimedwait so inherited SIG_IGN (which discards SIGPIPE
+        // without queuing it) can never deadlock here.
+        const timespec zeroTimeout{0, 0};
+        while (::sigtimedwait(&blocked, nullptr, &zeroTimeout) < 0 && errno == EINTR)
+        {
+        }
     }
     const int restoreError = ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
     if (restoreError != 0)
@@ -205,6 +210,8 @@ bool EditorSessionService::pump_impl(std::uint64_t runtimeSerial, ::SDLWindow *w
 #else
     if (failed_ || stopRequested_)
     {
+        if (window != nullptr)
+            window->setEditorSessionFrameCapture({});
         flush_events();
         return false;
     }
@@ -309,6 +316,8 @@ void EditorSessionService::simulation_step_completed(std::uint64_t runtimeSerial
 
 void EditorSessionService::finish(std::uint64_t runtimeSerial) noexcept
 {
+    if (callbackAlive_)
+        *callbackAlive_ = false;
     if (!helloAccepted_ || stoppedEventQueued_ || failed_)
         return;
     try
@@ -352,8 +361,10 @@ bool EditorSessionService::handle_hello_request(editor_session::Message message,
         if (capabilities_.frameStream)
         {
             window->setEditorSessionFrameCapture(
-                [this, runtimeSerial](::SDL_Renderer *renderer, int width, int height) {
-                    capture_frame(runtimeSerial, renderer, width, height);
+                [this, runtimeSerial, alive = std::weak_ptr<bool>(callbackAlive_)](::SDL_Renderer *renderer, int width,
+                                                                                   int height) {
+                    if (const auto guard = alive.lock(); guard && *guard)
+                        capture_frame(runtimeSerial, renderer, width, height);
                 });
         }
     }
@@ -394,8 +405,51 @@ bool EditorSessionService::handle_pause_state_request(const editor_session::Mess
 }
 
 std::optional<bool> EditorSessionService::try_handle_input_request(const editor_session::Message &message,
-                                                                   ::SDLWindow *window)
+                                                                   std::uint64_t runtimeSerial, ::SDLWindow *window)
 {
+    const auto readOptionalInt = [&](const char *key, int defaultValue, int &out) -> bool {
+        const auto it = message.body.find(key);
+        if (it == message.body.end())
+        {
+            out = defaultValue;
+            return true;
+        }
+        if (it->is_boolean() || !it->is_number_integer())
+            return false;
+        const auto raw = it->get<std::int64_t>();
+        if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
+            return false;
+        out = static_cast<int>(raw);
+        return true;
+    };
+    const auto readOptionalFloat = [&](const char *key, float defaultValue, float &out) -> bool {
+        const auto it = message.body.find(key);
+        if (it == message.body.end())
+        {
+            out = defaultValue;
+            return true;
+        }
+        if (it->is_boolean() || !it->is_number())
+            return false;
+        const double raw = it->get<double>();
+        if (!std::isfinite(raw) || std::abs(raw) > static_cast<double>(std::numeric_limits<float>::max()))
+            return false;
+        out = static_cast<float>(raw);
+        return true;
+    };
+    const auto readOptionalBool = [&](const char *key, bool defaultValue, bool &out) -> bool {
+        const auto it = message.body.find(key);
+        if (it == message.body.end())
+        {
+            out = defaultValue;
+            return true;
+        }
+        if (!it->is_boolean())
+            return false;
+        out = it->get<bool>();
+        return true;
+    };
+
     if (message.type == "release_all_inputs")
     {
         if (window)
@@ -410,16 +464,36 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
             SDL_PushEvent(&event);
         }
         heldKeys_.clear();
+        for (const int button : heldMouseButtons_)
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.button = static_cast<Uint8>(button);
+            event.button.down = false;
+            event.button.x = lastMouseX_;
+            event.button.y = lastMouseY_;
+            SDL_PushEvent(&event);
+        }
+        heldMouseButtons_.clear();
         return true;
     }
     if (message.type == "key_down" || message.type == "key_up")
     {
         if (!capabilities_.inputForwarding)
+        {
+            fail("input forwarding is unavailable in this session", runtimeSerial);
             return false;
+        }
         const bool down = message.type == "key_down";
-        const auto scancode = message.body.value("scancode", 0);
-        const auto keycode = message.body.value("keycode", 0);
-        const auto modifiers = message.body.value("modifiers", 0);
+        int scancode = 0;
+        int keycode = 0;
+        int modifiers = 0;
+        if (!readOptionalInt("scancode", 0, scancode) || !readOptionalInt("keycode", 0, keycode) ||
+            !readOptionalInt("modifiers", 0, modifiers) || scancode < 0 || scancode >= SDL_SCANCODE_COUNT)
+        {
+            fail("malformed key input request", runtimeSerial);
+            return false;
+        }
         SDL_Event event{};
         event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
         event.key.scancode = static_cast<SDL_Scancode>(scancode);
@@ -429,23 +503,37 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         if (window)
             window->setEditorKey(event.key.scancode, down);
         SDL_PushEvent(&event);
+        auto it = std::find_if(heldKeys_.begin(), heldKeys_.end(),
+                               [scancode](const auto &entry) { return entry.first == scancode; });
         if (down)
         {
-            const auto keyPair = std::make_pair(scancode, keycode);
-            if (std::find(heldKeys_.begin(), heldKeys_.end(), keyPair) == heldKeys_.end())
-                heldKeys_.push_back(keyPair);
+            if (it == heldKeys_.end())
+                heldKeys_.emplace_back(scancode, keycode);
+            else
+                it->second = keycode;
         }
-        else if (auto it = std::find(heldKeys_.begin(), heldKeys_.end(), std::make_pair(scancode, keycode));
-                 it != heldKeys_.end())
+        else if (it != heldKeys_.end())
+        {
             heldKeys_.erase(it);
+        }
         return true;
     }
     if (message.type == "mouse_move")
     {
         if (!capabilities_.inputForwarding)
+        {
+            fail("input forwarding is unavailable in this session", runtimeSerial);
             return false;
-        const auto x = message.body.value("x", 0.0f);
-        const auto y = message.body.value("y", 0.0f);
+        }
+        float x = 0.0f;
+        float y = 0.0f;
+        if (!readOptionalFloat("x", 0.0f, x) || !readOptionalFloat("y", 0.0f, y))
+        {
+            fail("malformed mouse_move input request", runtimeSerial);
+            return false;
+        }
+        lastMouseX_ = x;
+        lastMouseY_ = y;
         SDL_Event event{};
         event.type = SDL_EVENT_MOUSE_MOTION;
         event.motion.x = x;
@@ -458,11 +546,23 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
     if (message.type == "mouse_button")
     {
         if (!capabilities_.inputForwarding)
+        {
+            fail("input forwarding is unavailable in this session", runtimeSerial);
             return false;
-        const auto button = message.body.value("button", 1);
-        const auto down = message.body.value("down", true);
-        const auto x = message.body.value("x", 0.0f);
-        const auto y = message.body.value("y", 0.0f);
+        }
+        int button = 1;
+        bool down = true;
+        float x = 0.0f;
+        float y = 0.0f;
+        if (!readOptionalInt("button", 1, button) || button < 1 || button > 255 ||
+            !readOptionalBool("down", true, down) || !readOptionalFloat("x", 0.0f, x) ||
+            !readOptionalFloat("y", 0.0f, y))
+        {
+            fail("malformed mouse_button input request", runtimeSerial);
+            return false;
+        }
+        lastMouseX_ = x;
+        lastMouseY_ = y;
         SDL_Event event{};
         event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
         event.button.button = static_cast<Uint8>(button);
@@ -472,6 +572,16 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         if (window)
             window->setEditorMouse(x, y, button, down);
         SDL_PushEvent(&event);
+        auto it = std::find(heldMouseButtons_.begin(), heldMouseButtons_.end(), button);
+        if (down)
+        {
+            if (it == heldMouseButtons_.end())
+                heldMouseButtons_.push_back(button);
+        }
+        else if (it != heldMouseButtons_.end())
+        {
+            heldMouseButtons_.erase(it);
+        }
         return true;
     }
     return std::nullopt;
@@ -553,7 +663,7 @@ bool EditorSessionService::accept_request(editor_session::Message message, std::
         frameSlotSequences_[slotIndex].reset();
         return true;
     }
-    if (const auto inputResult = try_handle_input_request(message, window))
+    if (const auto inputResult = try_handle_input_request(message, runtimeSerial, window))
         return *inputResult;
     if (message.type == "list_objects" || message.type == "inspect_object")
         return handle_inspection_request(message, runtimeSerial);
@@ -583,94 +693,129 @@ std::optional<std::size_t> EditorSessionService::find_available_frame_slot(
 bool EditorSessionService::readback_frame_to_slot(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer,
                                                   int width, int height, std::size_t slotIndex) noexcept
 {
-    int outputWidth = 0;
-    int outputHeight = 0;
-    if (width != static_cast<int>(FrameWidth) || height != static_cast<int>(FrameHeight) ||
-        !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight) ||
-        outputWidth != static_cast<int>(FrameWidth) || outputHeight != static_cast<int>(FrameHeight))
+    try
     {
-        fail("session renderer output is not exactly 640x360", runtimeSerial);
-        return false;
-    }
-    if (mappingAddress_ == nullptr || mappingBytes_ != FrameMappingBytes || nextFrameSequence_ == 0)
-    {
-        fail("session frame mapping or sequence is unavailable", runtimeSerial);
-        return false;
-    }
+        int outputWidth = 0;
+        int outputHeight = 0;
+        if (width != static_cast<int>(FrameWidth) || height != static_cast<int>(FrameHeight) ||
+            !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight) ||
+            outputWidth != static_cast<int>(FrameWidth) || outputHeight != static_cast<int>(FrameHeight))
+        {
+            fail("session renderer output is not exactly 640x360", runtimeSerial);
+            return false;
+        }
+        if (mappingAddress_ == nullptr || mappingBytes_ != FrameMappingBytes || nextFrameSequence_ == 0)
+        {
+            fail("session frame mapping or sequence is unavailable", runtimeSerial);
+            return false;
+        }
 
-    using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
-    SurfacePtr readback(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
-    if (!readback || readback->w != static_cast<int>(FrameWidth) || readback->h != static_cast<int>(FrameHeight) ||
-        readback->pixels == nullptr)
-    {
-        fail(std::string("session frame readback failed: ") + SDL_GetError(), runtimeSerial);
-        return false;
-    }
-    if (!SDL_LockSurface(readback.get()))
-    {
-        fail(std::string("session frame readback could not be locked: ") + SDL_GetError(), runtimeSerial);
-        return false;
-    }
+        using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+        SurfacePtr readback(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
+        if (!readback || readback->w != static_cast<int>(FrameWidth) || readback->h != static_cast<int>(FrameHeight) ||
+            readback->pixels == nullptr)
+        {
+            fail(std::string("session frame readback failed: ") + SDL_GetError(), runtimeSerial);
+            return false;
+        }
+        if (!SDL_LockSurface(readback.get()))
+        {
+            fail(std::string("session frame readback could not be locked: ") + SDL_GetError(), runtimeSerial);
+            return false;
+        }
 
-    auto *destination = static_cast<std::byte *>(mappingAddress_) + slotIndex * FrameSlotBytes;
-    bool converted = true;
-    if (readback->format == SDL_PIXELFORMAT_RGBA32 && readback->pitch >= static_cast<int>(FrameStride))
-    {
-        const auto *source = static_cast<const std::byte *>(readback->pixels);
-        for (std::size_t row = 0; row < FrameHeight; ++row)
-            std::copy_n(source + row * static_cast<std::size_t>(readback->pitch), FrameStride,
-                        destination + row * FrameStride);
+        auto *destination = static_cast<std::byte *>(mappingAddress_) + slotIndex * FrameSlotBytes;
+        bool converted = true;
+        if (readback->format == SDL_PIXELFORMAT_RGBA32 && readback->pitch >= static_cast<int>(FrameStride))
+        {
+            const auto *source = static_cast<const std::byte *>(readback->pixels);
+            for (std::size_t row = 0; row < FrameHeight; ++row)
+                std::copy_n(source + row * static_cast<std::size_t>(readback->pitch), FrameStride,
+                            destination + row * FrameStride);
+        }
+        else
+        {
+            converted = SDL_ConvertPixels(static_cast<int>(FrameWidth), static_cast<int>(FrameHeight), readback->format,
+                                          readback->pixels, readback->pitch, SDL_PIXELFORMAT_RGBA32, destination,
+                                          static_cast<int>(FrameStride));
+        }
+        SDL_UnlockSurface(readback.get());
+        readback.reset();
+        if (!converted)
+        {
+            fail("session readback could not be converted to bounded RGBA8 pixels", runtimeSerial);
+            return false;
+        }
+        std::atomic_thread_fence(std::memory_order_release);
+        return true;
     }
-    else
+    catch (const std::exception &error)
     {
-        converted = SDL_ConvertPixels(static_cast<int>(FrameWidth), static_cast<int>(FrameHeight), readback->format,
-                                      readback->pixels, readback->pitch, SDL_PIXELFORMAT_RGBA32, destination,
-                                      static_cast<int>(FrameStride));
-    }
-    SDL_UnlockSurface(readback.get());
-    readback.reset();
-    if (!converted)
-    {
-        fail("session readback could not be converted to bounded RGBA8 pixels", runtimeSerial);
+        fail(error.what(), runtimeSerial);
         return false;
     }
-    std::atomic_thread_fence(std::memory_order_release);
-    return true;
+    catch (...)
+    {
+        fail("unknown failure during session frame readback", runtimeSerial);
+        return false;
+    }
 }
 
 void EditorSessionService::publish_frame_ready(std::uint64_t runtimeSerial, std::size_t slotIndex,
                                                std::chrono::steady_clock::time_point now) noexcept
 {
-    const std::uint64_t frameSequence = nextFrameSequence_;
-    const bool queued = enqueue_event(
-        "frame_ready",
-        nlohmann::json{{"slot", slotIndex}, {"frame_sequence", frameSequence},
-                       {"width", FrameWidth}, {"height", FrameHeight},
-                       {"stride", FrameStride}, {"format", "rgba8"}},
-        runtimeSerial, false);
-    if (!queued)
-        return;
+    try
+    {
+        const std::uint64_t frameSequence = nextFrameSequence_;
+        const bool queued = enqueue_event(
+            "frame_ready",
+            nlohmann::json{{"slot", slotIndex}, {"frame_sequence", frameSequence},
+                           {"width", FrameWidth}, {"height", FrameHeight},
+                           {"stride", FrameStride}, {"format", "rgba8"}},
+            runtimeSerial, false);
+        if (!queued)
+            return;
 
-    frameSlotSequences_[slotIndex] = frameSequence;
-    nextFrameSequence_ =
-        frameSequence == std::numeric_limits<std::uint64_t>::max() ? 0 : frameSequence + 1;
-    lastFrameCapture_ = now;
-    flush_events();
+        frameSlotSequences_[slotIndex] = frameSequence;
+        nextFrameSequence_ =
+            frameSequence == std::numeric_limits<std::uint64_t>::max() ? 0 : frameSequence + 1;
+        lastFrameCapture_ = now;
+        flush_events();
+    }
+    catch (const std::exception &error)
+    {
+        fail(error.what(), runtimeSerial);
+    }
+    catch (...)
+    {
+        fail("unknown failure publishing session frame", runtimeSerial);
+    }
 }
 
 void EditorSessionService::capture_frame(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer,
                                          int width, int height) noexcept
 {
-    if (!captureVisible_ || !capabilities_.frameStream || failed_ || stopRequested_ || renderer == nullptr)
-        return;
-    const auto now = std::chrono::steady_clock::now();
-    const auto slotIndex = find_available_frame_slot(now);
-    if (!slotIndex)
-        return;
+    try
+    {
+        if (!captureVisible_ || !capabilities_.frameStream || failed_ || stopRequested_ || renderer == nullptr)
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto slotIndex = find_available_frame_slot(now);
+        if (!slotIndex)
+            return;
 
-    // Readback and publication are synchronous on the owner thread.
-    if (readback_frame_to_slot(runtimeSerial, renderer, width, height, *slotIndex))
-        publish_frame_ready(runtimeSerial, *slotIndex, now);
+        // Readback and publication are synchronous on the owner thread.
+        if (readback_frame_to_slot(runtimeSerial, renderer, width, height, *slotIndex))
+            publish_frame_ready(runtimeSerial, *slotIndex, now);
+    }
+    catch (const std::exception &error)
+    {
+        fail(error.what(), runtimeSerial);
+    }
+    catch (...)
+    {
+        fail("unknown failure capturing session frame", runtimeSerial);
+    }
 }
 
 bool EditorSessionService::enqueue_event(std::string type, nlohmann::json body,
@@ -726,12 +871,14 @@ bool EditorSessionService::flush_events()
     }
     if (outgoing_.size() == 0)
         inspectionPageGate_.complete();
-    return outgoing_.size() == 0;
+    return !failed_;
 #endif
 }
 
 void EditorSessionService::fail(std::string error, std::uint64_t runtimeSerial) noexcept
 {
+    if (callbackAlive_)
+        *callbackAlive_ = false;
     if (failed_)
         return;
     failed_ = true;
@@ -751,6 +898,11 @@ void EditorSessionService::fail(std::string error, std::uint64_t runtimeSerial) 
 
 void EditorSessionService::close_endpoints() noexcept
 {
+    if (callbackAlive_)
+    {
+        *callbackAlive_ = false;
+        callbackAlive_.reset();
+    }
 #if !defined(_WIN32)
     if (mappingAddress_ != nullptr)
     {

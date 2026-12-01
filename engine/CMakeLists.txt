@@ -41,15 +41,14 @@ add_library(Platformator::platformator ALIAS platformator_engine)
 target_compile_features(platformator_engine PUBLIC cxx_std_20)
 # Consumers expand SERIALIZABLE_SCRIPT in their own translation units.
 target_compile_options(platformator_engine PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:preprocessor>")
-set_target_properties(platformator_engine PROPERTIES EXPORT_NAME platformator)
-set_target_properties(nlohmann_json PROPERTIES EXPORT_NAME json)
-target_compile_definitions(platformator_engine PUBLIC
-    PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>
-    PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES=$<BOOL:$<OR:$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>,$<BOOL:${PLATFORMATOR_ENABLE_BENCHMARKS}>>>)
-
 set_target_properties(platformator_engine PROPERTIES
+    EXPORT_NAME platformator
     OUTPUT_NAME platformator
 )
+set_target_properties(nlohmann_json PROPERTIES EXPORT_NAME json)
+target_compile_definitions(platformator_engine PUBLIC
+    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>
+    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES=$<BOOL:$<OR:$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>,$<BOOL:${PLATFORMATOR_ENABLE_BENCHMARKS}>>>>)
 
 target_include_directories(platformator_engine PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

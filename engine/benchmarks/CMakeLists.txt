@@ -51,6 +51,10 @@ add_test(NAME platformator_benchmark_render_smoke
 set_tests_properties(platformator_benchmark_persistent_zero_warmup platformator_benchmark_render_smoke PROPERTIES
     LABELS "platformator;benchmark"
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
+if(WIN32)
+    set_tests_properties(platformator_benchmark_persistent_zero_warmup platformator_benchmark_render_smoke PROPERTIES
+        FIXTURES_REQUIRED platformator_windows_runtime)
+endif()
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME platformator_benchmark_sweep_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover

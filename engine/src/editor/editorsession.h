@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -71,7 +72,8 @@ class EditorSessionService
                               ::SDLWindow *window);
     bool handle_pause_state_request(const editor_session::Message &message, std::uint64_t runtimeSerial,
                                     ::SDLWindow *window, bool pause);
-    std::optional<bool> try_handle_input_request(const editor_session::Message &message, ::SDLWindow *window);
+    std::optional<bool> try_handle_input_request(const editor_session::Message &message, std::uint64_t runtimeSerial,
+                                                 ::SDLWindow *window);
     bool handle_inspection_request(const editor_session::Message &message, std::uint64_t runtimeSerial);
     template <typename Respond>
     bool handle_list_objects(const editor_session::Message &message, Runtime &runtime, const Respond &respond);
@@ -121,6 +123,10 @@ class EditorSessionService
     bool stopRequested_ = false;
     bool failed_ = false;
     bool stoppedEventQueued_ = false;
+    std::shared_ptr<bool> callbackAlive_ = std::make_shared<bool>(true);
     std::vector<std::pair<int, int>> heldKeys_;
+    std::vector<int> heldMouseButtons_;
+    float lastMouseX_ = 0.0f;
+    float lastMouseY_ = 0.0f;
 };
 } // namespace platformator

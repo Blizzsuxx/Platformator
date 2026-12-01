@@ -221,12 +221,16 @@ nlohmann::json script_component_snapshot(const ScriptComponent &component)
                                   {"unavailable_reason",
                                    bounded_utf8_prefix(field.unavailableReason, MaximumReasonBytes, reasonTruncated)}});
             }
+            bool outputTruncated = inspected.outputTruncated;
+            std::size_t omittedFieldCount = inspected.omittedFieldCount;
             if (!inspected.providerAvailable)
             {
                 if (const auto descriptor = BehaviorFactoryRegistry::getInstance().findDescriptor(typeName))
                 {
-                    for (const auto &declared : descriptor->fields)
+                    const std::size_t limit = std::min(descriptor->fields.size(), DefaultScriptInspectionLimits.maxFields);
+                    for (std::size_t fieldIndex = 0; fieldIndex < limit; ++fieldIndex)
                     {
+                        const auto &declared = descriptor->fields[fieldIndex];
                         bool nameTruncated = false;
                         fields.push_back(
                             {{"name", bounded_utf8_prefix(declared.name, MaximumIdentifierBytes, nameTruncated)},
@@ -236,12 +240,17 @@ nlohmann::json script_component_snapshot(const ScriptComponent &component)
                              {"value", nullptr},
                              {"unavailable_reason", "no generated read-only accessor"}});
                     }
+                    if (descriptor->fields.size() > limit)
+                    {
+                        outputTruncated = true;
+                        omittedFieldCount += descriptor->fields.size() - limit;
+                    }
                 }
             }
             behaviors.push_back({{"type", displayType}, {"type_truncated", typeTruncated},
                                  {"provider_available", inspected.providerAvailable},
-                                 {"output_truncated", inspected.outputTruncated},
-                                 {"omitted_field_count", inspected.omittedFieldCount},
+                                 {"output_truncated", outputTruncated},
+                                 {"omitted_field_count", omittedFieldCount},
                                  {"fields", std::move(fields)}});
         }
         catch (const std::exception &exception)
@@ -492,6 +501,20 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
         return respond("invalid", {{"message", "inspect_object requires a game_object handle"}});
 
     const auto runtimeSerial = runtime.getRuntimeSerial();
+    if (const auto handleSerialIt = handleValue->find("runtime_serial"); handleSerialIt != handleValue->end())
+    {
+        std::uint64_t handleRuntimeSerial = 0;
+        if (!read_unsigned(*handleSerialIt, handleRuntimeSerial))
+            return respond("invalid", {{"message", "inspect_object handle runtime_serial must be an unsigned integer"}});
+        if (handleRuntimeSerial != runtimeSerial)
+        {
+            const platformator::ObjectHandle staleHandle{static_cast<std::uint32_t>(slot), generation,
+                                                         handleRuntimeSerial};
+            return respond("stale", {{"runtime_serial", runtimeSerial},
+                                     {"handle", handle_json(staleHandle, platformator_detail::ObjectKind::GameObject)},
+                                     {"message", "GameObject handle belongs to another Runtime"}});
+        }
+    }
     const platformator::ObjectHandle handle{static_cast<std::uint32_t>(slot), generation, runtimeSerial};
     auto *base = runtime.resolveHandle(handle, platformator_detail::ObjectKind::GameObject);
     auto *object = base == nullptr ? nullptr : static_cast<GameObject *>(base);

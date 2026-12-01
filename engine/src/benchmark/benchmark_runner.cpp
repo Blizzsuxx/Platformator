@@ -517,7 +517,7 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const auto *window = platformator_detail::RuntimeAccess::window();
     const bool renderScenario = options.scenario == BenchmarkScenario::RenderCulling;
     nlohmann::json renderBackend;
-    if (renderScenario)
+    if (renderScenario || options.renderFrames)
     {
         auto *renderer = runtime.getRenderer();
         if (!renderer || !runtime.getWindowHandle())
@@ -542,6 +542,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
         callback = [&](double) { applyAddRemoveScenarioChurn(runtime, scenario.addRemove, options.renderFrames); };
     else if (options.scenario == BenchmarkScenario::BroadPhaseStress)
         callback = [&](double) { applyBroadPhaseStressScenarioMotion(scenario.broadPhaseStress); };
+    else if (options.scenario == BenchmarkScenario::NarrowPhase)
+        callback = [&](double) { applyNarrowPhaseScenarioMotion(scenario.narrowPhase); };
     else if (scenario.render.movingCamera || !scenario.render.movingSprites.empty())
         callback = [&](double) { advanceRenderScenario(scenario.render); };
     const bool box2dScenario = findBox2DScenario(options.scenario) != nullptr;

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cerrno>
@@ -2164,6 +2165,124 @@ namespace
         if (ownsSdlVideo)
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
+
+    void test_child_session_sigpipe_sig_ign_malformed_input_and_stale_handle_serial()
+    {
+        // 1. 64->32-bit protocol_version truncation must be rejected.
+        {
+            const std::string payload =
+                R"({"protocol_version":4294967297,"nonce":"0123456789abcdef","play_generation":1,"sequence":1,"type":"hello","body":{}})";
+            std::vector<std::uint8_t> frame(4 + payload.size());
+            const std::uint32_t len = static_cast<std::uint32_t>(payload.size());
+            frame[0] = static_cast<std::uint8_t>(len & 0xffU);
+            frame[1] = static_cast<std::uint8_t>((len >> 8U) & 0xffU);
+            frame[2] = static_cast<std::uint8_t>((len >> 16U) & 0xffU);
+            frame[3] = static_cast<std::uint8_t>((len >> 24U) & 0xffU);
+            std::memcpy(frame.data() + 4, payload.data(), payload.size());
+            StreamDecoder decoder(Direction::Request);
+            const auto decoded = decoder.feed(frame);
+            require(!decoded.succeeded(), "protocol_version > UINT32_MAX must not truncate to version 1");
+        }
+
+        // 2. Writing to a closed event pipe while SIGPIPE is SIG_IGN must not deadlock.
+        {
+            auto *previousHandler = ::signal(SIGPIPE, SIG_IGN);
+            int commandPipe[2]{-1, -1};
+            int eventPipe[2]{-1, -1};
+            require(::pipe(commandPipe) == 0 && ::pipe(eventPipe) == 0, "sigpipe fixture pipes must be created");
+            set_nonblocking(commandPipe[0]);
+            set_nonblocking(eventPipe[1]);
+            const std::string shmName = "/platformator-editor-sigpipe-" + std::to_string(::getpid());
+            const int mapping = ::shm_open(shmName.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+            require(mapping >= 0, "sigpipe fixture shm must open");
+            ::shm_unlink(shmName.c_str());
+            require(::ftruncate(mapping, static_cast<off_t>(EmbeddedFrameMappingBytes)) == 0,
+                    "sigpipe fixture shm must resize");
+            platformator::EditorSessionService service({static_cast<std::uintptr_t>(commandPipe[0]),
+                                                        static_cast<std::uintptr_t>(eventPipe[1]),
+                                                        static_cast<std::uintptr_t>(mapping)});
+            ::close(eventPipe[0]);
+            Message hello;
+            hello.nonce = "0123456789abcdef";
+            hello.playGeneration = 1;
+            hello.sequence = 1;
+            hello.type = "hello";
+            std::string encodeError;
+            write_frame(commandPipe[1], encode_frame(hello, Direction::Request, encodeError));
+            require(encodeError.empty(), "sigpipe fixture hello must encode");
+            const bool stillRunning = service.pump(1);
+            ::signal(SIGPIPE, previousHandler);
+            ::close(commandPipe[1]);
+            require(!stillRunning, "EPIPE with inherited SIG_IGN must fail promptly instead of deadlocking");
+        }
+
+        // 3. Malformed input JSON fails closed without uncaught type_error, and mismatched handle.runtime_serial returns stale.
+        {
+            int commandPipe[2]{-1, -1};
+            int eventPipe[2]{-1, -1};
+            require(::pipe(commandPipe) == 0 && ::pipe(eventPipe) == 0, "input fixture pipes must be created");
+            set_nonblocking(commandPipe[0]);
+            set_nonblocking(eventPipe[0]);
+            set_nonblocking(eventPipe[1]);
+            const std::string shmName = "/platformator-editor-malformed-" + std::to_string(::getpid());
+            const int mapping = ::shm_open(shmName.c_str(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+            require(mapping >= 0, "malformed fixture shm must open");
+            ::shm_unlink(shmName.c_str());
+            require(::ftruncate(mapping, static_cast<off_t>(EmbeddedFrameMappingBytes)) == 0,
+                    "malformed fixture shm must resize");
+
+            RuntimeOptions options;
+            options.windowSettings.headless = true;
+            options.windowSettings.enableRenderCulling = false;
+            platformator::Runtime runtime(options);
+            auto *target = runtime.createGameObject()->setName("SerialTarget");
+            const auto targetHandle = target->getHandle();
+
+            platformator::EditorSessionService service({static_cast<std::uintptr_t>(commandPipe[0]),
+                                                        static_cast<std::uintptr_t>(eventPipe[1]),
+                                                        static_cast<std::uintptr_t>(mapping)});
+            Message hello;
+            hello.nonce = "0123456789abcdef";
+            hello.playGeneration = 2;
+            hello.sequence = 1;
+            hello.type = "hello";
+            std::string encodeError;
+            const auto send = [&](std::uint64_t seq, std::string type, Json body) {
+                Message msg = hello;
+                msg.sequence = seq;
+                msg.type = std::move(type);
+                msg.body = std::move(body);
+                write_frame(commandPipe[1], encode_frame(msg, Direction::Request, encodeError));
+                require(encodeError.empty(), "fixture request must encode");
+            };
+            send(1, "hello", Json::object());
+            require(service.pump(runtime.getRuntimeSerial()), "hello must succeed");
+            (void)read_events(eventPipe[0]);
+
+            // Mismatched handle.runtime_serial must return stale.
+            send(2, "inspect_object",
+                 {{"runtime_serial", runtime.getRuntimeSerial()},
+                  {"handle", {{"runtime_serial", runtime.getRuntimeSerial() + 999},
+                              {"slot", targetHandle.slot},
+                              {"generation", targetHandle.generation},
+                              {"kind", "game_object"}}}});
+            require(service.pump(runtime.getRuntimeSerial()), "stale inspect_object must not fail session");
+            const auto inspectEvents = read_events(eventPipe[0]);
+            require(inspectEvents.size() == 1 && inspectEvents[0].type == "object_snapshot" &&
+                        inspectEvents[0].body.value("status", std::string{}) == "stale",
+                    "inspect_object with mismatched handle.runtime_serial must return stale");
+
+            // Malformed key_down field type must fail closed cleanly (no uncaught nlohmann::json::type_error).
+            send(3, "key_down", {{"scancode", "not-an-int"}});
+            require(!service.pump(runtime.getRuntimeSerial()), "malformed key_down must fail closed");
+            const auto errorEvents = read_events(eventPipe[0]);
+            require(!errorEvents.empty() && errorEvents.back().type == "error",
+                    "malformed key_down must emit an error event");
+
+            ::close(commandPipe[1]);
+            ::close(eventPipe[0]);
+        }
+    }
 #endif
 } // namespace
 
@@ -2198,6 +2317,7 @@ int main()
         test_child_session_rejects_invalid_mapping_before_runtime_startup();
         test_runner_parses_only_the_reserved_session_descriptors();
         test_runtime_owner_service_hook_stops_between_frames();
+        test_child_session_sigpipe_sig_ign_malformed_input_and_stale_handle_serial();
 #endif
         std::cout << "[PASS] platformator_editor_playsession_test\n";
         return 0;

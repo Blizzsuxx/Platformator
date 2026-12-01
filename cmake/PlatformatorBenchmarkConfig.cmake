@@ -45,7 +45,6 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
     string(SHA256 PLATFORMATOR_BENCH_SOURCE_SHA256 "${platformator_source_hashes}")
     file(APPEND "${platformator_source_hash_manifest}"
         "aggregate:${PLATFORMATOR_BENCH_SOURCE_SHA256}\n")
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/sweep_scaling.py" platformator_sweep_sha)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${platformator_fingerprint_inputs})
     string(TOUPPER "${CMAKE_BUILD_TYPE}" platformator_config_upper)
     set(PLATFORMATOR_BENCH_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${platformator_config_upper}}")

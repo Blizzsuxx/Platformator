@@ -1,6 +1,7 @@
 #include "benchmark/benchmark.h"
 #if PLATFORMATOR_ENABLE_BENCHMARKS
 #include "benchmarkbuildconfig.h"
+#include <Eigen/Core>
 #include <SDL3/SDL_version.h>
 #include <SDL3_image/SDL_image.h>
 #include <SDL3_mixer/SDL_mixer.h>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iomanip>
 #include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/version.h>
 #include <sstream>
 #include <thread>
 #if defined(__unix__)
@@ -36,9 +38,11 @@ constexpr std::array<const char *, BENCHMARK_COUNTER_COUNT> counterNames = {"obj
                                                                             "queued_remove_count",
                                                                             "collision_enter_event_count",
                                                                             "collision_exit_event_count"};
-template <typename T> void appendRingSample(std::vector<T> &ring, size_t &nextIndex, const T &value)
+template <typename T> void appendRingSample(std::vector<T> &ring, size_t &nextIndex, size_t maxSamples, const T &value)
 {
-    if (ring.size() < ring.capacity())
+    if (maxSamples == 0)
+        return;
+    if (ring.size() < maxSamples)
     {
         ring.push_back(value);
     }
@@ -93,7 +97,13 @@ nlohmann::json machine()
     for (std::string line; std::getline(cpu, line);)
         if (line.starts_with("model name"))
         {
-            result["cpu"] = line.substr(line.find(':') + 2);
+            const auto colon = line.find(':');
+            if (colon != std::string::npos)
+            {
+                const auto first = line.find_first_not_of(" \t", colon + 1);
+                if (first != std::string::npos)
+                    result["cpu"] = line.substr(first);
+            }
             break;
         }
     return result;
@@ -116,10 +126,11 @@ void BenchmarkRecorder::reset()
     frameActive = false;
     activeScopes.fill(0);
     currentFrame = {};
+    ringCapacity = 4096;
     frames.clear();
     renders.clear();
-    frames.reserve(4096);
-    renders.reserve(4096);
+    frames.reserve(ringCapacity);
+    renders.reserve(ringCapacity);
     nextFrame = nextRender = 0;
     totalSteps = 0;
     totalRenders = 0;
@@ -143,8 +154,9 @@ void BenchmarkRecorder::configure(size_t expectedSamples, nlohmann::json run)
         run.at("repetitions").get<int64_t>() <= 0)
         throw std::invalid_argument("Invalid benchmark dt/workers/repetitions");
     reset();
-    frames.reserve(expectedSamples);
-    renders.reserve(expectedSamples);
+    ringCapacity = expectedSamples;
+    frames.reserve(ringCapacity);
+    renders.reserve(ringCapacity);
     metadata = std::move(run);
 }
 void BenchmarkRecorder::beginFrame()
@@ -159,7 +171,7 @@ void BenchmarkRecorder::endFrame()
     assert(frameActive);
     currentFrame.scopeDurationsNanoseconds[static_cast<size_t>(BenchmarkScopeId::CompleteStep)] =
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - frameStartTime).count();
-    appendRingSample(frames, nextFrame, currentFrame);
+    appendRingSample(frames, nextFrame, ringCapacity, currentFrame);
     ++totalSteps;
     frameActive = false;
 }
@@ -175,7 +187,7 @@ void BenchmarkRecorder::leaveScope(BenchmarkScopeId scope, uint64_t elapsed)
     if (scope == BenchmarkScopeId::Render)
     {
         ++totalRenders;
-        appendRingSample(renders, nextRender, elapsed);
+        appendRingSample(renders, nextRender, ringCapacity, elapsed);
     }
     else if (frameActive)
     {
@@ -227,7 +239,7 @@ nlohmann::json BenchmarkRecorder::manifest() const
     result["total_steps"] = totalSteps;
     result["render_samples"] = renders.size();
     result["total_render_samples"] = totalRenders;
-    result["sample_capacity"] = frames.capacity();
+    result["sample_capacity"] = ringCapacity;
     result["build"] = {{"commit", PLATFORMATOR_BENCH_COMMIT},
                        {"dirty", bool(PLATFORMATOR_BENCH_DIRTY)},
                        {"source_sha256", PLATFORMATOR_BENCH_SOURCE_SHA256},
@@ -241,8 +253,12 @@ nlohmann::json BenchmarkRecorder::manifest() const
     result["dependencies"] = {{"SDL", dependencyVersion(SDL_GetVersion())},
                               {"SDL_image", dependencyVersion(IMG_Version())},
                               {"SDL_mixer", dependencyVersion(MIX_Version())},
-                              {"Eigen", "5.0.1"},
-                              {"oneTBB", "2022.3.0"},
+                              {"Eigen", std::to_string(EIGEN_MAJOR_VERSION) + '.' +
+                                            std::to_string(EIGEN_MINOR_VERSION) + '.' +
+                                            std::to_string(EIGEN_PATCH_VERSION)},
+                              {"oneTBB", std::to_string(TBB_VERSION_MAJOR) + '.' +
+                                             std::to_string(TBB_VERSION_MINOR) + '.' +
+                                             std::to_string(TBB_VERSION_PATCH)},
                               {"JSON", std::to_string(NLOHMANN_JSON_VERSION_MAJOR) + '.' +
                                            std::to_string(NLOHMANN_JSON_VERSION_MINOR) + '.' +
                                            std::to_string(NLOHMANN_JSON_VERSION_PATCH)}};

@@ -667,62 +667,32 @@ std::vector<float> generateCenteredAxisPositionsForExtent(const int count, const
     return generateCenteredAxisPositions(clampedCount, (2.0f * extent) / static_cast<float>(clampedCount - 1), offset);
 }
 
-float calculateAxisHalfExtent(const std::vector<float> &positions, const float thickness)
-{
-    if (positions.empty())
-    {
-        return 0.5f * thickness;
-    }
-
-    return std::max(-positions.front(), positions.back()) + 0.5f * thickness;
-}
-
 NarrowPhaseScenarioLayout calculateNarrowPhaseScenarioLayout(const BenchmarkRunnerOptions &options)
 {
     NarrowPhaseScenarioLayout layout;
     layout.elementCount = std::max(1, options.narrowPhaseElementCount);
 
-    if (!options.renderFrames)
-    {
-        layout.columnPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
-        layout.rowPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
-        layout.horizontalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
-        layout.verticalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
-        layout.lineWidth = 360.0f;
-        layout.lineHeight = 360.0f;
-        return layout;
-    }
-
-    layout.staticLaneSpacing = 32.0f;
-    layout.bandLaneSpacing = 28.0f;
-    layout.linePadding = 72.0f;
-    layout.cameraMargin = 96.0f;
-
-    const float bandOffset = layout.elementCount > 1 ? 0.25f * layout.staticLaneSpacing : 0.0f;
-
-    layout.columnPositions = generateCenteredAxisPositions(layout.elementCount, layout.staticLaneSpacing);
-    layout.rowPositions = generateCenteredAxisPositions(layout.elementCount, layout.staticLaneSpacing);
-    layout.horizontalBandPositions =
-        generateCenteredAxisPositions(layout.elementCount, layout.bandLaneSpacing, bandOffset);
-    layout.verticalBandPositions =
-        generateCenteredAxisPositions(layout.elementCount, layout.bandLaneSpacing, -bandOffset);
-
-    const float horizontalHalfExtent =
-        std::max(calculateAxisHalfExtent(layout.columnPositions, layout.columnWidth),
-                 calculateAxisHalfExtent(layout.verticalBandPositions, layout.bandThickness));
-    const float verticalHalfExtent =
-        std::max(calculateAxisHalfExtent(layout.rowPositions, layout.rowHeight),
-                 calculateAxisHalfExtent(layout.horizontalBandPositions, layout.bandThickness));
-
-    layout.lineWidth = 2.0f * (horizontalHalfExtent + layout.linePadding);
-    layout.lineHeight = 2.0f * (verticalHalfExtent + layout.linePadding);
+    // Use the exact same physics geometry for headless and rendered runs so --render
+    // never alters collision topology.
+    layout.columnPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
+    layout.rowPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
+    layout.horizontalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
+    layout.verticalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
+    layout.lineWidth = 360.0f;
+    layout.lineHeight = 360.0f;
     return layout;
 }
 
 void buildNarrowPhaseScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
-                              const NarrowPhaseScenarioLayout &layout)
+                              NarrowPhaseScenarioState &state)
 {
     constexpr std::array<float, 8> bandSpeedPattern = {20.0f, -20.0f, 24.0f, -24.0f, 20.0f, -20.0f, 24.0f, -24.0f};
+    const auto &layout = state.layout;
+    state.horizontalBands.clear();
+    state.verticalBands.clear();
+    state.horizontalBands.reserve(layout.horizontalBandPositions.size());
+    state.verticalBands.reserve(layout.verticalBandPositions.size());
+    state.bandBound = 140.0f;
 
     std::fprintf(stdout, "[Benchmark][Scenario] narrow_element_count=%d layout_width=%.1f layout_height=%.1f\n",
                  layout.elementCount, layout.lineWidth, layout.lineHeight);
@@ -743,19 +713,49 @@ void buildNarrowPhaseScenario(platformator::Runtime &runtime, const BenchmarkRun
 
     for (size_t index = 0; index < layout.horizontalBandPositions.size(); ++index)
     {
-        createBenchmarkBox(runtime, formatIndexedName("Horizontal Band", index), 0.0f,
-                           layout.horizontalBandPositions[index], layout.lineWidth, layout.bandThickness, KINEMATIC,
-                           false,
-                           Eigen::Vector2f(0.0f, bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()]),
-                           true, 0.0f, 0.0f, 0.0f, options.renderFrames);
+        state.horizontalBands.push_back(createBenchmarkBox(
+            runtime, formatIndexedName("Horizontal Band", index), 0.0f, layout.horizontalBandPositions[index],
+            layout.lineWidth, layout.bandThickness, KINEMATIC, false,
+            Eigen::Vector2f(0.0f, bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()]), true, 0.0f,
+            0.0f, 0.0f, options.renderFrames));
     }
 
     for (size_t index = 0; index < layout.verticalBandPositions.size(); ++index)
     {
-        createBenchmarkBox(runtime, formatIndexedName("Vertical Band", index), layout.verticalBandPositions[index],
-                           0.0f, layout.bandThickness, layout.lineHeight, KINEMATIC, false,
-                           Eigen::Vector2f(bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()], 0.0f),
-                           true, 0.0f, 0.0f, 0.0f, options.renderFrames);
+        state.verticalBands.push_back(createBenchmarkBox(
+            runtime, formatIndexedName("Vertical Band", index), layout.verticalBandPositions[index], 0.0f,
+            layout.bandThickness, layout.lineHeight, KINEMATIC, false,
+            Eigen::Vector2f(bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()], 0.0f), true, 0.0f,
+            0.0f, 0.0f, options.renderFrames));
+    }
+}
+
+void applyNarrowPhaseScenarioMotion(NarrowPhaseScenarioState &state)
+{
+    const float bound = state.bandBound;
+    for (GameObject *band : state.horizontalBands)
+    {
+        if (auto *body = band ? band->getComponent<Rigidbody>() : nullptr)
+        {
+            const float y = band->getPosition().y();
+            const Eigen::Vector2f velocity = body->getVelocity();
+            if ((y >= bound && velocity.y() > 0.0f) || (y <= -bound && velocity.y() < 0.0f))
+            {
+                body->setVelocity({velocity.x(), -velocity.y()});
+            }
+        }
+    }
+    for (GameObject *band : state.verticalBands)
+    {
+        if (auto *body = band ? band->getComponent<Rigidbody>() : nullptr)
+        {
+            const float x = band->getPosition().x();
+            const Eigen::Vector2f velocity = body->getVelocity();
+            if ((x >= bound && velocity.x() > 0.0f) || (x <= -bound && velocity.x() < 0.0f))
+            {
+                body->setVelocity({-velocity.x(), velocity.y()});
+            }
+        }
     }
 }
 
@@ -1153,7 +1153,7 @@ void configureScenarioCamera(platformator::Runtime &runtime, const BenchmarkRunn
         return;
     }
     case BenchmarkScenario::NarrowPhase: {
-        const auto &layout = scenario.narrowPhase;
+        const auto &layout = scenario.narrowPhase.layout;
         const float pad = 2.0f * layout.cameraMargin;
         applyCentered(layout.lineWidth + pad, layout.lineHeight + pad);
         return;
@@ -1254,7 +1254,7 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions &options)
         scenario.broadPhaseStress.layout = calculateBroadPhaseStressScenarioLayout(scenario.broadPhaseStress.settings);
         break;
     case BenchmarkScenario::NarrowPhase:
-        scenario.narrowPhase = calculateNarrowPhaseScenarioLayout(options);
+        scenario.narrowPhase.layout = calculateNarrowPhaseScenarioLayout(options);
         break;
     case BenchmarkScenario::RigidBodyContainer:
         scenario.rigidBodySettings = makeRigidBodyContainerScenarioSettings(options);
@@ -1312,7 +1312,7 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const R
     }
     else if (options.scenario == BenchmarkScenario::NarrowPhase)
     {
-        const auto &layout = scenario.narrowPhase;
+        const auto &layout = scenario.narrowPhase.layout;
         result.update({{"element_count", layout.elementCount},
                        {"collider_count", 4 * layout.elementCount},
                        {"column_positions", layout.columnPositions},

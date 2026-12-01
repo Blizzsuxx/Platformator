@@ -71,7 +71,7 @@ class BenchmarkRecorder
     }
     size_t sampleCapacity() const
     {
-        return frames.capacity();
+        return ringCapacity;
     }
     size_t renderSampleCount() const
     {
@@ -83,6 +83,7 @@ class BenchmarkRecorder
     nlohmann::json manifest() const;
     std::vector<double> collectScopeMilliseconds(size_t scope) const;
     bool frameActive = false;
+    size_t ringCapacity = 4096;
     size_t nextFrame = 0, nextRender = 0;
     uint64_t totalSteps = 0;
     uint64_t totalRenders = 0;

@@ -120,6 +120,51 @@ void checkRenderProfiles()
             test_support::require(entered && exited, "Moving render workloads must cross the viewport in both directions");
     }
 }
+
+void checkNarrowPhaseParityAndBoundedMotion()
+{
+    using namespace platformator_benchmark;
+    std::array headlessArgs{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "4"};
+    std::array renderArgs{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "4", "--render"};
+    auto toArgv = [](auto &args) {
+        std::vector<char *> out;
+        out.reserve(args.size());
+        for (const char *arg : args)
+            out.push_back(const_cast<char *>(arg));
+        return out;
+    };
+    auto headlessArgv = toArgv(headlessArgs);
+    auto renderArgv = toArgv(renderArgs);
+    const auto headlessOpts = parseBenchmarkRunnerOptions(static_cast<int>(headlessArgv.size()), headlessArgv.data());
+    const auto renderOpts = parseBenchmarkRunnerOptions(static_cast<int>(renderArgv.size()), renderArgv.data());
+    const auto headlessScenario = resolveScenario(headlessOpts);
+    const auto renderScenario = resolveScenario(renderOpts);
+    test_support::require(
+        headlessScenario.narrowPhase.layout.lineWidth == renderScenario.narrowPhase.layout.lineWidth &&
+            headlessScenario.narrowPhase.layout.lineHeight == renderScenario.narrowPhase.layout.lineHeight &&
+            headlessScenario.narrowPhase.layout.columnPositions == renderScenario.narrowPhase.layout.columnPositions &&
+            headlessScenario.narrowPhase.layout.rowPositions == renderScenario.narrowPhase.layout.rowPositions,
+        "NarrowPhase physics geometry must match between headless and --render runs");
+
+    platformator::Runtime runtime(headlessOpts.runtimeOptions);
+    auto scenario = resolveScenario(headlessOpts);
+    buildScenario(runtime, headlessOpts, scenario);
+    for (int frame = 0; frame < 1200; ++frame)
+    {
+        runtime.simulateFrameWithCustomCallback(headlessOpts.timeDelta,
+                                                [&](double) { applyNarrowPhaseScenarioMotion(scenario.narrowPhase); });
+    }
+    for (GameObject *band : scenario.narrowPhase.horizontalBands)
+    {
+        test_support::require(std::abs(band->getPosition().y()) <= scenario.narrowPhase.bandBound + 5.0f,
+                              "NarrowPhase horizontal bands must stay bounded inside the arena over long runs");
+    }
+    for (GameObject *band : scenario.narrowPhase.verticalBands)
+    {
+        test_support::require(std::abs(band->getPosition().x()) <= scenario.narrowPhase.bandBound + 5.0f,
+                              "NarrowPhase vertical bands must stay bounded inside the arena over long runs");
+    }
+}
 } // namespace
 
 int main()
@@ -129,6 +174,7 @@ int main()
         {
             ScopedEnvSelector unset(nullptr);
             checkRenderProfiles();
+            checkNarrowPhaseParityAndBoundedMotion();
             std::array<char *, 1> defaultArguments{const_cast<char *>("platformator_benchmark_runner")};
             const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
                                                                defaultArguments.data());

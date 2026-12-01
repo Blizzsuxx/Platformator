@@ -181,6 +181,22 @@ int main()
                         recorder.renderSampleCount() == 1,
                     "Quit cannot count a skipped step or render sample");
         }
+        {
+            platformator::Runtime runtime(physicsOnly());
+            auto &recorder = BenchmarkRecorder::getInstance();
+            recorder.configure(4, {{"scenario", "ring-bound"},
+                                   {"seed", 0},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 0},
+                                   {"measured_steps", 4},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            for (int i = 0; i < 6; ++i)
+                runtime.simulateFrame(dt);
+            require(recorder.sampleCapacity() == 4 && recorder.samples().size() == 4,
+                    "Ring buffer must wrap at configured expectedSamples rather than vector::capacity()");
+        }
         std::cout << "[PASS] complete-step benchmark contracts\n";
         return 0;
     }

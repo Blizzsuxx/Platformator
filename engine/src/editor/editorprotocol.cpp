@@ -89,7 +89,10 @@ Message parse_message_envelope(const char *payload, std::size_t payloadBytes, Di
         body == document.end() || !body->is_object())
         throw std::runtime_error("message envelope is missing a field or has an invalid field type");
 
-    message.protocolVersion = version->get<std::uint32_t>();
+    const auto parsedVersion = version->get<std::uint64_t>();
+    if (parsedVersion > std::numeric_limits<std::uint32_t>::max())
+        throw std::runtime_error("unsupported editor-session protocol version");
+    message.protocolVersion = static_cast<std::uint32_t>(parsedVersion);
     message.nonce = nonce->get<std::string>();
     message.playGeneration = generation->get<std::uint64_t>();
     message.sequence = sequence->get<std::uint64_t>();

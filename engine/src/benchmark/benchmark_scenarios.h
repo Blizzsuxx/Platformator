@@ -201,6 +201,14 @@ struct NarrowPhaseScenarioLayout
     std::vector<float> verticalBandPositions;
 };
 
+struct NarrowPhaseScenarioState
+{
+    NarrowPhaseScenarioLayout layout;
+    std::vector<GameObject *> horizontalBands;
+    std::vector<GameObject *> verticalBands;
+    float bandBound = 140.0f;
+};
+
 struct BroadPhaseStressScenarioState
 {
     BroadPhaseStressScenarioSettings settings;
@@ -238,7 +246,7 @@ struct ResolvedScenario
 {
     BroadPhaseStressScenarioState broadPhaseStress;
     AddRemoveScenarioState addRemove;
-    NarrowPhaseScenarioLayout narrowPhase;
+    NarrowPhaseScenarioState narrowPhase;
     RigidBodyContainerScenarioSettings rigidBodySettings;
     RigidBodyContainerLayout rigidBodyLayout;
     RenderScenarioState render;
@@ -260,4 +268,5 @@ void configureScenarioCamera(platformator::Runtime &runtime, const BenchmarkRunn
 void advanceRenderScenario(RenderScenarioState &state);
 void applyAddRemoveScenarioChurn(platformator::Runtime &runtime, AddRemoveScenarioState &state, bool attachSprites);
 void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState &state);
+void applyNarrowPhaseScenarioMotion(NarrowPhaseScenarioState &state);
 } // namespace platformator_benchmark

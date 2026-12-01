@@ -532,12 +532,11 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
     LocalSortArray *leftChunk = leftProxy->getChunk();
     LocalSortArray *rightChunk = rightProxy->getChunk();
 
-    const bool leftMax = leftChunk->getIsMaxima(leftProxyIndex);
-    const bool rightMax = rightChunk->getIsMaxima(rightProxyIndex);
+    const auto left = leftChunk->readSlot(leftProxyIndex, leftProxy);
+    const auto right = rightChunk->readSlot(rightProxyIndex, rightProxy);
+    leftChunk->swapSlots(leftProxyIndex, left, *rightChunk, rightProxyIndex, right);
 
-    leftChunk->swapSlots(leftProxyIndex, *rightChunk, rightProxyIndex);
-
-    const bool changesOverlap = leftMax != rightMax;
+    const bool changesOverlap = left.maximum != right.maximum;
     const bool updateCheckpoints = leftChunk != rightChunk && isPrimary;
     const bool needsColliders = changesOverlap || updateCheckpoints;
     Collider *colliderA = needsColliders ? leftProxy->getCollider() : nullptr;
@@ -545,7 +544,7 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
 
     if (changesOverlap && colliderA != colliderB)
     {
-        if (leftMax)
+        if (left.maximum)
             owner->axisOverlapBegin(colliderA, colliderB);
         else
             owner->axisOverlapEnd(colliderA, colliderB);
@@ -556,12 +555,12 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
         return;
     }
 
-    if (leftMax)
+    if (left.maximum)
         leftChunk->addCheckpoint(colliderA);
     else
         leftChunk->removeCheckpoint(colliderA);
 
-    if (rightMax)
+    if (right.maximum)
         leftChunk->removeCheckpoint(colliderB);
     else
         leftChunk->addCheckpoint(colliderB);

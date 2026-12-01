@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstdint>
 
 #include "core/constants.h"
@@ -115,6 +116,11 @@ class LocalSortArray
     {
         return {array[index], positions[index], isMaxima[index]};
     }
+    Slot readSlot(size_t index, platformator_detail::ProjectionProxy *proxy) const noexcept
+    {
+        assert(array[index] == proxy);
+        return {proxy, positions[index], isMaxima[index]};
+    }
     void writeSlot(size_t index, Slot slot) noexcept
     {
         array[index] = slot.proxy;
@@ -128,10 +134,8 @@ class LocalSortArray
         slot.proxy->setChunkLocation(this, index);
     }
     void copyEndpointsFrom(const LocalSortArray &source, size_t sourceStart, size_t count, size_t destination) noexcept;
-    void swapSlots(size_t index, LocalSortArray &other, size_t otherIndex) noexcept
+    void swapSlots(size_t index, Slot left, LocalSortArray &other, size_t otherIndex, Slot right) noexcept
     {
-        const Slot left = readSlot(index);
-        const Slot right = other.readSlot(otherIndex);
         if (this == &other)
         {
             writeSlot(index, right);

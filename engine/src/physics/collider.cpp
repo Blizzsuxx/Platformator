@@ -16,6 +16,19 @@
 
 namespace
 {
+GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY, float cellSize)
+{
+    const auto cellIndex = [cellSize](float projection) {
+        const double index = std::floor(projection / static_cast<double>(cellSize));
+        // GridCellRange reserves both integer limits and steps past inclusive endpoints.
+        if (!(index > std::numeric_limits<int>::min() && index < std::numeric_limits<int>::max()))
+            throw std::out_of_range("Collider projection is outside the supported grid range");
+        return static_cast<int>(index);
+    };
+
+    return GridCellRange(cellIndex(minX), cellIndex(maxX), cellIndex(minY), cellIndex(maxY));
+}
+
 Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen::Vector2f &basePosition,
                                            const Eigen::Vector2f &offset) noexcept
 {
@@ -86,6 +99,10 @@ void Collider::notifyShapeChanged()
 Eigen::Vector2f Collider::getWorldPosition() const
 {
     const GameObject *gameObject = getGameObject();
+    if (gameObject == nullptr)
+    {
+        return offset;
+    }
     return computeOffsetWorldPosition(gameObject, gameObject->getPosition(), offset);
 }
 
@@ -163,13 +180,14 @@ void Collider::prepareSyncFromCache(float cellSize)
             newMinY += leadY;
     }
 
+    const GridCellRange nextRange = computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
     fatMinX = newMinX;
     fatMaxX = newMaxX;
     fatMinY = newMinY;
     fatMaxY = newMaxY;
     fatBoundsValid = true;
     broadPhaseSyncNeeded = true;
-    calculateGridCellRange(cellSize);
+    gridCellRangeCache = nextRange;
 }
 
 void Collider::triggerCollisionEnter(const Collision *collision, Collider *other, double timeDelta) const
@@ -220,15 +238,7 @@ void Collider::setCollisionMask(const uint64_t collisionMask)
 
 void Collider::calculateGridCellRange(float cellSize)
 {
-    const auto cellIndex = [cellSize](float projection) {
-        const double index = std::floor(projection / static_cast<double>(cellSize));
-        // GridCellRange reserves both integer limits and steps past inclusive endpoints.
-        if (!(index > std::numeric_limits<int>::min() && index < std::numeric_limits<int>::max()))
-            throw std::out_of_range("Collider projection is outside the supported grid range");
-        return static_cast<int>(index);
-    };
-
-    gridCellRangeCache = GridCellRange(cellIndex(fatMinX), cellIndex(fatMaxX), cellIndex(fatMinY), cellIndex(fatMaxY));
+    gridCellRangeCache = computeGridCellRange(fatMinX, fatMaxX, fatMinY, fatMaxY, cellSize);
 }
 
 void Collider::invalidateResponse()

@@ -17,6 +17,7 @@
 #include <platformator/boxcollider.h>
 #include <platformator/circlecollider.h>
 #include <platformator/rigidbody.h>
+#include <platformator/scriptcomponent.h>
 #include <unordered_set>
 #include <vector>
 
@@ -701,6 +702,99 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers)
     step();
     return results;
 }
+
+SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers)
+{
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    constexpr int count = 144;
+    auto *floor = addSolverBox(runtime, count * 10.f, 9.5f, count * 20.f + 20.f, STATIC);
+    std::vector<Rigidbody *> bodies{floor};
+    for (int i = 0; i < count; ++i)
+    {
+        bodies.push_back(addSolverBox(runtime, i * 20.f, 0.f, 10.f, DYNAMIC)->setVelocity({float(i % 5), 15.f}));
+    }
+    auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    physics.checkForCollisions();
+    require(physics.getContactPairs().size() == count, "Fixture establishes a colored island on the static floor");
+    runtime.simulateFrame(dt);
+
+    // Converting the shared static floor to DYNAMIC must re-color all existing contacts against it.
+    floor->setBodyType(DYNAMIC)->setMass(100.f);
+    runtime.simulateFrame(dt);
+    runtime.simulateFrame(dt);
+    require(floor->getVelocity().allFinite() && floor->getGameObject()->getPosition().allFinite(),
+            "Converted dynamic floor must stay finite");
+    return captureSolverResult(physics, bodies);
+}
+
+void midStepLifecycleAndSleepRegressions()
+{
+    // 1. Mid-step Rigidbody add + same-step remove must not leave a dangling pointer in island.bodies.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        addSolverBox(runtime, 0.f, 9.5f, 100.f, STATIC);
+        addSolverBox(runtime, -20.f, 0.f, 10.f, DYNAMIC)->setVelocity({0.f, 5.f});
+        addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC)->setVelocity({0.f, 5.f});
+        auto *transient = runtime.createGameObject()->setPosition({0.f, 0.f})->addComponent<BoxCollider>(10.f, 10.f);
+        struct RemoveBodyOnUpdate : test_support::Behavior
+        {
+            void update(double) override
+            {
+                if (getGameObject()->getComponent<Rigidbody>() != nullptr)
+                    getGameObject()->removeComponent(RIGID_BODY);
+            }
+        };
+        transient->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+            new RemoveBodyOnUpdate());
+        runtime.simulateFrame(dt);
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            transient->addComponent<Rigidbody>(DYNAMIC, false);
+        });
+        for (int step = 0; step < 5; ++step)
+            runtime.simulateFrame(dt);
+    }
+
+    // 2. Removing a floor's collider mid-step must not solve phantom contacts in that same step.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto *floor = runtime.createGameObject()
+                          ->setPosition({0.f, 9.5f})
+                          ->addComponent<BoxCollider>(40.f, 10.f)
+                          ->addComponent<Rigidbody>(STATIC, false);
+        auto *box = runtime.createGameObject()
+                        ->setPosition({0.f, 0.f})
+                        ->addComponent<BoxCollider>(10.f, 10.f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto *body = box->getComponent<Rigidbody>();
+        body->setVelocity({0.f, 60.f});
+        runtime.simulateFrame(dt);
+        body->setVelocity({0.f, 60.f});
+        const float yBefore = box->getY();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { floor->removeComponent(COLLIDER); });
+        require(body->getVelocity().y() > 50.f && box->getY() > yBefore + 0.4f,
+                "Removing a floor collider in StepHook must not bounce the falling box off a phantom contact");
+    }
+
+    // 3. Non-dynamic bodies cannot be put to sleep, and a dynamic body riding a slow moving kinematic stays awake.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto *platform = addSolverBox(runtime, 0.f, 10.f, 200.f, KINEMATIC);
+        auto *staticWall = addSolverBox(runtime, 500.f, 10.f, 20.f, STATIC);
+        platform->setIsSleeping(true);
+        staticWall->setIsSleeping(true);
+        require(!platform->getIsSleeping() && !staticWall->getIsSleeping(),
+                "STATIC and KINEMATIC bodies must reject setIsSleeping(true)");
+
+        platform->setVelocity({2.f, 0.f}); // Well below LINEAR_SLEEP_THRESHOLD (5.0)
+        auto *rider = addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC);
+        rider->setGravity(true);
+        for (int step = 0; step < 60; ++step)
+            runtime.simulateFrame(dt);
+        require(!rider->getIsSleeping(),
+                "A dynamic body riding a slow moving kinematic platform must not be put to sleep");
+    }
+}
 } // namespace
 
 int main()
@@ -742,6 +836,9 @@ int main()
         checkSolverDeltasAfterContactLoss(true);
         gridSizingSampleBound();
         gridSizingRetriesAfterCooldown();
+        require(staticFloorBecomesDynamicInColoredIsland(1) == staticFloorBecomesDynamicInColoredIsland(6),
+                "Converting a shared static floor to dynamic must preserve deterministic colored solving");
+        midStepLifecycleAndSleepRegressions();
         std::cout << "[PASS] physics bookkeeping contracts\n";
         return 0;
     }

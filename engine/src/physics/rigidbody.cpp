@@ -343,6 +343,10 @@ Rigidbody *Rigidbody::addImpulse(const Eigen::Vector2f &impulse)
 
 Rigidbody *Rigidbody::setIsSleeping(bool sleeping)
 {
+    if (sleeping && bodyType != BodyType::DYNAMIC)
+    {
+        return this;
+    }
     if (this->sleeping == sleeping)
     {
         return this;

@@ -185,9 +185,11 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
         activeDeltaSink = savedSink;
         if (!deltas.empty())
         {
-            auto &sink = *getPairDeltaSink();
-            platformator_detail::reserveForAppend(sink, deltas.size());
-            sink.insert(sink.end(), deltas.begin(), deltas.end());
+            if (auto *sink = getPairDeltaSink())
+            {
+                platformator_detail::reserveForAppend(*sink, deltas.size());
+                sink->insert(sink->end(), deltas.begin(), deltas.end());
+            }
         }
     }
     catch (...)
@@ -246,13 +248,16 @@ void AABB::remove(ColliderBinding *binding)
     bindingPool.destroy(binding);
 }
 
-bool AABB::tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched)
+bool AABB::tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched,
+                              bool &outScanned)
 {
+    outScanned = false;
     if (bindingMap.size() < 16 || colliders.size() < bindingMap.size())
     {
         return false;
     }
 
+    outScanned = true;
     outMatched.reserve(bindingMap.size());
     for (Collider *collider : colliders)
     {
@@ -280,6 +285,7 @@ bool AABB::tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vec
     {
         bindingPool.destroy(binding);
     }
+    outMatched.clear();
     return true;
 }
 
@@ -290,20 +296,46 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
         return;
     }
     std::vector<ColliderBinding *> toRemove;
-    if (tryClearAllRemoved(colliders, toRemove))
+    struct PendingRemovalResetGuard
     {
+        std::vector<ColliderBinding *> &bindings;
+        bool active = true;
+        ~PendingRemovalResetGuard()
+        {
+            if (!active)
+                return;
+            for (ColliderBinding *binding : bindings)
+                binding->pendingRemoval = false;
+        }
+    } resetGuard{toRemove};
+
+    bool scanned = false;
+    if (tryClearAllRemoved(colliders, toRemove, scanned))
+    {
+        resetGuard.active = false;
         return;
     }
     if (colliders.size() < 64)
     {
-        if (!toRemove.empty())
+        if (scanned)
         {
-            for (ColliderBinding *binding : toRemove)
+            resetGuard.active = false;
+            for (size_t i = 0; i < toRemove.size(); ++i)
             {
-                remove(binding);
+                try
+                {
+                    remove(toRemove[i]);
+                }
+                catch (...)
+                {
+                    for (size_t j = i; j < toRemove.size(); ++j)
+                        toRemove[j]->pendingRemoval = false;
+                    throw;
+                }
             }
             return;
         }
+        resetGuard.active = false;
         for (Collider *collider : colliders)
         {
             remove(collider);
@@ -311,7 +343,7 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
         return;
     }
 
-    if (toRemove.empty())
+    if (!scanned)
     {
         toRemove.reserve(colliders.size());
         for (Collider *collider : colliders)
@@ -325,6 +357,7 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
     }
     if (toRemove.empty())
     {
+        resetGuard.active = false;
         return;
     }
 
@@ -343,6 +376,7 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
             }
         });
 
+    resetGuard.active = false;
     for (ColliderBinding *binding : toRemove)
     {
         bindingMap.erase(binding->collider);

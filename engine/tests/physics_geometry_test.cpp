@@ -78,6 +78,40 @@ void roundedBoxGap()
     runtime.simulateFrame(dt);
     require(contacts == 0, "A rounded SAT gap cannot publish an empty contact manifold");
 }
+void exactCornerToCornerContact()
+{
+    int contacts = 0;
+    Eigen::Vector2f observedPoint = Eigen::Vector2f::Zero();
+    uint32_t observedCount = 0;
+    struct CornerProbe : test_support::Behavior
+    {
+        CornerProbe(int &contacts, Eigen::Vector2f &point, uint32_t &count)
+            : contacts(contacts), point(point), count(count)
+        {
+        }
+        void onCollisionEnter(const Collision *collision, Collider *, double) override
+        {
+            ++contacts;
+            const auto &manifold = collision->getContactPoints();
+            count = manifold.count;
+            if (manifold.count > 0)
+                point = manifold.points[0].point.point;
+        }
+        int &contacts;
+        Eigen::Vector2f &point;
+        uint32_t &count;
+    };
+    platformator::Runtime runtime(physicsOnly());
+    auto *a = runtime.createGameObject()
+                  ->setPosition({0.f, 0.f})
+                  ->addComponent<BoxCollider>(20.f, 2.f)
+                  ->addComponent<ScriptComponent>();
+    runtime.createGameObject()->setPosition({11.f, 2.f})->addComponent<BoxCollider>(2.f, 2.f);
+    a->getComponent<ScriptComponent>()->addBehavior(new CornerProbe(contacts, observedPoint, observedCount));
+    runtime.simulateFrame(dt);
+    require(contacts == 1 && observedCount == 1 && (observedPoint - Eigen::Vector2f(10.f, 1.f)).norm() < 1e-4f,
+            "Exact corner-to-corner box contact must preserve the true corner point instead of a center midpoint");
+}
 void parameters()
 {
     platformator::Runtime runtime(physicsOnly());
@@ -177,6 +211,7 @@ int main()
         circleCircle({4, 0}, true);
         circleCircle({0, 0}, true);
         roundedBoxGap();
+        exactCornerToCornerContact();
         parameters();
         unchangedProperties();
         std::cout << "[PASS] geometry and numeric boundaries\n";

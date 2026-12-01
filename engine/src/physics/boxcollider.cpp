@@ -42,7 +42,8 @@ const std::array<Eigen::Vector2f, 4> &BoxCollider::getVertices() const
 
 float BoxCollider::getWidth() const
 {
-    return width * getGameObject()->getScale().x();
+    const GameObject *object = getGameObject();
+    return object ? width * object->getScale().x() : width;
 }
 
 float BoxCollider::getWidthWithoutScale() const
@@ -52,7 +53,8 @@ float BoxCollider::getWidthWithoutScale() const
 
 float BoxCollider::getHeight() const
 {
-    return height * getGameObject()->getScale().y();
+    const GameObject *object = getGameObject();
+    return object ? height * object->getScale().y() : height;
 }
 
 float BoxCollider::getHeightWithoutScale() const

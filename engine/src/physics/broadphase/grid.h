@@ -81,6 +81,7 @@ class Grid
     struct FlushScratch
     {
         std::vector<PairDelta> pairDeltas;
+        size_t pairDeltaCursor = 0;
         std::vector<Collider *> responseDirtyColliders;
         std::vector<std::vector<Collider *>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair *>> pairQueueChunks;
@@ -90,6 +91,7 @@ class Grid
         void clear() noexcept
         {
             pairDeltas.clear();
+            pairDeltaCursor = 0;
             responseDirtyColliders.clear();
             for (auto &chunk : structuralWorkChunks)
                 chunk.clear();
@@ -135,6 +137,7 @@ class Grid
     void queuePairsForCollider(Collider *collider);
     const std::vector<ColliderPair *> *getTouchingPairs(Collider *collider) const;
     void recordPairDelta(Collider *colliderA, Collider *colliderB, int delta);
+    bool hasPendingPairDeltas() const noexcept;
     void applyCollectedPairDeltas();
     void applyPairWitnessDelta(Collider *colliderA, Collider *colliderB, int delta);
     void registerCandidatePair(ColliderPair *pair);
@@ -164,4 +167,5 @@ class Grid
     uint32_t resizeCooldown = 0;
     mutable GridCellRange activeCellBounds{};
     mutable bool activeCellBoundsDirty = false;
+    bool pairDeltasPending = false;
 };

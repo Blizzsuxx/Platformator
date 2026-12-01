@@ -44,7 +44,8 @@ Collision::CollisionType Collision::getResolutionType() const
 
     const Rigidbody *rbA = referenceObject->getAttachedRigidbody();
     const Rigidbody *rbB = incidentObject->getAttachedRigidbody();
-    if (rbA == nullptr || rbB == nullptr)
+    if (rbA == nullptr || rbB == nullptr || !rbA->getIsRegisteredInPhysicsManager() ||
+        !rbB->getIsRegisteredInPhysicsManager() || rbA->isRetired() || rbB->isRetired())
     {
         return CollisionType::NONE_COLLISIONS;
     }
@@ -64,6 +65,8 @@ Collision::CollisionType Collision::getResolutionType() const
 void Collision::updateSupportState(const Eigen::Vector2f &gravityVectorNormalized)
 {
     supportState = NONE_SUPPORT;
+    if (referenceObject == nullptr || incidentObject == nullptr)
+        return;
     if (referenceObject->getIsTrigger() || incidentObject->getIsTrigger())
         return;
     const bool refNonStatic = referenceObject->hasNonStaticRigidbody();

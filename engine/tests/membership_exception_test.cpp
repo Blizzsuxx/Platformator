@@ -495,6 +495,75 @@ void checkRegistrationCapacity()
         require(object->getComponent<Rigidbody>()->getIsRegisteredInPhysicsManager(),
                 "Components queued together must all reach the physics system");
 }
+
+void checkGridQueueAndPairDrainRetry()
+{
+    using namespace test_support;
+    // 1. Grid cell work-queue OOM retry must never leave a collider registered with an empty cell.
+    for (size_t failAt = 1; failAt <= 16; ++failAt)
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto &manager = platformator_detail::RuntimeAccess::gameManager();
+        auto &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        GameObject *box = nullptr;
+        {
+            GameManager::PhaseGuard defer(manager, GameManager::Phase::StepHook);
+            box = runtime.createGameObject()->setPosition({25.f, 25.f})->addComponent<BoxCollider>(10.f, 10.f);
+        }
+        bool failed = false;
+        allocationsUntilFailure = failAt;
+        try
+        {
+            manager.commitMutations();
+        }
+        catch (const std::bad_alloc &)
+        {
+            failed = true;
+        }
+        allocationsUntilFailure = 0;
+        manager.commitMutations();
+        auto *collider = box->getComponent<BoxCollider>();
+        require(collider->getIsRegisteredInGrid(), "Collider must register in the grid after retry");
+        size_t populatedCells = 0;
+        for (const auto &entry : grid.getCells())
+        {
+            if (!entry.second.getAABB()->getIsEmpty())
+                ++populatedCells;
+        }
+        require(populatedCells == 1, "Retried grid queue flush must populate the collider's cell");
+        if (!failed)
+            break;
+    }
+
+    // 2. Pair-delta drain OOM retry must preserve unfinished deltas and publish candidate pairs.
+    for (size_t failAt = 1; failAt <= 16; ++failAt)
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto &manager = platformator_detail::RuntimeAccess::gameManager();
+        auto &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        {
+            GameManager::PhaseGuard defer(manager, GameManager::Phase::StepHook);
+            runtime.createGameObject()->setPosition({10.f, 10.f})->addComponent<BoxCollider>(10.f, 10.f);
+            runtime.createGameObject()->setPosition({12.f, 10.f})->addComponent<BoxCollider>(10.f, 10.f);
+        }
+        bool failed = false;
+        allocationsUntilFailure = failAt;
+        try
+        {
+            manager.commitMutations();
+        }
+        catch (const std::bad_alloc &)
+        {
+            failed = true;
+        }
+        allocationsUntilFailure = 0;
+        manager.commitMutations();
+        require(grid.getCandidatePairCount() == 1,
+                "Retried pair-delta drain must publish the overlapping candidate pair");
+        if (!failed)
+            break;
+    }
+}
 }
 
 int main(int argc, char **argv)
@@ -537,6 +606,7 @@ int main(int argc, char **argv)
         checkReparentAllocationFailure();
         checkCellAddAllocationFailure();
         checkCellAddPreservesPairsOnRetry();
+        checkGridQueueAndPairDrainRetry();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;
     }

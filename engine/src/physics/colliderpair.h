@@ -65,7 +65,7 @@ class ColliderPair
 
     bool isInSolver() const noexcept
     {
-        return solverIslandId != -1 || kinematicSolverIndex != INVALID_INDEX;
+        return solverIslandId != INVALID_ISLAND_ID || kinematicSolverIndex != INVALID_INDEX;
     }
 
     int getWitnessCount() const noexcept
@@ -121,4 +121,5 @@ class ColliderPair
     uint32_t adjacencyIndexB;
     int32_t witnessCount;
     uint32_t solverColorSlot = INVALID_INDEX;
+    uint8_t solverColoredMask = 0;
 };

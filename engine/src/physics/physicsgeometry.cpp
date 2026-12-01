@@ -21,15 +21,6 @@ constexpr float SAT_ABSOLUTE_AXIS_SLOP = 0.001f;
 void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenceBox, const BoxCollider *incidentBox,
                                int refAxis, bool refPositive, int incAxis, bool incPositive);
 
-void generateFallbackContactPoint(Collision *collision)
-{
-    const auto *referenceObject = collision->getReferenceObject();
-    const auto *incidentObject = collision->getIncidentObject();
-    const Eigen::Vector2f midpoint =
-        (referenceObject->getCachedWorldPosition() + incidentObject->getCachedWorldPosition()) * 0.5f;
-    collision->getContactPoints().setSinglePoint(midpoint, ContactFeature(), 0.0f);
-}
-
 void circleCircleCollision(ColliderPair &pair, const Eigen::Vector2f &gravityDirection)
 {
     const auto *a = static_cast<const CircleCollider *>(pair.getObjectA());
@@ -328,22 +319,32 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
     const float o1 = referenceEdgeVector.dot(referenceEdge.v1);
     int clippedCount = clipSegmentToLine(clippedVertices1, incidentVertices, referenceEdgeVector, o1,
                                          getStartVertexAdjacentEdge(referenceEdge.edgeNumber));
-    if (clippedCount < 2)
+    if (clippedCount == 0)
     {
-        PLATFORMATOR_LOG("Clipping failed at first reference vertex\n");
-        generateFallbackContactPoint(collision);
+        collision->getContactPoints().count = 0;
         return;
     }
 
     // Clip what's left of the incident edge by the second vertex of the reference edge.
     const float o2 = referenceEdgeVector.dot(referenceEdge.v2);
-    clippedCount = clipSegmentToLine(clippedVertices2, clippedVertices1, -referenceEdgeVector, -o2,
-                                     getEndVertexAdjacentEdge(referenceEdge.edgeNumber));
-    if (clippedCount < 2)
+    if (clippedCount == 1)
     {
-        PLATFORMATOR_LOG("Clipping failed at second reference vertex\n");
-        generateFallbackContactPoint(collision);
-        return;
+        if (-referenceEdgeVector.dot(clippedVertices1[0].point) + o2 < 0.0f)
+        {
+            collision->getContactPoints().count = 0;
+            return;
+        }
+        clippedVertices2[0] = clippedVertices1[0];
+    }
+    else
+    {
+        clippedCount = clipSegmentToLine(clippedVertices2, clippedVertices1, -referenceEdgeVector, -o2,
+                                         getEndVertexAdjacentEdge(referenceEdge.edgeNumber));
+        if (clippedCount == 0)
+        {
+            collision->getContactPoints().count = 0;
+            return;
+        }
     }
 
     const float max = normal.dot(referenceEdge.v1);

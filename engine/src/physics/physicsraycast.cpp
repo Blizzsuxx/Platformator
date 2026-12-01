@@ -87,8 +87,8 @@ bool rayIntersectsAABBInterval(const Eigen::Vector2f &origin, const Eigen::Vecto
 }
 
 bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &center, const Eigen::Vector2f &origin,
-                        const Eigen::Vector2d &dir, double dLimit, double limitTol, float &hitDistance,
-                        Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
+                        const Eigen::Vector2d &dir, double maxDist, double maxTol, double pruneLimit,
+                        float &hitDistance, Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
 {
     const float radius = circle->getPublishedRadius();
     if (!std::isfinite(radius) || radius <= 0.0f)
@@ -125,11 +125,15 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     }
     const double disc = std::max(0.0, rSq - perpSq);
     double tHit = std::max(0.0, proj - std::sqrt(disc));
-    if (tHit > dLimit + limitTol)
+    if (tHit > maxDist + maxTol)
     {
         return false;
     }
-    tHit = std::min(tHit, dLimit);
+    tHit = std::min(tHit, maxDist);
+    if (tHit > pruneLimit)
+    {
+        return false;
+    }
     const double exactHitX = static_cast<double>(origin.x()) + tHit * dirX;
     const double exactHitY = static_cast<double>(origin.y()) + tHit * dirY;
     hitDistance = static_cast<float>(tHit);
@@ -143,8 +147,8 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
 }
 
 bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, const Eigen::Vector2f &origin,
-                     const Eigen::Vector2d &dir, double dLimit, double limitTol, float &hitDistance,
-                     Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
+                     const Eigen::Vector2d &dir, double maxDist, double maxTol, double pruneLimit,
+                     float &hitDistance, Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
 {
     const float halfW = box->getPublishedHalfWidth();
     const float halfH = box->getPublishedHalfHeight();
@@ -174,18 +178,22 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     const double dx = dirX * cosR + dirY * sinR;
     const double dy = -dirX * sinR + dirY * cosR;
     double tMin = 0.0;
-    double tMax = dLimit + limitTol;
+    double tMax = maxDist + maxTol;
     int hitAxis = -1;
     double hitSign = 0.0;
 
     if (!clipRayToSlab(ox, dx, -dHalfW, dHalfW, tMin, tMax, 0, &hitAxis, &hitSign) ||
         !clipRayToSlab(oy, dy, -dHalfH, dHalfH, tMin, tMax, 1, &hitAxis, &hitSign) ||
-        tMin > dLimit + limitTol || hitAxis < 0)
+        tMin > maxDist + maxTol || hitAxis < 0)
     {
         return false;
     }
 
-    tMin = std::min(tMin, dLimit);
+    tMin = std::min(tMin, maxDist);
+    if (tMin > pruneLimit)
+    {
+        return false;
+    }
     hitDistance = static_cast<float>(tMin);
     hitPoint = Eigen::Vector2f(static_cast<float>(static_cast<double>(origin.x()) + tMin * dirX),
                                static_cast<float>(static_cast<double>(origin.y()) + tMin * dirY));
@@ -231,7 +239,8 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
     const double maxCoord =
         std::max({1.0, std::abs(aabbMinX), std::abs(aabbMaxX), std::abs(aabbMinY), std::abs(aabbMaxY)});
     const double aabbTol = std::max(1e-4, 1e-6 * maxCoord);
-    const double dLimit = std::min(static_cast<double>(maxDistance), limit);
+    const double maxDist = static_cast<double>(maxDistance);
+    const double dLimit = std::min(maxDist, limit);
     double aabbTMin = 0.0;
     double aabbTMax = 0.0;
     if (!rayIntersectsAABBInterval(origin, dir, dLimit, aabbMinX, aabbMaxX, aabbMinY, aabbMaxY, aabbTol, aabbTMin,
@@ -246,7 +255,7 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
         return false;
     }
 
-    const double limitTol = 1e-8 * std::max(1.0, dLimit);
+    const double maxTol = 1e-8 * std::max(1.0, maxDist);
     float hitDistance = 0.0f;
     Eigen::Vector2f hitPoint = origin;
     Eigen::Vector2f hitNormal(static_cast<float>(-dir.x()), static_cast<float>(-dir.y()));
@@ -255,13 +264,13 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
     bool hit = false;
     if (shape == ColliderType::CircleCollider)
     {
-        hit = intersectCircleRay(static_cast<const CircleCollider *>(collider), center, origin, dir, dLimit, limitTol,
-                                 hitDistance, hitPoint, hitNormal);
+        hit = intersectCircleRay(static_cast<const CircleCollider *>(collider), center, origin, dir, maxDist, maxTol,
+                                 dLimit, hitDistance, hitPoint, hitNormal);
     }
     else if (shape == ColliderType::BoxCollider)
     {
-        hit = intersectBoxRay(static_cast<const BoxCollider *>(collider), center, origin, dir, dLimit, limitTol,
-                              hitDistance, hitPoint, hitNormal);
+        hit = intersectBoxRay(static_cast<const BoxCollider *>(collider), center, origin, dir, maxDist, maxTol,
+                              dLimit, hitDistance, hitPoint, hitNormal);
     }
     if (!hit)
     {

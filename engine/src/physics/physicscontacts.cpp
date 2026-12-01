@@ -31,6 +31,10 @@ void PhysicsManager::reconcilePairSupport(ColliderPair *pair)
     auto *collision = pair->getCollision();
     auto *a = pair->getObjectA()->getAttachedRigidbody();
     auto *b = pair->getObjectB()->getAttachedRigidbody();
+    if (!isActiveSolverBody(a))
+        a = nullptr;
+    if (!isActiveSolverBody(b))
+        b = nullptr;
     const auto [supportsA, supportsB] = pairSupportFlags(pair, collision);
     reconcileSupportContribution(pair->contributedSupportBodyA, supportsA ? a : nullptr);
     reconcileSupportContribution(pair->contributedSupportBodyB, supportsB ? b : nullptr);
@@ -82,10 +86,11 @@ void PhysicsManager::refreshSolverParticipation(ColliderPair *pair, bool live)
     const auto response = live ? pair->getCollision()->getResolutionType() : Collision::NONE_COLLISIONS;
     auto *rbA = live ? pair->getObjectA()->getAttachedRigidbody() : nullptr;
     auto *rbB = live ? pair->getObjectB()->getAttachedRigidbody() : nullptr;
-    const bool solve = live && (response == Collision::DYNAMIC || response == Collision::KINEMATIC) &&
-                       ((rbA != nullptr && rbA->isMovingBody()) || (rbB != nullptr && rbB->isMovingBody()));
+    const bool bodiesActive = isActiveSolverBody(rbA) && isActiveSolverBody(rbB);
+    const bool solve = live && bodiesActive && (response == Collision::DYNAMIC || response == Collision::KINEMATIC) &&
+                       (rbA->isMovingBody() || rbB->isMovingBody());
 
-    updatePersistentIslandContact(pair, solve, response, rbA, rbB);
+    updatePersistentIslandContact(pair, solve, response, bodiesActive ? rbA : nullptr, bodiesActive ? rbB : nullptr);
 }
 
 void PhysicsManager::refreshSolverPairs(Collider *collider)

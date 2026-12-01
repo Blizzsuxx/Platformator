@@ -77,7 +77,8 @@ class AABB
     template <typename FnX, typename FnY> void runAxesInParallelOrSerial(bool parallel, FnX &&fnX, FnY &&fnY);
 
     void repairAxis(SegmentedIntervalList &list, platformator_detail::ProjectionAxisBinding &axisBinding);
-    bool tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched);
+    bool tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched,
+                            bool &outScanned);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
     std::vector<PairDelta> *getPairDeltaSink();
     void discardFailedAdd(ColliderBinding *binding) noexcept;

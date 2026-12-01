@@ -28,7 +28,8 @@ bool isBodyQuiet(const Rigidbody *body) noexcept
 // Island & Isolated Body Sleep Evaluation
 // ============================================================================
 
-void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta, SleepScratch &scratch,
+void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta,
+                                              bool hasMovingKinematics, SleepScratch &scratch,
                                               std::vector<Rigidbody *> &toSleep)
 {
     // Mixed island (some bodies supported, some unsupported): preserve exact sleep-candidate connectivity.
@@ -66,6 +67,32 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
         scratch.compTimer[root] = std::min(scratch.compTimer[root], body->getSleepTimer());
     }
 
+    if (hasMovingKinematics)
+    {
+        for (const ColliderPair *pair : island.contacts)
+        {
+            if (pair->getCollision() == nullptr)
+            {
+                continue;
+            }
+            const auto [rbA, rbB] = pairRigidbodies(pair);
+            if (rbA == nullptr || rbB == nullptr)
+            {
+                continue;
+            }
+            if (rbA->isMovingKinematic() && rbB->solverIslandId == island.id &&
+                rbB->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
+            {
+                scratch.compQuiet[scratch.dsu.find(rbB->solverIslandBodyIndex)] = 0;
+            }
+            if (rbB->isMovingKinematic() && rbA->solverIslandId == island.id &&
+                rbA->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
+            {
+                scratch.compQuiet[scratch.dsu.find(rbA->solverIslandBodyIndex)] = 0;
+            }
+        }
+    }
+
     for (size_t i = 0; i < bodyCount; ++i)
     {
         Rigidbody *body = island.bodies[i];
@@ -86,8 +113,8 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
     }
 }
 
-size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, double timeDelta, SleepScratch &scratch,
-                                           std::vector<Rigidbody *> &toSleep)
+size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
+                                           SleepScratch &scratch, std::vector<Rigidbody *> &toSleep)
 {
     size_t candidateCount = 0;
     bool quiet = true;
@@ -108,6 +135,22 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, doubl
 
     if (candidateCount == island.bodies.size())
     {
+        if (quiet && hasMovingKinematics)
+        {
+            for (const ColliderPair *pair : island.contacts)
+            {
+                if (pair->getCollision() == nullptr)
+                {
+                    continue;
+                }
+                const auto [rbA, rbB] = pairRigidbodies(pair);
+                if ((rbA != nullptr && rbA->isMovingKinematic()) || (rbB != nullptr && rbB->isMovingKinematic()))
+                {
+                    quiet = false;
+                    break;
+                }
+            }
+        }
         const double timer = quiet ? minTimer + timeDelta : 0.0;
         if (timer >= SLEEP_DELAY)
         {
@@ -126,7 +169,7 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, doubl
         return candidateCount;
     }
 
-    evaluateMixedIslandSleep(island, timeDelta, scratch, toSleep);
+    evaluateMixedIslandSleep(island, timeDelta, hasMovingKinematics, scratch, toSleep);
     return candidateCount;
 }
 
@@ -148,13 +191,14 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
     bodiesToSleep.clear();
     size_t visitedCandidates = 0;
     const bool runParallel = activeIslandIds.size() >= 32 && hasParallelPhysicsWorkers();
+    const bool hasMovingKinematics = !movingKinematicBodies.empty();
 
     if (!runParallel)
     {
         for (int32_t islandId : activeIslandIds)
         {
             visitedCandidates += evaluateIslandSleep(persistentIslands[static_cast<size_t>(islandId)], timeDelta,
-                                                     serialSleepScratch, bodiesToSleep);
+                                                     hasMovingKinematics, serialSleepScratch, bodiesToSleep);
         }
     }
     else
@@ -173,7 +217,8 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
                 for (size_t i = range.begin(); i != range.end(); ++i)
                 {
                     localCount += evaluateIslandSleep(persistentIslands[static_cast<size_t>(activeIslandIds[i])],
-                                                      timeDelta, localScratch, localScratch.toSleep);
+                                                      timeDelta, hasMovingKinematics, localScratch,
+                                                      localScratch.toSleep);
                 }
                 if (localCount > 0)
                 {

@@ -52,7 +52,7 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
         refreshSolverPairs(collider);
     }
 
-    if ((!live || body->getBodyType() != DYNAMIC) && body->solverIslandId != -1)
+    if ((!live || body->getBodyType() != DYNAMIC) && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID)
     {
         detachBodyFromPersistentIsland(body);
     }

@@ -13,7 +13,6 @@ class LocalSortArray
 {
   public:
     LocalSortArray(SegmentedIntervalList *owner);
-    LocalSortArray(LocalSortArray *other);
     LocalSortArray(const LocalSortArray &) = delete;
     LocalSortArray &operator=(const LocalSortArray &) = delete;
 

@@ -31,7 +31,7 @@ void SegmentedIntervalList::add(ProjectionAxisBinding *binding)
     catch (...)
     {
         // The interval has not yet contributed checkpoints or overlaps.
-        lowerProxy->getChunk()->remove(lowerProxy->getChunkIndex());
+        remove(lowerProxy->getChunk(), lowerProxy->getChunkIndex());
         throw;
     }
 
@@ -320,16 +320,10 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::getPreviousIndex(Loca
     }
 
     LocalSortArray *leftChunk = chunk->getLeftChunk();
-    while (leftChunk != nullptr)
+    if (leftChunk != nullptr)
     {
-        if (leftChunk->getSize() > 0)
-        {
-            return {leftChunk, leftChunk->getSize() - 1};
-        }
-
-        PLATFORMATOR_LOG("Warning: found an empty chunk while looking for the previous index, leftChunk: %p\n",
-                         leftChunk);
-        leftChunk = leftChunk->getLeftChunk();
+        assert(leftChunk->getSize() > 0);
+        return {leftChunk, leftChunk->getSize() - 1};
     }
 
     return {nullptr, SIZE_MAX};
@@ -348,16 +342,10 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::getNextIndex(LocalSor
     }
 
     LocalSortArray *rightChunk = chunk->getRightChunk();
-    while (rightChunk != nullptr)
+    if (rightChunk != nullptr)
     {
-        if (rightChunk->getSize() > 0)
-        {
-            return {rightChunk, 0};
-        }
-
-        PLATFORMATOR_LOG("Warning: found an empty chunk while looking for the next index, rightChunk: %p\n",
-                         rightChunk);
-        rightChunk = rightChunk->getRightChunk();
+        assert(rightChunk->getSize() > 0);
+        return {rightChunk, 0};
     }
 
     return {nullptr, SIZE_MAX};
@@ -556,6 +544,19 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
     Collider *colliderA = needsColliders ? leftProxy->getCollider() : nullptr;
     Collider *colliderB = needsColliders ? rightProxy->getCollider() : nullptr;
 
+    if (updateCheckpoints)
+    {
+        if (left.maximum)
+            leftChunk->addCheckpoint(colliderA);
+        else
+            leftChunk->removeCheckpoint(colliderA);
+
+        if (right.maximum)
+            leftChunk->removeCheckpoint(colliderB);
+        else
+            leftChunk->addCheckpoint(colliderB);
+    }
+
     if (changesOverlap && colliderA != colliderB)
     {
         if (left.maximum)
@@ -563,21 +564,6 @@ void SegmentedIntervalList::swap(ProjectionProxy *leftProxy, size_t leftProxyInd
         else
             owner->axisOverlapEnd(colliderA, colliderB);
     }
-
-    if (!updateCheckpoints)
-    {
-        return;
-    }
-
-    if (left.maximum)
-        leftChunk->addCheckpoint(colliderA);
-    else
-        leftChunk->removeCheckpoint(colliderA);
-
-    if (right.maximum)
-        leftChunk->removeCheckpoint(colliderB);
-    else
-        leftChunk->addCheckpoint(colliderB);
 }
 
 template <typename EmitFn>

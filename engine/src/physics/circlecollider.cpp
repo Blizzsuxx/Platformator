@@ -32,7 +32,8 @@ Component *CircleCollider::clone() const
 
 float CircleCollider::getRadius() const
 {
-    return radius * std::max(getGameObject()->getScale().x(), getGameObject()->getScale().y());
+    const GameObject *object = getGameObject();
+    return object ? radius * std::max(object->getScale().x(), object->getScale().y()) : radius;
 }
 
 void CircleCollider::setRadius(const float radius)

@@ -2,8 +2,6 @@
 
 #include <algorithm>
 
-#include <algorithm>
-
 #include "buildconfig.h"
 #include "physics/broadphase/segmentedintervallist.h"
 
@@ -11,12 +9,6 @@ LocalSortArray::LocalSortArray(SegmentedIntervalList *owner)
     : positions(), isMaxima(), array(), size(0), chunkListIndex(SIZE_MAX), checkpoints(), pendingCheckpointRemovals(),
       leftChunk(nullptr), rightChunk(nullptr), owner(owner)
 {
-}
-
-LocalSortArray::LocalSortArray(LocalSortArray *other)
-    : LocalSortArray(other->owner)
-{
-    initFromSplit(other);
 }
 
 void LocalSortArray::initFromSplit(LocalSortArray *other)
@@ -37,10 +29,15 @@ void LocalSortArray::initFromSplit(LocalSortArray *other)
     owner = other->owner;
     leftChunk = other;
     rightChunk = other->rightChunk;
-    pendingCheckpointRemovals.clear();
-    if (!trackCheckpoints)
+    if (trackCheckpoints)
+    {
+        pendingCheckpointRemovals = std::move(other->pendingCheckpointRemovals);
+        other->pendingCheckpointRemovals.clear();
+    }
+    else
     {
         checkpoints.clear();
+        pendingCheckpointRemovals.clear();
     }
 
     size = movedCount;

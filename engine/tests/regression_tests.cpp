@@ -680,7 +680,8 @@ void testLocalSortArrayFullChunkPolarity()
     left.add(&endpoints[0]);
     check(left, 0, MAX_CHUNK_SIZE);
 
-    LocalSortArray right(&left);
+    LocalSortArray right(&owner);
+    right.initFromSplit(&left);
     check(left, 0, MAX_CHUNK_SIZE / 2);
     check(right, MAX_CHUNK_SIZE / 2, MAX_CHUNK_SIZE);
     constexpr size_t removals = MAX_CHUNK_SIZE - CHUNK_MERGE_THRESHOLD;

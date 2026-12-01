@@ -23,8 +23,16 @@ class GridCell
     {
         key = newKey;
     }
+    bool isQueuedForEmpty() const noexcept
+    {
+        return queuedForEmpty;
+    }
     bool markQueuedForEmpty();
     void clearQueuedForEmpty();
+    bool isQueuedForOperations() const noexcept
+    {
+        return queuedForOperations;
+    }
     bool markQueuedForOperations();
     void queueRemoveCollider(Collider *collider);
     void queueAddCollider(Collider *collider);

@@ -10,6 +10,7 @@
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
 #include "core/membership.h"
+#include "core/vectorcapacity.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicstaskcontext.h"
 
@@ -160,7 +161,23 @@ void Grid::rebuildGridForCellSize(float newCellSize)
         return;
     }
 
+    // Validate new cell ranges before clearing the grid or queuing negative pair deltas.
+    try
+    {
+        forEachIndexParallelOrSerial(registered.size(), GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD,
+                                     [&](size_t i) { registered[i]->calculateGridCellRange(newCellSize); });
+    }
+    catch (const std::out_of_range &)
+    {
+        for (Collider *collider : registered)
+        {
+            collider->gridCellRangeCache = collider->gridCellRange;
+        }
+        return;
+    }
+
     // Cancel old cell witnesses so matching pairs survive intact with zero enter/exit churn.
+    pairDeltasPending = true;
     candidateCollisions.forEach([this](const ColliderPair &pair) {
         recordPairDelta(pair.getObjectA(), pair.getObjectB(), -pair.getWitnessCount());
     });
@@ -175,9 +192,6 @@ void Grid::rebuildGridForCellSize(float newCellSize)
     activeCellBounds = GridCellRange{};
     activeCellBoundsDirty = false;
     cellSize = newCellSize;
-
-    forEachIndexParallelOrSerial(registered.size(), GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD,
-                                 [&](size_t i) { registered[i]->calculateGridCellRange(cellSize); });
 
     for (Collider *collider : registered)
     {
@@ -398,9 +412,28 @@ void Grid::applyPairWitnessDelta(Collider *colliderA, Collider *colliderB, int d
     {
         ColliderPair *pair = candidateCollisions.findOrEmplace(colliderA, colliderB);
         const bool firstWitness = pair->getWitnessCount() == 0;
-        pair->addToWitnessCount(delta);
         if (firstWitness)
+        {
+            // Reserve both endpoints' adjacency storage and narrow-phase queue before publishing.
+            try
+            {
+                platformator_detail::reserveForAppend(pair->getObjectA()->adjacentPairs, 1);
+                platformator_detail::reserveForAppend(pair->getObjectB()->adjacentPairs, 1);
+                if (pairNeedsNarrowPhaseCheck(pair))
+                {
+                    platformator_detail::reserveForAppend(pendingNarrowPhasePairs, 1);
+                }
+            }
+            catch (...)
+            {
+                candidateCollisions.erase(colliderA, colliderB);
+                throw;
+            }
+            pair->addToWitnessCount(delta);
             registerCandidatePair(pair);
+            return;
+        }
+        pair->addToWitnessCount(delta);
         return;
     }
 
@@ -448,44 +481,66 @@ void Grid::unregisterCandidatePair(ColliderPair *pair)
         owner->removePair(pair);
 }
 
+bool Grid::hasPendingPairDeltas() const noexcept
+{
+    return pairDeltasPending;
+}
+
 void Grid::applyCollectedPairDeltas()
 {
-    size_t totalDeltas = 0;
+    if (scratch.pairDeltaCursor >= scratch.pairDeltas.size())
+    {
+        scratch.pairDeltas.clear();
+        scratch.pairDeltaCursor = 0;
+    }
+
+    size_t totalNewDeltas = 0;
     for (const auto &local : activePairDeltaCollector.localPairDeltas)
     {
-        totalDeltas += local.size();
+        totalNewDeltas += local.size();
     }
-    if (totalDeltas == 0)
+    if (totalNewDeltas > 0)
     {
+        if (scratch.pairDeltaCursor > 0)
+        {
+            scratch.pairDeltas.erase(scratch.pairDeltas.begin(),
+                                     scratch.pairDeltas.begin() + static_cast<std::ptrdiff_t>(scratch.pairDeltaCursor));
+            scratch.pairDeltaCursor = 0;
+        }
+        // Reserve before clearing per-thread buffers so allocation failure preserves all deltas for retry.
+        platformator_detail::reserveForAppend(scratch.pairDeltas, totalNewDeltas);
+        for (auto &local : activePairDeltaCollector.localPairDeltas)
+        {
+            scratch.pairDeltas.insert(scratch.pairDeltas.end(), local.begin(), local.end());
+            local.clear();
+        }
+        const auto deltaLess = [](const PairDelta &a, const PairDelta &b) {
+            if (a.sortKey != b.sortKey)
+                return a.sortKey < b.sortKey;
+            if (a.colliderA != b.colliderA)
+                return a.colliderA < b.colliderA;
+            return a.colliderB < b.colliderB;
+        };
+        if (scratch.pairDeltas.size() >= PAIR_DELTA_PARALLEL_SORT_THRESHOLD &&
+            PhysicsManager::hasParallelPhysicsWorkers())
+        {
+            tbb::parallel_sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
+        }
+        else
+        {
+            std::sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
+        }
+    }
+
+    if (scratch.pairDeltaCursor >= scratch.pairDeltas.size())
+    {
+        pairDeltasPending = false;
         return;
     }
-    scratch.pairDeltas.clear();
-    if (scratch.pairDeltas.capacity() < totalDeltas)
+
+    while (scratch.pairDeltaCursor < scratch.pairDeltas.size())
     {
-        scratch.pairDeltas.reserve(totalDeltas);
-    }
-    for (auto &local : activePairDeltaCollector.localPairDeltas)
-    {
-        scratch.pairDeltas.insert(scratch.pairDeltas.end(), local.begin(), local.end());
-        local.clear();
-    }
-    const auto deltaLess = [](const PairDelta &a, const PairDelta &b) {
-        if (a.sortKey != b.sortKey)
-            return a.sortKey < b.sortKey;
-        if (a.colliderA != b.colliderA)
-            return a.colliderA < b.colliderA;
-        return a.colliderB < b.colliderB;
-    };
-    if (scratch.pairDeltas.size() >= PAIR_DELTA_PARALLEL_SORT_THRESHOLD && PhysicsManager::hasParallelPhysicsWorkers())
-    {
-        tbb::parallel_sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
-    }
-    else
-    {
-        std::sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
-    }
-    for (size_t i = 0; i < scratch.pairDeltas.size();)
-    {
+        size_t i = scratch.pairDeltaCursor;
         const auto first = scratch.pairDeltas[i];
         int delta = 0;
         do
@@ -495,7 +550,11 @@ void Grid::applyCollectedPairDeltas()
                  scratch.pairDeltas[i].colliderB == first.colliderB);
         if (delta)
             applyPairWitnessDelta(first.colliderA, first.colliderB, delta);
+        scratch.pairDeltaCursor = i;
     }
+    scratch.pairDeltas.clear();
+    scratch.pairDeltaCursor = 0;
+    pairDeltasPending = false;
 }
 
 const Grid::CellMap &Grid::getCells() const
@@ -623,17 +682,19 @@ void Grid::syncColliderInternal(Collider *collider)
 
 void Grid::queueForEmptyCheck(GridCell *cell)
 {
-    if (!cell->markQueuedForEmpty())
+    if (cell->isQueuedForEmpty())
     {
         return;
     }
 
     potentiallyEmptyCells.push_back(cell);
+    cell->markQueuedForEmpty();
 }
 
 void Grid::flushPendingCellUpdates()
 {
-    if (pendingColliderOperations.empty() && cellsWithOperations.empty() && potentiallyEmptyCells.empty())
+    if (pendingColliderOperations.empty() && cellsWithOperations.empty() && potentiallyEmptyCells.empty() &&
+        !hasPendingPairDeltas())
         return;
 
     platformator_detail::runPhysicsWork([&] { flushPendingWork(); });
@@ -947,7 +1008,11 @@ void Grid::flushPendingWork()
 
     if (!cellsWithOperations.empty())
     {
+        pairDeltasPending = true;
         flushDirtyCells(opCount);
+    }
+    if (hasPendingPairDeltas())
+    {
         applyCollectedPairDeltas();
     }
     reclaimEmptyCellsAndMaybeResize();
@@ -1031,18 +1096,20 @@ void Grid::clearAll()
     }
     activeCellBounds = GridCellRange{};
     activeCellBoundsDirty = false;
+    pairDeltasPending = false;
     cellSize = GRID_CELL_SIZE;
     resizeCooldown = 0;
 }
 
 void Grid::queueForOperations(GridCell *cell)
 {
-    if (!cell->markQueuedForOperations())
+    if (cell->isQueuedForOperations())
     {
         return;
     }
 
     cellsWithOperations.push_back(cell);
+    cell->markQueuedForOperations();
 }
 
 void Grid::queueAddCollider(Collider *collider)

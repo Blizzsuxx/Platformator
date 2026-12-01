@@ -910,6 +910,24 @@ void testObliqueTangentCircles()
                 runtime.raycastAll({0.0f, 0.0f}, {3.0f, 4.0f}, 60.0f).empty(),
             "Nearby non-tangent circles shifted 1e-3 away must miss cleanly");
 }
+
+void testPrunedLimitDoesNotClampFartherCollider()
+{
+    platformator::Runtime runtime(physicsOnly());
+    // Create the farther collider first so it gets a lower ID than the origin-containing collider.
+    // Using width 2e-6f (halfW 1e-6f) places its left face at ~5e-9f > 0 in float precision.
+    auto *fartherObj =
+        runtime.createGameObject()->setPosition({1e-6f + 5e-9f, 0.0f})->addComponent<BoxCollider>(2e-6f, 20.0f);
+    auto *originObj = runtime.createGameObject()->setPosition({0.0f, 0.0f})->addComponent<BoxCollider>(20.0f, 20.0f);
+    runtime.simulateFrame(dt);
+
+    const auto single = runtime.raycast({0.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
+    const auto all = runtime.raycastAll({0.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
+    require(single.has_value() && all.size() == 2, "Expected both colliders to be hit by raycastAll");
+    require(single->gameObject == originObj && all.front().gameObject == originObj &&
+                all[1].gameObject == fartherObj && all[1].distance > 0.0f,
+            "Pruned search limit must not clamp a farther lower-ID collider down to best.distance");
+}
 } // namespace
 
 int main()
@@ -933,6 +951,7 @@ int main()
         testSimultaneousGridCornerCrossings();
         testRaycastNearGridIndexLimits();
         testObliqueTangentCircles();
+        testPrunedLimitDoesNotClampFartherCollider();
         std::cout << "[PASS] raycast tests\n";
         return 0;
     }

@@ -108,6 +108,7 @@ private:
 #endif
     void flushPendingColliderOperations();
     void clearAll();
+    void detachRetiredBody(Rigidbody *body);
 
     // Pair-ordered (handle order) endpoint rigidbodies using cached island pointers when valid.
     static std::pair<Rigidbody *, Rigidbody *> pairRigidbodies(const ColliderPair *pair) noexcept
@@ -137,6 +138,12 @@ private:
         return {supportsA, supportsB};
     }
 
+    static bool isActiveSolverBody(const Rigidbody *rb) noexcept
+    {
+        return rb != nullptr && rb->getIsRegisteredInPhysicsManager() && !rb->isRetired() &&
+               rb->getGameObject() != nullptr && rb->getGameObject()->getActive();
+    }
+
     // Reference/incident-ordered contact endpoints (collision->getNormal() points refBody -> incBody).
     struct SolverContactPair
     {
@@ -152,12 +159,18 @@ private:
         {
             return false;
         }
-        const auto [rbA, rbB] = pairRigidbodies(pair);
-        if (rbA == nullptr || rbB == nullptr)
+        const Collider *a = pair->getObjectA();
+        const Collider *b = pair->getObjectB();
+        if (a->isRetired() || b->isRetired() || !a->getIsOwnerActive() || !b->getIsOwnerActive())
         {
             return false;
         }
-        const bool refIsA = out.collision->getReferenceObject() == pair->getObjectA();
+        const auto [rbA, rbB] = pairRigidbodies(pair);
+        if (!isActiveSolverBody(rbA) || !isActiveSolverBody(rbB))
+        {
+            return false;
+        }
+        const bool refIsA = out.collision->getReferenceObject() == a;
         out.refBody = refIsA ? rbA : rbB;
         out.incBody = refIsA ? rbB : rbA;
         return true;
@@ -550,16 +563,16 @@ private:
     void wakePersistentIslandEndpoints();
     static void clearIslandColorGraph(PersistentIsland &island);
     static void insertContactIntoColorGraph(IslandColorGraph &graph, ColliderPair *pair);
-    static void removeContactFromColorGraph(IslandColorGraph &graph, ColliderPair *pair);
+    static void removeContactFromColorGraph(IslandColorGraph &graph, int32_t islandId, ColliderPair *pair);
     static void ensureIslandColorGraph(PersistentIsland &island);
 
     // ------------------------------------------------------------------------
     // Sleeping Evaluation
     // ------------------------------------------------------------------------
-    static size_t evaluateIslandSleep(const PersistentIsland &island, double timeDelta, SleepScratch &scratch,
-                                      std::vector<Rigidbody *> &toSleep);
-    static void evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta, SleepScratch &scratch,
-                                         std::vector<Rigidbody *> &toSleep);
+    static size_t evaluateIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
+                                      SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
+    static void evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
+                                         SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
 
     // ------------------------------------------------------------------------
     // Soft-Contact Solver (Scalar, 8-Wide Island Group, & Graph-Colored)

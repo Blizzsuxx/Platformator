@@ -64,6 +64,7 @@ void PhysicsManager::clearIslandColorGraph(PersistentIsland &island)
     {
         pair->solverColor = ColliderPair::UNCOLORED;
         pair->solverColorSlot = ColliderPair::INVALID_INDEX;
+        pair->solverColoredMask = 0;
     }
     island.colorGraph.reset();
 }
@@ -97,10 +98,11 @@ void PhysicsManager::insertContactIntoColorGraph(IslandColorGraph &graph, Collid
     auto &bucket = graph.buckets[color];
     pair->solverColor = color;
     pair->solverColorSlot = static_cast<uint32_t>(bucket.size());
+    pair->solverColoredMask = (dynA ? 1u : 0u) | (dynB ? 2u : 0u);
     bucket.push_back(pair);
 }
 
-void PhysicsManager::removeContactFromColorGraph(IslandColorGraph &graph, ColliderPair *pair)
+void PhysicsManager::removeContactFromColorGraph(IslandColorGraph &graph, int32_t islandId, ColliderPair *pair)
 {
     const uint8_t color = pair->solverColor;
     if (color == ColliderPair::UNCOLORED)
@@ -120,17 +122,19 @@ void PhysicsManager::removeContactFromColorGraph(IslandColorGraph &graph, Collid
         }
         bucket.pop_back();
     }
+    const uint8_t coloredMask = pair->solverColoredMask;
     pair->solverColor = ColliderPair::UNCOLORED;
     pair->solverColorSlot = ColliderPair::INVALID_INDEX;
+    pair->solverColoredMask = 0;
     if (color < IslandColorGraph::MAX_PARALLEL_COLORS)
     {
         const uint32_t clearMask = ~(1u << color);
         const auto [rbA, rbB] = pairRigidbodies(pair);
-        if (rbA != nullptr && rbA->getBodyType() == BodyType::DYNAMIC)
+        if ((coloredMask & 1u) != 0 && rbA != nullptr && rbA->solverIslandId == islandId)
         {
             rbA->solverColorMask &= clearMask;
         }
-        if (rbB != nullptr && rbB->getBodyType() == BodyType::DYNAMIC)
+        if ((coloredMask & 2u) != 0 && rbB != nullptr && rbB->solverIslandId == islandId)
         {
             rbB->solverColorMask &= clearMask;
         }
@@ -152,6 +156,7 @@ void PhysicsManager::ensureIslandColorGraph(PersistentIsland &island)
     {
         pair->solverColor = ColliderPair::UNCOLORED;
         pair->solverColorSlot = ColliderPair::INVALID_INDEX;
+        pair->solverColoredMask = 0;
         insertContactIntoColorGraph(*island.colorGraph, pair);
     }
 }
@@ -192,6 +197,7 @@ void PhysicsManager::recyclePersistentIsland(int32_t islandId)
         pair->solverIslandContactIndex = ColliderPair::INVALID_INDEX;
         pair->solverColor = ColliderPair::UNCOLORED;
         pair->solverColorSlot = ColliderPair::INVALID_INDEX;
+        pair->solverColoredMask = 0;
         pair->cachedRbA = nullptr;
         pair->cachedRbB = nullptr;
     }
@@ -224,6 +230,14 @@ void PhysicsManager::addBodyToPersistentIsland(PersistentIsland &island, Rigidbo
     body->solverIslandId = island.id;
     body->solverIslandBodyIndex = static_cast<uint32_t>(island.bodies.size());
     island.bodies.push_back(body);
+}
+
+void PhysicsManager::detachRetiredBody(Rigidbody *body)
+{
+    if (body != nullptr && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID)
+    {
+        detachBodyFromPersistentIsland(body);
+    }
 }
 
 void PhysicsManager::detachBodyFromPersistentIsland(Rigidbody *body)
@@ -318,7 +332,7 @@ void PhysicsManager::removeContactFromPersistentIsland(ColliderPair *pair)
     PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
     if (island.colorGraph)
     {
-        removeContactFromColorGraph(*island.colorGraph, pair);
+        removeContactFromColorGraph(*island.colorGraph, islandId, pair);
     }
     membership(island.contacts, pair, &ColliderPair::solverIslandContactIndex, false);
     pair->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
@@ -373,7 +387,10 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
     {
         const bool matchA = !dynA || rbA->solverIslandId == existingId;
         const bool matchB = !dynB || rbB->solverIslandId == existingId;
-        if (matchA && matchB)
+        const uint8_t desiredColoredMask = (dynA ? 1u : 0u) | (dynB ? 2u : 0u);
+        const bool colorValid = !persistentIslands[static_cast<size_t>(existingId)].colorGraph ||
+                                pair->solverColoredMask == desiredColoredMask;
+        if (matchA && matchB && colorValid)
         {
             pair->cachedRbA = rbA;
             pair->cachedRbB = rbB;
@@ -579,7 +596,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         {
             if (contactComponents[i] != primaryComp)
             {
-                removeContactFromColorGraph(*preservedColorGraph, remainingContacts[i]);
+                removeContactFromColorGraph(*preservedColorGraph, islandId, remainingContacts[i]);
             }
         }
     }

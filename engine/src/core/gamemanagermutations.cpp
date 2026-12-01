@@ -323,6 +323,10 @@ void GameManager::deleteRetiredEntities()
 {
     for (auto *component : retiredComponents)
     {
+        if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+        {
+            physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
+        }
         registry.erase(*component);
         delete component;
     }
@@ -334,6 +338,10 @@ void GameManager::deleteRetiredEntities()
         {
             if (component)
             {
+                if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+                {
+                    physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
+                }
                 registry.erase(*component);
             }
         }

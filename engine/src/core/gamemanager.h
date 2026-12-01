@@ -210,7 +210,6 @@ class GameManager
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
     [[noreturn]] void throwCannotMutate() const;
-    void registerGameObjectSubtree(GameObject *gameObject);
     void registerGameObjectSubtree(std::span<GameObject *const> subtree);
     void removeGameObject(GameObject *gameObject);
     void startDeletingGameObject(GameObject *gameObject);
@@ -228,12 +227,14 @@ class GameManager
     void registerComponentIdentity(Component *component);
     void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
     void queueReconciliation(Component *component);
+    void reserveActivationWork(GameObject &object);
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
     void setComponentSystemsRegistration(Component *component, bool registered);
 
     // Transform synchronization
     void queueTransform(GameObject *object, bool refreshImmediate = true);
+    void reserveTransformWork(const GameObject &object);
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();
     void synchronizeSubtree(GameObject *object);

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <stdexcept>
 
 #include "platformator/sprite.h"
 #include "platformator/texturewrapper.h"
@@ -90,6 +92,8 @@ void Animator::resume()
 
 void Animator::setPlaybackSpeed(float playbackSpeed)
 {
+    if (!std::isfinite(playbackSpeed))
+        throw std::invalid_argument("Animation playback speed must be finite");
     this->playbackSpeed = std::max(0.0f, playbackSpeed);
 }
 
@@ -101,9 +105,14 @@ void Animator::update(double timeDelta)
         return;
     }
 
-    accumulatedTime += timeDelta * static_cast<double>(playbackSpeed);
+    const double elapsed = accumulatedTime + timeDelta * static_cast<double>(playbackSpeed);
+    if (!std::isfinite(elapsed))
+        throw std::overflow_error("Animation elapsed time must be finite");
+    accumulatedTime = elapsed;
 
-    while (playing && getIsCallbackEligible())
+    // Keep representable backlog for the next update while bounding callbacks in a single update.
+    constexpr size_t maxFrameTransitions = 1024;
+    for (size_t transitions = 0; transitions < maxFrameTransitions && playing && getIsCallbackEligible(); ++transitions)
     {
         assert(!isRetired() && getGameObject()->getActive());
         const double frameDuration = getCurrentFrameDuration();
@@ -112,7 +121,13 @@ void Animator::update(double timeDelta)
             break;
         }
 
-        accumulatedTime -= frameDuration;
+        const double remaining = accumulatedTime - frameDuration;
+        if (remaining == accumulatedTime)
+        {
+            accumulatedTime = 0.0;
+            throw std::overflow_error("Animation elapsed time cannot advance by one frame");
+        }
+        accumulatedTime = remaining;
         advanceFrame();
     }
 }

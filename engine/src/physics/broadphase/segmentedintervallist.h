@@ -89,6 +89,8 @@ class SegmentedIntervalList
     }
 
   private:
+    friend class AABB;
+
     static constexpr size_t BULK_CHUNK_FILL = 24;
 
     template <typename EmitFn>
@@ -103,6 +105,7 @@ class SegmentedIntervalList
     void add(platformator_detail::ProjectionProxy *element, size_t chunkIndex);
     void remove(platformator_detail::ProjectionProxy *element);
     void remove(LocalSortArray *array, size_t index);
+    void discardFailedAdd(platformator_detail::ProjectionAxisBinding &binding) noexcept;
     std::pair<LocalSortArray *, size_t> getPreviousIndex(LocalSortArray *chunk, size_t index) const;
     std::pair<LocalSortArray *, size_t> getNextIndex(LocalSortArray *chunk, size_t index) const;
 

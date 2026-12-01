@@ -195,30 +195,34 @@ void Template::loadFromJsonDocument(const nlohmann::json &document, GameManager 
     platformator_detail::validateObjectSubtreeIds(rootRecord, fileIds, nextFileId);
     objects.reserve(fileIds.size());
 
-    struct BuildState
+    struct TemplateObjectSink final : platformator_detail::SubtreeBuildSink
     {
+        explicit TemplateObjectSink(std::vector<std::unique_ptr<GameObject, ObjectDeleter>> &objects) : objects(objects)
+        {
+        }
+
+        GameObject *allocateStagedObject() override
+        {
+            std::unique_ptr<GameObject, ObjectDeleter> object(new GameObject());
+            GameObject *raw = object.get();
+            objects.push_back(std::move(object));
+            return raw;
+        }
+
+        void addIdentity(BaseObject &object, platformator_detail::ObjectKind kind) override
+        {
+            protoKinds.emplace(object.getId(), kind);
+        }
+
         std::vector<std::unique_ptr<GameObject, ObjectDeleter>> &objects;
         std::unordered_map<int, platformator_detail::ObjectKind> protoKinds;
     };
-    BuildState buildState{objects, {}};
-    buildState.protoKinds.reserve(fileIds.size());
-
-    const platformator_detail::SubtreeBuildSink sink{
-        &buildState,
-        [](void *context) -> GameObject * {
-            auto *state = static_cast<BuildState *>(context);
-            std::unique_ptr<GameObject, ObjectDeleter> object(new GameObject());
-            GameObject *raw = object.get();
-            state->objects.push_back(std::move(object));
-            return raw;
-        },
-        [](void *context, BaseObject &object, platformator_detail::ObjectKind kind) {
-            static_cast<BuildState *>(context)->protoKinds.emplace(object.getId(), kind);
-        }};
+    TemplateObjectSink sink(objects);
+    sink.protoKinds.reserve(fileIds.size());
 
     retainedAssets = std::make_unique<platformator_detail::AssetRetentionLedger>();
-    TemplateBuildResolver buildResolver(manager, buildState.protoKinds, invalidInternalReferenceError, *retainedAssets);
-    platformator_detail::buildObjectSubtree(rootRecord, buildResolver, sink, nullptr);
+    TemplateBuildResolver buildResolver(manager, sink.protoKinds, invalidInternalReferenceError, *retainedAssets);
+    platformator_detail::buildObjectSubtree(rootRecord, buildResolver, sink);
 
     hasScripts = false;
     for (const auto &object : objects)

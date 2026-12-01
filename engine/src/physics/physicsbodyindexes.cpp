@@ -6,11 +6,15 @@
 
 void PhysicsManager::reserveAttachmentWork(Rigidbody *old, Collider *collider)
 {
-    using platformator_detail::reserveForAppend;
-    if (old && old->getIsRegisteredInPhysicsManager() && old->participationQueueIndex == Rigidbody::INVALID_INDEX)
-        reserveForAppend(pendingBodyChanges, 1);
+    reserveBodyParticipationChange(old);
     if (collider && collider->getIsRegisteredInPhysicsManager() && collider->gridQueueIndex == Collider::INVALID_INDEX)
-        reserveForAppend(grid.pendingColliderOperations, 1);
+        platformator_detail::reserveForAppend(grid.pendingColliderOperations, 1);
+}
+
+void PhysicsManager::reserveBodyParticipationChange(const Rigidbody *body)
+{
+    if (body && body->getIsRegisteredInPhysicsManager() && body->participationQueueIndex == Rigidbody::INVALID_INDEX)
+        platformator_detail::reserveForAppend(pendingBodyChanges, 1);
 }
 
 void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)

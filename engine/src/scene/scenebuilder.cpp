@@ -48,14 +48,13 @@ void validateObjectSubtreeIds(const Json &record, std::unordered_set<int> &ids, 
 }
 
 GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolver &resolver,
-                               const SubtreeBuildSink &sink, GameObject *parent)
+                               SubtreeBuildSink &sink, GameObject *parent)
 {
-    auto *object = sink.allocateObject(sink.context);
+    auto *object = sink.allocateStagedObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());
     object->setTag(record.at("tag").get<std::string>());
-    if (sink.onIdentity)
-        sink.onIdentity(sink.context, *object, Kind::GameObject);
+    sink.addIdentity(*object, Kind::GameObject);
     if (parent != nullptr)
         parent->addChild(object);
     const auto position = record.at("position").get<Eigen::Vector2f>();
@@ -70,8 +69,7 @@ GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolv
         auto component = deserializeComponent(entry, resolver);
         object->addComponent(component.get());
         auto *raw = component.release();
-        if (sink.onIdentity)
-            sink.onIdentity(sink.context, *raw, componentObjectKind(*raw));
+        sink.addIdentity(*raw, componentObjectKind(*raw));
     }
     for (const auto &child : record.at("children"))
         buildObjectSubtree(child, resolver, sink, object);
@@ -123,17 +121,6 @@ GameObject *SceneBuildContext::allocateStagedObject()
     return object;
 }
 
-GameObject *SceneBuildContext::buildObject(const Json &record, GameObject *parent)
-{
-    const platformator_detail::SubtreeBuildSink sink{
-        this,
-        [](void *context) -> GameObject * { return static_cast<SceneBuildContext *>(context)->allocateStagedObject(); },
-        [](void *context, BaseObject &obj, Kind kind) {
-            static_cast<SceneBuildContext *>(context)->addIdentity(obj, kind);
-        }};
-    return platformator_detail::buildObjectSubtree(record, *this, sink, parent);
-}
-
 void SceneBuildContext::prepare(const Scene &scene)
 {
     prepare(scene.filePath);
@@ -156,7 +143,7 @@ void SceneBuildContext::prepare(const std::string &sceneFilePath)
         ids.reserve(fileIds.size() + 2);
         objects.reserve(fileIds.size());
         for (const auto &record : document)
-            buildObject(record);
+            platformator_detail::buildObjectSubtree(record, *this, *this);
         bool camera = false;
         for (auto *object : objects)
             camera |= object->getActive() && object->getComponent<Camera>();

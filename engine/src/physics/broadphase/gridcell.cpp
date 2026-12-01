@@ -88,6 +88,11 @@ inline bool isColliderInactiveForCell(const Collider *collider) noexcept
 void GridCell::flushPendingOperations()
 {
     aabb.beginDeltaBatch();
+    struct EndDeltaBatch
+    {
+        AABB &aabb;
+        ~EndDeltaBatch() { aabb.endDeltaBatch(); }
+    } endDeltaBatch{aabb};
     if (!collidersToRemove.empty())
     {
         aabb.removeBatch(collidersToRemove);
@@ -112,6 +117,5 @@ void GridCell::flushPendingOperations()
         collidersToAdd.clear();
     }
 
-    aabb.endDeltaBatch();
     clearQueuedForOperations();
 }

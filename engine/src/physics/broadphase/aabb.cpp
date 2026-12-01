@@ -1,4 +1,5 @@
 #include "physics/broadphase/aabb.h"
+#include "core/vectorcapacity.h"
 #include "physics/broadphase/grid.h"
 #include "physics/physicsmanager.h"
 
@@ -53,8 +54,39 @@ void AABB::add(Collider *element)
     {
         return;
     }
-    intervalListX.add(&binding->xBinding);
-    intervalListY.add(&binding->yBinding);
+    std::vector<PairDelta> *sink = nullptr;
+    size_t firstDelta = 0;
+    try
+    {
+        sink = getPairDeltaSink();
+        firstDelta = sink ? sink->size() : 0;
+        intervalListX.add(&binding->xBinding);
+        intervalListY.add(&binding->yBinding);
+    }
+    catch (...)
+    {
+        if (sink)
+        {
+            discardAddedPairs(std::span(*sink).subspan(firstDelta));
+            sink->resize(firstDelta);
+        }
+        discardFailedAdd(binding);
+        throw;
+    }
+}
+
+void AABB::discardFailedAdd(ColliderBinding *binding) noexcept
+{
+    intervalListX.discardFailedAdd(binding->xBinding);
+    intervalListY.discardFailedAdd(binding->yBinding);
+    bindingMap.erase(binding->collider);
+    bindingPool.destroy(binding);
+}
+
+void AABB::discardAddedPairs(std::span<const PairDelta> deltas) noexcept
+{
+    for (const auto &delta : deltas)
+        pairsWithBothAxisOverlapping.erase(PairKey(delta.colliderA, delta.colliderB));
 }
 
 template <typename FnX, typename FnY>
@@ -62,13 +94,18 @@ void AABB::runAxesInParallelOrSerial(bool parallel, FnX &&fnX, FnY &&fnY)
 {
     if (parallel && PhysicsManager::hasParallelPhysicsWorkers())
     {
-        const bool hadSink = activeDeltaSink != nullptr;
+        auto *savedSink = activeDeltaSink;
         activeDeltaSink = nullptr;
-        tbb::parallel_invoke(std::forward<FnX>(fnX), std::forward<FnY>(fnY));
-        if (hadSink)
+        try
         {
-            beginDeltaBatch();
+            tbb::parallel_invoke(std::forward<FnX>(fnX), std::forward<FnY>(fnY));
         }
+        catch (...)
+        {
+            activeDeltaSink = savedSink;
+            throw;
+        }
+        activeDeltaSink = savedSink;
     }
     else
     {
@@ -91,60 +128,81 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
     const bool wasEmpty = getIsEmpty();
     std::vector<ColliderBinding *> added;
     added.reserve(colliders.size());
-    for (Collider *collider : colliders)
+    // Only X emits deltas. Stage them until both axes finish, even if X runs on another worker.
+    std::vector<PairDelta> deltas;
+    auto *savedSink = activeDeltaSink;
+    try
     {
-        ColliderBinding *binding = bindingMap.emplaceIfAbsent(collider, [&]() { return bindingPool.create(collider); });
-        if (binding != nullptr)
+        for (Collider *collider : colliders)
         {
-            added.push_back(binding);
+            auto *binding = bindingMap.emplaceIfAbsent(collider, [&]() { return bindingPool.create(collider); });
+            if (binding)
+                added.push_back(binding);
         }
-    }
-    if (added.empty())
-    {
-        return;
-    }
-
-    if (wasEmpty)
-    {
-        std::vector<platformator_detail::ProjectionProxy *> xProxies;
-        std::vector<platformator_detail::ProjectionProxy *> yProxies;
-        xProxies.reserve(added.size() * 2);
-        yProxies.reserve(added.size() * 2);
-        for (ColliderBinding *binding : added)
+        if (added.empty())
+            return;
+        if (wasEmpty)
         {
-            xProxies.push_back(&binding->xBinding.minProxy);
-            xProxies.push_back(&binding->xBinding.maxProxy);
-            yProxies.push_back(&binding->yBinding.minProxy);
-            yProxies.push_back(&binding->yBinding.maxProxy);
-        }
-
-        runAxesInParallelOrSerial(
-            added.size() >= 64,
-            [&]() {
-                std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
-                intervalListX.addBulkEmpty(xProxies);
-            },
-            [&]() {
-                std::sort(yProxies.begin(), yProxies.end(), proxySortLess);
-                intervalListY.addBulkEmpty(yProxies);
-            });
-        return;
-    }
-
-    runAxesInParallelOrSerial(
-        added.size() >= 64,
-        [&]() {
+            std::vector<platformator_detail::ProjectionProxy *> xProxies;
+            std::vector<platformator_detail::ProjectionProxy *> yProxies;
+            xProxies.reserve(added.size() * 2);
+            yProxies.reserve(added.size() * 2);
             for (ColliderBinding *binding : added)
             {
-                intervalListX.add(&binding->xBinding);
+                xProxies.push_back(&binding->xBinding.minProxy);
+                xProxies.push_back(&binding->xBinding.maxProxy);
+                yProxies.push_back(&binding->yBinding.minProxy);
+                yProxies.push_back(&binding->yBinding.maxProxy);
             }
-        },
-        [&]() {
-            for (ColliderBinding *binding : added)
-            {
-                intervalListY.add(&binding->yBinding);
-            }
-        });
+
+            runAxesInParallelOrSerial(
+                added.size() >= 64,
+                [&] {
+                    activeDeltaSink = &deltas;
+                    std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
+                    intervalListX.addBulkEmpty(xProxies);
+                },
+                [&] {
+                    std::sort(yProxies.begin(), yProxies.end(), proxySortLess);
+                    intervalListY.addBulkEmpty(yProxies);
+                });
+        }
+        else
+        {
+            runAxesInParallelOrSerial(
+                added.size() >= 64,
+                [&] {
+                    activeDeltaSink = &deltas;
+                    for (auto *binding : added)
+                        intervalListX.add(&binding->xBinding);
+                },
+                [&] {
+                    for (auto *binding : added)
+                        intervalListY.add(&binding->yBinding);
+                });
+        }
+
+        activeDeltaSink = savedSink;
+        if (!deltas.empty())
+        {
+            auto &sink = *getPairDeltaSink();
+            platformator_detail::reserveForAppend(sink, deltas.size());
+            sink.insert(sink.end(), deltas.begin(), deltas.end());
+        }
+    }
+    catch (...)
+    {
+        activeDeltaSink = savedSink;
+        discardAddedPairs(deltas);
+        for (auto *binding : added)
+            discardFailedAdd(binding);
+        throw;
+    }
+}
+
+std::vector<PairDelta> *AABB::getPairDeltaSink()
+{
+    return activeDeltaSink ? activeDeltaSink : owner ? &owner->getLocalPairDeltaSink() : nullptr;
 }
 
 void AABB::beginDeltaBatch()
@@ -377,9 +435,18 @@ void AABB::axisOverlapBegin(Collider *colliderA, Collider *colliderB)
         return;
     }
 
-    if (pairsWithBothAxisOverlapping.insert(PairKey(colliderA, colliderB)))
+    const PairKey pair(colliderA, colliderB);
+    if (pairsWithBothAxisOverlapping.insert(pair))
     {
-        recordDelta(colliderA, colliderB, 1);
+        try
+        {
+            recordDelta(colliderA, colliderB, 1);
+        }
+        catch (...)
+        {
+            pairsWithBothAxisOverlapping.erase(pair);
+            throw;
+        }
     }
 }
 

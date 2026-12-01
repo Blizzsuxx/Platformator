@@ -129,28 +129,6 @@ void GameManager::destroyGameObject(GameObject *gameObject)
     flushIfIdle();
 }
 
-void GameManager::registerGameObjectSubtree(GameObject *gameObject)
-{
-    if (gameObject == nullptr || gameObject->getIsRegisteredInGameManager())
-    {
-        return;
-    }
-
-    std::vector<GameObject *> subtree;
-    subtree.push_back(gameObject);
-    for (size_t i = 0; i < subtree.size(); ++i)
-    {
-        for (GameObject *child : subtree[i]->getChildren())
-        {
-            if (child != nullptr && !child->getIsRegisteredInGameManager())
-            {
-                subtree.push_back(child);
-            }
-        }
-    }
-    registerGameObjectSubtree(std::span<GameObject *const>(subtree));
-}
-
 void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree)
 {
     if (subtree.empty())

@@ -42,10 +42,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
             uint32_t &mapped = localIndices[rb->solverIslandBodyIndex];
             if (mapped == UNMAPPED_SOLVER_BODY)
             {
-                mapped = static_cast<uint32_t>(bodies.size());
-                bodies.push_back(makeDynamicBodyState(rb));
-                bodyForces.push_back(makeBodyForce(rb));
-                writable.push_back(WritableSolverBody{mapped, rb});
+                mapped = appendDynamicSolverBody(rb, bodies, bodyForces, writable);
             }
             return mapped;
         }
@@ -56,11 +53,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
                 return entry.localIndex;
             }
         }
-        const uint32_t localIdx = static_cast<uint32_t>(bodies.size());
-        bodies.push_back(makeDynamicBodyState(rb));
-        bodyForces.push_back(makeBodyForce(rb));
-        writable.push_back(WritableSolverBody{localIdx, rb});
-        return localIdx;
+        return appendDynamicSolverBody(rb, bodies, bodyForces, writable);
     };
 
     bool anyRestitution = false;

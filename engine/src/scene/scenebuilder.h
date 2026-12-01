@@ -16,18 +16,20 @@ namespace platformator_detail
 {
 void validateObjectSubtreeIds(const nlohmann::json &record, std::unordered_set<int> &ids, int64_t &nextFileId);
 
-struct SubtreeBuildSink
+class SubtreeBuildSink
 {
-    void *context = nullptr;
-    GameObject *(*allocateObject)(void *context) = nullptr;
-    void (*onIdentity)(void *context, BaseObject &object, ObjectKind kind) = nullptr;
+  public:
+    virtual ~SubtreeBuildSink() = default;
+    virtual GameObject *allocateStagedObject() = 0;
+    virtual void addIdentity(BaseObject &object, ObjectKind kind) = 0;
 };
 
 GameObject *buildObjectSubtree(const nlohmann::json &record, platformator::ReferenceResolver &resolver,
-                               const SubtreeBuildSink &sink, GameObject *parent = nullptr);
+                               SubtreeBuildSink &sink, GameObject *parent = nullptr);
 } // namespace platformator_detail
 
-class SceneBuildContext : public platformator_detail::RetainingReferenceResolver
+class SceneBuildContext : public platformator_detail::RetainingReferenceResolver,
+                          private platformator_detail::SubtreeBuildSink
 {
     friend class GameManager;
 
@@ -40,9 +42,8 @@ class SceneBuildContext : public platformator_detail::RetainingReferenceResolver
     BaseObject *findHandle(platformator::ObjectHandle handle, platformator_detail::ObjectKind kind) override;
 
   private:
-    GameObject *allocateStagedObject();
-    GameObject *buildObject(const nlohmann::json &record, GameObject *parent = nullptr);
-    void addIdentity(BaseObject &object, platformator_detail::ObjectKind kind);
+    GameObject *allocateStagedObject() override;
+    void addIdentity(BaseObject &object, platformator_detail::ObjectKind kind) override;
     std::string path;
     std::vector<GameObject *> objects;
     platformator_detail::FlatIdMap ids;

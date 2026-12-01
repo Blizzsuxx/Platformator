@@ -1,6 +1,7 @@
 #include "test_support.h"
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <platformator/animator.h>
 #include <platformator/boxcollider.h>
 #include <platformator/objectreference.h>
@@ -379,6 +380,34 @@ void animationMutation()
     require(callbacks == 2 && appended == 0 && !owner->getComponent<Animator>(),
             "Animation callbacks need stable storage and retirement gates");
 }
+
+void animationCatchUpMakesProgress()
+{
+    AnimationClip clip({AnimationFrame(nullptr, 0.1f)}, true);
+    platformator::Runtime runtime;
+    auto *animator = runtime.createGameObject()->addComponent<Animator>()->getComponent<Animator>();
+    int callbacks = 0;
+    animator->addOnClipEndCallback([&] {
+        if (++callbacks == 2)
+            throw std::runtime_error("Animation continued looping without consuming elapsed time");
+    });
+    animator->play(&clip);
+    animator->setPlaybackSpeed(std::numeric_limits<float>::max());
+
+    bool rejected = false;
+    try
+    {
+        runtime.simulateFrame(0.125);
+    }
+    catch (const std::overflow_error &)
+    {
+        rejected = true;
+    }
+    require(rejected && callbacks == 0, "Unrepresentable animation catch-up must fail before invoking callbacks");
+    animator->setPlaybackSpeed(1.0f);
+    runtime.simulateFrame(0.125);
+    require(callbacks == 1, "Playback must recover after an unrepresentable update");
+}
 } // namespace
 int main()
 {
@@ -393,6 +422,7 @@ int main()
         scriptStartupQueue();
         additionsWithinActiveScripts();
         animationMutation();
+        animationCatchUpMakesProgress();
         std::cout << "[PASS] callback mutation contracts\n";
         return 0;
     }

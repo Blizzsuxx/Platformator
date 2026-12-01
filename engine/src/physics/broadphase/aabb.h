@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <vector>
 
 #include "core/flatmap.h"
@@ -78,6 +79,9 @@ class AABB
     void repairAxis(SegmentedIntervalList &list, platformator_detail::ProjectionAxisBinding &axisBinding);
     bool tryClearAllRemoved(const std::vector<Collider *> &colliders, std::vector<ColliderBinding *> &outMatched);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
+    std::vector<PairDelta> *getPairDeltaSink();
+    void discardFailedAdd(ColliderBinding *binding) noexcept;
+    void discardAddedPairs(std::span<const PairDelta> deltas) noexcept;
     void axisOverlapBegin(Collider *colliderA, Collider *colliderB);
     void axisOverlapEnd(Collider *colliderA, Collider *colliderB);
 

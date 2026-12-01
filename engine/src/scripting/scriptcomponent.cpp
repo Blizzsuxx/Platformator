@@ -3,6 +3,7 @@
 #include "platformator/collider.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
+#include "core/vectorcapacity.h"
 #include "platformator/runtime.h"
 #include <cassert>
 #include <cstdio>
@@ -72,35 +73,58 @@ Behavior *ScriptComponent::addBehavior(Behavior *behavior)
 void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver &resolver)
 {
     size_t processed = 0;
-    for (; canDispatch() && processed < pendingBehaviors.size(); ++processed)
-    {
-        auto *behavior = pendingBehaviors[processed];
+    const auto promoteProcessed = [&] {
+        for (size_t i = 0; i < processed; ++i)
+        {
+            auto *behavior = pendingBehaviors[i];
+            const uint8_t mask = behavior->getUpdateMask();
+            behavior->detectedUpdateMask = mask;
+            activeUpdateMask |= mask;
+        }
+        behaviors.insert(behaviors.end(), pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
+        pendingBehaviors.erase(pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
+        resolvedPendingCount = resolvedPendingCount > processed ? resolvedPendingCount - processed : 0;
+    };
+    const auto reportFailure = [&](const Behavior &behavior, const char *message) noexcept {
         try
         {
-            if (processed >= resolvedPendingCount)
-                behavior->resolveReferences(resolver);
-            behavior->start();
-        }
-        catch (const std::exception &error)
-        {
-            std::fprintf(stderr, "Behavior '%s' on '%s' initialization failed: %s\n", behavior->getTypeName().c_str(),
-                         getGameObject()->getName().c_str(), error.what());
+            std::fprintf(stderr, "Behavior '%s' on '%s' initialization failed: %s\n", behavior.getTypeName().c_str(),
+                         getGameObject()->getName().c_str(), message);
         }
         catch (...)
         {
-            std::fprintf(stderr, "Behavior '%s' on '%s' initialization failed: unknown exception\n",
-                         behavior->getTypeName().c_str(), getGameObject()->getName().c_str());
+            std::fprintf(stderr, "Behavior initialization failed: %s\n", message);
+        }
+    };
+    try
+    {
+        for (; canDispatch() && processed < pendingBehaviors.size(); ++processed)
+        {
+            // Callbacks may append more pending behaviors. Reserve each promotion before its callbacks run.
+            platformator_detail::reserveForAppend(behaviors, processed + 1);
+            auto *behavior = pendingBehaviors[processed];
+            try
+            {
+                if (processed >= resolvedPendingCount)
+                    behavior->resolveReferences(resolver);
+                behavior->start();
+            }
+            catch (const std::exception &error)
+            {
+                reportFailure(*behavior, error.what());
+            }
+            catch (...)
+            {
+                reportFailure(*behavior, "unknown exception");
+            }
         }
     }
-    for (size_t i = 0; i < processed; ++i)
+    catch (...)
     {
-        const uint8_t mask = pendingBehaviors[i]->getUpdateMask();
-        pendingBehaviors[i]->detectedUpdateMask = mask;
-        activeUpdateMask |= mask;
+        promoteProcessed();
+        throw;
     }
-    behaviors.insert(behaviors.end(), pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
-    pendingBehaviors.erase(pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
-    resolvedPendingCount = resolvedPendingCount > processed ? resolvedPendingCount - processed : 0;
+    promoteProcessed();
 }
 
 template <typename PhaseFn> void ScriptComponent::dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn &&invoke)

@@ -6,6 +6,7 @@
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/membership.h"
+#include "core/vectorcapacity.h"
 #include "platformator/rigidbody.h"
 #include "platformator/scriptcomponent.h"
 #include "platformator/sprite.h"
@@ -21,6 +22,12 @@ void GameManager::queueTransform(GameObject *object, bool refreshImmediate)
         object->refreshImmediatePositions();
     }
     membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
+}
+
+void GameManager::reserveTransformWork(const GameObject &object)
+{
+    if (object.transformQueueIndex == SIZE_MAX)
+        platformator_detail::reserveForAppend(dirtyTransforms, 1);
 }
 
 void GameManager::cancelTransform(GameObject *object)
@@ -113,6 +120,16 @@ void GameManager::synchronizeTransforms()
 // ============================================================================
 // Mutation Reconciliation, Retirement & Scene Transitions
 // ============================================================================
+
+void GameManager::reserveActivationWork(GameObject &object)
+{
+    size_t added = 0;
+    for (const auto *component : object.components)
+        added += component && !component->reconcileQueued;
+    platformator_detail::reserveForAppend(reconciliations, added);
+    if (physicsManager)
+        physicsManager->reserveBodyParticipationChange(object.getComponent<Rigidbody>());
+}
 
 void GameManager::queueReconciliation(Component *component)
 {

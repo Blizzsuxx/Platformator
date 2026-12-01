@@ -1,19 +1,24 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
+#include "physics/broadphase/aabb.h"
+#include "physics/broadphase/grid.h"
 #include "physics/broadphase/segmentedintervallist.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
 
+#include <platformator/animator.h>
 #include <platformator/boxcollider.h>
 #include <platformator/camera.h>
 #include <platformator/rigidbody.h>
+#include <platformator/scriptcomponent.h>
 
 #include <array>
 #include <cstdlib>
 #include <iostream>
 #include <new>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -36,6 +41,174 @@ namespace
 {
 struct Body { size_t slot = SIZE_MAX; };
 struct Pair { mutable size_t slot = SIZE_MAX; };
+
+class StartAllocationProbe final : public test_support::Behavior
+{
+  public:
+    void start() override
+    {
+        if (++starts == 1)
+            allocationsUntilFailure = 1;
+    }
+    int starts = 0;
+};
+
+void checkStartupDoesNotRepeatAfterAllocationFailure()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    auto *script = runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>();
+    auto *behavior = script->addBehavior(new StartAllocationProbe());
+    try
+    {
+        runtime.simulateFrame(dt);
+    }
+    catch (const std::bad_alloc &)
+    {
+    }
+    allocationsUntilFailure = 0;
+    runtime.simulateFrame(dt);
+    require(behavior->starts == 1 && script->getBehaviors().size() == 1 && script->getPendingBehaviors().empty(),
+            "An attempted behavior must be promoted exactly once after an allocation failure");
+}
+
+void checkActivationAllocationFailure()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<Animator>();
+    auto *animator = object->getComponent<Animator>();
+    allocationsUntilFailure = 1;
+    bool failed = false;
+    try { object->setActive(false); }
+    catch (const std::bad_alloc &) { failed = true; }
+    allocationsUntilFailure = 0;
+    require(failed && object->getActive() && animator->getIsCallbackEligible(),
+            "Failed activation preflight must preserve the published active state");
+    object->setActive(false);
+    runtime.simulateFrame(dt);
+    require(!object->getActive() && animator->getGameManagerIndex() == SIZE_MAX,
+            "Retry must unregister the inactive animator");
+}
+
+void checkReparentAllocationFailure()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    auto *oldParent = runtime.createGameObject()->setPosition({8.0f, 3.0f});
+    auto *newParent = runtime.createGameObject();
+    auto *child = runtime.createGameObject()->setPosition({12.0f, 7.0f});
+    oldParent->addChild(child);
+    runtime.simulateFrame(dt);
+
+    allocationsUntilFailure = 1;
+    bool failed = false;
+    try { newParent->addChild(child); }
+    catch (const std::bad_alloc &) { failed = true; }
+    allocationsUntilFailure = 0;
+    require(failed && child->getParent() == oldParent && oldParent->getChildren().size() == 1 &&
+                newParent->getChildren().empty() && child->getLocalPosition() == Eigen::Vector2f(4.0f, 4.0f),
+            "Failed reparenting must preserve the original parent and local position");
+    newParent->addChild(child);
+    runtime.simulateFrame(dt);
+    require(child->getParent() == newParent && oldParent->getChildren().empty() &&
+                newParent->getChildren().size() == 1 && child->getPosition() == Eigen::Vector2f(12.0f, 7.0f),
+            "Retry must publish one parent link while preserving world position");
+}
+
+void checkCellAddAllocationFailure()
+{
+    using test_support::require;
+    std::array<BoxCollider, MAX_CHUNK_SIZE / 2 + 1> colliders;
+    AABB cell(nullptr);
+    for (size_t i = 0; i + 1 < colliders.size(); ++i)
+        cell.add(&colliders[i]);
+    auto *addition = &colliders.back();
+    allocationsUntilFailure = 1;
+    bool failed = false;
+    try { cell.add(addition); }
+    catch (const std::bad_alloc &) { failed = true; }
+    allocationsUntilFailure = 0;
+    require(failed && cell.getBinding(addition) == nullptr,
+            "A failed cell insertion must not leave a binding for a collider with no endpoints");
+    cell.add(addition);
+    auto *binding = cell.getBinding(addition);
+    require(binding && binding->xBinding.minProxy.getChunk() && binding->xBinding.maxProxy.getChunk() &&
+                binding->yBinding.minProxy.getChunk() && binding->yBinding.maxProxy.getChunk(),
+            "Retry must install all four cell endpoints");
+    for (auto &collider : colliders)
+        cell.remove(&collider);
+    require(cell.getIsEmpty(), "Removing the colliders after retry must leave an empty cell");
+}
+
+void checkCellAddPreservesPairsOnRetry()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    std::vector<std::unique_ptr<BoxCollider>> colliders;
+    for (size_t i = 0; i < 35; ++i)
+    {
+        auto &collider = colliders.emplace_back(std::make_unique<BoxCollider>(runtime.createGameObject(), 1.f, 1.f));
+        collider->prepareSync();
+    }
+
+    const auto pairCount = [](size_t count) { return count ? count * (count - 1) / 2 : 0; };
+    for (const auto [existingCount, addedCount] : {std::pair{16u, 1u}, {0u, 32u}, {3u, 32u}})
+    {
+        bool reachedSuccess = false;
+        for (size_t fault = 1; fault <= 128; ++fault)
+        {
+            Grid grid;
+            AABB cell(&grid);
+            cell.beginDeltaBatch();
+            for (size_t i = 0; i < existingCount; ++i)
+                cell.add(colliders[i].get());
+            grid.flushDeferredPairDeltas();
+
+            std::vector<Collider *> additions;
+            for (size_t i = existingCount; i < existingCount + addedCount; ++i)
+                additions.push_back(colliders[i].get());
+
+            bool failed = false;
+            allocationsUntilFailure = fault;
+            try
+            {
+                cell.addBatch(additions);
+            }
+            catch (const std::bad_alloc &)
+            {
+                failed = true;
+            }
+            allocationsUntilFailure = 0;
+            if (failed)
+            {
+                for (auto *collider : additions)
+                    require(cell.getBinding(collider) == nullptr, "Failed cell batch must roll back new bindings");
+                grid.flushDeferredPairDeltas();
+                require(grid.getCandidatePairCount() == pairCount(existingCount),
+                        "Failed cell add must preserve the existing overlap witnesses");
+                cell.addBatch(additions);
+            }
+            grid.flushDeferredPairDeltas();
+            require(grid.getCandidatePairCount() == pairCount(existingCount + addedCount),
+                    "Cell add must publish all and only the expected overlaps");
+            cell.removeBatch(additions);
+            grid.flushDeferredPairDeltas();
+            require(grid.getCandidatePairCount() == pairCount(existingCount),
+                    "Removing the added colliders must retract their witnesses exactly once");
+            for (size_t i = 0; i < existingCount; ++i)
+                cell.remove(colliders[i].get());
+            grid.flushDeferredPairDeltas();
+            require(grid.getCandidatePairCount() == 0 && cell.getIsEmpty(), "Removing every collider must clear the cell");
+            if (!failed)
+            {
+                reachedSuccess = fault > 1;
+                break;
+            }
+        }
+        require(reachedSuccess, "Cell allocation sweep must exercise failures and a successful boundary");
+    }
+}
 
 template <typename T, typename U>
 void checkFailureAndRetry(U *item, size_t T::*index)
@@ -324,15 +497,25 @@ void checkRegistrationCapacity()
 }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+    test_support::headlessEnvironment();
     try
     {
+        if (argc == 2)
+        {
+            const std::string_view test = argv[1];
+            if (test == "startup") checkStartupDoesNotRepeatAfterAllocationFailure();
+            else if (test == "activation") checkActivationAllocationFailure();
+            else if (test == "reparent") checkReparentAllocationFailure();
+            else if (test == "cell-add") checkCellAddAllocationFailure();
+            else throw std::invalid_argument("Unknown allocation test");
+            return 0;
+        }
         Body body;
         Pair pair;
         checkFailureAndRetry(&body, &Body::slot);
         checkFailureAndRetry(static_cast<const Pair *>(&pair), &Pair::slot);
-        test_support::headlessEnvironment();
         for (bool replace : {false, true})
         {
             for (bool typed : {false, true})
@@ -349,6 +532,11 @@ int main()
         checkIntervalSplitRetry();
         checkCheckpointAllocationFailureDuringSplit();
         checkRegistrationCapacity();
+        checkStartupDoesNotRepeatAfterAllocationFailure();
+        checkActivationAllocationFailure();
+        checkReparentAllocationFailure();
+        checkCellAddAllocationFailure();
+        checkCellAddPreservesPairsOnRetry();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;
     }

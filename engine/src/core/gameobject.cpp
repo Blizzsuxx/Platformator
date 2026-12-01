@@ -10,6 +10,7 @@
 #include "core/membership.h"
 #include "core/objectpool.h"
 #include "core/runtimeaccess.h"
+#include "core/vectorcapacity.h"
 #include "platformator/collider.h"
 #include "platformator/rigidbody.h"
 
@@ -93,18 +94,20 @@ GameObject *GameObject::setActive(const bool active)
     validateMutation();
     if (this->active == active)
         return this;
+    auto *manager = getIsRegisteredInGameManager() ? &platformator_detail::RuntimeAccess::gameManager() : nullptr;
+    if (manager)
+        manager->reserveActivationWork(*this);
     this->active = active;
     if (auto *collider = static_cast<Collider *>(components[ComponentType::COLLIDER]))
     {
         collider->setOwnerActive(active);
     }
-    if (getIsRegisteredInGameManager())
+    if (manager)
     {
-        auto &manager = platformator_detail::RuntimeAccess::gameManager();
         for (auto *component : components)
             if (component)
-                manager.queueReconciliation(component);
-        manager.flushIfIdle();
+                manager->queueReconciliation(component);
+        manager->flushIfIdle();
     }
     return this;
 }
@@ -323,6 +326,9 @@ void GameObject::addChild(GameObject *child)
         throw std::invalid_argument("Parent and child must belong to the same runtime/build");
     if (child->parent == this)
         return;
+    platformator_detail::reserveForAppend(children, 1);
+    if (child->getIsRegisteredInGameManager())
+        platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
     const auto world = child->getPosition().eval();
     child->detachFromParent();
     children.push_back(child);
@@ -340,6 +346,8 @@ bool GameObject::removeChild(GameObject *child)
     child->validateMutation();
     if (child->parent != this)
         return false;
+    if (child->getIsRegisteredInGameManager())
+        platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
     child->detachFromParent();
     child->queueTransform(false);
     return true;

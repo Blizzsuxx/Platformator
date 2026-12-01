@@ -221,12 +221,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
             {
                 continue;
             }
-            const uint32_t mapped = static_cast<uint32_t>(bodies.size());
-            localIndices[bodyBase + bi] = mapped;
-            bodies.push_back(makeDynamicBodyState(rb));
-            bodyForces.push_back(makeBodyForce(rb));
-            bodyPrep.push_back(makeBodyPrepCache(rb));
-            writable.push_back(WritableSolverBody{mapped, rb});
+            localIndices[bodyBase + bi] = appendDynamicSolverBody(rb, bodies, bodyForces, writable, &bodyPrep);
         }
     }
 

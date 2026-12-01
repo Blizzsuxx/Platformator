@@ -181,6 +181,7 @@ private:
     void flushSupportDeltas();
     void queueBodyParticipationChange(Rigidbody *body);
     void reserveAttachmentWork(Rigidbody *old, Collider *collider);
+    void reserveBodyParticipationChange(const Rigidbody *body);
     void cancelBodyParticipationChange(Rigidbody *body);
     void reconcileBodyParticipation(Rigidbody *body);
     void reconcileChangedBodies();
@@ -314,6 +315,18 @@ private:
     {
         const auto &pos = rb->getGameObject()->worldPosition;
         return BodyPrepCache{pos.x(), pos.y(), rb->getFriction(), rb->getRestitution()};
+    }
+    uint32_t appendDynamicSolverBody(Rigidbody *body, std::vector<SolverBodyState> &states,
+                                    std::vector<SolverBodyForce> &forces, std::vector<WritableSolverBody> &writable,
+                                    std::vector<BodyPrepCache> *prep = nullptr) const
+    {
+        const auto index = static_cast<uint32_t>(states.size());
+        states.push_back(makeDynamicBodyState(body));
+        forces.push_back(makeBodyForce(body));
+        if (prep)
+            prep->push_back(makeBodyPrepCache(body));
+        writable.push_back(WritableSolverBody{index, body});
+        return index;
     }
     static uint32_t findOrAddKinematicBody(Rigidbody *rb, std::vector<SolverBodyState> &bodies,
                                            std::vector<SolverBodyForce> &forces,

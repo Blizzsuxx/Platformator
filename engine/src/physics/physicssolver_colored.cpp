@@ -46,12 +46,8 @@ void PhysicsManager::populateColoredIslandBodies(const PersistentIsland &island)
         {
             continue;
         }
-        const uint32_t mapped = static_cast<uint32_t>(cs.bodyStates.size());
-        cs.bodyLocalIndices[bi] = mapped;
-        cs.bodyStates.push_back(makeDynamicBodyState(rb));
-        cs.bodyForces.push_back(makeBodyForce(rb));
-        cs.bodyPrep.push_back(makeBodyPrepCache(rb));
-        cs.writableBodies.push_back(WritableSolverBody{mapped, rb});
+        cs.bodyLocalIndices[bi] =
+            appendDynamicSolverBody(rb, cs.bodyStates, cs.bodyForces, cs.writableBodies, &cs.bodyPrep);
     }
 }
 

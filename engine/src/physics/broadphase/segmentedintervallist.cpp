@@ -153,6 +153,20 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionProxy *> &s
     assert(active.empty());
 }
 
+void SegmentedIntervalList::discardFailedAdd(ProjectionAxisBinding &binding) noexcept
+{
+    if (isPrimary && binding.maxProxy.getChunk())
+    {
+        for (auto *chunk = binding.minProxy.getChunk(); chunk != binding.maxProxy.getChunk();
+             chunk = chunk->getRightChunk())
+        {
+            chunk->checkpoints.erase(binding.minProxy.getCollider());
+        }
+    }
+    remove(&binding.minProxy);
+    remove(&binding.maxProxy);
+}
+
 void SegmentedIntervalList::remove(ProjectionAxisBinding *binding)
 {
     ProjectionProxy *lowerProxy = &binding->minProxy;

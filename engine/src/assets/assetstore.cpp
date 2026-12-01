@@ -109,11 +109,22 @@ template <typename Resource> void AssetStore::Cache<Resource>::free(Resource *re
     const auto it = entries.find(resource->getFilePath());
     if (it != entries.end() && it->second.get() == resource)
     {
+        // Move to a local before erasing so re-entrant free() during nested resource
+        // destruction (e.g. Template or AnimationClip) never mutates entries mid-erase.
+        auto owned = std::move(it->second);
         aliases.remove(it->first);
         entries.erase(it);
         return;
     }
-    std::erase_if(retired, [&](const auto &entry) { return entry.get() == resource; });
+    for (auto retiredIt = retired.begin(); retiredIt != retired.end(); ++retiredIt)
+    {
+        if (retiredIt->get() == resource)
+        {
+            auto owned = std::move(*retiredIt);
+            retired.erase(retiredIt);
+            return;
+        }
+    }
 }
 
 template <typename Resource> void AssetStore::Cache<Resource>::clear()
@@ -353,7 +364,16 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip &replacement, con
     if (preparedFrames == preparedDocument.end() || !preparedFrames->is_array())
         return;
 
+    struct PendingFrameRebind
+    {
+        std::size_t index;
+        TextureWrapper *texture;
+        std::string request;
+        std::string canonicalPath;
+    };
     const auto frameCount = std::min(preparedFrames->size(), replacement.frames.size());
+    std::vector<PendingFrameRebind> pending;
+    pending.reserve(frameCount);
     for (std::size_t index = 0; index < frameCount; ++index)
     {
         const auto &frame = (*preparedFrames)[index];
@@ -377,8 +397,12 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip &replacement, con
         {
             continue;
         }
-        replacement.frames[index].setTextureWrapper(cachedTexture->second.get());
-        textures.aliases.rebind(request, resolvedTexture.canonicalPath);
+        pending.push_back({index, cachedTexture->second.get(), request, resolvedTexture.canonicalPath});
+    }
+    for (const auto &entry : pending)
+    {
+        replacement.frames[entry.index].setTextureWrapper(entry.texture);
+        textures.aliases.rebind(entry.request, entry.canonicalPath);
     }
 }
 

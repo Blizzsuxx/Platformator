@@ -226,6 +226,7 @@ bool SDLWindow::init()
 
 void SDLWindow::close()
 {
+    debugDraw.clearDebugObjects();
     spriteRenderer.shutdown();
 
     if (renderer != nullptr)
@@ -263,12 +264,16 @@ void SDLWindow::handleDebugKeyEvent(SDL_Keycode key)
         debugDraw.toggleShowGridCells();
         break;
     case SDLK_F5:
+        if (editorSessionControlsEnabled)
+            break;
         if (setPaused(!paused))
             PLATFORMATOR_LOG("Simulation: %s\n", paused ? "paused" : "running");
         else
             PLATFORMATOR_LOG("Could not change game pause state: %s\n", SDL_GetError());
         break;
     case SDLK_F6:
+        if (editorSessionControlsEnabled)
+            break;
         if (paused)
         {
             advanceFrameRequested = true;
@@ -303,7 +308,7 @@ void SDLWindow::handleSDLEvents()
             updateRenderSize();
         }
 #if PLATFORMATOR_ENABLE_DEBUG_TOOLS
-        else if (event.type == SDL_EVENT_KEY_DOWN)
+        else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
         {
             handleDebugKeyEvent(event.key.key);
         }
@@ -325,10 +330,7 @@ void SDLWindow::render()
     SDL_RenderClear(renderer);
     if (mainCamera != nullptr)
     {
-        if (shouldSimulateFrame())
-        {
-            debugDraw.collectPhysicsDebugObjects();
-        }
+        debugDraw.collectPhysicsDebugObjects();
 
         bool cullingEligible = false;
         if (windowSettings.enableRenderCulling)
@@ -356,6 +358,7 @@ void SDLWindow::clearDebugObjects()
 
 void SDLWindow::clearSceneComponents() noexcept
 {
+    debugDraw.clearDebugObjects();
     spriteRenderer.clear();
     mainCamera = nullptr;
 }

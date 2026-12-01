@@ -585,6 +585,82 @@ void testSceneVersion1StillLoads()
     }
 }
 
+struct NestedRefScript : ::Behavior
+{
+    std::vector<ObjectReference<GameObject>> targets;
+    std::optional<AssetReference<TextureWrapper>> maybeIcon;
+    AssetReference<TextureWrapper> unassignedIcon;
+    Eigen::Vector2f vec{std::numeric_limits<float>::quiet_NaN(), 2.0f};
+    SERIALIZABLE_SCRIPT(NestedRefScript, targets, maybeIcon, unassignedIcon, vec);
+};
+
+struct BaseBehaviorForMaskTest : test_support::Behavior
+{
+};
+
+struct DerivedBehaviorForMaskTest : BaseBehaviorForMaskTest
+{
+    int updates = 0;
+    void update(double) override
+    {
+        ++updates;
+    }
+};
+
+void testNestedScriptResolutionAndMaskDetection()
+{
+    Runtime &runtime = Runtime::current();
+    cleanupAllGameObjects(runtime);
+
+    auto *targetA = runtime.createGameObject()->setName("TargetA");
+    auto *targetB = runtime.createGameObject()->setName("TargetB");
+    auto *holder = runtime.createGameObject()->setName("NestedHolder")->addComponent<ScriptComponent>();
+    auto *script = holder->getComponent<ScriptComponent>();
+
+    auto *nested = new NestedRefScript();
+    nested->targets.resize(2);
+    nested->targets[0].setReferencedId(targetA->getId());
+    nested->targets[1].setReferencedId(targetB->getId());
+    nested->maybeIcon.emplace();
+    nested->maybeIcon->setFilePath("assets/wall.png");
+    script->addBehavior(nested);
+
+    auto *derived = new DerivedBehaviorForMaskTest();
+    BaseBehaviorForMaskTest *asBase = derived;
+    script->addBehavior(asBase);
+
+    runtime.simulateFrame(FRAME_TIME);
+
+    require(nested->targets[0].get() == targetA && nested->targets[1].get() == targetB,
+            "SERIALIZABLE_SCRIPT must resolve ObjectReference elements inside std::vector");
+    require(nested->maybeIcon.has_value() && nested->maybeIcon->get() != nullptr,
+            "SERIALIZABLE_SCRIPT must resolve AssetReference inside std::optional");
+    require(derived->updates == 1,
+            "ScriptComponent::addBehavior<Base>(Derived*) must preserve Derived::update override dispatch");
+
+    const auto inspection = platformator::inspectRegisteredScriptFields("NestedRefScript", *nested);
+    require(inspection.providerAvailable, "NestedRefScript inspection provider must be registered");
+    bool checkedUnassigned = false;
+    bool checkedVec = false;
+    for (const auto &field : inspection.fields)
+    {
+        if (field.name == "unassignedIcon")
+        {
+            require(field.value.at("target_kind") == "Texture" && field.value.at("assigned") == false,
+                    "Unassigned AssetReference<TextureWrapper> must report target_kind 'Texture'");
+            checkedUnassigned = true;
+        }
+        else if (field.name == "vec")
+        {
+            require(field.value.at("x") == "NaN" && field.value.at("y") == 2.0,
+                    "Vector2f inspection must encode NaN safely without emitting null");
+            checkedVec = true;
+        }
+    }
+    require(checkedUnassigned && checkedVec, "Inspection must include unassignedIcon and vec fields");
+    cleanupAllGameObjects(runtime);
+}
+
 struct TestCase
 {
     const char *name;
@@ -602,6 +678,7 @@ int main()
         {"scene_zero_ids_and_duplicate_rejection", testSceneZeroIdsAndDuplicateRejection},
         {"scene_unknown_behaviors_reject", testUnknownBehaviorTypesReject},
         {"scene_version1_still_loads", testSceneVersion1StillLoads},
+        {"nested_script_resolution_and_mask_detection", testNestedScriptResolutionAndMaskDetection},
     };
 
     size_t failureCount = 0;

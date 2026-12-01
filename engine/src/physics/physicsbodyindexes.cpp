@@ -17,6 +17,17 @@ void PhysicsManager::reserveBodyParticipationChange(const Rigidbody *body)
         platformator_detail::reserveForAppend(pendingBodyChanges, 1);
 }
 
+bool PhysicsManager::needsBodyParticipationChangeSlot(const Rigidbody *body) const noexcept
+{
+    return body && body->getIsRegisteredInPhysicsManager() && body->participationQueueIndex == Rigidbody::INVALID_INDEX;
+}
+
+void PhysicsManager::reserveBodyParticipationChanges(size_t count)
+{
+    if (count > 0)
+        platformator_detail::reserveForAppend(pendingBodyChanges, count);
+}
+
 void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)
 {
     if (body->participationQueueIndex != Rigidbody::INVALID_INDEX)

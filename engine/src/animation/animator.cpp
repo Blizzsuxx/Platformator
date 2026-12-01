@@ -30,7 +30,7 @@ Component *Animator::clone() const
     cloned->setCurrentFrameIndex(currentFrameIndex);
     cloned->setPlaybackSpeed(playbackSpeed);
     if (playing && currentAnimationClip)
-        cloned->play(currentAnimationClip.get());
+        cloned->resume();
     return cloned.release();
 }
 
@@ -68,6 +68,12 @@ bool Animator::play(const AnimationClip *animationClip)
             return true;
         }
 
+        if (!animationClip->getLoop() && currentFrameIndex + 1 >= animationClip->getFrames().size())
+        {
+            currentFrameIndex = 0;
+            accumulatedTime = 0.0;
+            applyCurrentFrame();
+        }
         playing = true;
         return true;
     }
@@ -85,9 +91,15 @@ void Animator::stop()
     applyCurrentFrame();
 }
 
+void Animator::pause()
+{
+    playing = false;
+}
+
 void Animator::resume()
 {
-    playing = getCurrentClip() != nullptr;
+    const AnimationClip *clip = getCurrentClip();
+    playing = clip != nullptr && !clip->getFrames().empty();
 }
 
 void Animator::setPlaybackSpeed(float playbackSpeed)
@@ -99,6 +111,11 @@ void Animator::setPlaybackSpeed(float playbackSpeed)
 
 void Animator::update(double timeDelta)
 {
+    if (std::isnan(timeDelta))
+        throw std::invalid_argument("Animation timeDelta must be finite");
+    if (timeDelta <= 0.0)
+        return;
+
     const AnimationClip *clip = getCurrentClip();
     if (!playing || clip == nullptr || clip->getFrames().empty() || playbackSpeed <= 0.0f)
     {
@@ -220,6 +237,10 @@ void Animator::setCurrentClip(const AnimationClip *clip)
 {
     if (currentAnimationClip.get() == clip)
     {
+        if (clip == nullptr)
+        {
+            playing = false;
+        }
         return;
     }
 
@@ -229,6 +250,10 @@ void Animator::setCurrentClip(const AnimationClip *clip)
     if (clip != nullptr)
     {
         applyCurrentFrame();
+    }
+    else
+    {
+        playing = false;
     }
 }
 
@@ -244,7 +269,16 @@ void Animator::setGameObject(GameObject *gameObject)
 
 void Animator::setCurrentFrameIndex(size_t frameIndex)
 {
-    currentFrameIndex = frameIndex;
+    const AnimationClip *clip = getCurrentClip();
+    if (clip == nullptr || clip->getFrames().empty())
+    {
+        currentFrameIndex = 0;
+    }
+    else
+    {
+        currentFrameIndex = std::min(frameIndex, clip->getFrames().size() - 1);
+    }
+    accumulatedTime = 0.0;
     applyCurrentFrame();
 }
 

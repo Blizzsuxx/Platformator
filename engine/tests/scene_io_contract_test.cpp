@@ -3,7 +3,9 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <platformator/animator.h>
 #include <platformator/assetreference.h>
+#include <platformator/camera.h>
 #include <platformator/objectreference.h>
 #include <platformator/scene.h>
 #include <platformator/scriptcomponent.h>
@@ -436,6 +438,40 @@ int main()
                 const SDL_Color preserved = directColorSprite.getColor();
                 require(preserved.r == 12 && preserved.g == 34 && preserved.b == 56 && preserved.a == 78,
                         "Failed Sprite color deserialization must leave target Sprite unmodified");
+            }
+
+            // Sol #4: deserializing into an already-populated Sprite must clear texture & crop when absent/disabled.
+            {
+                Sprite populatedSprite;
+                populatedSprite.setTextureWrapper(retained.get());
+                populatedSprite.setSourceRect(SDL_FRect{2.0f, 3.0f, 8.0f, 8.0f});
+                require(populatedSprite.getTextureWrapper() == retained.get() && populatedSprite.hasSourceRect(),
+                        "Precondition: populated sprite must start with texture and source rect");
+                const Json emptySpriteJson{{"id", 9},
+                                           {"type", SPRITE},
+                                           {"textureFilePath", ""},
+                                           {"flip", 0},
+                                           {"width", 16.0f},
+                                           {"height", 16.0f},
+                                           {"sourceRectEnabled", false}};
+                from_json(emptySpriteJson, populatedSprite);
+                require(populatedSprite.getTextureWrapper() == nullptr && !populatedSprite.hasSourceRect(),
+                        "Deserializing empty texture and disabled sourceRect into existing Sprite must clear both");
+            }
+
+            // Direct from_json(Camera) rejects non-positive dimensions and from_json(ScriptComponent) rejects non-arrays.
+            {
+                Camera directCamera;
+                require(!failure([&] {
+                             from_json(Json{{"id", 11}, {"type", CAMERA}, {"width", 0.0f}, {"height", 100.0f}},
+                                       directCamera);
+                         }).empty(),
+                        "from_json(Camera) must reject non-positive width");
+                ScriptComponent directScript;
+                require(!failure([&] {
+                             from_json(Json{{"id", 12}, {"type", SCRIPT}, {"behaviors", Json::object()}}, directScript);
+                         }).empty(),
+                        "from_json(ScriptComponent) must reject non-array behaviors");
             }
         }
 

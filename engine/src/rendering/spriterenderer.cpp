@@ -271,6 +271,7 @@ void SpriteRenderer::initialize(bool enableCachedCulling)
 
 void SpriteRenderer::shutdown() noexcept
 {
+    clear();
     renderCullingState.reset();
     spriteDrawOrder.reset();
     publishOrderCapacityObservation();

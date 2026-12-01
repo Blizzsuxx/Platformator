@@ -1,11 +1,14 @@
 #include "buildconfig.h"
 #include "core/simulationclock.h"
 #include "runtime_work_probe.h"
+#include "scene/referenceresolver.h"
+#include "scene/scenecomponentio.h"
 #include "test_support.h"
 #include <SDL3/SDL_events.h>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <platformator/animator.h>
 #include <platformator/camera.h>
 #include <platformator/sprite.h>
 #include <platformator/scriptcomponent.h>
@@ -159,6 +162,22 @@ int main()
         require(clock.advance(100, true, true) == 1 && clock.remainder() == 0,
                 "Manual advance performs one fixed step");
         require(clock.advance(0, false, false) == 0, "Unpause cannot replay paused wall time");
+        {
+            platformator_detail::SimulationClock hugeClock(dt, 4);
+            require(hugeClock.advance(1e30, false, false) == 4 && hugeClock.droppedSteps() > 0 &&
+                        std::isfinite(hugeClock.remainder()),
+                    "Huge elapsed time must saturate cleanly without float-to-uint64 UB");
+            bool nonFiniteRejected = false;
+            try
+            {
+                (void)hugeClock.advance(std::numeric_limits<double>::infinity(), false, false);
+            }
+            catch (const std::invalid_argument &)
+            {
+                nonFiniteRejected = true;
+            }
+            require(nonFiniteRejected, "Non-finite elapsed time must be rejected");
+        }
 #if PLATFORMATOR_ENABLE_DEBUG_TOOLS
         renderedPausePaths();
 #else
@@ -252,6 +271,60 @@ int main()
                 });
             require(hostSteps >= 1 && lastStepNo >= 1 && interactiveOrder.find("FUL|post") != std::string::npos,
                     "Simulation step must commit before host afterSimulationStep in interactive loop");
+
+            // Out-of-range ComponentType bounds checks.
+            require(hostObj->getComponent(COMPONENT_TYPE_COUNT) == nullptr,
+                    "getComponent(COMPONENT_TYPE_COUNT) must return nullptr safely");
+            hostObj->removeComponent(COMPONENT_TYPE_COUNT);
+
+            // Camera constructor dimension clamping and non-finite rejection.
+            Camera clampedCam(hostObj, 0.0f, -10.0f);
+            require(clampedCam.getWidth() == 1.0f && clampedCam.getHeight() == 1.0f,
+                    "Camera constructor must clamp non-positive dimensions to 1.0f");
+            bool nanCamRejected = false;
+            try
+            {
+                Camera badCam(hostObj, std::numeric_limits<float>::quiet_NaN(), 100.0f);
+                (void)badCam;
+            }
+            catch (const std::invalid_argument &)
+            {
+                nanCamRejected = true;
+            }
+            require(nanCamRejected, "Camera constructor must reject non-finite dimensions");
+
+            // Animator bounds, clear-clip pause, negative timeDelta, and finished non-looping replay.
+            AnimationClip oneShot({AnimationFrame(nullptr, 0.05f), AnimationFrame(nullptr, 0.05f)}, false);
+            auto *animObj = stepRuntime.createGameObject()->addComponent<Animator>();
+            auto *animator = animObj->getComponent<Animator>();
+            require(animator->play(&oneShot), "Animator must start one-shot clip");
+            animator->setCurrentFrameIndex(999);
+            require(animator->getCurrentFrameIndex() == 1, "setCurrentFrameIndex must clamp out-of-bounds index");
+            animator->update(-1.0);
+            require(animator->getIsPlaying(), "Negative timeDelta must be ignored without corrupting playback");
+            stepRuntime.simulateFrame(0.1);
+            require(!animator->getIsPlaying() && animator->getCurrentFrameIndex() == 1,
+                    "Non-looping clip must finish on last frame");
+            require(animator->play(&oneShot) && animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
+                    "play(sameClip) on a finished non-looping clip must restart from frame 0");
+            animator->setCurrentClip(nullptr);
+            require(!animator->getIsPlaying(), "setCurrentClip(nullptr) must stop playback");
+
+            // Deserializing empty clip / playing=false into a playing Animator must clear clip & pause.
+            Animator populatedAnimator;
+            populatedAnimator.play(&oneShot);
+            require(populatedAnimator.getCurrentClip() == &oneShot && populatedAnimator.getIsPlaying(),
+                    "Precondition: animator must start playing with a clip");
+            const nlohmann::json emptyAnimJson{{"id", 10},
+                                               {"type", ANIMATOR},
+                                               {"animationClipFilePath", ""},
+                                               {"currentFrameIndex", 0},
+                                               {"playbackSpeed", 1.0f},
+                                               {"playing", false}};
+            platformator_detail::ActiveReferenceResolver resolver(stepRuntime);
+            deserialize(emptyAnimJson, populatedAnimator, resolver);
+            require(populatedAnimator.getCurrentClip() == nullptr && !populatedAnimator.getIsPlaying(),
+                    "Deserializing empty clip into playing Animator must clear clip and pause");
         }
         std::cout << "[PASS] simulation step and clock contracts\n";
         return 0;

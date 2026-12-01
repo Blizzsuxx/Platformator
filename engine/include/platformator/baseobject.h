@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -60,6 +61,7 @@ class BaseObject
 
   protected:
     BaseObject() = default;
+    ~BaseObject() = default;
 
   public:
     BaseObject(const BaseObject &) = delete;
@@ -134,6 +136,8 @@ class Asset
         return Reference<T>(asset);
     }
 
+    Asset(const Asset &) = delete;
+    Asset &operator=(const Asset &) = delete;
     virtual ~Asset() = default;
 
     uint64_t getRuntimeSerial() const
@@ -162,10 +166,12 @@ class Asset
 
     bool removeReferenceAndFreeIfNoReferences()
     {
-        if (referenceCount > 0)
+        if (referenceCount == 0)
         {
-            --referenceCount;
+            assert(false && "Asset::removeReferenceAndFreeIfNoReferences called with zero reference count");
+            return false;
         }
+        --referenceCount;
         if (referenceCount == 0 && !filePath.empty())
         {
             freeFromRuntime();

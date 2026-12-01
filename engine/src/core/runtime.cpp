@@ -46,9 +46,17 @@ Runtime::Runtime(const RuntimeOptions &runtimeOptions)
         }
         catch (...)
         {
+            struct ResetActiveRuntime
+            {
+                Runtime *self;
+                ~ResetActiveRuntime()
+                {
+                    if (activeRuntime() == self)
+                        activeRuntime() = nullptr;
+                }
+            } resetGuard{this};
             gameManager->shutdown();
             gameManager.reset();
-            activeRuntime() = nullptr;
             throw;
         }
     }

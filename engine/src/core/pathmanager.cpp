@@ -37,6 +37,8 @@ PathManager::PathManager(const std::string &configuredRoot) : startupBase(fs::cu
         root = fs::is_directory(executable / "assets") ? executable / "assets" : executable.parent_path() / "assets";
     }
     root = fs::weakly_canonical(root);
+    if (root != root.root_path() && root.filename().empty())
+        root = root.parent_path();
 }
 
 PathManager &PathManager::getInstance()
@@ -64,7 +66,7 @@ std::string PathManager::canonicalizeAssetPath(const std::string &raw) const
     {
         throw std::runtime_error("Cannot resolve asset request '" + raw + "': " + error.what());
     }
-    if (!isPathBeneathRoot(root, candidate))
+    if (candidate == root || !isPathBeneathRoot(root, candidate))
         throw std::invalid_argument("Asset path escapes configured root: " + raw);
     return (fs::path("assets") / candidate.lexically_relative(root)).generic_string();
 }

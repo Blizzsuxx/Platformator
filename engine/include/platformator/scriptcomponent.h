@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <type_traits>
+#include <typeinfo>
 #include <vector>
 
 #include <json.hpp>
@@ -27,11 +28,12 @@ class ScriptComponent : public Component
     template <typename T, std::enable_if_t<std::is_base_of_v<Behavior, T> && !std::is_same_v<T, Behavior>, int> = 0>
     T *addBehavior(T *behavior)
     {
-        if (behavior)
+        auto *added = static_cast<T *>(addBehavior(static_cast<Behavior *>(behavior)));
+        if (added != nullptr && typeid(*added) == typeid(T))
         {
-            behavior->detectedUpdateMask = platformator_detail::detectBehaviorUpdateMask<T>();
+            added->detectedUpdateMask = platformator_detail::detectBehaviorUpdateMask<T>();
         }
-        return static_cast<T *>(addBehavior(static_cast<Behavior *>(behavior)));
+        return added;
     }
 
     const std::vector<Behavior *> &getBehaviors() const;

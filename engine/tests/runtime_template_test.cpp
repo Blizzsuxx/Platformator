@@ -1265,6 +1265,37 @@ void testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors()
             "Appended behavior must resolve its active-scene target reference");
     require(appended->startCount == 1, "Appended behavior must start once");
 }
+
+void testNestedTemplateFreeReentrancy()
+{
+    ScopedTempDir tmp("platformator-template-reentrant-free");
+    auto options = physicsOnly();
+    options.assetRoot = (tmp.dir / "assets").string();
+    platformator::Runtime runtime(options);
+
+    const auto childRoot = makeObjectJson(0, "ChildLeaf", {0.0f, 0.0f}, 0.0f, nlohmann::json::array());
+    writeJsonFile(tmp.dir / "assets/templates/leaf.pttemplate", makeTemplateDoc("ChildLeaf", childRoot));
+
+    const auto parentRoot = makeObjectJson(
+        0, "ParentHolder", {0.0f, 0.0f}, 0.0f,
+        nlohmann::json::array({{{"id", 1},
+                                {"type", ComponentType::SCRIPT},
+                                {"behaviors",
+                                 nlohmann::json::array({{{"type", "SlimeCycleBehavior"},
+                                                         {"generation", 1},
+                                                         {"selfTemplate", "assets/templates/leaf.pttemplate"}}})}}}));
+    writeJsonFile(tmp.dir / "assets/templates/holder.pttemplate", makeTemplateDoc("ParentHolder", parentRoot));
+
+    {
+        AssetReference<Template> holder(runtime.loadTemplate("assets/templates/holder.pttemplate"));
+        require(holder.get() != nullptr, "Parent template must load");
+        // Releasing holder drops parent's refcount to 0 -> Cache<Template>::free(parent)
+        // -> ~Template() releases child ref -> re-entrant Cache<Template>::free(child).
+    }
+    // Reloading afterwards must succeed cleanly with intact cache state.
+    auto *reloaded = runtime.loadTemplate("assets/templates/holder.pttemplate");
+    require(reloaded != nullptr, "Cache must remain valid after re-entrant nested Template free");
+}
 } // namespace
 
 int main()
@@ -1280,6 +1311,7 @@ int main()
         testSpriteZOrderTemplateInstantiationAndClone();
         testSpriteColorTemplateInstantiationAndClone();
         testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors();
+        testNestedTemplateFreeReentrancy();
         std::cout << "Runtime template tests passed\n";
         return 0;
     }

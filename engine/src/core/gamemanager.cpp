@@ -81,6 +81,7 @@ void GameManager::createMainCameraIfNoMainCameraExists()
 
 void GameManager::registerIdentity(BaseObject &object, platformator_detail::ObjectKind kind)
 {
+    const ObjectLifecycle previousLifecycle = object.lifecycle;
     registry.add(object, kind);
     try
     {
@@ -89,6 +90,7 @@ void GameManager::registerIdentity(BaseObject &object, platformator_detail::Obje
     catch (...)
     {
         registry.erase(object);
+        object.lifecycle = previousLifecycle;
         throw;
     }
 }
@@ -224,21 +226,69 @@ void GameManager::removeGameObject(GameObject *gameObject)
         return;
     }
 
-    while (!gameObject->getChildren().empty())
+    size_t objectCount = 0;
+    size_t reconcileCount = 0;
+    size_t bodyChangeCount = 0;
+    const auto countSubtree = [&](auto &&self, GameObject *node) -> void {
+        if (!node->getIsRegisteredInGameManager())
+        {
+            return;
+        }
+        ++objectCount;
+        for (const Component *component : node->components)
+        {
+            if (!component)
+            {
+                continue;
+            }
+            if (!component->reconcileQueued)
+            {
+                ++reconcileCount;
+            }
+            if (component->getType() == ComponentType::RIGID_BODY && physicsManager)
+            {
+                const auto *body = static_cast<const Rigidbody *>(component);
+                if (physicsManager->needsBodyParticipationChangeSlot(body))
+                {
+                    ++bodyChangeCount;
+                }
+            }
+        }
+        for (GameObject *child : node->getChildren())
+        {
+            self(self, child);
+        }
+    };
+    countSubtree(countSubtree, gameObject);
+    platformator_detail::reserveForAppend(gameObjectsToDelete, objectCount);
+    if (reconcileCount > 0)
     {
-        removeGameObject(gameObject->getChildren().back());
+        platformator_detail::reserveForAppend(reconciliations, reconcileCount);
+    }
+    if (physicsManager && bodyChangeCount > 0)
+    {
+        physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
     }
 
-    if (gameObject->getParent() != nullptr)
-    {
-        gameObject->detachFromParent();
-    }
-
-    membership(gameObjects, gameObject, &GameObject::gameManagerIteratorIndex, false);
-    cancelTransform(gameObject);
-    idToObjectMap.erase(gameObject->getId());
-
-    startDeletingGameObject(gameObject);
+    const auto detachAndRetire = [&](auto &&self, GameObject *node) -> void {
+        if (!node->getIsRegisteredInGameManager())
+        {
+            return;
+        }
+        while (!node->getChildren().empty())
+        {
+            self(self, node->getChildren().back());
+        }
+        if (node->getParent() != nullptr)
+        {
+            node->detachFromParent();
+        }
+        membership(gameObjects, node, &GameObject::gameManagerIteratorIndex, false);
+        cancelTransform(node);
+        idToObjectMap.erase(node->getId());
+        startDeletingGameObject(node);
+    };
+    detachAndRetire(detachAndRetire, gameObject);
 }
 
 void GameManager::startDeletingGameObject(GameObject *gameObject)

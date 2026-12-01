@@ -189,6 +189,7 @@ void GameManager::commitSceneTransition(SceneRequest selected)
     if (!clearing && !prepared)
     {
         // Preparation failed: preserve the current scene, but still drain ordinary mutations/retirements.
+        // Any scene request queued by exit callbacks during retirement commits on the following step.
         reconcilePending(error);
         drainRetirements(error);
         platformator_detail::releaseEmptyObjectPools();

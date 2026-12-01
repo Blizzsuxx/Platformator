@@ -1,6 +1,7 @@
 #include "platformator/audio.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -27,13 +28,15 @@ Audio::Audio(GameObject *gameObject, const char *filePath, float gain, bool auto
 }
 
 Audio::Audio(GameObject *gameObject, AudioWrapper *audioWrapper, float gain, bool autoPlay, int loopCount)
-    : Component(gameObject, ComponentType::AUDIO), audioWrapper(), gain(gain), loopCount(loopCount),
-      autoPlay(autoPlay)
+    : Component(gameObject, ComponentType::AUDIO), audioWrapper(),
+      gain(std::isfinite(gain) ? std::max(0.0f, gain) : 0.0f), loopCount(loopCount), autoPlay(autoPlay)
 {
+    if (!std::isfinite(gain))
+        throw std::invalid_argument("Audio gain must be finite");
     if (gameObject != nullptr)
         ensureTrack();
     setAudio(audioWrapper);
-    setGain(gain);
+    setGain(this->gain);
 }
 
 void Audio::ensureTrack()
@@ -43,17 +46,19 @@ void Audio::ensureTrack()
     auto *mixer = platformator_detail::RuntimeAccess::audioManager()->getMixer();
     if (!mixer)
         return;
-    track.reset(MIX_CreateTrack(mixer));
-    if (!track)
+    decltype(track) newTrack(MIX_CreateTrack(mixer), track.get_deleter());
+    if (!newTrack)
         throw std::runtime_error(std::string("Failed to create audio track: ") + SDL_GetError());
-    if (audioWrapper && !MIX_SetTrackAudio(track.get(), audioWrapper->getAudio()))
+    if (audioWrapper && !MIX_SetTrackAudio(newTrack.get(), audioWrapper->getAudio()))
         throw std::runtime_error(std::string("Failed to bind audio track: ") + SDL_GetError());
-    MIX_SetTrackGain(track.get(), gain);
+    MIX_SetTrackGain(newTrack.get(), gain);
+    track = std::move(newTrack);
 }
 
 Audio::~Audio()
 {
     cancelPendingReplay();
+    track.reset();
     freeAudio();
 }
 
@@ -72,6 +77,10 @@ void Audio::freeAudio()
     if (audioWrapper)
     {
         stop();
+        if (track)
+        {
+            MIX_SetTrackAudio(track.get(), nullptr);
+        }
         audioWrapper.reset();
     }
 }
@@ -213,6 +222,8 @@ void Audio::finishPendingReplay()
 
 void Audio::setGain(float gain)
 {
+    if (!std::isfinite(gain))
+        throw std::invalid_argument("Audio gain must be finite");
     this->gain = std::max(0.0f, gain);
     if (track != nullptr)
     {

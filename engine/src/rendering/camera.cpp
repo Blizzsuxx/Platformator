@@ -2,11 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 #include "core/constants.h"
 #include "platformator/sprite.h"
 #include "rendering/spriterendergeometry.h"
 #include "benchmark/workprobe.h"
+
+namespace
+{
+float sanitizeCameraDimension(float value, const char *name)
+{
+    if (!std::isfinite(value))
+    {
+        throw std::invalid_argument(std::string("Camera ") + name + " must be finite");
+    }
+    return std::max(1.0f, value);
+}
+} // namespace
 
 Camera::Camera() : Component(ComponentType::CAMERA), width(SCREEN_WIDTH), height(SCREEN_HEIGHT)
 {
@@ -17,12 +31,18 @@ Camera::Camera(GameObject *gameObject) : Component(gameObject, CAMERA), width(SC
 }
 
 Camera::Camera(GameObject *gameObject, float x, float y, float w, float h)
-    : Component(gameObject, CAMERA), width(w), height(h)
+    : Component(gameObject, CAMERA), width(sanitizeCameraDimension(w, "width")),
+      height(sanitizeCameraDimension(h, "height"))
 {
-    gameObject->setPosition(Eigen::Vector2f(x, y));
+    if (gameObject != nullptr)
+    {
+        gameObject->setPosition(Eigen::Vector2f(x, y));
+    }
 }
 
-Camera::Camera(GameObject *gameObject, float w, float h) : Component(gameObject, CAMERA), width(w), height(h)
+Camera::Camera(GameObject *gameObject, float w, float h)
+    : Component(gameObject, CAMERA), width(sanitizeCameraDimension(w, "width")),
+      height(sanitizeCameraDimension(h, "height"))
 {
 }
 
@@ -43,7 +63,8 @@ void Camera::render(Sprite *sprite, SDL_Renderer *renderer, int outputWidth, int
 platformator_detail::SpriteRenderView Camera::prepareRenderView(int outputWidth, int outputHeight,
                                                                  bool cullingEligible) const
 {
-    const auto &cameraPosition = getGameObject()->worldPosition;
+    const GameObject *owner = getGameObject();
+    const Eigen::Vector2f cameraPosition = owner != nullptr ? owner->worldPosition : Eigen::Vector2f::Zero();
     const float scaleX = getScaleX(outputWidth);
     const float scaleY = getScaleY(outputHeight);
     platformator_detail::SpriteRenderView view{cameraPosition.x(), cameraPosition.y(), scaleX, scaleY,
@@ -88,7 +109,8 @@ const Eigen::Vector2f &Camera::getPublishedSpritePosition(Sprite *sprite) const
 
 Eigen::Vector2f Camera::worldToScreenPoint(const Eigen::Vector2f &worldPoint, int outputWidth, int outputHeight) const
 {
-    const auto &cameraPosition = getGameObject()->worldPosition;
+    const GameObject *owner = getGameObject();
+    const Eigen::Vector2f cameraPosition = owner != nullptr ? owner->worldPosition : Eigen::Vector2f::Zero();
     return Eigen::Vector2f((worldPoint.x() - cameraPosition.x()) * getScaleX(outputWidth),
                            (worldPoint.y() - cameraPosition.y()) * getScaleY(outputHeight));
 }
@@ -96,16 +118,24 @@ Eigen::Vector2f Camera::worldToScreenPoint(const Eigen::Vector2f &worldPoint, in
 // Getters
 SDL_FRect Camera::getCamera() const
 {
-    SDL_FRect cameraRect = {getGameObject()->getX(), getGameObject()->getY(), width, height};
+    const GameObject *owner = getGameObject();
+    const float x = owner != nullptr ? owner->getX() : 0.0f;
+    const float y = owner != nullptr ? owner->getY() : 0.0f;
+    SDL_FRect cameraRect = {x, y, width, height};
     return cameraRect;
 }
 
 // Setters
 void Camera::setCamera(const SDL_FRect &camera)
 {
-    getGameObject()->setPosition({camera.x, camera.y});
-    setWidth(camera.w);
-    setHeight(camera.h);
+    const float sanitizedW = sanitizeCameraDimension(camera.w, "width");
+    const float sanitizedH = sanitizeCameraDimension(camera.h, "height");
+    if (GameObject *owner = getGameObject())
+    {
+        owner->setPosition({camera.x, camera.y});
+    }
+    width = sanitizedW;
+    height = sanitizedH;
 }
 
 float Camera::getWidth() const
@@ -120,12 +150,12 @@ float Camera::getHeight() const
 
 void Camera::setWidth(float width)
 {
-    this->width = std::max(1.0f, width);
+    this->width = sanitizeCameraDimension(width, "width");
 }
 
 void Camera::setHeight(float height)
 {
-    this->height = std::max(1.0f, height);
+    this->height = sanitizeCameraDimension(height, "height");
 }
 
 float Camera::getScaleX(int outputWidth) const

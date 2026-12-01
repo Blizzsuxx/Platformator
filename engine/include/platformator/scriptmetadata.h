@@ -467,6 +467,15 @@ inline ScriptInspectionLimits normalize_inspection_limits(ScriptInspectionLimits
     return limits;
 }
 
+inline nlohmann::json inspect_script_float(double value)
+{
+    if (std::isfinite(value))
+        return value;
+    if (std::isnan(value))
+        return "NaN";
+    return value < 0.0 ? nlohmann::json("-Infinity") : nlohmann::json("Infinity");
+}
+
 template <typename T>
 nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits &limits,
                                     bool &available, bool &truncated,
@@ -481,13 +490,7 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
     else if constexpr (std::is_integral_v<Value> && std::is_unsigned_v<Value>)
         return static_cast<std::uint64_t>(value);
     else if constexpr (std::is_floating_point_v<Value>)
-    {
-        if (std::isfinite(value))
-            return static_cast<double>(value);
-        if (std::isnan(value))
-            return "NaN";
-        return value < 0 ? nlohmann::json("-Infinity") : nlohmann::json("Infinity");
-    }
+        return inspect_script_float(static_cast<double>(value));
     else if constexpr (std::is_same_v<Value, std::string>)
     {
         auto result = bounded_utf8_prefix(value, std::min(limits.maxStringBytes, remainingStringBytes), truncated);
@@ -508,13 +511,13 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
         return result;
     }
     else if constexpr (std::is_same_v<Value, Eigen::Vector2f>)
-        return nlohmann::json{{"x", static_cast<double>(value.x())},
-                              {"y", static_cast<double>(value.y())}};
+        return nlohmann::json{{"x", inspect_script_float(static_cast<double>(value.x()))},
+                              {"y", inspect_script_float(static_cast<double>(value.y()))}};
     else if constexpr (std::is_same_v<Value, SDL_FRect>)
-        return nlohmann::json{{"x", static_cast<double>(value.x)},
-                              {"y", static_cast<double>(value.y)},
-                              {"w", static_cast<double>(value.w)},
-                              {"h", static_cast<double>(value.h)}};
+        return nlohmann::json{{"x", inspect_script_float(static_cast<double>(value.x))},
+                              {"y", inspect_script_float(static_cast<double>(value.y))},
+                              {"w", inspect_script_float(static_cast<double>(value.w))},
+                              {"h", inspect_script_float(static_cast<double>(value.h))}};
     else if constexpr (IsOptional<Value>::value)
     {
         if (!value)
@@ -540,12 +543,13 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
     }
     else if constexpr (IsAssetReference<Value>::value)
     {
+        const std::string targetKind(AssetTargetName<typename IsAssetReference<Value>::Target>::value);
         if (!value.hasFilePath())
-            return nlohmann::json{{"target_kind", "asset"}, {"assigned", false}};
+            return nlohmann::json{{"target_kind", targetKind}, {"assigned", false}};
         auto boundedPath = bounded_utf8_prefix(value.getFilePathView(),
             std::min(limits.maxStringBytes, remainingStringBytes), truncated);
         remainingStringBytes -= boundedPath.size();
-        return nlohmann::json{{"target_kind", std::string(AssetTargetName<typename IsAssetReference<Value>::Target>::value)},
+        return nlohmann::json{{"target_kind", targetKind},
                               {"assigned", true}, {"runtime_serial", value.getRuntimeSerial()},
                               {"path", boundedPath}};
     }

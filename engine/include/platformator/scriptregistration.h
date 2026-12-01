@@ -27,9 +27,10 @@ nlohmann::json exportRegisteredBehaviorCatalog();
 namespace platformator_json_detail
 {
 template <typename T>
-void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver, const char *field,
+void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver, std::string_view field,
                             bool templatesOnly = false)
 {
+    using Value = std::remove_cvref_t<T>;
     if constexpr (requires { value.resolve(resolver); })
     {
         if (templatesOnly)
@@ -43,7 +44,24 @@ void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver,
         }
         catch (const std::exception &error)
         {
-            throw std::runtime_error(std::string("Field '") + field + "': " + error.what());
+            throw std::runtime_error(std::string("Field '") + std::string(field) + "': " + error.what());
+        }
+    }
+    else if constexpr (platformator::metadata_detail::IsOptional<Value>::value)
+    {
+        if (value.has_value())
+        {
+            resolveSerializedField(*value, resolver, field, templatesOnly);
+        }
+    }
+    else if constexpr (platformator::metadata_detail::IsBoundedSequence<Value>::value)
+    {
+        std::size_t index = 0;
+        for (auto &element : value)
+        {
+            const std::string indexedField = std::string(field) + "[" + std::to_string(index) + "]";
+            resolveSerializedField(element, resolver, indexedField, templatesOnly);
+            ++index;
         }
     }
 }

@@ -70,7 +70,8 @@ SDL_FlipMode Sprite::getFlip() const
 
 float Sprite::getWidth() const
 {
-    return width * getGameObject()->getScale().x();
+    const GameObject *owner = getGameObject();
+    return owner != nullptr ? width * owner->getScale().x() : width;
 }
 
 float Sprite::getWidthWithoutScale() const
@@ -80,7 +81,8 @@ float Sprite::getWidthWithoutScale() const
 
 float Sprite::getHeight() const
 {
-    return height * getGameObject()->getScale().y();
+    const GameObject *owner = getGameObject();
+    return owner != nullptr ? height * owner->getScale().y() : height;
 }
 
 float Sprite::getHeightWithoutScale() const

@@ -564,6 +564,52 @@ void checkGridQueueAndPairDrainRetry()
             break;
     }
 }
+
+void checkPositionRetryMovesCollider()
+{
+    using namespace test_support;
+    platformator::Runtime runtime(physicsOnly());
+    auto *obj = runtime.createGameObject()->setPosition({0.0f, 0.0f})->addComponent<BoxCollider>(10.0f, 10.0f);
+    runtime.simulateFrame(dt);
+
+    bool sawFailure = false;
+    for (size_t failAt = 1; failAt <= 16; ++failAt)
+    {
+        bool failed = false;
+        allocationsUntilFailure = failAt;
+        try
+        {
+            obj->setPosition({100.0f, 0.0f});
+        }
+        catch (const std::bad_alloc &)
+        {
+            failed = true;
+            sawFailure = true;
+        }
+        allocationsUntilFailure = 0;
+
+        if (failed)
+        {
+            require((obj->getPosition() - Eigen::Vector2f(0.0f, 0.0f)).norm() < 1e-4f,
+                    "Failed setPosition must not publish the new position without queueing transform sync");
+            obj->setPosition({100.0f, 0.0f});
+            runtime.simulateFrame(dt);
+            const auto oldHit = runtime.raycast({-20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
+            const auto newHit = runtime.raycast({80.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
+            require(!oldHit.has_value() && newHit.has_value() && newHit->collider == obj->getComponent<BoxCollider>(),
+                    "Retried setPosition must move the collider to its new world location");
+            obj->setPosition({0.0f, 0.0f});
+            runtime.simulateFrame(dt);
+        }
+        else
+        {
+            obj->setPosition({0.0f, 0.0f});
+            runtime.simulateFrame(dt);
+            break;
+        }
+    }
+    require(sawFailure, "Position retry test must exercise transform queue allocation failure");
+}
 }
 
 int main(int argc, char **argv)
@@ -607,6 +653,7 @@ int main(int argc, char **argv)
         checkCellAddAllocationFailure();
         checkCellAddPreservesPairsOnRetry();
         checkGridQueueAndPairDrainRetry();
+        checkPositionRetryMovesCollider();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;
     }

@@ -116,8 +116,13 @@ GameObject *GameObject::setPosition(const Eigen::Vector2f &position)
 {
     validateMutation();
     platformator_detail::finite(position, "position");
-    const auto local = parent ? (position - parent->getPosition()).eval() : position;
-    return applyLocalPosition(local);
+    if (parent != nullptr)
+    {
+        const Eigen::Vector2f local = position - parent->getPosition();
+        platformator_detail::finite(local, "position");
+        return applyLocalPosition(local);
+    }
+    return applyLocalPosition(position);
 }
 
 GameObject *GameObject::setLocalPosition(const Eigen::Vector2f &localPosition)
@@ -131,9 +136,15 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 {
     if (this->position == localPosition)
         return this;
-    this->position = localPosition;
-
-    queueTransform();
+    if (getIsRegisteredInGameManager())
+    {
+        platformator_detail::RuntimeAccess::gameManager().applyLocalPosition(this, localPosition);
+    }
+    else
+    {
+        this->position = localPosition;
+        queueTransform();
+    }
     if (auto *body = getComponent<Rigidbody>())
         body->wakeUp();
 
@@ -290,9 +301,13 @@ Component *GameObject::getColliderByShape(bool box) const
 bool GameObject::removeComponent(ComponentType componentType)
 {
     validateMutation();
+    if (componentType < 0 || componentType >= COMPONENT_TYPE_COUNT)
+        return false;
     auto *component = components[componentType];
     if (!component)
         return false;
+    if (getIsRegisteredInGameManager())
+        platformator_detail::RuntimeAccess::gameManager().reserveComponentRetirement(*this, component);
     components[componentType] = nullptr;
     if (getIsRegisteredInGameManager())
         platformator_detail::RuntimeAccess::gameManager().retireComponent(component);
@@ -326,15 +341,17 @@ void GameObject::addChild(GameObject *child)
         throw std::invalid_argument("Parent and child must belong to the same runtime/build");
     if (child->parent == this)
         return;
+    const auto world = child->getPosition().eval();
+    const auto newLocal = (world - getPosition()).eval();
+    platformator_detail::finite(newLocal, "position");
     platformator_detail::reserveForAppend(children, 1);
     if (child->getIsRegisteredInGameManager())
         platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
-    const auto world = child->getPosition().eval();
     child->detachFromParent();
     children.push_back(child);
     child->parentIndex = children.size() - 1;
     child->parent = this;
-    child->position = world - getPosition();
+    child->position = newLocal;
     child->queueTransform(false);
 }
 

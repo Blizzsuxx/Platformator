@@ -75,11 +75,14 @@ class DebugDraw
     ~DebugDraw() = default;
 
     void addDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a, bool closed);
+    void addPhysicsDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
+                               bool closed);
     void resetFpsSampling(bool clearDisplayed) noexcept;
     void render(SDL_Renderer *renderer, const platformator_detail::SpriteRenderView &view);
     void renderFpsOverlay(SDL_Renderer *renderer);
 
     std::vector<DebugObject> debugObjectsBuffer;
+    std::vector<DebugObject> physicsDebugObjectsBuffer;
 
     bool showColliders;
     bool showCollisionPoints;

@@ -127,6 +127,10 @@ class GameObject : public BaseObject
 
     Component *getComponent(ComponentType componentType) const
     {
+        if (componentType < 0 || componentType >= COMPONENT_TYPE_COUNT)
+        {
+            return nullptr;
+        }
         return components[componentType];
     }
     Component *const *getComponents() const
@@ -211,8 +215,11 @@ template <typename T> T *GameObject::getComponent() const
         return static_cast<T *>(getColliderByShape(true));
     else if constexpr (std::is_same_v<T, CircleCollider>)
         return static_cast<T *>(getColliderByShape(false));
-    Component *component = components[ComponentTypeFor<T>::value];
-    return component ? static_cast<T *>(component) : nullptr;
+    else
+    {
+        Component *component = components[ComponentTypeFor<T>::value];
+        return component ? static_cast<T *>(component) : nullptr;
+    }
 }
 
 template <typename T, typename... Args> GameObject *GameObject::addComponent(Args &&...args)

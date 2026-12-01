@@ -7,6 +7,10 @@
 
 void BehaviorFactoryRegistry::registerFactory(const std::string &typeName, std::function<Behavior *()> factory)
 {
+    if (!factory)
+    {
+        throw std::invalid_argument("Behavior factory for '" + typeName + "' must not be null");
+    }
     factories[typeName] = std::move(factory);
 }
 

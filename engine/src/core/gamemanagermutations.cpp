@@ -15,6 +15,14 @@
 // Transform Synchronization
 // ============================================================================
 
+void GameManager::applyLocalPosition(GameObject *object, const Eigen::Vector2f &localPosition)
+{
+    // Queue transform work before publishing localPosition so an allocation failure leaves state untouched.
+    membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
+    object->position = localPosition;
+    object->refreshImmediatePositions();
+}
+
 void GameManager::queueTransform(GameObject *object, bool refreshImmediate)
 {
     if (refreshImmediate)
@@ -149,6 +157,19 @@ void GameManager::queueReconciliation(Component *component)
     if (component->getType() == ComponentType::SCRIPT)
     {
         cancelScriptStart(static_cast<ScriptComponent *>(component));
+    }
+}
+
+void GameManager::reserveComponentRetirement(GameObject &object, Component *component)
+{
+    platformator_detail::reserveForAppend(retiredComponents, 1);
+    if (!component->reconcileQueued)
+    {
+        platformator_detail::reserveForAppend(reconciliations, 1);
+    }
+    if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+    {
+        physicsManager->reserveAttachmentWork(static_cast<Rigidbody *>(component), object.getComponent<Collider>());
     }
 }
 
@@ -381,13 +402,15 @@ void GameManager::commitLocalMutations()
 
 void GameManager::commitMutations()
 {
+    if (!pendingSceneRequest)
+    {
+        commitLocalMutations();
+    }
     if (pendingSceneRequest)
     {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
         commitSceneTransition(std::move(selected));
-        return;
     }
-    commitLocalMutations();
 }
 

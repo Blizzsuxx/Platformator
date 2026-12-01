@@ -228,11 +228,13 @@ class GameManager
     void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
     void queueReconciliation(Component *component);
     void reserveActivationWork(GameObject &object);
+    void reserveComponentRetirement(GameObject &object, Component *component);
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
     void setComponentSystemsRegistration(Component *component, bool registered);
 
     // Transform synchronization
+    void applyLocalPosition(GameObject *object, const Eigen::Vector2f &localPosition);
     void queueTransform(GameObject *object, bool refreshImmediate = true);
     void reserveTransformWork(const GameObject &object);
     void cancelTransform(GameObject *object);

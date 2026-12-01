@@ -5,6 +5,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -103,7 +105,7 @@ class FlatHashTable
     }
 
     template <typename OnFound>
-    bool erase(const Key &key, OnFound &&onFound) noexcept
+    bool erase(const Key &key, OnFound &&onFound) noexcept(noexcept(onFound(std::declval<const Slot &>())))
     {
         if (count == 0)
         {
@@ -125,6 +127,12 @@ class FlatHashTable
         {
             return;
         }
+        constexpr size_t maxExpected =
+            (((std::numeric_limits<size_t>::max() >> 1) - 1) / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM;
+        if (expected > maxExpected)
+        {
+            throw std::length_error("FlatHashTable reserve capacity overflow");
+        }
         const size_t minSlots = (expected * LOAD_FACTOR_DEN) / LOAD_FACTOR_NUM + 2;
         const size_t targetCapacity = std::max(InitialCapacity, std::bit_ceil(minSlots));
         if (targetCapacity > slots.size())
@@ -139,8 +147,7 @@ class FlatHashTable
         {
             if (slots.size() > MaxRetainedClearCapacity)
             {
-                slots.clear();
-                count = 0;
+                clearAndRelease();
                 return;
             }
         }

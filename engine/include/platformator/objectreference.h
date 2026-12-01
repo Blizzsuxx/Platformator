@@ -49,7 +49,7 @@ template <typename T> class ObjectReference
     void set(T *object)
     {
         handle = object ? object->getHandle() : platformator::ObjectHandle{};
-        objectId = object ? std::optional<int>(object->getId()) : std::nullopt;
+        objectId = (object && object->getId() >= 0) ? std::optional<int>(object->getId()) : std::nullopt;
     }
     void setReferencedId(int id)
     {

@@ -14,9 +14,9 @@
 #if PLATFORMATOR_ENABLE_DEBUG_TOOLS
 
 DebugDraw::DebugDraw()
-    : debugObjectsBuffer(), showColliders(false), showCollisionPoints(false), showCollisionNormals(false),
-      showGridCells(false), showFps(false), hasLastFrameTime(false), lastFrameTime(), fpsSampleAccumSeconds(0.0),
-      fpsSampleFrames(0), displayedFps(0.0), displayedFrameMs(0.0)
+    : debugObjectsBuffer(), physicsDebugObjectsBuffer(), showColliders(false), showCollisionPoints(false),
+      showCollisionNormals(false), showGridCells(false), showFps(false), hasLastFrameTime(false), lastFrameTime(),
+      fpsSampleAccumSeconds(0.0), fpsSampleFrames(0), displayedFps(0.0), displayedFrameMs(0.0)
 {
 }
 
@@ -39,12 +39,13 @@ void DebugDraw::setSettings(const DebugSettings &debugSettings)
     showCollisionNormals = debugSettings.showCollisionNormals;
     showGridCells = debugSettings.showGridCells;
     showFps = debugSettings.showFps;
+    clearDebugObjects();
     resetFpsSampling(true);
 }
 
 void DebugDraw::render(SDL_Renderer *renderer, const platformator_detail::SpriteRenderView &view)
 {
-    SDL_BlendMode prevBlend;
+    SDL_BlendMode prevBlend = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(renderer, &prevBlend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
@@ -56,27 +57,32 @@ void DebugDraw::render(SDL_Renderer *renderer, const platformator_detail::Sprite
         SDL_RenderLine(renderer, x1, y1, x2, y2);
     };
 
-    for (const DebugObject &debugObject : debugObjectsBuffer)
-    {
-        const std::vector<Eigen::Vector2f> &vertices = debugObject.vertices;
-
-        SDL_SetRenderDrawColor(renderer, debugObject.r, debugObject.g, debugObject.b, debugObject.a);
-
-        if (debugObject.closed)
+    const auto drawBuffer = [&](const std::vector<DebugObject> &buffer) {
+        for (const DebugObject &debugObject : buffer)
         {
-            for (size_t i = 0; i < vertices.size(); i++)
+            const std::vector<Eigen::Vector2f> &vertices = debugObject.vertices;
+
+            SDL_SetRenderDrawColor(renderer, debugObject.r, debugObject.g, debugObject.b, debugObject.a);
+
+            if (debugObject.closed)
             {
-                drawSegment(vertices[i], vertices[(i + 1) % vertices.size()]);
+                for (size_t i = 0; i < vertices.size(); i++)
+                {
+                    drawSegment(vertices[i], vertices[(i + 1) % vertices.size()]);
+                }
+            }
+            else
+            {
+                for (size_t i = 0; i + 1 < vertices.size(); i += 2)
+                {
+                    drawSegment(vertices[i], vertices[i + 1]);
+                }
             }
         }
-        else
-        {
-            for (size_t i = 0; i + 1 < vertices.size(); i += 2)
-            {
-                drawSegment(vertices[i], vertices[i + 1]);
-            }
-        }
-    }
+    };
+
+    drawBuffer(physicsDebugObjectsBuffer);
+    drawBuffer(debugObjectsBuffer);
 
     if (showFps)
     {
@@ -166,6 +172,12 @@ void DebugDraw::addDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r,
     debugObjectsBuffer.emplace_back(std::move(vertices), r, g, b, a, closed);
 }
 
+void DebugDraw::addPhysicsDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
+                                      bool closed)
+{
+    physicsDebugObjectsBuffer.emplace_back(std::move(vertices), r, g, b, a, closed);
+}
+
 void DebugDraw::addBoxColliderDebugObject(const BoxCollider &collider)
 {
     if (!showColliders)
@@ -175,7 +187,7 @@ void DebugDraw::addBoxColliderDebugObject(const BoxCollider &collider)
 
     const auto &v = collider.getVertices();
     std::vector<Eigen::Vector2f> ordered = {v[0], v[1], v[2], v[3]};
-    addDebugObject(std::move(ordered), 0x00, 0xFF, 0x00, 0xCC, true);
+    addPhysicsDebugObject(std::move(ordered), 0x00, 0xFF, 0x00, 0xCC, true);
 }
 
 void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
@@ -195,12 +207,13 @@ void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
         float angle = static_cast<float>(i) / numSegments * 2.0f * std::numbers::pi_v<float>;
         vertices.emplace_back(center.x() + radius * std::cos(angle), center.y() + radius * std::sin(angle));
     }
-    addDebugObject(std::move(vertices), 0x00, 0xFF, 0x00, 0xCC, true);
+    addPhysicsDebugObject(std::move(vertices), 0x00, 0xFF, 0x00, 0xCC, true);
 
     // Rotation indicator line from center to edge
-    float rot = collider.getGameObject()->getRotation();
+    const GameObject *owner = collider.getGameObject();
+    float rot = owner != nullptr ? owner->getRotation() : 0.0f;
     Eigen::Vector2f edge(center.x() + radius * std::cos(rot), center.y() + radius * std::sin(rot));
-    addDebugObject({center, edge}, 0x00, 0xCC, 0x00, 0xCC, false);
+    addPhysicsDebugObject({center, edge}, 0x00, 0xCC, 0x00, 0xCC, false);
 }
 
 void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey)
@@ -223,7 +236,7 @@ void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey)
         Eigen::Vector2f(maxX, maxY),
         Eigen::Vector2f(minX, maxY)};
 
-    addDebugObject(std::move(vertices), 0x30, 0x90, 0xFF, 0x55, true);
+    addPhysicsDebugObject(std::move(vertices), 0x30, 0x90, 0xFF, 0x55, true);
 }
 
 void DebugDraw::addCollisionDebugObject(const Collision &collision)
@@ -289,6 +302,7 @@ void DebugDraw::addCollisionDebugObject(const Collision &collision)
 
 void DebugDraw::collectPhysicsDebugObjects()
 {
+    physicsDebugObjectsBuffer.clear();
     if (!showGridCells && !showColliders)
     {
         return;
@@ -330,6 +344,7 @@ void DebugDraw::collectPhysicsDebugObjects()
 void DebugDraw::clearDebugObjects()
 {
     debugObjectsBuffer.clear();
+    physicsDebugObjectsBuffer.clear();
 }
 
 void DebugDraw::toggleShowColliders()

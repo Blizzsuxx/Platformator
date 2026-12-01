@@ -225,11 +225,9 @@ void deserialize(const nlohmann::json &j, Animator &animator, platformator::Refe
 
     std::string animationClipFilePath;
     j.at("animationClipFilePath").get_to(animationClipFilePath);
-    if (!animationClipFilePath.empty())
-    {
-        const AnimationClip *clip = resolver.loadAnimationClip(animationClipFilePath);
-        animator.setCurrentClip(clip);
-    }
+    const AnimationClip *clip =
+        animationClipFilePath.empty() ? nullptr : resolver.loadAnimationClip(animationClipFilePath);
+    animator.setCurrentClip(clip);
 
     animator.setCurrentFrameIndex(j.at("currentFrameIndex").get<size_t>());
     animator.setPlaybackSpeed(j.at("playbackSpeed").get<float>());
@@ -237,7 +235,11 @@ void deserialize(const nlohmann::json &j, Animator &animator, platformator::Refe
     j.at("playing").get_to(playing);
     if (playing)
     {
-        animator.play(animator.getCurrentClip());
+        animator.resume();
+    }
+    else
+    {
+        animator.pause();
     }
 }
 
@@ -308,9 +310,13 @@ void to_json(nlohmann::json &j, const Camera &camera)
 
 void from_json(const nlohmann::json &j, Camera &camera)
 {
+    const float width = j.at("width").get<float>();
+    const float height = j.at("height").get<float>();
+    platformator_detail::positive(width, "camera.width");
+    platformator_detail::positive(height, "camera.height");
     camera.setId(j.at("id").get<int>());
-    camera.setWidth(j.at("width").get<float>());
-    camera.setHeight(j.at("height").get<float>());
+    camera.setWidth(width);
+    camera.setHeight(height);
 }
 
 // --- Rigidbody ---
@@ -364,8 +370,13 @@ void to_json(nlohmann::json &j, const ScriptComponent &scriptComponent)
 
 void from_json(const nlohmann::json &j, ScriptComponent &scriptComponent)
 {
+    const auto &behaviors = j.at("behaviors");
+    if (!behaviors.is_array())
+    {
+        throw std::invalid_argument("ScriptComponent behaviors must be a JSON array");
+    }
     scriptComponent.setId(j.at("id").get<int>());
-    for (const auto &behaviorJson : j.at("behaviors"))
+    for (const auto &behaviorJson : behaviors)
     {
         std::string type = behaviorJson.at("type").get<std::string>();
         std::unique_ptr<Behavior> behavior(platformator::createRegisteredBehavior(type));
@@ -427,21 +438,32 @@ void deserialize(const nlohmann::json &j, Sprite &sprite, platformator::Referenc
         color.a = parseChannel("a");
     }
 
-    sprite.setId(j.at("id").get<int>());
+    const std::string filePath = j.at("textureFilePath").get<std::string>();
+    const SDL_FlipMode flip = j.at("flip").get<SDL_FlipMode>();
+    const float width = j.at("width").get<float>();
+    const float height = j.at("height").get<float>();
+    const bool sourceRectEnabled = j.at("sourceRectEnabled").get<bool>();
+    SDL_FRect sourceRect{};
+    if (sourceRectEnabled)
+    {
+        sourceRect = j.at("sourceRect").get<SDL_FRect>();
+    }
 
-    std::string filePath = j.at("textureFilePath").get<std::string>();
+    TextureRegion region;
     if (!filePath.empty())
     {
-        sprite.setTextureWrapper(resolver.loadTexture(filePath));
+        region.setTextureWrapper(resolver.loadTexture(filePath));
+    }
+    if (sourceRectEnabled)
+    {
+        region.setSourceRect(sourceRect);
     }
 
-    sprite.setFlip(j.at("flip").get<SDL_FlipMode>());
-    sprite.setWidth(j.at("width").get<float>());
-    sprite.setHeight(j.at("height").get<float>());
-    if (j.at("sourceRectEnabled").get<bool>())
-    {
-        sprite.setSourceRect(j.at("sourceRect").get<SDL_FRect>());
-    }
+    sprite.setId(j.at("id").get<int>());
+    sprite.setTextureRegion(region);
+    sprite.setFlip(flip);
+    sprite.setWidth(width);
+    sprite.setHeight(height);
     sprite.setZOrder(zOrder);
     sprite.setColor(color);
 }

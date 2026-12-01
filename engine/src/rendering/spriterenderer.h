@@ -71,19 +71,53 @@ class SpriteRenderer
 
     struct SpriteDrawOrder
     {
+        struct Selection
+        {
+            enum class Kind : std::uint8_t
+            {
+                Unprepared,
+                AllSprites,
+                VisibleSprites
+            };
+
+            Kind kind = Kind::Unprepared;
+            uint64_t revision = 0;
+
+            static Selection forFrame(const RenderCullingState *culling, size_t population) noexcept
+            {
+                if (!culling || culling->visibleRanks().size() == population)
+                    return {Kind::AllSprites, 0};
+                return {Kind::VisibleSprites, culling->visibleMembershipRevision()};
+            }
+
+            bool operator==(const Selection &) const noexcept = default;
+
+            bool isCurrent(const RenderCullingState *culling) const noexcept
+            {
+                if (kind == Kind::AllSprites)
+                    return true;
+                return kind == Kind::VisibleSprites && culling && culling->selectionValid() &&
+                       revision == culling->visibleMembershipRevision();
+            }
+
+            // Call after isCurrent() has verified the visible selection.
+            bool includes(size_t slot, const RenderCullingState *culling) const noexcept
+            {
+                return kind == Kind::AllSprites || culling->isRankVisible(slot);
+            }
+        };
+
         std::vector<uint64_t> sequenceBySlot;
         std::vector<SpriteDrawEntry> entries;
         uint64_t nextSequence = 1;
-        uint64_t preparedMembershipRevision = 0;
+        Selection preparedSelection;
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
         BenchmarkSpriteOrderMode orderMode = BenchmarkSpriteOrderMode::DefaultRebuild;
         size_t singleEditSlot = 0;
         BenchmarkOrderTiming benchmarkTiming{};
         bool singleEditCandidateValid = false;
 #endif
-        bool preparedOnce = false;
         bool orderDirty = true;
-        bool preparedAll = false;
 
         void invalidateForPopulationChange() noexcept
         {
@@ -92,23 +126,19 @@ class SpriteRenderer
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
             singleEditCandidateValid = false;
 #endif
-            preparedAll = false;
+            preparedSelection = {};
         }
 
         void releaseStorage() noexcept
         {
+            invalidateForPopulationChange();
             std::vector<uint64_t>().swap(sequenceBySlot);
             std::vector<SpriteDrawEntry>().swap(entries);
             nextSequence = 1;
-            preparedMembershipRevision = 0;
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
             singleEditSlot = 0;
             benchmarkTiming = {};
-            singleEditCandidateValid = false;
 #endif
-            preparedOnce = false;
-            orderDirty = true;
-            preparedAll = false;
         }
     };
 

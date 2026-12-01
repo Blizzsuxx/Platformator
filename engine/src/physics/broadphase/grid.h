@@ -108,6 +108,9 @@ class Grid
     void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
     void queueNarrowPhasePairsSerial();
     void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
+    void buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs);
+    void collectNarrowPhasePairs();
+    void publishNarrowPhasePairs();
     void flushDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds
@@ -134,6 +137,8 @@ class Grid
     void recordPairDelta(Collider *colliderA, Collider *colliderB, int delta);
     void applyCollectedPairDeltas();
     void applyPairWitnessDelta(Collider *colliderA, Collider *colliderB, int delta);
+    void registerCandidatePair(ColliderPair *pair);
+    void unregisterCandidatePair(ColliderPair *pair);
 
     // Cell lookup & internal queues
     GridCell *findCell(const GridCellKey &key);

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 
@@ -320,12 +321,18 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     const double endX = ox + tEnd * dx;
     const double endY = oy + tEnd * dy;
 
-    const int startCx = static_cast<int>(std::floor(startX / cellSize));
-    const int startCy = static_cast<int>(std::floor(startY / cellSize));
-    const int endCx = static_cast<int>(std::floor(endX / cellSize));
-    const int endCy = static_cast<int>(std::floor(endY / cellSize));
-    const std::int64_t maxSteps =
-        std::abs(static_cast<std::int64_t>(endCx) - startCx) + std::abs(static_cast<std::int64_t>(endCy) - startCy) + 1;
+    // The endpoint tolerance can extend past the grid key limits. Keep even the
+    // clamped indices wide so stepping and inclusive endpoint loops cannot overflow.
+    const auto cellIndex = [cellSize](double position) {
+        constexpr double minKey = std::numeric_limits<int>::min();
+        constexpr double maxKey = std::numeric_limits<int>::max();
+        return static_cast<std::int64_t>(std::clamp(std::floor(position / cellSize), minKey, maxKey));
+    };
+    const auto startCx = cellIndex(startX);
+    const auto startCy = cellIndex(startY);
+    const auto endCx = cellIndex(endX);
+    const auto endCy = cellIndex(endY);
+    const std::int64_t maxSteps = std::abs(endCx - startCx) + std::abs(endCy - startCy) + 1;
 
     constexpr std::int64_t kMaxGridDdaSteps = 65536;
     if (maxSteps <= kMaxGridDdaSteps)
@@ -358,8 +365,12 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
         std::array<GridCellKey, 16> recentCells{};
         size_t recentCount = 0;
         size_t recentWrite = 0;
-        const auto visitOnce = [&](int vx, int vy, double t0, double t1) {
-            const GridCellKey key(vx, vy);
+        const auto visitOnce = [&](std::int64_t vx, std::int64_t vy, double t0, double t1) {
+            if (vx < activeBounds.minX || vx > activeBounds.maxX || vy < activeBounds.minY || vy > activeBounds.maxY)
+            {
+                return;
+            }
+            const GridCellKey key(static_cast<int>(vx), static_cast<int>(vy));
             for (size_t i = 0; i < recentCount; ++i)
             {
                 if (recentCells[i] == key)
@@ -379,13 +390,13 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
             }
         };
 
-        const int sMinCx = static_cast<int>(std::floor((startX - boundaryCoordEps) / cellSize));
-        const int sMaxCx = static_cast<int>(std::floor((startX + boundaryCoordEps) / cellSize));
-        const int sMinCy = static_cast<int>(std::floor((startY - boundaryCoordEps) / cellSize));
-        const int sMaxCy = static_cast<int>(std::floor((startY + boundaryCoordEps) / cellSize));
-        for (int bx = sMinCx; bx <= sMaxCx; ++bx)
+        const auto sMinCx = cellIndex(startX - boundaryCoordEps);
+        const auto sMaxCx = cellIndex(startX + boundaryCoordEps);
+        const auto sMinCy = cellIndex(startY - boundaryCoordEps);
+        const auto sMaxCy = cellIndex(startY + boundaryCoordEps);
+        for (auto bx = std::max(sMinCx, std::int64_t{activeBounds.minX}); bx <= sMaxCx && bx <= activeBounds.maxX; ++bx)
         {
-            for (int by = sMinCy; by <= sMaxCy; ++by)
+            for (auto by = std::max(sMinCy, std::int64_t{activeBounds.minY}); by <= sMaxCy && by <= activeBounds.maxY; ++by)
             {
                 const bool behindX = stepX != 0 && (bx - startCx) * stepX < 0;
                 const bool behindY = stepY != 0 && (by - startCy) * stepY < 0;
@@ -395,13 +406,13 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
                 }
             }
         }
-        const int parallelAltCx = (stepX == 0 && sMinCx != sMaxCx) ? ((sMinCx == startCx) ? sMaxCx : sMinCx) : 0;
+        const auto parallelAltCx = sMinCx == startCx ? sMaxCx : sMinCx;
         const bool hasParallelAltX = (stepX == 0 && sMinCx != sMaxCx);
-        const int parallelAltCy = (stepY == 0 && sMinCy != sMaxCy) ? ((sMinCy == startCy) ? sMaxCy : sMinCy) : 0;
+        const auto parallelAltCy = sMinCy == startCy ? sMaxCy : sMinCy;
         const bool hasParallelAltY = (stepY == 0 && sMinCy != sMaxCy);
 
-        int cx = startCx;
-        int cy = startCy;
+        auto cx = startCx;
+        auto cy = startCy;
         double tCellEnter = tStart;
         const std::int64_t stepBudget = maxSteps + 4;
         for (std::int64_t step = 0; step <= stepBudget; ++step)
@@ -473,13 +484,13 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
         const double finalEnd = std::clamp(std::min(limit, tEnd), tStart, tEnd);
         const double finalX = ox + finalEnd * dx;
         const double finalY = oy + finalEnd * dy;
-        const int eMinCx = static_cast<int>(std::floor((finalX - boundaryCoordEps) / cellSize));
-        const int eMaxCx = static_cast<int>(std::floor((finalX + boundaryCoordEps) / cellSize));
-        const int eMinCy = static_cast<int>(std::floor((finalY - boundaryCoordEps) / cellSize));
-        const int eMaxCy = static_cast<int>(std::floor((finalY + boundaryCoordEps) / cellSize));
-        for (int ex = eMinCx; ex <= eMaxCx; ++ex)
+        const auto eMinCx = std::max(cellIndex(finalX - boundaryCoordEps), std::int64_t{activeBounds.minX});
+        const auto eMaxCx = std::min(cellIndex(finalX + boundaryCoordEps), std::int64_t{activeBounds.maxX});
+        const auto eMinCy = std::max(cellIndex(finalY - boundaryCoordEps), std::int64_t{activeBounds.minY});
+        const auto eMaxCy = std::min(cellIndex(finalY + boundaryCoordEps), std::int64_t{activeBounds.maxY});
+        for (auto ex = eMinCx; ex <= eMaxCx; ++ex)
         {
-            for (int ey = eMinCy; ey <= eMaxCy; ++ey)
+            for (auto ey = eMinCy; ey <= eMaxCy; ++ey)
             {
                 visitOnce(ex, ey, finalEnd, finalEnd);
             }

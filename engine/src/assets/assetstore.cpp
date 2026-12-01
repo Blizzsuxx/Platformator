@@ -81,18 +81,7 @@ Resource *AssetStore::Cache<Resource>::replace(const std::string &request, const
     const auto found = entries.find(canonical);
     if (found == entries.end())
     {
-        auto [it, inserted] = entries.emplace(canonical, std::move(replacement));
-        try
-        {
-            aliases.rebind(request, canonical);
-        }
-        catch (...)
-        {
-            if (inserted)
-                entries.erase(it);
-            throw;
-        }
-        return it->second.get();
+        return publishAsset(entries, aliases, request, canonical, std::move(replacement), AssetAliasUpdate::Rebind);
     }
     if (found->second->getReferenceCount() != 0)
     {

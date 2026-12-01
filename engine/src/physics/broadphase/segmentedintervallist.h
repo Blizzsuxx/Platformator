@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -12,7 +13,8 @@ class SegmentedIntervalList
 {
   public:
     SegmentedIntervalList(AABB *owner, bool isPrimary);
-    ~SegmentedIntervalList();
+    SegmentedIntervalList(const SegmentedIntervalList &) = delete;
+    SegmentedIntervalList &operator=(const SegmentedIntervalList &) = delete;
 
     void clear();
     void resetToEmpty();
@@ -57,7 +59,7 @@ class SegmentedIntervalList
         if (low >= chunks.size())
             return;
 
-        LocalSortArray *startChunk = chunks[low];
+        LocalSortArray *startChunk = chunks[low].get();
         if (LocalSortArray *leftChunk = startChunk->getLeftChunk())
         {
             for (Collider *collider : *leftChunk->getCheckpoints())
@@ -109,13 +111,12 @@ class SegmentedIntervalList
     void swap(platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
               platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
 
-    LocalSortArray *allocateEmptyChunk();
-    LocalSortArray *allocateSplitChunk(LocalSortArray *other);
-    void recycleChunk(LocalSortArray *chunk);
+    std::unique_ptr<LocalSortArray> allocateEmptyChunk();
+    void recycleChunk(std::unique_ptr<LocalSortArray> chunk) noexcept;
     void eraseChunkFromList(LocalSortArray *target);
 
-    std::vector<LocalSortArray *> chunks;
-    std::vector<LocalSortArray *> freeChunks;
+    std::vector<std::unique_ptr<LocalSortArray>> chunks;
+    std::vector<std::unique_ptr<LocalSortArray>> freeChunks;
     AABB *owner;
 
     // Only the primary axis maintains checkpoints and emits overlap transitions on add/remove.

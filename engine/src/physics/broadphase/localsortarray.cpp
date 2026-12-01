@@ -2,45 +2,49 @@
 
 #include <algorithm>
 
+#include <algorithm>
+
 #include "buildconfig.h"
 #include "physics/broadphase/segmentedintervallist.h"
 
 LocalSortArray::LocalSortArray(SegmentedIntervalList *owner)
-    : positions(), isMaxima(), array(), size(0), chunkListIndex(SIZE_MAX), checkpoints(), checkpointCache(),
+    : positions(), isMaxima(), array(), size(0), chunkListIndex(SIZE_MAX), checkpoints(), pendingCheckpointRemovals(),
       leftChunk(nullptr), rightChunk(nullptr), owner(owner)
 {
 }
 
 LocalSortArray::LocalSortArray(LocalSortArray *other)
-    : positions(), isMaxima(), array(), size(0), chunkListIndex(SIZE_MAX), checkpoints(), checkpointCache(),
-      leftChunk(nullptr), rightChunk(nullptr), owner(other->owner)
+    : LocalSortArray(other->owner)
 {
     initFromSplit(other);
 }
 
 void LocalSortArray::initFromSplit(LocalSortArray *other)
 {
+    const size_t oldSize = other->size;
+    const size_t movedCount = oldSize / 2;
+    const size_t splitIndex = oldSize - movedCount;
+    const bool trackCheckpoints = other->owner->getIsPrimary();
+    if (trackCheckpoints)
+    {
+        checkpoints = other->checkpoints;
+        // Walking backwards can insert at most one checkpoint per maximum endpoint.
+        const auto maxima = std::count(other->isMaxima + splitIndex, other->isMaxima + oldSize, 1);
+        other->checkpoints.reserve(other->checkpoints.size() + static_cast<size_t>(maxima));
+    }
+
+    // Publish links, endpoints and checkpoint changes only after all allocations succeed.
     owner = other->owner;
     leftChunk = other;
     rightChunk = other->rightChunk;
-    checkpointCache.clear();
-    if (owner->getIsPrimary())
-    {
-        checkpoints = other->checkpoints;
-    }
-    else
+    pendingCheckpointRemovals.clear();
+    if (!trackCheckpoints)
     {
         checkpoints.clear();
     }
 
-    const size_t oldSize = other->size;
-    const size_t movedCount = oldSize / 2;
-    const size_t splitIndex = oldSize - movedCount;
-
     size = movedCount;
-    std::copy(other->positions + splitIndex, other->positions + oldSize, positions);
-    std::copy(other->isMaxima + splitIndex, other->isMaxima + oldSize, isMaxima);
-    std::copy(other->array + splitIndex, other->array + oldSize, array);
+    copyEndpointsFrom(*other, splitIndex, movedCount, 0);
     other->size = splitIndex;
 
     other->rightChunk = this;
@@ -50,18 +54,14 @@ void LocalSortArray::initFromSplit(LocalSortArray *other)
         rightChunk->leftChunk = this;
     }
 
+    if (!trackCheckpoints)
+    {
+        return;
+    }
     // Recompute the left chunk's checkpoints by walking the moved right half backwards:
     // encountering a maxima adds its collider; encountering a minima removes it.
-    for (size_t i = size - 1; i != SIZE_MAX; i--)
+    for (size_t i = size; i-- > 0;)
     {
-        array[i]->setChunk(this);
-        array[i]->setChunkIndex(i);
-
-        if (!owner->getIsPrimary())
-        {
-            continue;
-        }
-
         if (isMaxima[i])
         {
             other->checkpoints.insert(array[i]->getCollider());
@@ -83,19 +83,11 @@ size_t LocalSortArray::add(platformator_detail::ProjectionProxy *element)
     const float pos = element->getCachedProjectedPosition();
     const bool maxFlag = element->getIsMaxima();
     const size_t index = binarySearch(pos, maxFlag);
-    element->setChunk(this);
-
     for (size_t i = size; i > index; i--)
     {
-        positions[i] = positions[i - 1];
-        isMaxima[i] = isMaxima[i - 1];
-        array[i] = array[i - 1];
-        array[i]->setChunkIndex(i);
+        writeSlot(i, readSlot(i - 1));
     }
-    positions[index] = pos;
-    isMaxima[index] = maxFlag ? 1 : 0;
-    array[index] = element;
-    element->setChunkIndex(index);
+    placeEndpoint(index, {element, pos, maxFlag});
     size++;
 
     return index;
@@ -109,14 +101,11 @@ platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
     }
 
     platformator_detail::ProjectionProxy *removed = array[index];
-    removed->setChunk(nullptr);
+    removed->setChunkLocation(nullptr, 0);
 
     for (size_t i = index; i < size - 1; i++)
     {
-        positions[i] = positions[i + 1];
-        isMaxima[i] = isMaxima[i + 1];
-        array[i] = array[i + 1];
-        array[i]->setChunkIndex(i);
+        writeSlot(i, readSlot(i + 1));
     }
     size--;
 
@@ -125,7 +114,7 @@ platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
 
 void LocalSortArray::addCheckpoint(Collider *collider)
 {
-    if (checkpointCache.erase(collider) != 0)
+    if (pendingCheckpointRemovals.erase(collider) != 0)
     {
         return;
     }
@@ -137,7 +126,7 @@ void LocalSortArray::removeCheckpoint(Collider *collider)
 {
     if (checkpoints.erase(collider) == 0)
     {
-        checkpointCache.insert(collider);
+        pendingCheckpointRemovals.insert(collider);
     }
 }
 
@@ -168,25 +157,26 @@ size_t LocalSortArray::logInvalidFind()
     return SIZE_MAX;
 }
 
+void LocalSortArray::copyEndpointsFrom(const LocalSortArray &source, size_t sourceStart, size_t count,
+                                       size_t destination) noexcept
+{
+    std::copy_n(source.positions + sourceStart, count, positions + destination);
+    std::copy_n(source.isMaxima + sourceStart, count, isMaxima + destination);
+    std::copy_n(source.array + sourceStart, count, array + destination);
+    for (size_t i = destination; i < destination + count; ++i)
+        array[i]->setChunkLocation(this, i);
+}
+
 LocalSortArray *LocalSortArray::tryMergeWithRightChunk()
 {
     if (rightChunk != nullptr && size + rightChunk->size <= CHUNK_MERGE_THRESHOLD)
     {
-        const size_t rightSize = rightChunk->size;
-        std::copy(rightChunk->positions, rightChunk->positions + rightSize, positions + size);
-        std::copy(rightChunk->isMaxima, rightChunk->isMaxima + rightSize, isMaxima + size);
-        for (size_t i = 0; i < rightSize; i++)
-        {
-            platformator_detail::ProjectionProxy *element = rightChunk->array[i];
-            element->setChunk(this);
-            element->setChunkIndex(size + i);
-            array[size + i] = element;
-        }
-        size += rightSize;
+        copyEndpointsFrom(*rightChunk, 0, rightChunk->size, size);
+        size += rightChunk->size;
         if (owner->getIsPrimary())
         {
             checkpoints = std::move(rightChunk->checkpoints);
-            checkpointCache = std::move(rightChunk->checkpointCache);
+            pendingCheckpointRemovals = std::move(rightChunk->pendingCheckpointRemovals);
         }
 
         LocalSortArray *oldRightChunk = rightChunk;

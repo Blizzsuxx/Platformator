@@ -6,6 +6,7 @@
 #include "core/gamemanager.h"
 #include "core/inputvalidation.h"
 #include "core/runtimeaccess.h"
+#include "core/vectorcapacity.h"
 #include "platformator/animationclip.h"
 #include "platformator/audiowrapper.h"
 #include "platformator/behavior.h"
@@ -298,34 +299,48 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
         }
     }
 
+    std::vector<platformator::ObjectHandle> scriptHandles;
+    scriptHandles.reserve(context.clonedScripts.size());
+    platformator_detail::reserveForAppend(manager.gameObjectsToDelete, context.rawClones.size());
     manager.registerGameObjectSubtree(std::span<GameObject *const>(context.rawClones));
     for (auto &obj : context.clonedObjects)
         obj.release();
+    for (const auto *script : context.clonedScripts)
+        scriptHandles.push_back(script->getHandle());
 
     // Removes the partially instantiated clone tree unless the transaction below commits.
     struct RollbackGuard
     {
         GameManager &manager;
-        GameObject *root;
-        std::vector<ScriptComponent *> &scripts;
+        platformator::ObjectHandle root;
+        const std::vector<platformator::ObjectHandle> &scripts;
         bool committed = false;
 
         ~RollbackGuard() noexcept
         {
             if (committed)
                 return;
-            for (ScriptComponent *script : scripts)
-                script->destructionDelivered = true;
+            auto *object = static_cast<GameObject *>(
+                manager.resolveHandle(root, platformator_detail::ObjectKind::GameObject));
+            if (!object)
+                return;
+            for (const auto handle : scripts)
+            {
+                auto *script = static_cast<ScriptComponent *>(
+                    manager.resolveHandle(handle, platformator_detail::ObjectKind::ScriptComponent));
+                if (script)
+                    script->destructionDelivered = true;
+            }
             try
             {
-                manager.removeGameObject(root);
+                manager.removeGameObject(object);
                 manager.flushIfIdle();
             }
             catch (...)
             {
             }
         }
-    } rollbackGuard{manager, clonedRoot, context.clonedScripts};
+    } rollbackGuard{manager, clonedRoot->getHandle(), scriptHandles};
 
     if (parent != nullptr)
     {
@@ -341,7 +356,7 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
         script->markPendingReferencesResolved();
     }
 
-    rollbackGuard.committed = true;
     manager.flushIfIdle();
+    rollbackGuard.committed = true;
     return clonedRoot;
 }

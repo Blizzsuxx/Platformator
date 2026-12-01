@@ -2,9 +2,11 @@
 #include "runtime_work_probe.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +29,26 @@
 
 using namespace test_support;
 namespace fs = std::filesystem;
+
+namespace
+{
+thread_local bool failNextAllocation = false;
+}
+
+void *operator new(std::size_t size)
+{
+    if (failNextAllocation)
+    {
+        failNextAllocation = false;
+        throw std::bad_alloc();
+    }
+    if (void *memory = std::malloc(size ? size : 1))
+        return memory;
+    throw std::bad_alloc();
+}
+
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
 namespace
 {
@@ -182,6 +204,29 @@ class CloneResolutionFailure : public ::Behavior
         {
             attemptedClone = getGameObject()->getHandle();
             throw std::runtime_error("Injected published clone resolution failure");
+        }
+    }
+};
+
+class CloneReconciliationFailure : public ::Behavior
+{
+  public:
+    inline static bool injectFailure = true;
+    inline static platformator::ObjectHandle attemptedClone;
+    inline static int destroys = 0;
+
+    std::string getTypeName() const override { return "CloneReconciliationFailure"; }
+    Behavior *clone() const override { return new CloneReconciliationFailure(*this); }
+    void serialize(nlohmann::json &json) const override { json = nlohmann::json::object(); }
+    void deserialize(const nlohmann::json &) override {}
+    void onDestroy() override { ++destroys; }
+
+    void resolveReferences(platformator::ReferenceResolver &) override
+    {
+        if (injectFailure && getGameObject()->getLifecycle() == ObjectLifecycle::Live)
+        {
+            attemptedClone = getGameObject()->getHandle();
+            failNextAllocation = true;
         }
     }
 };
@@ -737,6 +782,51 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing()
             "Failed published clone resolution must remove the entire newly registered subtree");
 }
 
+void testTemplateRollbackAfterReconciliationFailure()
+{
+    ScopedTempDir tmp("platformator-template-reconciliation-failure");
+    auto options = physicsOnly();
+    options.assetRoot = (tmp.dir / "assets").string();
+    platformator::Runtime runtime(options);
+    platformator::registerScriptFactory("CloneReconciliationFailure", []() -> ::Behavior * {
+        return new CloneReconciliationFailure();
+    });
+
+    const nlohmann::json animator = {{"type", ComponentType::ANIMATOR}, {"id", 1}, {"animationClipFilePath", ""},
+                                     {"currentFrameIndex", 0}, {"playbackSpeed", 1.0}, {"playing", false}};
+    const nlohmann::json script = {{"type", ComponentType::SCRIPT}, {"id", 2},
+                                   {"behaviors", {{{"type", "CloneReconciliationFailure"}}}}};
+    const auto root = makeObjectJson(0, "Rollback Clone", {0.0f, 0.0f}, 0.0f,
+                                     nlohmann::json::array({animator, script}));
+    writeJsonFile(tmp.dir / "assets/templates/reconciliation.pttemplate", makeTemplateDoc("Rollback Clone", root));
+    auto *tpl = runtime.loadTemplate("assets/templates/reconciliation.pttemplate");
+    auto *parent = runtime.createGameObject();
+    const auto originalCount = runtime.getAllGameObjects().size();
+
+    bool failed = false;
+    try
+    {
+        tpl->instantiate(parent);
+    }
+    catch (const std::bad_alloc &)
+    {
+        failed = true;
+    }
+    failNextAllocation = false;
+    CloneReconciliationFailure::injectFailure = false;
+    require(failed && CloneReconciliationFailure::attemptedClone &&
+                !runtime.resolveHandle(CloneReconciliationFailure::attemptedClone, platformator_detail::ObjectKind::GameObject) &&
+                runtime.getAllGameObjects().size() == originalCount && parent->getChildren().empty() &&
+                CloneReconciliationFailure::destroys == 0,
+            "An idle reconciliation failure must remove the published clone without destruction callbacks");
+
+    auto *clone = tpl->instantiate(parent);
+    require(parent->getChildren().size() == 1 && parent->getChildren().front() == clone &&
+                clone->getComponent<Animator>()->getIsCallbackEligible() &&
+                runtime.getAllGameObjects().size() == originalCount + 1,
+            "Retry must publish one fully reconciled clone");
+}
+
 void testUs4CyclesMidStepCollisionAndCleanup()
 {
     gState.reset();
@@ -1184,6 +1274,7 @@ int main()
     {
         testUs1PrototypeIsolationTransformsAssetsAndErrors();
         testUs2AndUs4CompositeAndRollbackAndExternalClearing();
+        testTemplateRollbackAfterReconciliationFailure();
         testUs4CyclesMidStepCollisionAndCleanup();
         testEngineCleanupContracts();
         testSpriteZOrderTemplateInstantiationAndClone();

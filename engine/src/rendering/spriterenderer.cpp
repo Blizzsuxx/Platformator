@@ -497,10 +497,9 @@ void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
 #endif
 
     const size_t population = spriteComponents.size();
-    const bool currentAll = !useCachedSelection || (renderCullingState->visibleRanks().size() == population);
-    const uint64_t currentRevision = useCachedSelection ? renderCullingState->visibleMembershipRevision() : 0;
-    const bool membershipChanged = !order.preparedOnce || (currentAll != order.preparedAll) ||
-                                   (!currentAll && order.preparedMembershipRevision != currentRevision);
+    const auto selection = SpriteDrawOrder::Selection::forFrame(useCachedSelection ? renderCullingState.get() : nullptr,
+                                                                population);
+    const bool membershipChanged = order.preparedSelection != selection;
 
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
     if (order.orderMode != BenchmarkSpriteOrderMode::ForcedFullSort && !order.orderDirty && !membershipChanged)
@@ -536,9 +535,7 @@ void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
         std::sort(order.entries.begin(), order.entries.end(), spriteDrawEntryLess<SpriteDrawEntry>);
     }
 
-    order.preparedAll = currentAll;
-    order.preparedMembershipRevision = currentAll ? 0 : currentRevision;
-    order.preparedOnce = true;
+    order.preparedSelection = selection;
     order.orderDirty = false;
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
     order.singleEditCandidateValid = false;
@@ -656,11 +653,8 @@ void SpriteRenderer::orderChanged(const Sprite &sprite) noexcept
     if (order.orderDirty)
         return;
 #endif
-    const bool stale =
-        slot >= spriteComponents.size() || !order.preparedOnce ||
-        (!order.preparedAll && (!renderCullingState || !renderCullingState->selectionValid() ||
-                                order.preparedMembershipRevision != renderCullingState->visibleMembershipRevision()));
-    if (stale)
+    const auto *culling = renderCullingState.get();
+    if (slot >= spriteComponents.size() || !order.preparedSelection.isCurrent(culling))
     {
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES
         order.singleEditCandidateValid = false;
@@ -668,8 +662,7 @@ void SpriteRenderer::orderChanged(const Sprite &sprite) noexcept
         order.orderDirty = true;
         return;
     }
-    const bool affected = order.preparedAll || renderCullingState->isRankVisible(slot);
-    if (!affected)
+    if (!order.preparedSelection.includes(slot, culling))
         return;
 
 #if PLATFORMATOR_ENABLE_BENCHMARK_ORDER_MODES

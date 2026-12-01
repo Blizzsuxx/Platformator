@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstdint>
 #include "platformator/collider.h"
 #include "platformator/collision.h"
@@ -53,23 +54,6 @@ class ColliderPair
     {
         narrowPhaseQueueIndex = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
     }
-    size_t getAdjacencyIndexA() const noexcept
-    {
-        return adjacencyIndexA == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(adjacencyIndexA);
-    }
-    void setAdjacencyIndexA(size_t index) noexcept
-    {
-        adjacencyIndexA = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
-    }
-    size_t getAdjacencyIndexB() const noexcept
-    {
-        return adjacencyIndexB == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(adjacencyIndexB);
-    }
-    void setAdjacencyIndexB(size_t index) noexcept
-    {
-        adjacencyIndexB = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
-    }
-
     Collider *getObjectA() const noexcept
     {
         return objectA;
@@ -94,6 +78,20 @@ class ColliderPair
     }
 
   private:
+    size_t getAdjacencyIndex(const Collider *endpoint) const noexcept
+    {
+        assert(endpoint == objectA || endpoint == objectB);
+        const auto index = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
+        return index == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(index);
+    }
+
+    void setAdjacencyIndex(const Collider *endpoint, size_t index) noexcept
+    {
+        assert(endpoint == objectA || endpoint == objectB);
+        auto &position = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
+        position = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
+    }
+
     // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver endpoints.
     Collider *objectA;
     Collider *objectB;

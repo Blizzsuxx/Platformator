@@ -106,6 +106,11 @@ class FlatHashSet
         return table.erase(key) ? 1 : 0;
     }
 
+    void reserve(size_t expected)
+    {
+        table.reserve(expected);
+    }
+
     void clear() noexcept
     {
         table.clear();

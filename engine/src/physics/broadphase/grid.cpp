@@ -394,91 +394,58 @@ void Grid::applyPairWitnessDelta(Collider *colliderA, Collider *colliderB, int d
         return;
     }
 
-    ColliderPair *pair = nullptr;
-    if (delta < 0)
-    {
-        pair = candidateCollisions.find(colliderA, colliderB);
-        if (pair == nullptr)
-        {
-            return;
-        }
-    }
-    else
-    {
-        pair = candidateCollisions.findOrEmplace(colliderA, colliderB);
-    }
-
-    int previousWitnessCount = pair->getWitnessCount();
     if (delta > 0)
     {
+        ColliderPair *pair = candidateCollisions.findOrEmplace(colliderA, colliderB);
+        const bool firstWitness = pair->getWitnessCount() == 0;
         pair->addToWitnessCount(delta);
-
-        if (previousWitnessCount != 0)
-        {
-            return;
-        }
-
-        Collider *objectA = pair->getObjectA();
-        Collider *objectB = pair->getObjectB();
-
-        auto &adjacencyA = objectA->adjacentPairs;
-        pair->setAdjacencyIndexA(adjacencyA.size());
-        adjacencyA.push_back(pair);
-
-        auto &adjacencyB = objectB->adjacentPairs;
-        pair->setAdjacencyIndexB(adjacencyB.size());
-        adjacencyB.push_back(pair);
-
-        if (pairNeedsNarrowPhaseCheck(pair))
-        {
-            queuePairForNarrowPhase(pair);
-        }
+        if (firstWitness)
+            registerCandidatePair(pair);
         return;
     }
-    else
+
+    if (ColliderPair *pair = candidateCollisions.find(colliderA, colliderB))
     {
         pair->addToWitnessCount(delta);
-
-        if (pair->getWitnessCount() > 0)
+        if (pair->getWitnessCount() <= 0)
         {
-            return;
+            unregisterCandidatePair(pair);
+            candidateCollisions.erase(colliderA, colliderB);
         }
-
-        Collider *objectA = pair->getObjectA();
-        Collider *objectB = pair->getObjectB();
-
-        dequeuePairFromNarrowPhase(pair);
-
-        const auto detachAdjacency = [](Collider *endpoint, size_t removeIndex) {
-            auto &pairs = endpoint->adjacentPairs;
-            if (removeIndex >= pairs.size())
-            {
-                return;
-            }
-            const size_t lastIndex = pairs.size() - 1;
-            if (removeIndex != lastIndex)
-            {
-                ColliderPair *movedPair = pairs[lastIndex];
-                pairs[removeIndex] = movedPair;
-                if (movedPair->getObjectA() == endpoint)
-                {
-                    movedPair->setAdjacencyIndexA(removeIndex);
-                }
-                else
-                {
-                    movedPair->setAdjacencyIndexB(removeIndex);
-                }
-            }
-            pairs.pop_back();
-        };
-
-        detachAdjacency(objectA, pair->getAdjacencyIndexA());
-        detachAdjacency(objectB, pair->getAdjacencyIndexB());
-
-        if (owner)
-            owner->removePair(pair);
-        candidateCollisions.erase(colliderA, colliderB);
     }
+}
+
+void Grid::registerCandidatePair(ColliderPair *pair)
+{
+    for (Collider *endpoint : {pair->getObjectA(), pair->getObjectB()})
+    {
+        auto &adjacency = endpoint->adjacentPairs;
+        adjacency.push_back(pair);
+        pair->setAdjacencyIndex(endpoint, adjacency.size() - 1);
+    }
+
+    if (pairNeedsNarrowPhaseCheck(pair))
+        queuePairForNarrowPhase(pair);
+}
+
+void Grid::unregisterCandidatePair(ColliderPair *pair)
+{
+    dequeuePairFromNarrowPhase(pair);
+    for (Collider *endpoint : {pair->getObjectA(), pair->getObjectB()})
+    {
+        auto &adjacency = endpoint->adjacentPairs;
+        if (pair->getAdjacencyIndex(endpoint) < adjacency.size())
+        {
+            swapRemoveIndexed(adjacency, pair, [endpoint](const ColliderPair *entry) {
+                return entry->getAdjacencyIndex(endpoint);
+            }, [endpoint](ColliderPair *entry, size_t index) {
+                entry->setAdjacencyIndex(endpoint, index);
+            });
+        }
+    }
+
+    if (owner)
+        owner->removePair(pair);
 }
 
 void Grid::applyCollectedPairDeltas()
@@ -822,6 +789,15 @@ void Grid::queueNarrowPhasePairsSerial()
 
 void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs)
 {
+    buildPairQueueRanges(useUniformChunks, totalAdjacentPairs);
+
+    // Workers claim pairs in serial order without writing pair or collider indices.
+    collectNarrowPhasePairs();
+    publishNarrowPhasePairs();
+}
+
+void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs)
+{
     const size_t opCount = pendingColliderOperations.size();
     scratch.pairQueueRanges.clear();
     if (useUniformChunks)
@@ -861,15 +837,17 @@ void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdja
             scratch.pairQueueRanges.emplace_back(chunkStart, opCount);
         }
     }
+}
 
+void Grid::collectNarrowPhasePairs()
+{
     const size_t chunkCount = scratch.pairQueueRanges.size();
     if (scratch.pairQueueChunks.size() < chunkCount)
     {
         scratch.pairQueueChunks.resize(chunkCount);
     }
 
-    // Pass 1: preserve exact serial insertion order by claiming each pair at the smallest
-    // queued endpoint gridQueueIndex without writing to ColliderPair.
+    // The earliest eligible queued endpoint owns each pair.
     tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
         auto &local = scratch.pairQueueChunks[chunkIdx];
         local.clear();
@@ -911,7 +889,12 @@ void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdja
             }
         }
     });
+}
 
+void Grid::publishNarrowPhasePairs()
+{
+    const size_t chunkCount = scratch.pairQueueRanges.size();
+    // Prefix offsets publish the collected ranges in exact serial order.
     scratch.pairQueueOffsets.resize(chunkCount);
     size_t writeOffset = pendingNarrowPhasePairs.size();
     for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx)
@@ -925,7 +908,7 @@ void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdja
         pendingNarrowPhasePairs.resize(writeOffset);
     }
 
-    // Pass 2: scatter narrow-phase pairs AND reset gridQueueIndex/dirty in parallel (gridQueueIndex no longer read).
+    // All workers have finished reading collider indices before this pass clears them.
     tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
         if (hasWrites)
         {

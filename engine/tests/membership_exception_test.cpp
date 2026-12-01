@@ -1,6 +1,7 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
+#include "physics/broadphase/segmentedintervallist.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
 
@@ -8,6 +9,7 @@
 #include <platformator/camera.h>
 #include <platformator/rigidbody.h>
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <new>
@@ -203,6 +205,98 @@ void checkDeferredReconciliationRetry()
                 "Retry must register unfinished components exactly once, ahead of new work");
 }
 
+void checkIntervalSplitRetry()
+{
+    using platformator_detail::ProjectionAxisBinding;
+    using test_support::require;
+    BoxCollider collider;
+    std::vector<ProjectionAxisBinding> bindings;
+    bindings.reserve(MAX_CHUNK_SIZE / 2 + 1);
+    SegmentedIntervalList list(nullptr, false);
+    for (size_t i = 0; i <= MAX_CHUNK_SIZE / 2; ++i)
+    {
+        auto &binding = bindings.emplace_back(&collider, false);
+        binding.minProxy.setCachedProjectedPosition(static_cast<float>(2 * i));
+        binding.maxProxy.setCachedProjectedPosition(static_cast<float>(2 * i + 1));
+        if (i < MAX_CHUNK_SIZE / 2)
+            list.add(&binding);
+    }
+
+    const auto *originalChunk = bindings.front().minProxy.getChunk();
+    allocationsUntilFailure = 1;
+    bool failed = false;
+    try
+    {
+        list.add(&bindings.back());
+    }
+    catch (const std::bad_alloc &)
+    {
+        failed = true;
+    }
+    allocationsUntilFailure = 0;
+    require(failed && list.getChunkCount() == 1 && originalChunk->getSize() == MAX_CHUNK_SIZE &&
+                originalChunk->getRightChunk() == nullptr,
+            "A failed interval split must leave the original chunk indexed and intact");
+    for (size_t i = 0; i < MAX_CHUNK_SIZE / 2; ++i)
+    {
+        require(bindings[i].minProxy.getChunk() == originalChunk && bindings[i].minProxy.getChunkIndex() == 2 * i &&
+                    bindings[i].maxProxy.getChunk() == originalChunk && bindings[i].maxProxy.getChunkIndex() == 2 * i + 1,
+                "A failed split must preserve existing endpoint locations");
+    }
+    auto &addition = bindings.back();
+    require(addition.minProxy.getChunk() == nullptr && addition.maxProxy.getChunk() == nullptr,
+            "A failed split must leave the new interval unpublished");
+    list.add(&addition);
+    require(list.getChunkCount() == 2 && addition.minProxy.getChunk() == addition.maxProxy.getChunk(),
+            "Retry must publish the split and both new endpoints");
+    for (auto &binding : bindings)
+        list.remove(&binding);
+    require(list.getIsEmpty(), "Removing all intervals after retry must leave one empty chunk");
+}
+
+void checkCheckpointAllocationFailureDuringSplit()
+{
+    using platformator_detail::ProjectionAxisBinding;
+    using test_support::require;
+    std::array<BoxCollider, MAX_CHUNK_SIZE / 2> colliders;
+    std::vector<ProjectionAxisBinding> bindings;
+    bindings.reserve(colliders.size());
+    SegmentedIntervalList owner(nullptr, true);
+    LocalSortArray left(&owner);
+    LocalSortArray right(&owner);
+    for (size_t i = 0; i < colliders.size(); ++i)
+    {
+        auto &binding = bindings.emplace_back(&colliders[i], false);
+        binding.minProxy.setCachedProjectedPosition(static_cast<float>(i));
+        binding.maxProxy.setCachedProjectedPosition(static_cast<float>(i + colliders.size()));
+        left.add(&binding.minProxy);
+        left.add(&binding.maxProxy);
+    }
+
+    allocationsUntilFailure = 1;
+    bool failed = false;
+    try
+    {
+        right.initFromSplit(&left);
+    }
+    catch (const std::bad_alloc &)
+    {
+        failed = true;
+    }
+    allocationsUntilFailure = 0;
+    require(failed && left.getSize() == MAX_CHUNK_SIZE && right.getSize() == 0 &&
+                left.getRightChunk() == nullptr && right.getLeftChunk() == nullptr && left.getCheckpoints()->empty(),
+            "Checkpoint allocation must succeed before publishing any part of a split");
+    right.initFromSplit(&left);
+    require(left.getSize() == colliders.size() && right.getSize() == colliders.size() &&
+                left.getRightChunk() == &right && right.getLeftChunk() == &left && right.getCheckpoints()->empty(),
+            "Retry must publish the split after checkpoint allocation");
+    for (auto &binding : bindings)
+        require(left.getCheckpoints()->contains(binding.minProxy.getCollider()) &&
+                    binding.minProxy.getChunk() == &left && binding.maxProxy.getChunk() == &right,
+                "Retry must publish exact checkpoints at the new chunk boundary");
+}
+
 void checkRegistrationCapacity()
 {
     using namespace test_support;
@@ -252,6 +346,8 @@ int main()
         }
         checkPhysicsRegistrationAllocations();
         checkDeferredReconciliationRetry();
+        checkIntervalSplitRetry();
+        checkCheckpointAllocationFailureDuringSplit();
         checkRegistrationCapacity();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;

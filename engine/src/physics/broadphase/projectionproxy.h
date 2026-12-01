@@ -70,18 +70,6 @@ class ProjectionProxy
         return chunkIndex == INVALID_CHUNK_INDEX ? SIZE_MAX : static_cast<size_t>(chunkIndex);
     }
 
-    void setChunk(LocalSortArray *newChunk) noexcept
-    {
-        chunk = newChunk;
-        if (newChunk == nullptr)
-        {
-            chunkIndex = INVALID_CHUNK_INDEX;
-        }
-    }
-    void setChunkIndex(size_t index) noexcept
-    {
-        chunkIndex = index == SIZE_MAX ? INVALID_CHUNK_INDEX : static_cast<uint8_t>(index);
-    }
     void setCachedProjectedPosition(float position) noexcept
     {
         cachedProjectedPosition = position;
@@ -105,6 +93,18 @@ class ProjectionProxy
     }
 
   private:
+    friend class ::LocalSortArray;
+
+    void setChunkLocation(LocalSortArray *newChunk, size_t index) noexcept
+    {
+        chunk = newChunk;
+        chunkIndex = newChunk ? static_cast<uint8_t>(index) : INVALID_CHUNK_INDEX;
+    }
+    void setChunkIndex(size_t index) noexcept
+    {
+        chunkIndex = static_cast<uint8_t>(index);
+    }
+
     static float readCurrentPosition(const Collider *collider, bool maxima, bool yAxis) noexcept
     {
         if (yAxis)

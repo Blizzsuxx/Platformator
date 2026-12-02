@@ -131,9 +131,9 @@ At the baseline, 39 selected engine tests passed, two runtime tests also passed 
 
 ## Implementation Status
 
-The detached-body solver paths share body mapping and use free-body integration when no usable contact remains. Clip reload retains the destination textures through rebinding. Standalone AABB insertion rolls back without allocating.
+The detached-body solver paths share body mapping and use free-body integration when no usable contact remains. Clip reload retains the destination textures through rebinding.
 
-Grid preparation preserves the last valid published geometry of box and circle colliders when range validation fails. Cell additions, removals, and updates get queued before the new membership is published. A retry discards superseded additions and keeps at most one pending entry per cell. Allocation-injection coverage exercises a multi-cell move with both the original and a revised destination after a failure. Endpoint repair and removal inside an AABB and whole-grid cell-size rebuilds still need their own allocation-failure coverage and rollback.
+Grid preparation preserves the last valid published geometry of box and circle colliders when range validation fails. Cell additions, removals, and updates get queued before the new membership is published. Internal OOM (`std::bad_alloc`) rollback paths in broadphase, core managers, and asset aliases were removed as out of scope; rollback remains at editor, I/O, and template boundaries.
 
 The sleep and wake checks now share the disturbance predicate. Geometry edits wake the attached body, and a stationary kinematic neighbor leaves an otherwise sleeping dynamic contact out of the solver. Scene saving uses the loader's depth limit, local position edits validate descendant positions before publication, and idle collision-exit requests take effect at the next simulation step. Reconciliation preserves the original callback exception when a later failure interrupts the commit.
 

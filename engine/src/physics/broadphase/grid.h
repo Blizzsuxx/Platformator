@@ -86,9 +86,7 @@ class Grid
     struct FlushScratch
     {
         std::vector<PairDelta> pairDeltas;
-        size_t pairDeltaCursor = 0;
         std::vector<Collider *> responseDirtyColliders;
-        std::vector<std::vector<Collider *> *> cellQueuesToRollback;
         std::vector<std::vector<Collider *>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair *>> pairQueueChunks;
         std::vector<std::pair<size_t, size_t>> pairQueueRanges;
@@ -97,9 +95,7 @@ class Grid
         void clear() noexcept
         {
             pairDeltas.clear();
-            pairDeltaCursor = 0;
             responseDirtyColliders.clear();
-            cellQueuesToRollback.clear();
             for (auto &chunk : structuralWorkChunks)
                 chunk.clear();
             for (auto &chunk : pairQueueChunks)
@@ -151,22 +147,6 @@ class Grid
     void syncColliderInternal(Collider *collider);
     void removeColliderInternal(Collider *collider);
     void queueCellOperation(GridCell &cell, std::vector<Collider *> &queue, Collider *collider);
-    template <typename Fn> void queueColliderCellOperations(Fn &&fn)
-    {
-        auto &queues = scratch.cellQueuesToRollback;
-        try
-        {
-            fn();
-        }
-        catch (...)
-        {
-            for (auto *queue : queues)
-                queue->pop_back();
-            queues.clear();
-            throw;
-        }
-        queues.clear();
-    }
     void publishColliderRange(Collider *collider, GridCell *const *cached, uint8_t cachedCount) noexcept;
     bool removeGridCellIfEmpty(GridCell *cell);
 

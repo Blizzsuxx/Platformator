@@ -2,31 +2,6 @@
 
 #include "benchmark/workprobe.h"
 #include "core/membership.h"
-#include "core/vectorcapacity.h"
-
-void PhysicsManager::reserveAttachmentWork(Rigidbody *old, Collider *collider)
-{
-    reserveBodyParticipationChange(old);
-    if (collider && collider->getIsRegisteredInPhysicsManager() && collider->gridQueueIndex == Collider::INVALID_INDEX)
-        platformator_detail::reserveForAppend(grid.pendingColliderOperations, 1);
-}
-
-void PhysicsManager::reserveBodyParticipationChange(const Rigidbody *body)
-{
-    if (body && body->getIsRegisteredInPhysicsManager() && body->participationQueueIndex == Rigidbody::INVALID_INDEX)
-        platformator_detail::reserveForAppend(pendingBodyChanges, 1);
-}
-
-bool PhysicsManager::needsBodyParticipationChangeSlot(const Rigidbody *body) const noexcept
-{
-    return body && body->getIsRegisteredInPhysicsManager() && body->participationQueueIndex == Rigidbody::INVALID_INDEX;
-}
-
-void PhysicsManager::reserveBodyParticipationChanges(size_t count)
-{
-    if (count > 0)
-        platformator_detail::reserveForAppend(pendingBodyChanges, count);
-}
 
 void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)
 {

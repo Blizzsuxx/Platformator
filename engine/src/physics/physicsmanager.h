@@ -257,10 +257,6 @@ private:
     void queueSupportDelta(Rigidbody *body, int delta);
     void flushSupportDeltas();
     void queueBodyParticipationChange(Rigidbody *body);
-    void reserveAttachmentWork(Rigidbody *old, Collider *collider);
-    void reserveBodyParticipationChange(const Rigidbody *body);
-    bool needsBodyParticipationChangeSlot(const Rigidbody *body) const noexcept;
-    void reserveBodyParticipationChanges(size_t count);
     void cancelBodyParticipationChange(Rigidbody *body);
     void reconcileBodyParticipation(Rigidbody *body);
     void reconcileChangedBodies();

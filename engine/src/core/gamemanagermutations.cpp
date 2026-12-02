@@ -6,7 +6,6 @@
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/membership.h"
-#include "core/vectorcapacity.h"
 #include "platformator/rigidbody.h"
 #include "platformator/scriptcomponent.h"
 #include "platformator/sprite.h"
@@ -18,12 +17,6 @@
 void GameManager::queueTransform(GameObject *object)
 {
     membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
-}
-
-void GameManager::reserveTransformWork(const GameObject &object)
-{
-    if (object.transformQueueIndex == SIZE_MAX)
-        platformator_detail::reserveForAppend(dirtyTransforms, 1);
 }
 
 void GameManager::cancelTransform(GameObject *object)
@@ -136,16 +129,6 @@ void GameManager::synchronizeTransforms()
 // Mutation Reconciliation, Retirement & Scene Transitions
 // ============================================================================
 
-void GameManager::reserveActivationWork(GameObject &object)
-{
-    size_t added = 0;
-    for (const auto *component : object.components)
-        added += component && !component->reconcileQueued;
-    platformator_detail::reserveForAppend(reconciliations, added);
-    if (physicsManager)
-        physicsManager->reserveBodyParticipationChange(object.getComponent<Rigidbody>());
-}
-
 void GameManager::queueReconciliation(Component *component)
 {
     component->callbackEligible = false;
@@ -164,19 +147,6 @@ void GameManager::queueReconciliation(Component *component)
     if (component->getType() == ComponentType::SCRIPT)
     {
         cancelScriptStart(static_cast<ScriptComponent *>(component));
-    }
-}
-
-void GameManager::reserveComponentRetirement(GameObject &object, Component *component)
-{
-    platformator_detail::reserveForAppend(retiredComponents, 1);
-    if (!component->reconcileQueued)
-    {
-        platformator_detail::reserveForAppend(reconciliations, 1);
-    }
-    if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
-    {
-        physicsManager->reserveAttachmentWork(static_cast<Rigidbody *>(component), object.getComponent<Collider>());
     }
 }
 

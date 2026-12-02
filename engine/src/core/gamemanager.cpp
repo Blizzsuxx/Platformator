@@ -10,7 +10,6 @@
 #include "benchmark/benchmark.h"
 #include "core/constants.h"
 #include "core/membership.h"
-#include "core/vectorcapacity.h"
 #include "physics/physicstaskcontext.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
@@ -87,18 +86,8 @@ void GameManager::createMainCameraIfNoMainCameraExists()
 
 void GameManager::registerIdentity(BaseObject &object, platformator_detail::ObjectKind kind)
 {
-    const ObjectLifecycle previousLifecycle = object.lifecycle;
     registry.add(object, kind);
-    try
-    {
-        idToObjectMap.insertOrAssign(object.getId(), &object);
-    }
-    catch (...)
-    {
-        registry.erase(object);
-        object.lifecycle = previousLifecycle;
-        throw;
-    }
+    idToObjectMap.insertOrAssign(object.getId(), &object);
 }
 
 void GameManager::assertIdleMainThread() const
@@ -115,7 +104,6 @@ GameObject *GameManager::createGameObject()
     auto cleanup = [](GameObject *object) { delete object; };
     std::unique_ptr<GameObject, decltype(cleanup)> gameObject(new GameObject(), cleanup);
     assignFileId(*gameObject);
-    platformator_detail::reserveForAppend(gameObjects, 1);
     registerIdentity(*gameObject, platformator_detail::ObjectKind::GameObject);
     gameObjects.push_back(gameObject.get());
     gameObject->setGameManagerIteratorIndex(gameObjects.size() - 1);
@@ -144,101 +132,20 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree
         return;
     }
 
-    const size_t initialGameObjectCount = gameObjects.size();
-    const size_t initialReconciliationCount = reconciliations.size();
-    const int64_t initialNextFileId = nextFileId;
-    try
+    for (GameObject *obj : subtree)
     {
-        size_t totalComponents = 0;
-        for (GameObject *obj : subtree)
+        assignFileId(*obj);
+        gameObjects.push_back(obj);
+        obj->setGameManagerIteratorIndex(gameObjects.size() - 1);
+        registerIdentity(*obj, platformator_detail::ObjectKind::GameObject);
+        for (Component *component : obj->components)
         {
-            for (Component *component : obj->components)
+            if (component != nullptr)
             {
-                if (component != nullptr)
-                {
-                    ++totalComponents;
-                }
+                assignFileId(*component);
+                notifyComponentAdded(component);
             }
         }
-
-        platformator_detail::reserveForAppend(gameObjects, subtree.size());
-        platformator_detail::reserveForAppend(reconciliations, totalComponents);
-        idToObjectMap.reserve(idToObjectMap.size() + subtree.size() + totalComponents);
-
-        std::vector<std::pair<BaseObject *, int>> assignedIds;
-        assignedIds.reserve(subtree.size() + totalComponents);
-        const auto assignTrackedFileId = [&](BaseObject &entity) {
-            const int previousId = entity.getId();
-            assignFileId(entity);
-            assignedIds.emplace_back(&entity, previousId);
-        };
-
-        try
-        {
-            for (GameObject *obj : subtree)
-            {
-                assignTrackedFileId(*obj);
-                gameObjects.push_back(obj);
-                obj->setGameManagerIteratorIndex(gameObjects.size() - 1);
-                registry.add(*obj, platformator_detail::ObjectKind::GameObject);
-                idToObjectMap.insertOrAssign(obj->getId(), obj);
-                for (Component *component : obj->components)
-                {
-                    if (component != nullptr)
-                    {
-                        assignTrackedFileId(*component);
-                        notifyComponentAdded(component);
-                    }
-                }
-            }
-        }
-        catch (...)
-        {
-            for (auto it = assignedIds.rbegin(); it != assignedIds.rend(); ++it)
-            {
-                if (it->first->getHandle() && idToObjectMap.find(it->first->getId()) == it->first)
-                {
-                    idToObjectMap.erase(it->first->getId());
-                }
-                it->first->id = it->second;
-            }
-            throw;
-        }
-    }
-    catch (...)
-    {
-        const auto rollbackIdentity = [&](BaseObject &entity) {
-            if (entity.getHandle())
-            {
-                if (idToObjectMap.find(entity.getId()) == &entity)
-                {
-                    idToObjectMap.erase(entity.getId());
-                }
-                registry.erase(entity);
-                entity.lifecycle = ObjectLifecycle::Staged;
-            }
-        };
-        while (reconciliations.size() > initialReconciliationCount)
-        {
-            reconciliations.back()->reconcileQueued = false;
-            reconciliations.pop_back();
-        }
-        while (gameObjects.size() > initialGameObjectCount)
-        {
-            GameObject *obj = gameObjects.back();
-            gameObjects.pop_back();
-            obj->setGameManagerIteratorIndex(SIZE_MAX);
-            for (Component *component : obj->components)
-            {
-                if (component != nullptr)
-                {
-                    rollbackIdentity(*component);
-                }
-            }
-            rollbackIdentity(*obj);
-        }
-        nextFileId = initialNextFileId;
-        throw;
     }
 }
 
@@ -248,30 +155,6 @@ void GameManager::removeGameObject(GameObject *gameObject)
     {
         return;
     }
-
-    size_t reconcileCount = 0;
-    size_t bodyChangeCount = 0;
-    const auto countNodeComponents = [&](const GameObject *node) {
-        for (const Component *component : node->components)
-        {
-            if (!component)
-            {
-                continue;
-            }
-            if (!component->reconcileQueued)
-            {
-                ++reconcileCount;
-            }
-            if (component->getType() == ComponentType::RIGID_BODY && physicsManager)
-            {
-                const auto *body = static_cast<const Rigidbody *>(component);
-                if (physicsManager->needsBodyParticipationChangeSlot(body))
-                {
-                    ++bodyChangeCount;
-                }
-            }
-        }
-    };
 
     const auto retireNode = [&](GameObject *node) {
         if (node->getParent() != nullptr)
@@ -286,16 +169,6 @@ void GameManager::removeGameObject(GameObject *gameObject)
 
     if (gameObject->getChildren().empty())
     {
-        countNodeComponents(gameObject);
-        platformator_detail::reserveForAppend(gameObjectsToDelete, 1);
-        if (reconcileCount > 0)
-        {
-            platformator_detail::reserveForAppend(reconciliations, reconcileCount);
-        }
-        if (physicsManager && bodyChangeCount > 0)
-        {
-            physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
-        }
         retireNode(gameObject);
         return;
     }
@@ -312,22 +185,11 @@ void GameManager::removeGameObject(GameObject *gameObject)
             continue;
         }
         subtree.push_back(node);
-        countNodeComponents(node);
         const auto &children = node->getChildren();
         for (auto it = children.rbegin(); it != children.rend(); ++it)
         {
             stack.push_back(*it);
         }
-    }
-
-    platformator_detail::reserveForAppend(gameObjectsToDelete, subtree.size());
-    if (reconcileCount > 0)
-    {
-        platformator_detail::reserveForAppend(reconciliations, reconcileCount);
-    }
-    if (physicsManager && bodyChangeCount > 0)
-    {
-        physicsManager->reserveBodyParticipationChanges(bodyChangeCount);
     }
 
     // Reverse pre-order detaches and retires every descendant before its parent.
@@ -607,48 +469,17 @@ void GameManager::registerComponentIdentity(Component *component)
     registerIdentity(*component, platformator_detail::componentObjectKind(*component));
 }
 
-void GameManager::prepareComponentAttachment(GameObject &object, Component &component, Component *old)
+void GameManager::prepareComponentAttachment(GameObject &object, Component &component, Component *)
 {
-    using platformator_detail::reserveForAppend;
-    reserveForAppend(reconciliations, old && !old->reconcileQueued ? 2 : 1);
-    if (old)
-        reserveForAppend(retiredComponents, 1);
-    if (component.getType() == RIGID_BODY)
-        physicsManager->reserveAttachmentWork(static_cast<Rigidbody *>(old), object.getComponent<Collider>());
-
-    const auto previousNextId = nextFileId;
-    const auto previousId = component.id;
-    const auto previousLifecycle = component.lifecycle;
-    const auto previousOwner = component.getGameObject();
-    auto attachmentNextId = previousNextId;
-    try
-    {
-        assignFileId(component);
-        attachmentNextId = nextFileId;
-        registerComponentIdentity(&component);
-        component.setGameObject(&object);
-    }
-    catch (...)
-    {
-        if (component.getHandle())
-        {
-            idToObjectMap.erase(component.getId());
-            registry.erase(component);
-        }
-        component.lifecycle = previousLifecycle;
-        component.id = previousId;
-        component.gameObject = previousOwner;
-        if (nextFileId == attachmentNextId)
-            nextFileId = previousNextId;
-        throw;
-    }
+    assignFileId(component);
+    registerComponentIdentity(&component);
+    component.setGameObject(&object);
 }
 
 void GameManager::notifyComponentAdded(Component *component)
 {
     if (!component->getHandle())
     {
-        platformator_detail::reserveForAppend(reconciliations, 1);
         registerComponentIdentity(component);
     }
     queueReconciliation(component);
@@ -665,17 +496,8 @@ void GameManager::setComponentSystemsRegistration(Component *component, bool reg
         auto *script = static_cast<ScriptComponent *>(component);
         if (registered)
         {
-            try
-            {
-                setScriptUpdateLists(script, script->activeUpdateMask);
-                queueScriptStart(script);
-            }
-            catch (...)
-            {
-                setScriptUpdateLists(script, 0);
-                script->callbackEligible = false;
-                throw;
-            }
+            setScriptUpdateLists(script, script->activeUpdateMask);
+            queueScriptStart(script);
         }
         else
         {

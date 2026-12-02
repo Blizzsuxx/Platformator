@@ -6,7 +6,6 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
-#include "core/vectorcapacity.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "platformator/sprite.h"
@@ -242,16 +241,6 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 
     auto *collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
     const bool refreshCollider = collider != nullptr && collider->getIsRegisteredInPhysicsManager();
-    // Reserve lists before enqueuing so successful queueing can publish membership without allocating.
-    platformator_detail::reserveForAppend(registeredBodies, 1);
-    if (rigidBodyComponent->participationQueueIndex == Rigidbody::INVALID_INDEX)
-    {
-        platformator_detail::reserveForAppend(pendingBodyChanges, 1);
-    }
-    if (refreshCollider && collider->gridQueueIndex == Collider::INVALID_INDEX)
-    {
-        platformator_detail::reserveForAppend(grid.pendingColliderOperations, 1);
-    }
     queueBodyParticipationChange(rigidBodyComponent);
     if (refreshCollider)
     {
@@ -268,7 +257,6 @@ void PhysicsManager::addColliderComponent(Collider *colliderComponent)
         return;
     }
 
-    platformator_detail::reserveForAppend(colliderComponents, 1);
     grid.queueAddCollider(colliderComponent);
     membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, true);
 }

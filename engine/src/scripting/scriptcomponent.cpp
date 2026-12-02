@@ -3,7 +3,6 @@
 #include "platformator/collider.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
-#include "core/vectorcapacity.h"
 #include "platformator/runtime.h"
 #include <cassert>
 #include <cstdio>
@@ -100,8 +99,6 @@ void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver &res
     {
         for (; canDispatch() && processed < pendingBehaviors.size(); ++processed)
         {
-            // Callbacks may append more pending behaviors. Reserve each promotion before its callbacks run.
-            platformator_detail::reserveForAppend(behaviors, processed + 1);
             auto *behavior = pendingBehaviors[processed];
             try
             {

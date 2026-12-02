@@ -228,15 +228,12 @@ class GameManager
     void registerComponentIdentity(Component *component);
     void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
     void queueReconciliation(Component *component);
-    void reserveActivationWork(GameObject &object);
-    void reserveComponentRetirement(GameObject &object, Component *component);
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
     void setComponentSystemsRegistration(Component *component, bool registered);
 
     // Transform synchronization
     void queueTransform(GameObject *object);
-    void reserveTransformWork(const GameObject &object);
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();
     void synchronizeSubtree(GameObject *object);

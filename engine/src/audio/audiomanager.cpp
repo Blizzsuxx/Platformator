@@ -10,7 +10,6 @@
 #include <SDL3/SDL.h>
 
 #include "buildconfig.h"
-#include "core/vectorcapacity.h"
 #include "platformator/audio.h"
 #include "platformator/gameobject.h"
 
@@ -138,7 +137,6 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
         return false;
     }
 
-    platformator_detail::reserveForAppend(transientAudioPlaybacks, 1);
     MIX_SetTrackGain(track.get(), std::max(0.0f, gain));
 
     if (!playTrackWithLoops(track.get(), loopCount))

@@ -3,7 +3,6 @@
 #include <cassert>
 
 #include "buildconfig.h"
-#include "core/vectorcapacity.h"
 #include "physics/broadphase/aabb.h"
 
 using platformator_detail::ProjectionAxisBinding;
@@ -153,20 +152,6 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionProxy *> &s
     assert(active.empty());
 }
 
-void SegmentedIntervalList::discardFailedAdd(ProjectionAxisBinding &binding) noexcept
-{
-    if (isPrimary && binding.maxProxy.getChunk())
-    {
-        for (auto *chunk = binding.minProxy.getChunk(); chunk != binding.maxProxy.getChunk();
-             chunk = chunk->getRightChunk())
-        {
-            chunk->checkpoints.erase(binding.minProxy.getCollider());
-        }
-    }
-    remove(&binding.minProxy);
-    remove(&binding.maxProxy);
-}
-
 void SegmentedIntervalList::remove(ProjectionAxisBinding *binding)
 {
     ProjectionProxy *lowerProxy = &binding->minProxy;
@@ -247,7 +232,7 @@ std::unique_ptr<LocalSortArray> SegmentedIntervalList::allocateEmptyChunk()
     return std::make_unique<LocalSortArray>(this);
 }
 
-void SegmentedIntervalList::recycleChunk(std::unique_ptr<LocalSortArray> chunk) noexcept
+void SegmentedIntervalList::recycleChunk(std::unique_ptr<LocalSortArray> chunk)
 {
     if (freeChunks.size() < MAX_RECYCLED_CHUNKS_PER_LIST)
     {
@@ -255,14 +240,7 @@ void SegmentedIntervalList::recycleChunk(std::unique_ptr<LocalSortArray> chunk) 
         chunk->clear();
         chunk->setLeftChunk(nullptr);
         chunk->setRightChunk(nullptr);
-        try
-        {
-            freeChunks.push_back(std::move(chunk));
-        }
-        catch (const std::bad_alloc &)
-        {
-            // Recycling is optional. The local owner releases the chunk on failure.
-        }
+        freeChunks.push_back(std::move(chunk));
     }
 }
 
@@ -441,7 +419,6 @@ void SegmentedIntervalList::add(ProjectionProxy *element, size_t chunkIndex)
 {
     if (chunks[chunkIndex]->add(element) == SIZE_MAX)
     {
-        platformator_detail::reserveForAppend(chunks, 1);
         auto newChunk = allocateEmptyChunk();
         newChunk->initFromSplit(chunks[chunkIndex].get());
         chunks.insert(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex + 1), std::move(newChunk));

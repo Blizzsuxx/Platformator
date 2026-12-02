@@ -11,7 +11,6 @@
 #include "core/membership.h"
 #include "core/objectpool.h"
 #include "core/runtimeaccess.h"
-#include "core/vectorcapacity.h"
 #include "platformator/collider.h"
 #include "platformator/rigidbody.h"
 
@@ -96,8 +95,6 @@ GameObject *GameObject::setActive(const bool active)
     if (this->active == active)
         return this;
     auto *manager = getIsRegisteredInGameManager() ? &platformator_detail::RuntimeAccess::gameManager() : nullptr;
-    if (manager)
-        manager->reserveActivationWork(*this);
     this->active = active;
     if (auto *collider = static_cast<Collider *>(components[ComponentType::COLLIDER]))
     {
@@ -317,8 +314,6 @@ bool GameObject::removeComponent(ComponentType componentType)
     auto *component = components[componentType];
     if (!component)
         return false;
-    if (getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().reserveComponentRetirement(*this, component);
     components[componentType] = nullptr;
     if (getIsRegisteredInGameManager())
         platformator_detail::RuntimeAccess::gameManager().retireComponent(component);
@@ -355,9 +350,6 @@ void GameObject::addChild(GameObject *child)
     const auto world = child->getPosition().eval();
     const auto newLocal = (world - getPosition()).eval();
     platformator_detail::finite(newLocal, "position");
-    platformator_detail::reserveForAppend(children, 1);
-    if (child->getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
     child->detachFromParent();
     children.push_back(child);
     child->parentIndex = children.size() - 1;
@@ -374,8 +366,6 @@ bool GameObject::removeChild(GameObject *child)
     child->validateMutation();
     if (child->parent != this)
         return false;
-    if (child->getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
     child->detachFromParent();
     child->queueTransform();
     return true;

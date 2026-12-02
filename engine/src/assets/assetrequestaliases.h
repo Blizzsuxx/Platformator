@@ -21,7 +21,8 @@ struct AssetRequestAliases
     void add(const std::string &request, const std::string &canonical)
     {
         if (paths.find(request) != paths.end()) return;
-        addReverseEntryWithRollback(request, canonical, [&] { paths.emplace(request, canonical); }, true);
+        paths.emplace(request, canonical);
+        reverse[canonical].push_back(request);
     }
 
     void rebind(const std::string &request, const std::string &canonical)
@@ -35,8 +36,9 @@ struct AssetRequestAliases
         if (existing->second == canonical)
             return;
 
-        const std::string previousCanonical = existing->second;
-        addReverseEntryWithRollback(request, canonical, [&] { existing->second = canonical; }, false);
+        const std::string previousCanonical = std::move(existing->second);
+        existing->second = canonical;
+        reverse[canonical].push_back(request);
 
         auto previous = reverse.find(previousCanonical);
         if (previous != reverse.end())
@@ -66,58 +68,23 @@ struct AssetRequestAliases
     }
 
   private:
-    template <typename CommitFn>
-    void addReverseEntryWithRollback(const std::string &request, const std::string &canonical, CommitFn &&commit,
-                                     bool shrinkOnRollback)
-    {
-        auto [it, inserted] = reverse.try_emplace(canonical);
-        bool pushed = false;
-        try
-        {
-            it->second.push_back(request);
-            pushed = true;
-            commit();
-        }
-        catch (...)
-        {
-            if (pushed)
-                it->second.pop_back();
-            if (inserted && it->second.empty())
-            {
-                reverse.erase(it);
-                if (shrinkOnRollback)
-                    shrinkIfSparse(reverse);
-            }
-            throw;
-        }
-    }
-
-    template <typename Map> static void shrinkIfSparse(Map &map) noexcept
+    template <typename Map> static void shrinkIfSparse(Map &map)
     {
         // Keep small tables for normal churn; shrink geometrically after large peaks.
         if (map.bucket_count() <= 64 || map.size() >= map.bucket_count() / 4) return;
-        try
-        {
 #if defined(_MSVC_STL_VERSION)
-            // MSVC's rehash only grows the bucket array. Reserve a smaller table
-            // before transferring nodes so allocation failure leaves the old table intact.
-            Map compact(map.size() * 2);
-            compact.merge(map);
-            map.swap(compact);
+        Map compact(map.size() * 2);
+        compact.merge(map);
+        map.swap(compact);
 #else
-            if (map.empty())
-            {
-                Map empty;
-                map.swap(empty);
-                return;
-            }
-            map.rehash(map.size() * 2);
-#endif
-        }
-        catch (...)
+        if (map.empty())
         {
-            // Reclamation is best-effort and must not make resource destruction throw.
+            Map empty;
+            map.swap(empty);
+            return;
         }
+        map.rehash(map.size() * 2);
+#endif
     }
 };
 
@@ -134,23 +101,10 @@ Resource *publishAsset(std::unordered_map<std::string, std::unique_ptr<Resource>
                        AssetAliasUpdate update = AssetAliasUpdate::Add)
 {
     auto [it, inserted] = cache.emplace(canonical, std::move(resource));
-    try
-    {
-        if (update == AssetAliasUpdate::Rebind)
-            aliases.rebind(request, canonical);
-        else
-            aliases.add(request, canonical);
-    }
-    catch (...)
-    {
-        if (inserted)
-        {
-            // Move out before erasing so nested asset destruction cannot re-enter cache.erase().
-            auto rollbackOwned = std::move(it->second);
-            cache.erase(it);
-        }
-        throw;
-    }
+    if (update == AssetAliasUpdate::Rebind)
+        aliases.rebind(request, canonical);
+    else
+        aliases.add(request, canonical);
     return it->second.get();
 }
 } // namespace platformator_detail

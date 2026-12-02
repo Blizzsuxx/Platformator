@@ -108,7 +108,6 @@ class SegmentedIntervalList
     void add(platformator_detail::ProjectionProxy *element, size_t chunkIndex);
     void remove(platformator_detail::ProjectionProxy *element);
     void remove(LocalSortArray *array, size_t index);
-    void discardFailedAdd(platformator_detail::ProjectionAxisBinding &binding) noexcept;
     std::pair<LocalSortArray *, size_t> getPreviousIndex(LocalSortArray *chunk, size_t index) const;
     std::pair<LocalSortArray *, size_t> getNextIndex(LocalSortArray *chunk, size_t index) const;
 
@@ -118,7 +117,7 @@ class SegmentedIntervalList
               LocalSortArray *rightChunk, platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
 
     std::unique_ptr<LocalSortArray> allocateEmptyChunk();
-    void recycleChunk(std::unique_ptr<LocalSortArray> chunk) noexcept;
+    void recycleChunk(std::unique_ptr<LocalSortArray> chunk);
     void eraseChunkFromList(LocalSortArray *target);
 
     std::vector<std::unique_ptr<LocalSortArray>> chunks;

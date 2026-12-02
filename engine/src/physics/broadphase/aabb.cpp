@@ -1,5 +1,4 @@
 #include "physics/broadphase/aabb.h"
-#include "core/vectorcapacity.h"
 #include "physics/broadphase/grid.h"
 #include "physics/physicsmanager.h"
 
@@ -54,45 +53,8 @@ void AABB::add(Collider *element)
     {
         return;
     }
-    std::vector<PairDelta> *sink = nullptr;
-    size_t firstDelta = 0;
-    try
-    {
-        sink = getPairDeltaSink();
-        firstDelta = sink ? sink->size() : 0;
-        intervalListX.add(&binding->xBinding);
-        intervalListY.add(&binding->yBinding);
-    }
-    catch (...)
-    {
-        if (sink)
-        {
-            discardAddedPairs(std::span(*sink).subspan(firstDelta));
-            sink->resize(firstDelta);
-        }
-        else
-        {
-            bindingMap.forEach([&](Collider *other, ColliderBinding *) {
-                pairsWithBothAxisOverlapping.erase(PairKey(element, other));
-            });
-        }
-        discardFailedAdd(binding);
-        throw;
-    }
-}
-
-void AABB::discardFailedAdd(ColliderBinding *binding) noexcept
-{
-    intervalListX.discardFailedAdd(binding->xBinding);
-    intervalListY.discardFailedAdd(binding->yBinding);
-    bindingMap.erase(binding->collider);
-    bindingPool.destroy(binding);
-}
-
-void AABB::discardAddedPairs(std::span<const PairDelta> deltas) noexcept
-{
-    for (const auto &delta : deltas)
-        pairsWithBothAxisOverlapping.erase(PairKey(delta.colliderA, delta.colliderB));
+    intervalListX.add(&binding->xBinding);
+    intervalListY.add(&binding->yBinding);
 }
 
 template <typename FnX, typename FnY>
@@ -132,72 +94,60 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
     const bool wasEmpty = getIsEmpty();
     std::vector<ColliderBinding *> added;
     added.reserve(colliders.size());
+    for (Collider *collider : colliders)
+    {
+        auto *binding = bindingMap.emplaceIfAbsent(collider, [&]() { return bindingPool.create(collider); });
+        if (binding)
+            added.push_back(binding);
+    }
+    if (added.empty())
+        return;
+
     // Only X emits deltas. Stage them until both axes finish, even if X runs on another worker.
     std::vector<PairDelta> deltas;
-    try
+    if (wasEmpty)
     {
-        for (Collider *collider : colliders)
+        std::vector<platformator_detail::ProjectionProxy *> xProxies;
+        std::vector<platformator_detail::ProjectionProxy *> yProxies;
+        xProxies.reserve(added.size() * 2);
+        yProxies.reserve(added.size() * 2);
+        for (ColliderBinding *binding : added)
         {
-            auto *binding = bindingMap.emplaceIfAbsent(collider, [&]() { return bindingPool.create(collider); });
-            if (binding)
-                added.push_back(binding);
-        }
-        if (added.empty())
-            return;
-        if (wasEmpty)
-        {
-            std::vector<platformator_detail::ProjectionProxy *> xProxies;
-            std::vector<platformator_detail::ProjectionProxy *> yProxies;
-            xProxies.reserve(added.size() * 2);
-            yProxies.reserve(added.size() * 2);
-            for (ColliderBinding *binding : added)
-            {
-                xProxies.push_back(&binding->xBinding.minProxy);
-                xProxies.push_back(&binding->xBinding.maxProxy);
-                yProxies.push_back(&binding->yBinding.minProxy);
-                yProxies.push_back(&binding->yBinding.maxProxy);
-            }
-
-            runAxesInParallelOrSerial(
-                added.size() >= 64, &deltas,
-                [&] {
-                    std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
-                    intervalListX.addBulkEmpty(xProxies);
-                },
-                [&] {
-                    std::sort(yProxies.begin(), yProxies.end(), proxySortLess);
-                    intervalListY.addBulkEmpty(yProxies);
-                });
-        }
-        else
-        {
-            runAxesInParallelOrSerial(
-                added.size() >= 64, &deltas,
-                [&] {
-                    for (auto *binding : added)
-                        intervalListX.add(&binding->xBinding);
-                },
-                [&] {
-                    for (auto *binding : added)
-                        intervalListY.add(&binding->yBinding);
-                });
+            xProxies.push_back(&binding->xBinding.minProxy);
+            xProxies.push_back(&binding->xBinding.maxProxy);
+            yProxies.push_back(&binding->yBinding.minProxy);
+            yProxies.push_back(&binding->yBinding.maxProxy);
         }
 
-        if (!deltas.empty())
-        {
-            if (auto *sink = getPairDeltaSink())
-            {
-                platformator_detail::reserveForAppend(*sink, deltas.size());
-                sink->insert(sink->end(), deltas.begin(), deltas.end());
-            }
-        }
+        runAxesInParallelOrSerial(
+            added.size() >= 64, &deltas,
+            [&] {
+                std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
+                intervalListX.addBulkEmpty(xProxies);
+            },
+            [&] {
+                std::sort(yProxies.begin(), yProxies.end(), proxySortLess);
+                intervalListY.addBulkEmpty(yProxies);
+            });
     }
-    catch (...)
+    else
     {
-        discardAddedPairs(deltas);
-        for (auto *binding : added)
-            discardFailedAdd(binding);
-        throw;
+        runAxesInParallelOrSerial(
+            added.size() >= 64, &deltas,
+            [&] {
+                for (auto *binding : added)
+                    intervalListX.add(&binding->xBinding);
+            },
+            [&] {
+                for (auto *binding : added)
+                    intervalListY.add(&binding->yBinding);
+            });
+    }
+
+    if (!deltas.empty())
+    {
+        if (auto *sink = getPairDeltaSink())
+            sink->insert(sink->end(), deltas.begin(), deltas.end());
     }
 }
 
@@ -280,20 +230,6 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
     }
 
     std::vector<ColliderBinding *> toRemove;
-    struct PendingRemovalResetGuard
-    {
-        std::vector<ColliderBinding *> &bindings;
-        size_t startIndex = 0;
-        bool active = true;
-        ~PendingRemovalResetGuard() noexcept
-        {
-            if (!active)
-                return;
-            for (size_t i = startIndex; i < bindings.size(); ++i)
-                bindings[i]->pendingRemoval = false;
-        }
-    } resetGuard{toRemove};
-
     toRemove.reserve(std::min(colliders.size(), bindingMap.size()));
     for (Collider *collider : colliders)
     {
@@ -305,23 +241,19 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
     }
     if (toRemove.empty())
     {
-        resetGuard.active = false;
         return;
     }
     if (bindingMap.size() >= 16 && toRemove.size() == bindingMap.size())
     {
         clearAllMatchedBindings(toRemove);
-        resetGuard.active = false;
         return;
     }
     if (toRemove.size() < 64)
     {
-        for (size_t i = 0; i < toRemove.size(); ++i)
+        for (ColliderBinding *binding : toRemove)
         {
-            resetGuard.startIndex = i;
-            remove(toRemove[i]);
+            remove(binding);
         }
-        resetGuard.active = false;
         return;
     }
 
@@ -339,8 +271,6 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
                 intervalListY.remove(&binding->yBinding);
             }
         });
-
-    resetGuard.active = false;
     for (ColliderBinding *binding : toRemove)
     {
         bindingMap.erase(binding->collider);
@@ -425,18 +355,9 @@ void AABB::axisOverlapBegin(Collider *colliderA, Collider *colliderB)
         return;
     }
 
-    const PairKey pair(colliderA, colliderB);
-    if (pairsWithBothAxisOverlapping.insert(pair))
+    if (pairsWithBothAxisOverlapping.insert(PairKey(colliderA, colliderB)))
     {
-        try
-        {
-            recordDelta(colliderA, colliderB, 1);
-        }
-        catch (...)
-        {
-            pairsWithBothAxisOverlapping.erase(pair);
-            throw;
-        }
+        recordDelta(colliderA, colliderB, 1);
     }
 }
 

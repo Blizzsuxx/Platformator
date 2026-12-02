@@ -1,7 +1,6 @@
 #include "physics/physicsmanager.h"
 
 #include "physics/physicssolvertypes.h"
-#include "physics/physicstaskcontext.h"
 #include "physics/solvercontactmath.h"
 
 #include <algorithm>
@@ -214,10 +213,6 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
 
             while (cursor < totalContacts)
             {
-                if (cursor + 4 < totalContacts)
-                {
-                    platformator_detail::prefetchColliderPair(contacts[cursor + 4]);
-                }
                 ColliderPair *pair = contacts[cursor++];
                 if (extractSolverContactPair(pair, contact))
                 {

@@ -237,6 +237,7 @@ class GameManager
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();
     void synchronizeSubtree(GameObject *object);
+    void invalidateSpriteVisibility(const GameObject &object) noexcept;
 
     // Simulation step & script dispatch
     void finishRenderedFrame(bool ranSimulationStep);

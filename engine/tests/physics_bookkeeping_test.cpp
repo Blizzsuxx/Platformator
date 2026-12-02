@@ -438,9 +438,9 @@ SolverResult solveWithCancelledCaller(size_t workers, bool cancel)
 
 constexpr size_t cancellationTriggerPairs = 80;
 
-void addCancellationTriggerPairs(platformator::Runtime &runtime)
+void addCancellationTriggerPairs(platformator::Runtime &runtime, size_t count = cancellationTriggerPairs)
 {
-    for (size_t i = 0; i < cancellationTriggerPairs; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
         const float x = float(i * 40);
         runtime.createGameObject()->setPosition({x, 0})->addComponent<CircleCollider>(2.f);
@@ -495,14 +495,15 @@ void cancellationPreservesMotionAndPendingContacts(size_t workers)
 
 void cancellationPreservesDeferredGridFlush(size_t workers)
 {
+    constexpr size_t deferredPairCount = 600; // Two collider operations per pair exceed the parallel queue threshold.
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    simulateWithCancelledCaller(runtime, [&] { addCancellationTriggerPairs(runtime); });
+    simulateWithCancelledCaller(runtime, [&] { addCancellationTriggerPairs(runtime, deferredPairCount); });
     const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
-    require(physics.getGrid().getPendingNarrowPhasePairs()->size() == cancellationTriggerPairs,
+    require(physics.getGrid().getPendingNarrowPhasePairs()->size() == deferredPairCount,
             "The cancelled caller's cleanup still publishes all deferred collider pairs");
     runtime.simulateFrame(dt);
-    require(physics.getContactPairs().size() == cancellationTriggerPairs,
+    require(physics.getContactPairs().size() == deferredPairCount,
             "All deferred trigger pairs reach narrow phase on the following step");
 }
 

@@ -2,7 +2,6 @@
 
 #include "benchmark/workprobe.h"
 #include "physics/physicssolvertypes.h"
-#include "physics/physicstaskcontext.h"
 
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
@@ -143,10 +142,6 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
         const size_t pairCount = pairs.size();
         for (size_t i = 0; i < pairCount; ++i)
         {
-            if (i + 4 < pairCount)
-            {
-                platformator_detail::prefetchColliderPair(pairs[i + 4]);
-            }
             SolverContactPair contact;
             if (!extractSolverContactPair(pairs[i], contact))
             {

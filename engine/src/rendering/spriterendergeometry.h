@@ -21,6 +21,8 @@ struct SpriteRenderView
     int outputWidth = 0;
     int outputHeight = 0;
     bool cullingEligible = false;
+
+    bool operator==(const SpriteRenderView &) const = default;
 };
 
 inline SDL_FPoint worldToScreenPoint(float worldX, float worldY, const SpriteRenderView &view) noexcept

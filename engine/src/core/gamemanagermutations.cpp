@@ -66,6 +66,16 @@ void GameManager::synchronizeSubtree(GameObject *object)
     }
 }
 
+void GameManager::invalidateSpriteVisibility(const GameObject &object) noexcept
+{
+    if (window->isSpriteVisibilityDirty())
+        return;
+
+    const auto *sprite = object.getComponent<Sprite>();
+    if (sprite && sprite->getIsRegisteredInWindow())
+        window->invalidateSpriteVisibility();
+}
+
 void GameManager::synchronizeTransforms()
 {
     if (dirtyTransforms.empty())
@@ -73,6 +83,8 @@ void GameManager::synchronizeTransforms()
         return;
     }
 
+    // A dirty root can move every sprite in its subtree. Invalidate once for the whole batch.
+    window->invalidateSpriteVisibility();
     const uint64_t cleanStamp = ++transformStamp;
     auto hasDirtyAncestor = [cleanStamp](GameObject *object) -> bool {
         GameObject *ancestor = object->parent;

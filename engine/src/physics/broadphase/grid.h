@@ -88,12 +88,20 @@ class Grid
         std::vector<PairDelta> pairDeltas;
         std::vector<Collider *> responseDirtyColliders;
         std::vector<std::vector<Collider *>> structuralWorkChunks;
+        std::vector<std::vector<ColliderPair *>> pairQueueChunks;
+        std::vector<std::pair<size_t, size_t>> pairQueueRanges;
+        std::vector<size_t> pairQueueOffsets;
+
         void clear() noexcept
         {
             pairDeltas.clear();
             responseDirtyColliders.clear();
             for (auto &chunk : structuralWorkChunks)
                 chunk.clear();
+            for (auto &chunk : pairQueueChunks)
+                chunk.clear();
+            pairQueueRanges.clear();
+            pairQueueOffsets.clear();
         }
     };
 
@@ -102,7 +110,12 @@ class Grid
     size_t preparePendingColliders(bool hasWorkers);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCellsAndMaybeResize();
-    void queuePendingNarrowPhasePairs();
+    void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
+    void queueNarrowPhasePairsSerial();
+    void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
+    void buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs);
+    void collectNarrowPhasePairs();
+    void publishNarrowPhasePairs();
     void flushDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds

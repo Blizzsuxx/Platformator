@@ -328,6 +328,36 @@ FrameResult captureFixtureFrame(RenderCullingFixture &fixture)
     return frame;
 }
 
+void checkStationaryVisibilityReuse()
+{
+    test_support::headlessEnvironment();
+    RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
+    fixture.reserveSprites(2);
+    fixture.addSprite(0, 0, 80.0f, 60.0f, 24.0f, 24.0f, FixtureTexture::BlackSquare);
+    fixture.addSprite(1, 0, 400.0f, 60.0f, 24.0f, 24.0f, FixtureTexture::RedCircle);
+
+    captureFixtureFrame(fixture);
+    const auto selected = captureFixtureFrame(fixture);
+    const auto cached = captureFixtureFrame(fixture);
+    test_support::require(selected.submissions.size() == 1 && selected.work.renderVisibilityChecks == 2,
+                          "The initial culling pass must check both sprites");
+    test_support::require(cached.work.renderVisibilityChecks == 0 && cached.submissions == selected.submissions &&
+                              cached.imageHash == selected.imageHash,
+                          "An unchanged viewport must reuse its visible selection");
+
+    fixture.record(1).sprite->setWidth(200.0f);
+    const auto resized = captureFixtureFrame(fixture);
+    test_support::require(resized.work.renderVisibilityChecks == 2 && resized.submissions.size() == 2,
+                          "Resizing an offscreen sprite must invalidate its cached visibility");
+
+    captureFixtureFrame(fixture);
+    fixture.record(0).object->setPosition({500.0f, 60.0f});
+    const auto moved = captureFixtureFrame(fixture);
+    test_support::require(moved.work.renderVisibilityChecks == 2 && moved.submissions.size() == 1 &&
+                              moved.submissions.front() == SpriteIdentity{1, 0},
+                          "Publishing a new position must invalidate cached visibility");
+}
+
 FrameResult captureRenderOnlyFrame(RenderCullingFixture &fixture)
 {
     FrameResult frame = captureFrame(fixture, fixture.records().size(), {}, nullptr, true, false);
@@ -1414,6 +1444,7 @@ void run()
 {
     checkPublishedWorldPositionBounds();
     checkDistantTexturelessFallback();
+    checkStationaryVisibilityReuse();
     checkScenario("all-visible",
                   {{70, 60, 40, 40}, {150, 90, 50, 30, 0.0f, Eigen::Vector2f::Ones(), FixtureTexture::RedCircle}},
                   2);

@@ -61,6 +61,7 @@ public:
     size_t getWindowIndex() const;
 
 private:
+    void invalidateVisibility() const noexcept;
     TextureRegion region;
     SDL_FlipMode flip;
     float width;

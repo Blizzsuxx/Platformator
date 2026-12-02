@@ -124,12 +124,18 @@ void Sprite::setFlip(SDL_FlipMode flip)
 
 void Sprite::setWidth(float width)
 {
+    if (this->width == width)
+        return;
     this->width = width;
+    invalidateVisibility();
 }
 
 void Sprite::setHeight(float height)
 {
+    if (this->height == height)
+        return;
     this->height = height;
+    invalidateVisibility();
 }
 
 void Sprite::setSourceRect(const SDL_FRect &sourceRect)
@@ -168,12 +174,24 @@ void Sprite::setAlpha(std::uint8_t alpha)
 
 void Sprite::setTextureWrapper(TextureWrapper *textureWrapper)
 {
+    const bool hadTexture = getTexture() != nullptr;
     region.setTextureWrapper(textureWrapper);
+    if (hadTexture != (getTexture() != nullptr))
+        invalidateVisibility();
 }
 
 void Sprite::setTextureRegion(const TextureRegion &newRegion)
 {
+    const bool hadTexture = getTexture() != nullptr;
     region = newRegion;
+    if (hadTexture != (getTexture() != nullptr))
+        invalidateVisibility();
+}
+
+void Sprite::invalidateVisibility() const noexcept
+{
+    if (getIsRegisteredInWindow())
+        platformator_detail::RuntimeAccess::window()->invalidateSpriteVisibility();
 }
 
 bool Sprite::getIsRegisteredInWindow() const

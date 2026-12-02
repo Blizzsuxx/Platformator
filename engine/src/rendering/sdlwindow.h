@@ -99,6 +99,14 @@ class SDLWindow
     {
         spriteRenderer.orderChanged(sprite);
     }
+    void invalidateSpriteVisibility() noexcept
+    {
+        spriteRenderer.invalidateVisibility();
+    }
+    bool isSpriteVisibilityDirty() const noexcept
+    {
+        return spriteRenderer.isVisibilityDirty();
+    }
     void clearSceneComponents() noexcept;
 
     bool shouldSimulateFrame() const;

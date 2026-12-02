@@ -68,6 +68,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
     };
 
     auto &manager = platformator_detail::RuntimeAccess::gameManager();
+    const auto *window = manager.getWindow();
+    bool checkSpriteMovement = !window->isSpriteVisibilityDirty();
     const auto publishMoved = [&](GameObject *object, bool translated, bool rotated) {
         const bool handledBySubtreeSync =
             translated && object->parent == nullptr && object->position != object->worldPosition;
@@ -86,6 +88,11 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         if (flags == 0)
         {
             return;
+        }
+        if (checkSpriteMovement)
+        {
+            manager.invalidateSpriteVisibility(*body->getGameObject());
+            checkSpriteMovement = !window->isSpriteVisibilityDirty();
         }
         if ((flags & MOVED_FAST_ROOT_LEAF) != 0)
         {

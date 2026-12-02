@@ -265,7 +265,18 @@ void SpriteRenderer::render(SDL_Renderer *renderer, bool isSoftwareRenderer, Cam
                             const SpriteRenderView &view)
 {
     prepareDrawOrder();
-    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view);
+    // Build a selection only after an unchanged frame, so moving views keep a single render pass.
+    const bool stableView = view.cullingEligible && !visibilityDirty && view == previousView;
+    const bool reuseVisibility = stableView && visibleSelectionValid;
+    if (!reuseVisibility)
+    {
+        visibleSprites.clear();
+    }
+    visibleSelectionValid = false;
+    visibilityDirty = false;
+    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view, reuseVisibility, stableView && !reuseVisibility);
+    previousView = view;
+    visibleSelectionValid = stableView && !visibilityDirty;
 }
 
 // ============================================================================
@@ -344,6 +355,11 @@ void SpriteRenderer::add(Sprite *spriteComponent)
         spriteDrawOrder->sequenceBySlot.push_back(spriteDrawOrder->nextSequence++);
         spriteDrawOrder->invalidateForPopulationChange();
     }
+    if (visibleSprites.capacity() < spriteComponents.capacity())
+    {
+        visibleSprites.reserve(spriteComponents.capacity());
+    }
+    invalidateVisibility();
     spriteComponent->windowIndex = newIndex;
     publishOrderCapacityObservation();
 }
@@ -376,6 +392,7 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
 
     spriteComponents.pop_back();
     spriteComponent->windowIndex = SIZE_MAX;
+    invalidateVisibility();
     publishOrderCapacityObservation();
 }
 
@@ -383,6 +400,7 @@ void SpriteRenderer::orderChanged(const Sprite &) noexcept
 {
     if (spriteDrawOrder)
         spriteDrawOrder->orderDirty = true;
+    invalidateVisibility();
 }
 
 // ============================================================================
@@ -390,13 +408,17 @@ void SpriteRenderer::orderChanged(const Sprite &) noexcept
 // ============================================================================
 
 void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
-                                           const SpriteRenderView &view)
+                                           const SpriteRenderView &view, bool reuseVisibility, bool recordVisibility)
 {
     if (!spriteDrawOrder || spriteDrawOrder->entries.empty())
         return;
 
+    const size_t population = reuseVisibility ? visibleSprites.size() : spriteDrawOrder->entries.size();
+    if (population == 0)
+        return;
+
     spriteBatchVertices.clear();
-    if (const size_t expectedVertices = spriteDrawOrder->entries.size() * 4;
+    if (const size_t expectedVertices = population * 4;
         spriteBatchVertices.capacity() < expectedVertices)
     {
         spriteBatchVertices.reserve(expectedVertices);
@@ -404,9 +426,7 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
 
     SpriteBatcher batcher(renderer, isSoftwareRenderer, spriteBatchVertices, spriteBatchIndices);
 
-    for (const auto &entry : spriteDrawOrder->entries)
-    {
-        Sprite *sprite = spriteComponents[entry.rank];
+    const auto submit = [&](Sprite *sprite, bool checkVisibility) {
         const GameObject *object = sprite->getGameObject();
         assert(object->getActive());
 
@@ -414,33 +434,53 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
         if (texture == nullptr)
         {
             PLATFORMATOR_RENDER_SUBMISSION(sprite);
-            continue;
+            return true;
         }
 
         SDL_FRect dst{};
         float angleDegrees = 0.0f;
         camera.prepareSpriteGeometry(sprite, view, dst, angleDegrees);
-        if (view.cullingEligible)
+        if (checkVisibility)
         {
             PLATFORMATOR_RENDER_VISIBILITY_CHECK();
             if (platformator_detail::classifySpriteForRender(dst, angleDegrees, view) ==
                 platformator_detail::SpriteRenderClassification::Reject)
-                continue;
+                return false;
         }
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
 
         if (!platformator_detail::isSafeSpriteRenderDestination(dst) || !std::isfinite(object->getCosRotation()) ||
             !std::isfinite(object->getSinRotation()))
-            continue;
+            return true;
 
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
         if (!batcher.resolveUVs(texture, sprite->getSourceRect(), sprite->getFlip(), u0, v0, u1, v1))
-            continue;
+            return true;
 
         const SDL_Color color = sprite->getColor();
         batcher.prepareTextureState(texture, color);
         batcher.appendQuad(object, dst, color, u0, v0, u1, v1);
+        return true;
+    };
+
+    if (reuseVisibility)
+    {
+        for (Sprite *sprite : visibleSprites)
+        {
+            submit(sprite, false);
+        }
+    }
+    else
+    {
+        for (const auto &entry : spriteDrawOrder->entries)
+        {
+            Sprite *sprite = spriteComponents[entry.rank];
+            if (submit(sprite, view.cullingEligible) && recordVisibility)
+            {
+                visibleSprites.push_back(sprite);
+            }
+        }
     }
 
     batcher.flush();
@@ -453,7 +493,10 @@ void SpriteRenderer::clear() noexcept
         sprite->windowIndex = SIZE_MAX;
     }
     spriteComponents.clear();
+    invalidateVisibility();
+    visibleSelectionValid = false;
 
+    std::vector<Sprite *>().swap(visibleSprites);
     std::vector<SDL_Vertex>().swap(spriteBatchVertices);
     std::vector<int>().swap(spriteBatchIndices);
     if (spriteDrawOrder)

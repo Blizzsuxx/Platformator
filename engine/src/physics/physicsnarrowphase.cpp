@@ -117,10 +117,6 @@ void PhysicsManager::narrowPhase()
         uint64_t tested = 0;
         for (size_t i = start; i < end; ++i)
         {
-            if (i + 4 < end)
-            {
-                platformator_detail::prefetchColliderPair(pendingPairs[i + 4]);
-            }
             ColliderPair *pair = pendingPairs[i];
             processNarrowPhasePair(pair);
 #if PLATFORMATOR_ENABLE_WORK_PROBES

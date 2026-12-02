@@ -78,6 +78,8 @@ GameObject *GameObject::setRotation(const float rotation)
     this->rotation = wrapped;
     this->sinRotation = std::sin(this->rotation);
     this->cosRotation = std::cos(this->rotation);
+    if (getIsRegisteredInGameManager())
+        platformator_detail::RuntimeAccess::gameManager().invalidateSpriteVisibility(*this);
     if (auto *body = getComponent<Rigidbody>())
         body->wakeUp();
 
@@ -193,6 +195,8 @@ GameObject *GameObject::setScale(const Eigen::Vector2f &scale)
         return this;
     const bool shrunk = scale.x() < this->scale.x() || scale.y() < this->scale.y();
     this->scale = scale;
+    if (getIsRegisteredInGameManager())
+        platformator_detail::RuntimeAccess::gameManager().invalidateSpriteVisibility(*this);
 
     Rigidbody *rigidbodyComponent = getComponent<Rigidbody>();
     if (rigidbodyComponent != nullptr)

@@ -22,6 +22,8 @@ class SpriteRenderer
     void add(Sprite *sprite);
     void remove(Sprite *sprite);
     void orderChanged(const Sprite &sprite) noexcept;
+    void invalidateVisibility() noexcept { visibilityDirty = true; }
+    bool isVisibilityDirty() const noexcept { return visibilityDirty; }
     void clear() noexcept;
 
     void publishCapacityObservation() const noexcept;
@@ -59,12 +61,16 @@ class SpriteRenderer
 
     std::optional<SpriteDrawOrder> spriteDrawOrder;
     std::vector<Sprite *> spriteComponents;
+    std::vector<Sprite *> visibleSprites;
+    SpriteRenderView previousView;
+    bool visibilityDirty = true;
+    bool visibleSelectionValid = false;
     std::vector<SDL_Vertex> spriteBatchVertices;
     std::vector<int> spriteBatchIndices;
 
     void prepareDrawOrder();
     void renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
-                              const SpriteRenderView &view);
+                              const SpriteRenderView &view, bool reuseVisibility, bool recordVisibility);
     void publishOrderCapacityObservation() const noexcept;
 };
 } // namespace platformator_detail

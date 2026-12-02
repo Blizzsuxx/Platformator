@@ -2,7 +2,6 @@
 #include "audio/audiomanager.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -101,17 +100,19 @@ bool SDLWindow::init()
     {
         if (!SDL_Init(SDL_INIT_EVENTS))
             return false;
+        initializedSubsystems = SDL_INIT_EVENTS;
         renderWidth = std::max(1, windowSettings.width);
         renderHeight = std::max(1, windowSettings.height);
         return true;
     }
-    const SDL_InitFlags initFlags = SDL_INIT_AUDIO | SDL_INIT_VIDEO;
+    const SDL_InitFlags initFlags = SDL_INIT_VIDEO;
 
     if (!SDL_Init(initFlags))
     {
         PLATFORMATOR_LOG("SDL could not initialize! SDL_Error: %s\n", SDL_GetError());
         return false;
     }
+    initializedSubsystems = initFlags;
 
     SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE;
     if (windowSettings.hidden)
@@ -186,7 +187,15 @@ void SDLWindow::close()
 
     mainCamera = nullptr;
 
-    SDL_Quit();
+    if (initializedSubsystems != 0)
+    {
+        SDL_QuitSubSystem(initializedSubsystems);
+        initializedSubsystems = 0;
+        if (SDL_WasInit(0) == 0)
+        {
+            SDL_Quit();
+        }
+    }
 }
 
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW

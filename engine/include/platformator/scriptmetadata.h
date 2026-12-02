@@ -309,6 +309,55 @@ template <> struct ObjectTargetName<ScriptComponent>
     static constexpr std::string_view value = "ScriptComponent";
 };
 
+template <typename T> struct ObjectHandleKindName
+{
+    static constexpr std::string_view value = "object";
+};
+template <> struct ObjectHandleKindName<GameObject>
+{
+    static constexpr std::string_view value = "game_object";
+};
+template <> struct ObjectHandleKindName<Component>
+{
+    static constexpr std::string_view value = "component";
+};
+template <> struct ObjectHandleKindName<Camera>
+{
+    static constexpr std::string_view value = "camera";
+};
+template <> struct ObjectHandleKindName<Collider>
+{
+    static constexpr std::string_view value = "collider";
+};
+template <> struct ObjectHandleKindName<BoxCollider>
+{
+    static constexpr std::string_view value = "box_collider";
+};
+template <> struct ObjectHandleKindName<CircleCollider>
+{
+    static constexpr std::string_view value = "circle_collider";
+};
+template <> struct ObjectHandleKindName<Rigidbody>
+{
+    static constexpr std::string_view value = "rigidbody";
+};
+template <> struct ObjectHandleKindName<Sprite>
+{
+    static constexpr std::string_view value = "sprite";
+};
+template <> struct ObjectHandleKindName<Animator>
+{
+    static constexpr std::string_view value = "animator";
+};
+template <> struct ObjectHandleKindName<Audio>
+{
+    static constexpr std::string_view value = "audio";
+};
+template <> struct ObjectHandleKindName<ScriptComponent>
+{
+    static constexpr std::string_view value = "script_component";
+};
+
 template <typename T> struct AssetTargetName
 {
     static constexpr std::string_view value = "Asset";
@@ -449,9 +498,11 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
             {"state", handle ? (fileId ? "resolved" : "stale") : (fileId ? "unresolved" : "empty")},
             {"file_id", fileId ? nlohmann::json(*fileId) : nlohmann::json(nullptr)}};
         if (handle)
-            summary["handle"] = {{"runtime_serial", handle.runtimeSerial},
-                                 {"slot", handle.slot}, {"generation", handle.generation},
-                                 {"kind", std::string(ObjectTargetName<typename IsObjectReference<Value>::Target>::value)}};
+            summary["handle"] = {
+                {"runtime_serial", handle.runtimeSerial},
+                {"slot", handle.slot},
+                {"generation", handle.generation},
+                {"kind", std::string(ObjectHandleKindName<typename IsObjectReference<Value>::Target>::value)}};
         else
             summary["handle"] = nullptr;
         return summary;

@@ -9,6 +9,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -16,6 +17,7 @@
 #include <oneapi/tbb/global_control.h>
 
 #include "benchmark/benchmark.h"
+#include "benchmarkbuildconfig.h"
 #include "core/constants.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
@@ -304,6 +306,10 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
     options.warmupFrameCount = warmupFrames.value_or(options.warmupFrameCount);
     options.measureFrameCount = measureFrames.value_or(options.measureFrameCount);
     options.timeDelta = timeDelta.value_or(options.timeDelta);
+    if (options.runIndex >= options.repetitions)
+    {
+        throw std::runtime_error("--run-index must be smaller than --repetitions.");
+    }
 
     if (options.scenario == BenchmarkScenario::RenderCulling)
     {
@@ -584,6 +590,12 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const auto fallbacksBeforeMeasured = window != nullptr
                                              ? window->getObservedRenderFallbackCounts()
                                              : SDLWindow::RenderFallbackCounts{};
+    const std::string_view buildConfig = PLATFORMATOR_BENCH_CONFIGURATION;
+    const std::string_view buildSanitizer = PLATFORMATOR_BENCH_SANITIZER;
+    const bool cleanBuildForTiming = !PLATFORMATOR_ENABLE_WORK_PROBES && !PLATFORMATOR_ENABLE_DEBUG_LOGGING &&
+                                     !PLATFORMATOR_ENABLE_DEBUG_DRAW &&
+                                     (buildSanitizer.empty() || buildSanitizer == "none") && buildConfig != "Debug";
+    const bool timingEligible = !options.validateInvariants && !paceFrames && cleanBuildForTiming;
     auto &recorder = platformator_detail::BenchmarkRecorder::getInstance();
     recorder.configure(options.measureFrameCount,
                        {{"scenario", scenarioName(options.scenario)},
@@ -597,7 +609,7 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
                         {"rendering", options.renderFrames},
                         {"linear_render_culling", renderCullingMetadata(options, window)},
                         {"validation_mode", options.validateInvariants ? "per-step" : "boundary-only"},
-                        {"timing_eligible", !options.validateInvariants},
+                        {"timing_eligible", timingEligible},
                         {"asset_root", runtime.getAssetRoot().string()},
                         {"resolved_parameters", resolvedParameters(options, scenario)},
                         {"initial_state", initial}});

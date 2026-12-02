@@ -121,7 +121,7 @@ class GameManager
     // ------------------------------------------------------------------------
     BaseObject *resolveHandle(platformator::ObjectHandle handle, platformator_detail::ObjectKind kind) const;
     BaseObject *getObjectById(int id) const;
-    GameObject *getGameObject(const std::string &name);
+    GameObject *getGameObject(const std::string &name) const;
     std::vector<GameObject *> collectRootObjects() const;
     GameObject *createGameObject();
     void destroyGameObject(GameObject *gameObject);

@@ -12,7 +12,6 @@
 #include "buildconfig.h"
 #include "core/gamemanager.h"
 #include "core/pathmanager.h"
-#include "platformator/runtime.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenecomponentio.h"
 #include "rendering/sdlwindow.h"
@@ -88,16 +87,14 @@ Resource *AssetStore::Cache<Resource>::replace(const std::string &request, const
         retired.reserve(retired.size() + 1);
     }
     aliases.rebind(request, canonical);
-    if (found->second->getReferenceCount() != 0)
-    {
-        retired.push_back(std::move(found->second));
-    }
-    else
-    {
-        found->second.reset();
-    }
+    std::unique_ptr<Resource> previous = std::move(found->second);
     found->second = std::move(replacement);
-    return found->second.get();
+    Resource *published = found->second.get();
+    if (previous->getReferenceCount() != 0)
+    {
+        retired.push_back(std::move(previous));
+    }
+    return published;
 }
 
 template <typename Resource> void AssetStore::Cache<Resource>::free(Resource *resource)
@@ -204,17 +201,22 @@ Resource *AssetStore::reloadCached(Cache<Resource> &cache, const std::string &fi
     return cache.replace(filePath, resolved.canonicalPath, std::move(replacement));
 }
 
+SDL_Renderer *AssetStore::requireRenderer(const std::string &filePath) const
+{
+    SDL_Renderer *renderer = owner.getWindow()->getRenderer();
+    if (!renderer)
+    {
+        throw std::runtime_error("Textures require a video renderer: " + filePath);
+    }
+    return renderer;
+}
+
 TextureWrapper *AssetStore::loadTexture(const std::string &filePath, bool required)
 {
     return loadCached(textures, filePath, filePath, required, "Required texture path is empty",
                       [&](const auto &resolved) {
-                          SDL_Renderer *renderer = owner.getWindow()->getRenderer();
-                          if (!renderer)
-                          {
-                              throw std::runtime_error("Textures require a video renderer: " + filePath);
-                          }
-                          return wrapTexture(IMG_LoadTexture(renderer, resolved.absolutePath.c_str()), filePath,
-                                             resolved.canonicalPath);
+                          return wrapTexture(IMG_LoadTexture(requireRenderer(filePath), resolved.absolutePath.c_str()),
+                                             filePath, resolved.canonicalPath);
                       });
 }
 
@@ -270,12 +272,8 @@ TextureWrapper *AssetStore::reloadTexture(const std::string &filePath, SDL_Surfa
         throw std::invalid_argument("Prepared texture reload requires a path and decoded surface");
     }
     return reloadCached(textures, filePath, [&](const auto &resolved) {
-        SDL_Renderer *renderer = owner.getWindow()->getRenderer();
-        if (!renderer)
-        {
-            throw std::runtime_error("Textures require a video renderer: " + filePath);
-        }
-        return wrapTexture(SDL_CreateTextureFromSurface(renderer, preparedSurface), filePath, resolved.canonicalPath);
+        return wrapTexture(SDL_CreateTextureFromSurface(requireRenderer(filePath), preparedSurface), filePath,
+                           resolved.canonicalPath);
     });
 }
 

@@ -57,8 +57,20 @@ class Collision
     void setReferenceObject(const Collider *colliderA) noexcept
     {
         if (referenceObject != colliderA)
+        {
             contactPoints.count = 0;
+            referenceEdgeNumber = NO_EDGE;
+        }
         this->referenceObject = colliderA;
+    }
+    void setReferenceEdge(EdgeNumber edgeNumber) noexcept
+    {
+        const auto nextEdge = static_cast<uint8_t>(edgeNumber);
+        if (referenceEdgeNumber != nextEdge)
+        {
+            contactPoints.count = 0;
+            referenceEdgeNumber = nextEdge;
+        }
     }
     void setIncidentObject(const Collider *colliderB) noexcept
     {
@@ -81,4 +93,5 @@ class Collision
     Eigen::Vector2f normal;
     ClipPointsWithData contactPoints;
     uint8_t supportState;
+    uint8_t referenceEdgeNumber = NO_EDGE;
 };

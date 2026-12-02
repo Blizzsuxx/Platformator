@@ -7,6 +7,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "core/jsonvalidation.h"
 #include "platformator/scriptregistration.h"
 #include "rendering/sdlwindow.h"
 
@@ -35,54 +36,21 @@ constexpr auto MinimumCaptureInterval = std::chrono::microseconds(
     (1'000'000 + editor_session::EmbeddedFrameMaxHz - 1) / editor_session::EmbeddedFrameMaxHz);
 constexpr std::size_t ReservedFrameMessages = 8;
 constexpr std::size_t ReservedFrameBytes = 16U * 1024U;
-constexpr std::size_t FrameReadyEventHeadroomBytes = 512;
+constexpr std::size_t FrameReadyEventHeadroomBytes = 1024;
 
 bool readOptionalInt(const nlohmann::json &body, const char *key, int defaultValue, int &out)
 {
-    const auto it = body.find(key);
-    if (it == body.end())
-    {
-        out = defaultValue;
-        return true;
-    }
-    if (it->is_boolean() || !it->is_number_integer())
-        return false;
-    const auto raw = it->get<std::int64_t>();
-    if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
-        return false;
-    out = static_cast<int>(raw);
-    return true;
+    return platformator_detail::readOptionalJsonInt(body, key, defaultValue, out);
 }
 
 bool readOptionalFloat(const nlohmann::json &body, const char *key, float defaultValue, float &out)
 {
-    const auto it = body.find(key);
-    if (it == body.end())
-    {
-        out = defaultValue;
-        return true;
-    }
-    if (it->is_boolean() || !it->is_number())
-        return false;
-    const double raw = it->get<double>();
-    if (!std::isfinite(raw) || std::abs(raw) > static_cast<double>(std::numeric_limits<float>::max()))
-        return false;
-    out = static_cast<float>(raw);
-    return true;
+    return platformator_detail::readOptionalJsonFloat(body, key, defaultValue, out);
 }
 
 bool readOptionalBool(const nlohmann::json &body, const char *key, bool defaultValue, bool &out)
 {
-    const auto it = body.find(key);
-    if (it == body.end())
-    {
-        out = defaultValue;
-        return true;
-    }
-    if (!it->is_boolean())
-        return false;
-    out = it->get<bool>();
-    return true;
+    return platformator_detail::readOptionalJsonBool(body, key, defaultValue, out);
 }
 
 #if !defined(_WIN32)
@@ -441,6 +409,7 @@ bool EditorSessionService::handle_pause_state_request(const editor_session::Mess
              runtimeSerial);
         return false;
     }
+    pendingStepSequence_.reset();
     if (!enqueue_event("state",
                        nlohmann::json{{"state", pause ? "paused" : "running"},
                                       {"request_sequence", message.sequence}},
@@ -459,6 +428,11 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
 {
     if (message.type == "release_all_inputs")
     {
+        if (!capabilities_.inputForwarding)
+        {
+            fail("input forwarding is unavailable in this session", runtimeSerial);
+            return false;
+        }
         if (window)
             window->releaseEditorInput();
         for (const auto &[scancode, keycode] : heldKeys_)
@@ -497,7 +471,8 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         int modifiers = 0;
         if (!readOptionalInt(message.body, "scancode", 0, scancode) ||
             !readOptionalInt(message.body, "keycode", 0, keycode) ||
-            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode < 0 || scancode >= SDL_SCANCODE_COUNT)
+            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode < 0 ||
+            scancode >= SDL_SCANCODE_COUNT || modifiers < 0 || modifiers > 0xFFFF)
         {
             fail("malformed key input request", runtimeSerial);
             return false;

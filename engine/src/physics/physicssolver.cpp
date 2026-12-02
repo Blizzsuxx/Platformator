@@ -380,6 +380,29 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
     }
 
     const Eigen::Vector2f &normal = collision->getNormal();
+    if (referenceIsKinematic && incidentIsKinematic)
+    {
+        const Eigen::Vector2f vRef = refBody->getVelocity();
+        const Eigen::Vector2f vInc = incBody->getVelocity();
+        const float relNormalSpeed = (vRef - vInc).dot(normal);
+        if (relNormalSpeed > 0.0f)
+        {
+            const Eigen::Vector2f delta = (0.5f * relNormalSpeed) * normal;
+            refBody->setVelocity(vRef - delta);
+            incBody->setVelocity(vInc + delta);
+        }
+        if (perBodyCorrection > 0.0f)
+        {
+            GameObject *refObj = refBody->getGameObject();
+            GameObject *incObj = incBody->getGameObject();
+            refObj->position -= perBodyCorrection * normal;
+            incObj->position += perBodyCorrection * normal;
+            auto &gm = platformator_detail::RuntimeAccess::gameManager();
+            gm.queueTransform(refObj, false);
+            gm.queueTransform(incObj, false);
+        }
+        return;
+    }
     if (referenceIsKinematic)
     {
         resolveKinematicBodyAgainstNormal(refBody, normal, perBodyCorrection);

@@ -277,9 +277,8 @@ void PhysicsManager::solveConstraintSoft(SolverConstraint &constraint, SolverBod
                 const float penDepth = std::min(0.0f, sep + params.slop);
                 bias = std::max(params.biasRate * penDepth, params.negMaxPushSpeed);
             }
-            const float rhs =
-                params.massScale * (vn + bias) + params.impulseScale * constraint.accumulatedNormalImpulse[i];
-            normalImpulse = -constraint.massNormal[i] * rhs;
+            normalImpulse = -constraint.massNormal[i] * params.massScale * (vn + bias) -
+                            params.impulseScale * constraint.accumulatedNormalImpulse[i];
         }
         else
         {

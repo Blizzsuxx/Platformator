@@ -4,6 +4,7 @@
 #include <unordered_set>
 
 #include "core/gamemanager.h"
+#include "core/jsonvalidation.h"
 #include "core/inputvalidation.h"
 #include "core/runtimeaccess.h"
 #include "core/vectorcapacity.h"
@@ -182,8 +183,9 @@ void Template::loadFromJsonDocument(const nlohmann::json &document, GameManager 
     if (!document.contains("format") || !document["format"].is_string() ||
         document["format"].get<std::string>() != "platformator.object-template")
         throw std::invalid_argument("Invalid template format");
-    if (!document.contains("version") || !document["version"].is_number_integer() ||
-        document["version"].get<int>() != 1)
+    int version = 0;
+    if (!document.contains("version") || !platformator_detail::tryParseJsonInt<int>(document["version"], version) ||
+        version != 1)
         throw std::invalid_argument("Unsupported template version");
     if (!document.contains("root") || !document["root"].is_object())
         throw std::invalid_argument("Template document must contain a root object");

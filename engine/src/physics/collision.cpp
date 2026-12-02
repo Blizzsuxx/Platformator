@@ -86,8 +86,12 @@ void Collision::updateSupportState(const Eigen::Vector2f &gravityVectorNormalize
 
 bool Collision::isVerticalCollision() const
 {
-    const Eigen::Vector2f &gravityVectorNormalized =
-        platformator_detail::RuntimeAccess::physicsManager()->getGravityVectorNormalized();
+    const auto *physicsManager = platformator_detail::RuntimeAccess::physicsManager();
+    if (physicsManager == nullptr)
+    {
+        return false;
+    }
+    const Eigen::Vector2f &gravityVectorNormalized = physicsManager->getGravityVectorNormalized();
     return std::abs(normal.dot(gravityVectorNormalized)) >= SUPPORT_NORMAL_THRESHOLD;
 }
 

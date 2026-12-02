@@ -225,6 +225,14 @@ class Collider : public Component
         broadPhaseSyncNeeded = true;
     }
 
+    void copyColliderSettingsTo(Collider &dst) const
+    {
+        dst.setOffset(offset);
+        dst.setIsTrigger(getIsTrigger());
+        dst.setCollisionGroup(collisionGroup);
+        dst.setCollisionMask(collisionMask);
+    }
+
     void notifyShapeChanged();
 
     void updateGridCellRange()

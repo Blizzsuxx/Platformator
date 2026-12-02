@@ -151,10 +151,9 @@ private:
     static uint32_t lookupIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
                                          const uint32_t *islandLocalIndices) noexcept
     {
-        if (const uint32_t *slot = findIslandBodySlot(rb, islandId, islandBodyCount,
-                                                      const_cast<uint32_t *>(islandLocalIndices)))
+        if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
         {
-            return *slot;
+            return islandLocalIndices[rb->solverIslandBodyIndex];
         }
         return UNMAPPED_SOLVER_BODY;
     }
@@ -163,6 +162,10 @@ private:
     bool benchmarkSleepingDisabled = false;
 #endif
     void flushPendingColliderOperations();
+    bool hasPendingColliderOperations() const noexcept
+    {
+        return grid.hasPendingOperations() || !supportDeltaBodies.empty();
+    }
     void clearAll();
     void detachRetiredBody(Rigidbody *body);
 
@@ -300,7 +303,7 @@ private:
     static void integrateSolverVelocities(SolverBodyState *states, const SolverBodyForce *forces,
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState *states, size_t begin, size_t end, float h) noexcept;
-    void populateColoredIslandBodies(const PersistentIsland &island);
+    void populateColoredIslandBodies(const PersistentIsland &island, bool withPrep);
     bool solveColoredIslandWideAVX2(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
     bool solveColoredIslandScalar(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel,
                                   bool hasMovingKinematic);

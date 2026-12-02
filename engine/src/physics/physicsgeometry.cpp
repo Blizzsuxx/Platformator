@@ -2,7 +2,6 @@
 
 #include <cmath>
 
-#include "buildconfig.h"
 #include "physics/colliderpair.h"
 #include "platformator/boxcollider.h"
 #include "platformator/circlecollider.h"
@@ -305,6 +304,8 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
     const Edge referenceEdge = referenceBox->getFaceEdge(refAxis, refPositive, &referenceEdgeVector);
     const Edge incidentEdge = incidentBox->getFaceEdge(incAxis, incPositive);
 
+    collision->setReferenceEdge(referenceEdge.edgeNumber);
+
     ClipVertex incidentVertices[2];
     incidentVertices[0] = ClipVertex(
         incidentEdge.v1, makeContactFeature(NO_EDGE, NO_EDGE, getStartVertexAdjacentEdge(incidentEdge.edgeNumber),
@@ -316,9 +317,8 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
     ClipVertex clippedVertices1[2];
     ClipVertex clippedVertices2[2];
 
-    const float o1 = referenceEdgeVector.dot(referenceEdge.v1);
-    int clippedCount = clipSegmentToLine(clippedVertices1, incidentVertices, referenceEdgeVector, o1,
-                                         getStartVertexAdjacentEdge(referenceEdge.edgeNumber));
+    int clippedCount = clipSegmentToLineRelative(clippedVertices1, incidentVertices, referenceEdgeVector,
+                                                 referenceEdge.v1, getStartVertexAdjacentEdge(referenceEdge.edgeNumber));
     if (clippedCount == 0)
     {
         collision->getContactPoints().count = 0;
@@ -326,10 +326,9 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
     }
 
     // Clip what's left of the incident edge by the second vertex of the reference edge.
-    const float o2 = referenceEdgeVector.dot(referenceEdge.v2);
     if (clippedCount == 1)
     {
-        if (-referenceEdgeVector.dot(clippedVertices1[0].point) + o2 < 0.0f)
+        if (referenceEdgeVector.dot(referenceEdge.v2 - clippedVertices1[0].point) < 0.0f)
         {
             collision->getContactPoints().count = 0;
             return;
@@ -338,8 +337,8 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
     }
     else
     {
-        clippedCount = clipSegmentToLine(clippedVertices2, clippedVertices1, -referenceEdgeVector, -o2,
-                                         getEndVertexAdjacentEdge(referenceEdge.edgeNumber));
+        clippedCount = clipSegmentToLineRelative(clippedVertices2, clippedVertices1, -referenceEdgeVector,
+                                                 referenceEdge.v2, getEndVertexAdjacentEdge(referenceEdge.edgeNumber));
         if (clippedCount == 0)
         {
             collision->getContactPoints().count = 0;
@@ -347,15 +346,13 @@ void calculateBoxContactPoints(Collision *collision, const BoxCollider *referenc
         }
     }
 
-    const float max = normal.dot(referenceEdge.v1);
-
     ClipPointsWithData &dst = collision->getContactPoints();
     const auto warm = dst.snapshotWarmStart();
 
     uint32_t outCount = 0;
     for (int i = 0; i < clippedCount; ++i)
     {
-        const float separation = normal.dot(clippedVertices2[i].point) - max;
+        const float separation = normal.dot(clippedVertices2[i].point - referenceEdge.v1);
         if (separation <= 0.0f)
         {
             ClipPointWithData &out = dst.points[outCount++];

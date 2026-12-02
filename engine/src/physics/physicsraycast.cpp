@@ -259,7 +259,7 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
         return false;
     }
 
-    const double maxTol = 1e-8 * std::max(1.0, maxDist);
+    const double maxTol = maxDist > 0.0 ? 1e-8 * std::max(1.0, maxDist) : 0.0;
     float hitDistance = 0.0f;
     Eigen::Vector2f hitPoint{};
     Eigen::Vector2f hitNormal{};
@@ -620,7 +620,19 @@ constexpr auto rayHitLess = [](const platformator::RaycastHit &left, const platf
     {
         return left.distance < right.distance;
     }
-    return left.collider->getId() < right.collider->getId();
+    const int leftId = left.collider->getId();
+    const int rightId = right.collider->getId();
+    if (leftId != rightId)
+    {
+        return leftId < rightId;
+    }
+    const auto leftHandle = left.collider->getHandle();
+    const auto rightHandle = right.collider->getHandle();
+    if (leftHandle != rightHandle)
+    {
+        return leftHandle < rightHandle;
+    }
+    return left.collider < right.collider;
 };
 } // namespace
 

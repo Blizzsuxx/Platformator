@@ -194,6 +194,44 @@ void unchangedProperties()
     circle->setOffset({1, 2});
     require(circle->getIsQueuedForSync(), "A changed finite circle offset queues geometry");
 }
+
+void largeCoordinateBoxClipping()
+{
+    platformator::Runtime runtime(physicsOnly());
+    const float big = 100000.0f;
+    size_t contactCount = 0;
+    float separations[2] = {0.0f, 0.0f};
+    struct Observer : test_support::Behavior
+    {
+        size_t &contactCount;
+        float *separations;
+        Observer(size_t &c, float *s) : contactCount(c), separations(s) {}
+        void onCollisionEnter(const Collision *collision, Collider *, double) override
+        {
+            contactCount = collision->getContactPoints().count;
+            for (size_t i = 0; i < contactCount && i < 2; ++i)
+                separations[i] = collision->getContactPoints().points[i].separation;
+        }
+    };
+    runtime.createGameObject()
+        ->setPosition({big, big})
+        ->addComponent<BoxCollider>(20.0f, 20.0f)
+        ->addComponent<Rigidbody>(STATIC, false);
+    auto *top = runtime.createGameObject()
+                    ->setPosition({big, big - 19.5f})
+                    ->addComponent<BoxCollider>(20.0f, 20.0f)
+                    ->addComponent<Rigidbody>(STATIC, false)
+                    ->addComponent<ScriptComponent>();
+    top->getComponent<ScriptComponent>()->addBehavior(new Observer(contactCount, separations));
+    runtime.simulateFrame(dt);
+
+    require(contactCount == 2, "Large-coordinate face-face box contact must preserve both contact points");
+    for (size_t i = 0; i < 2; ++i)
+    {
+        require(std::abs(separations[i] - (-0.5f)) < 1e-3f,
+                "Large-coordinate clipping separation must remain accurate");
+    }
+}
 } // namespace
 int main()
 {
@@ -214,6 +252,7 @@ int main()
         exactCornerToCornerContact();
         parameters();
         unchangedProperties();
+        largeCoordinateBoxClipping();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
     }

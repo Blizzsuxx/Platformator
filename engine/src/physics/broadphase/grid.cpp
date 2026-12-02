@@ -261,6 +261,7 @@ void Grid::addColliderInternal(Collider *collider)
     });
 
     collider->setIsRegisteredInGrid(true);
+    collider->broadPhaseSyncNeeded = false;
     if (!activeCellBoundsDirty)
     {
         expandActiveCellBounds(cachedRange);
@@ -274,23 +275,8 @@ void Grid::removeColliderInternal(Collider *collider)
     PLATFORMATOR_LOG("Removing collider %s from grid cells in range (%d, %d) to (%d, %d)\n",
                      collider->getGameObject()->getName().c_str(), range.minX, range.minY, range.maxX, range.maxY);
 
-    if (collider->cachedCellCount > 0)
-    {
-        for (uint8_t i = 0; i < collider->cachedCellCount; ++i)
-        {
-            queueCellRemove(*collider->cachedCells[i], collider);
-        }
-        collider->cachedCellCount = 0;
-    }
-    else
-    {
-        range.forEachCell([&](const GridCellKey &key) {
-            if (GridCell *cell = findCell(key))
-            {
-                queueCellRemove(*cell, collider);
-            }
-        });
-    }
+    forEachCurrentCell(collider, range, [&](GridCell &cell) { queueCellRemove(cell, collider); });
+    collider->cachedCellCount = 0;
 
     collider->invalidateFatBounds();
     collider->setIsRegisteredInGrid(false);
@@ -589,6 +575,7 @@ void Grid::syncColliderInternal(Collider *collider)
     const auto oldRange = collider->getGridCellRange();
     const auto newRange = collider->getGridCellRangeCache();
     collider->updateGridCellRange();
+    collider->broadPhaseSyncNeeded = false;
     if (!activeCellBoundsDirty)
     {
         expandActiveCellBounds(newRange);
@@ -596,21 +583,7 @@ void Grid::syncColliderInternal(Collider *collider)
 
     if (!filter && oldRange == newRange)
     {
-        if (collider->cachedCellCount > 0)
-        {
-            for (uint8_t i = 0; i < collider->cachedCellCount; ++i)
-            {
-                queueCellSync(*collider->cachedCells[i], collider);
-            }
-            return;
-        }
-
-        newRange.forEachCell([&](const GridCellKey &key) {
-            if (auto *cell = findCell(key))
-            {
-                queueCellSync(*cell, collider);
-            }
-        });
+        forEachCurrentCell(collider, newRange, [&](GridCell &cell) { queueCellSync(cell, collider); });
         return;
     }
 

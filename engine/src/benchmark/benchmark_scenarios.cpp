@@ -1353,13 +1353,16 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions &options, const R
                        {"layout_size", {layout.width, layout.height}},
                        {"moving", settings.movingBodies},
                        {"body_type", bodyTypeName(settings.bodyType)}});
+        if (!settings.movingBodies)
+            result["seed_policy"] = "fixed layout";
     }
     else if (options.scenario == BenchmarkScenario::PersistentContacts)
         result.update({{"contact_pair_count", options.contactPairCount},
                        {"scripted_endpoints", options.scriptedEndpoints},
                        {"box_size", {4, 4}},
                        {"pair_spacing", 80},
-                       {"triggers", true}});
+                       {"triggers", true},
+                       {"seed_policy", "fixed layout"}});
     else if (options.scenario == BenchmarkScenario::IdealWorld)
     {
         const size_t chambers = idealWorldChamberCount(options.idealWorldBodyCount);

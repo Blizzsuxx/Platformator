@@ -1,6 +1,7 @@
 #include "audio/audiomanager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -13,16 +14,25 @@
 #include "platformator/audio.h"
 #include "platformator/gameobject.h"
 
-AudioManager::AudioManager(bool headless) : mixer(nullptr), mixerInitialized(false)
+AudioManager::AudioManager(bool headless)
+    : mixer(nullptr), audioSubsystemInitialized(false), mixerInitialized(false)
 {
     if (headless)
     {
         return;
     }
 
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+    {
+        PLATFORMATOR_LOG("SDL audio could not initialize! SDL_Error: %s\n", SDL_GetError());
+        throw std::runtime_error(std::string("Failed to initialize SDL audio: ") + SDL_GetError());
+    }
+    audioSubsystemInitialized = true;
+
     if (!MIX_Init())
     {
         PLATFORMATOR_LOG("SDL_mixer could not initialize! SDL_mixer Error: %s\n", SDL_GetError());
+        close();
         throw std::runtime_error(std::string("Failed to initialize SDL_mixer: ") + SDL_GetError());
     }
     mixerInitialized = true;
@@ -57,6 +67,12 @@ void AudioManager::close()
         MIX_Quit();
         mixerInitialized = false;
     }
+
+    if (audioSubsystemInitialized)
+    {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        audioSubsystemInitialized = false;
+    }
 }
 
 MIX_Mixer *AudioManager::getMixer() const noexcept
@@ -84,6 +100,10 @@ bool AudioManager::setPaused(bool paused) noexcept
 
 bool AudioManager::playTrackWithLoops(MIX_Track *track, int loopCount) noexcept
 {
+    if (track == nullptr)
+    {
+        return false;
+    }
     SDL_PropertiesID options = 0;
     if (loopCount != 0)
     {
@@ -108,7 +128,7 @@ bool AudioManager::playTrackWithLoops(MIX_Track *track, int loopCount) noexcept
 
 bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loopCount)
 {
-    if (audioWrapper == nullptr || mixer == nullptr)
+    if (audioWrapper == nullptr || mixer == nullptr || !std::isfinite(gain))
     {
         return false;
     }
@@ -119,6 +139,7 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
         return false;
     }
 
+    platformator_detail::reserveForAppend(transientAudioPlaybacks, 1);
     MIX_SetTrackGain(track.get(), std::max(0.0f, gain));
 
     if (!playTrackWithLoops(track.get(), loopCount))
@@ -126,7 +147,6 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
         return false;
     }
 
-    platformator_detail::reserveForAppend(transientAudioPlaybacks, 1);
     transientAudioPlaybacks.push_back({AudioWrapper::retain(audioWrapper), std::move(track)});
     return true;
 }

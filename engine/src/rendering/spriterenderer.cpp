@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <limits>
 #include <vector>
 
 #include "benchmark/workprobe.h"
@@ -64,7 +63,8 @@ class SpriteBatcher
         }
     }
 
-    bool resolveUVs(const SDL_FRect *src, SDL_FlipMode flip, float &u0, float &v0, float &u1, float &v1)
+    bool resolveUVs(SDL_Texture *texture, const SDL_FRect *src, SDL_FlipMode flip, float &u0, float &v0, float &u1,
+                    float &v1)
     {
         u0 = 0.0f;
         v0 = 0.0f;
@@ -72,28 +72,50 @@ class SpriteBatcher
         v1 = 1.0f;
         if (src != nullptr)
         {
-            if (!texSizeValid)
+            if (!std::isfinite(src->x) || !std::isfinite(src->y) || !std::isfinite(src->w) || !std::isfinite(src->h) ||
+                src->w <= 0.0f || src->h <= 0.0f)
             {
-                texSizeValid = SDL_GetTextureSize(batchTexture, &texW, &texH) && texW > 0.0f && texH > 0.0f;
-                if (texSizeValid)
-                {
-                    invTexW = 1.0f / texW;
-                    invTexH = 1.0f / texH;
-                }
+                return false;
             }
-            if (texSizeValid)
+            float w = 0.0f;
+            float h = 0.0f;
+            float invW = 0.0f;
+            float invH = 0.0f;
+            if (texture == batchTexture && texSizeValid)
             {
-                const SDL_FRect bounds{0, 0, texW, texH};
-                SDL_FRect clipped{};
-                if (!SDL_GetRectIntersectionFloat(src, &bounds, &clipped))
+                w = texW;
+                h = texH;
+                invW = invTexW;
+                invH = invTexH;
+            }
+            else
+            {
+                if (!SDL_GetTextureSize(texture, &w, &h) || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f ||
+                    h <= 0.0f)
                 {
                     return false;
                 }
-                u0 = clipped.x * invTexW;
-                v0 = clipped.y * invTexH;
-                u1 = (clipped.x + clipped.w) * invTexW;
-                v1 = (clipped.y + clipped.h) * invTexH;
+                invW = 1.0f / w;
+                invH = 1.0f / h;
+                if (texture == batchTexture)
+                {
+                    texW = w;
+                    texH = h;
+                    invTexW = invW;
+                    invTexH = invH;
+                    texSizeValid = true;
+                }
             }
+            const SDL_FRect bounds{0, 0, w, h};
+            SDL_FRect clipped{};
+            if (!SDL_GetRectIntersectionFloat(src, &bounds, &clipped))
+            {
+                return false;
+            }
+            u0 = clipped.x * invW;
+            v0 = clipped.y * invH;
+            u1 = (clipped.x + clipped.w) * invW;
+            v1 = (clipped.y + clipped.h) * invH;
         }
         if ((flip & SDL_FLIP_HORIZONTAL) != 0)
         {
@@ -314,13 +336,13 @@ bool SpriteRenderer::isCullingRecordVisible(Camera &camera, const SpriteRenderVi
 {
     const auto &record = renderCullingState->recordAt(rank);
     PLATFORMATOR_RENDER_CULLING_ADD(renderCullingCandidateVisits, 1);
-    if (!record.boundsValid)
-        return true;
-    if (!spriteBoundsOverlap(record.bounds, query))
+    if (record.boundsValid && !spriteBoundsOverlap(record.bounds, query))
         return false;
 
     Sprite *sprite = hasResolvedSprite ? resolvedSprite : resolveCullingRecordSprite(rank, record);
     if (sprite == nullptr)
+        return true;
+    if (!record.boundsValid && sprite->getTexture() == nullptr)
         return true;
     SDL_FRect destination{};
     float angleDegrees = 0.0f;
@@ -633,13 +655,12 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
             !std::isfinite(object->getSinRotation()))
             continue;
 
-        const SDL_Color color = sprite->getColor();
-        batcher.prepareTextureState(texture, color);
-
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
-        if (!batcher.resolveUVs(sprite->getSourceRect(), sprite->getFlip(), u0, v0, u1, v1))
+        if (!batcher.resolveUVs(texture, sprite->getSourceRect(), sprite->getFlip(), u0, v0, u1, v1))
             continue;
 
+        const SDL_Color color = sprite->getColor();
+        batcher.prepareTextureState(texture, color);
         batcher.appendQuad(object, dst, color, u0, v0, u1, v1);
     }
 

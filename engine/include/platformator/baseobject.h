@@ -151,6 +151,10 @@ class Asset
 
     void setFilePath(const std::string &newFilePath)
     {
+        if (runtimeSerial != 0)
+        {
+            throw std::logic_error("Registered asset file paths cannot be changed");
+        }
         filePath = newFilePath;
     }
 
@@ -188,5 +192,5 @@ class Asset
   private:
     uint64_t runtimeSerial = 0;
     std::string filePath;
-    size_t referenceCount = 0;
+    mutable size_t referenceCount = 0;
 };

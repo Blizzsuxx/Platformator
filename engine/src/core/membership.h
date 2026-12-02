@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -25,6 +26,7 @@ inline void membership(std::vector<T *> &list, T *item, IndexT std::remove_const
     }
     else
     {
+        assert(static_cast<size_t>(position) < list.size() && list[position] == item);
         auto *moved = list.back();
         list[position] = moved;
         const_cast<Mutable *>(moved)->*index = position;

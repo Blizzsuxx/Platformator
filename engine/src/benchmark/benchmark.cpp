@@ -69,9 +69,11 @@ Statistics statistics(std::vector<double> &values)
     for (auto value : values)
         total += value;
     std::sort(values.begin(), values.end());
+    const size_t mid = values.size() / 2;
+    const double median = (values.size() % 2 == 0) ? 0.5 * (values[mid - 1] + values[mid]) : values[mid];
     const auto percentile = [&](double p) { return values[static_cast<size_t>(std::ceil(p * values.size())) - 1]; };
     return {static_cast<double>(total / values.size()),
-            values[values.size() / 2],
+            median,
             percentile(.95),
             percentile(.99),
             values.front(),
@@ -184,6 +186,8 @@ void BenchmarkRecorder::leaveScope(BenchmarkScopeId scope, uint64_t elapsed)
     auto &active = activeScopes[static_cast<size_t>(scope)];
     assert(active);
     --active;
+    if (active != 0)
+        return;
     if (scope == BenchmarkScopeId::Render)
     {
         ++totalRenders;
@@ -305,13 +309,19 @@ void BenchmarkRecorder::writeOutputs(const std::string &requestedPath) const
         }
         for (size_t counter = 0; counter < BENCHMARK_COUNTER_COUNT; ++counter)
         {
-            std::vector<double> values;
-            values.reserve(frames.size());
+            long double total = 0;
+            int64_t minimum = frames.front().counters[counter];
+            int64_t maximum = minimum;
             for (const auto &frame : frames)
-                values.push_back(frame.counters[counter]);
-            const auto stats = statistics(values);
-            summary << schemaVersion << ",counter," << counterNames[counter] << ',' << values.size() << ',' << stats.average << ",,,,"
-                    << stats.minimum << ',' << stats.maximum << ",count\n";
+            {
+                const int64_t value = frame.counters[counter];
+                total += static_cast<long double>(value);
+                minimum = std::min(minimum, value);
+                maximum = std::max(maximum, value);
+            }
+            const double average = static_cast<double>(total / frames.size());
+            summary << schemaVersion << ",counter," << counterNames[counter] << ',' << frames.size() << ',' << average
+                    << ",,,," << minimum << ',' << maximum << ",count\n";
         }
         std::ostringstream raw;
         raw << "schema_version,sample_kind,index";

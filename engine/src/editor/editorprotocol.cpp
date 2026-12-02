@@ -131,7 +131,16 @@ std::vector<std::uint8_t> encode_frame(const Message &message, Direction directi
         {"body", message.body}};
     if (direction == Direction::Event)
         document["runtime_serial"] = message.runtimeSerial;
-    const std::string payload = document.dump();
+    std::string payload;
+    try
+    {
+        payload = document.dump();
+    }
+    catch (const nlohmann::json::exception &exception)
+    {
+        error = std::string("failed to encode message JSON: ") + exception.what();
+        return {};
+    }
     if (payload.size() > message_limit(direction))
     {
         error = "encoded message exceeds the direction-specific byte limit";

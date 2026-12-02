@@ -31,8 +31,15 @@ void LocalSortArray::initFromSplit(LocalSortArray *other)
     rightChunk = other->rightChunk;
     if (trackCheckpoints)
     {
-        pendingCheckpointRemovals = std::move(other->pendingCheckpointRemovals);
-        other->pendingCheckpointRemovals.clear();
+        if (!other->pendingCheckpointRemovals.empty())
+        {
+            pendingCheckpointRemovals = std::move(other->pendingCheckpointRemovals);
+            other->pendingCheckpointRemovals.clear();
+        }
+        else
+        {
+            pendingCheckpointRemovals.clear();
+        }
     }
     else
     {
@@ -111,7 +118,7 @@ platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
 
 void LocalSortArray::addCheckpoint(Collider *collider)
 {
-    if (pendingCheckpointRemovals.erase(collider) != 0)
+    if (!pendingCheckpointRemovals.empty() && pendingCheckpointRemovals.erase(collider) != 0)
     {
         return;
     }

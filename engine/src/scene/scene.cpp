@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <utility>
 
 #include "core/gamemanager.h"
@@ -32,10 +33,15 @@ void writeFileAtomically(const std::filesystem::path &destination, const std::st
         }
     } temporary;
     static std::atomic<uint64_t> sequence{0};
+    static const uint64_t processToken = [] {
+        std::random_device rd;
+        return (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    }();
     for (unsigned attempt = 0; attempt < 16; ++attempt)
     {
         auto candidate = destination;
-        candidate += ".tmp." + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
+        candidate += ".tmp." + std::to_string(processToken) + "." +
+                     std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 #if defined(_WIN32)
         auto *file = ::_wfopen(candidate.c_str(), L"wbx");
 #else

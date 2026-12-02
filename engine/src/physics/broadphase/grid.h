@@ -66,6 +66,11 @@ class Grid
 
     void flushDeferredPairDeltas();
     void flushPendingCellUpdates();
+    bool hasPendingOperations() const noexcept
+    {
+        return !pendingColliderOperations.empty() || !cellsWithOperations.empty() ||
+               !potentiallyEmptyCells.empty() || hasPendingPairDeltas();
+    }
     void clearAll();
 
     const GridCellRange &getActiveCellBounds() const noexcept
@@ -123,6 +128,23 @@ class Grid
     void recomputeActiveCellBounds() const noexcept;
 
     // Collider cell membership
+    template <typename Fn> void forEachCurrentCell(const Collider *collider, const GridCellRange &range, Fn &&fn)
+    {
+        if (collider->cachedCellCount > 0)
+        {
+            for (uint8_t i = 0; i < collider->cachedCellCount; ++i)
+            {
+                fn(*collider->cachedCells[i]);
+            }
+            return;
+        }
+        range.forEachCell([&](const GridCellKey &key) {
+            if (GridCell *cell = findCell(key))
+            {
+                fn(*cell);
+            }
+        });
+    }
     void addColliderInternal(Collider *collider);
     void syncColliderInternal(Collider *collider);
     void removeColliderInternal(Collider *collider);

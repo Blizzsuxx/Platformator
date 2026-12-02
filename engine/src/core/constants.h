@@ -1,6 +1,6 @@
 #pragma once
 
-#include "buildconfig.h"
+#include <cstddef>
 
 // ============================================================================
 // Window & Fixed-Step Simulation Loop
@@ -9,7 +9,7 @@ constexpr float SCREEN_WIDTH = 1920.0f;
 constexpr float SCREEN_HEIGHT = 1080.0f;
 constexpr int TARGET_FPS = 120;
 constexpr double FRAME_TIME = 1.0 / static_cast<double>(TARGET_FPS);
-constexpr double FIXED_TIME_STEP = 1.0 / 120.0;
+constexpr double FIXED_TIME_STEP = FRAME_TIME;
 constexpr unsigned MAXIMUM_CATCH_UP_STEPS = 8;
 
 // ============================================================================

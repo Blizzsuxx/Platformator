@@ -14,12 +14,14 @@
 #include <platformator/audio.h>
 #include <platformator/behaviorquery.h>
 #include <platformator/boxcollider.h>
+#include <platformator/camera.h>
 #include <platformator/circlecollider.h>
 #include <platformator/debugsettings.h>
 #include <platformator/objectreference.h>
 #include <platformator/rigidbody.h>
 #include <platformator/runtimeoptions.h>
 #include <platformator/scriptcomponent.h>
+#include <platformator/sprite.h>
 
 using platformator::Runtime;
 using test_support::dt;
@@ -665,6 +667,64 @@ namespace
                 "Free behaviorquery helpers must resolve attached behaviors outside Behavior subclasses");
     }
 
+    void wave2EdgeCaseRegressions()
+    {
+        // 1. RuntimeOptions rejects single-dash unknown flags and null argv.
+        {
+            char prog[] = "app";
+            char flag[] = "-h";
+            char *args[] = {prog, flag};
+            bool threw = false;
+            try
+            {
+                (void)parseRuntimeOptions(2, args, "default.scene");
+            }
+            catch (const std::runtime_error &)
+            {
+                threw = true;
+            }
+            require(threw, "Single-dash unknown option must be rejected rather than treated as scene path");
+
+            bool threwNull = false;
+            try
+            {
+                (void)parseRuntimeOptions(2, nullptr, "default.scene");
+            }
+            catch (const std::invalid_argument &)
+            {
+                threwNull = true;
+            }
+            require(threwNull, "Null argv with argc > 1 must throw invalid_argument");
+        }
+
+        // 2. Camera immediate worldToScreenPoint, null render guards, Animator empty clip, AssetReference in-memory.
+        {
+            platformator::Runtime runtime(test_support::physicsOnly());
+            auto *camObj = runtime.createGameObject()->addComponent<Camera>(100.0f, 100.0f);
+            auto *cam = camObj->getComponent<Camera>();
+            cam->render(nullptr, nullptr, 100, 100);
+            Sprite detachedSprite;
+            cam->render(&detachedSprite, nullptr, 100, 100);
+            camObj->setPosition({25.0f, 10.0f});
+            const auto screen = cam->worldToScreenPoint({35.0f, 30.0f}, 200, 200);
+            require(std::abs(screen.x() - 20.0f) < 1e-4f && std::abs(screen.y() - 40.0f) < 1e-4f,
+                    "Camera::worldToScreenPoint must reflect immediate owner position");
+
+            AnimationClip inMemoryClip;
+            AssetReference<AnimationClip> clipRef(&inMemoryClip);
+            require(!clipRef.hasFilePath() && !clipRef.getFilePath().has_value(),
+                    "In-memory asset reference must not report a file path");
+            require(clipRef.resolve(runtime) == &inMemoryClip,
+                    "Resolving an already-bound in-memory AssetReference must keep the object");
+
+            auto *animObj = runtime.createGameObject()->addComponent<Animator>();
+            auto *anim = animObj->getComponent<Animator>();
+            anim->addOnClipEndCallback({});
+            anim->setCurrentClip(&inMemoryClip);
+            require(!anim->getIsPlaying(), "Setting an empty clip must leave Animator not playing");
+        }
+    }
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -688,7 +748,8 @@ int main(int argc, char **argv)
                                                          {"audio_replay_paused", audioReplayWhilePaused},
                                                          {"audio_replay_cancellation", audioReplayCancellation},
                                                          {"runtime_startup_scene", runtimeStartupSceneLoading},
-                                                         {"debug_settings_and_behavior_query", debugSettingsAndBehaviorQuery}};
+                                                         {"debug_settings_and_behavior_query", debugSettingsAndBehaviorQuery},
+                                                         {"wave2_edge_case_regressions", wave2EdgeCaseRegressions}};
     int failures = 0;
     for (auto [name, run] : cases)
     {

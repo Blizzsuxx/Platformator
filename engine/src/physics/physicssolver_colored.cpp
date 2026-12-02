@@ -38,11 +38,11 @@ void runBodyRange(bool allowParallel, size_t bodyCount, tbb::task_group_context 
 // Graph-Colored Large-Island Soft Step Solver (Deterministic w=1 == w=N on same ISA)
 // ============================================================================
 
-void PhysicsManager::populateColoredIslandBodies(const PersistentIsland &island)
+void PhysicsManager::populateColoredIslandBodies(const PersistentIsland &island, bool withPrep)
 {
     auto &buf = scratch->colored.bodies;
     const size_t islandBodyCount = island.bodies.size();
-    buf.reset(islandBodyCount, islandBodyCount, true);
+    buf.reset(islandBodyCount, islandBodyCount, withPrep);
 
     for (size_t bi = 0; bi < islandBodyCount; ++bi)
     {
@@ -51,7 +51,7 @@ void PhysicsManager::populateColoredIslandBodies(const PersistentIsland &island)
         {
             continue;
         }
-        buf.localIndices[bi] = buf.appendDynamic(rb, gravityVector, true);
+        buf.localIndices[bi] = buf.appendDynamic(rb, gravityVector, withPrep);
     }
 }
 
@@ -96,8 +96,13 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
         auto &wideOut = wideBuckets[c];
         auto &coldOut = coldBuckets[c];
         auto &tailOut = tailBuckets[c];
-        wideOut.clear();
-        coldOut.clear();
+        const size_t maxWideBlocks = pairs.size() >= 4 ? (pairs.size() + 7) / 8 + 1 : 0;
+        if (wideOut.size() < maxWideBlocks)
+        {
+            wideOut.resize(maxWideBlocks);
+            coldOut.resize(maxWideBlocks);
+        }
+        size_t wideCount = 0;
         tailOut.clear();
         bool localRestitution = false;
 
@@ -118,10 +123,14 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
                 }
                 return;
             }
-            wideOut.emplace_back();
-            coldOut.emplace_back();
-            WideConstraint8 &wide = wideOut.back();
-            WideConstraint8Cold &cold = coldOut.back();
+            if (wideCount >= wideOut.size())
+            {
+                wideOut.resize(wideCount + 1);
+                coldOut.resize(wideCount + 1);
+            }
+            WideConstraint8 &wide = wideOut[wideCount];
+            WideConstraint8Cold &cold = coldOut[wideCount];
+            ++wideCount;
             wide.resetMasks();
             for (size_t lane = 0; lane < 8; ++lane)
             {
@@ -139,12 +148,6 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
             }
             finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
         };
-
-        if (pairs.size() >= 4 && wideOut.capacity() < (pairs.size() + 7) / 8 + 1)
-        {
-            wideOut.reserve((pairs.size() + 7) / 8 + 1);
-            coldOut.reserve((pairs.size() + 7) / 8 + 1);
-        }
 
         SolverPreStepJob twoPointBatch[8];
         SolverPreStepJob onePointBatch[8];
@@ -197,6 +200,8 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
         }
         emitBatch(twoPointBatch, twoPointCount);
         emitBatch(onePointBatch, onePointCount);
+        wideOut.resize(wideCount);
+        coldOut.resize(wideCount);
         if (localRestitution)
         {
             restitutionColorMask.fetch_or(uint32_t{1} << c, std::memory_order_relaxed);
@@ -549,7 +554,6 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
 bool PhysicsManager::solveColoredIsland(PersistentIsland &island, const SoftStepParams &params, bool allowParallel)
 {
     ensureIslandColorGraph(island);
-    populateColoredIslandBodies(island);
 
     const bool hasMovingKinematic = !movingKinematicBodies.empty();
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
@@ -562,8 +566,10 @@ bool PhysicsManager::solveColoredIsland(PersistentIsland &island, const SoftStep
          }));
     if (wideEligible)
     {
+        populateColoredIslandBodies(island, true);
         return solveColoredIslandWideAVX2(island, params, allowParallel);
     }
 #endif
+    populateColoredIslandBodies(island, false);
     return solveColoredIslandScalar(island, params, allowParallel, hasMovingKinematic);
 }

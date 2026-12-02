@@ -71,13 +71,6 @@ target_link_libraries(platformator_engine PUBLIC
 if(PLATFORMATOR_BUILD_RUNNER)
     add_executable(main EXCLUDE_FROM_ALL "${PLATFORMATOR_MAIN_SOURCE}")
     target_link_libraries(main PRIVATE Platformator::platformator)
-
-    if(DEFINED PLATFORMATOR_INSTALL_RPATH)
-        set_target_properties(main PROPERTIES
-            INSTALL_RPATH "${PLATFORMATOR_INSTALL_RPATH}"
-        )
-    endif()
-
 endif()
 
 

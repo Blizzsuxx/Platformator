@@ -50,16 +50,16 @@ void DebugDraw::render(SDL_Renderer *renderer, const platformator_detail::Sprite
         return;
     }
 
+    Uint8 prevR = 0, prevG = 0, prevB = 0, prevA = 0;
+    SDL_GetRenderDrawColor(renderer, &prevR, &prevG, &prevB, &prevA);
     SDL_BlendMode prevBlend = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(renderer, &prevBlend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
     const auto drawSegment = [&](const Eigen::Vector2f &v1, const Eigen::Vector2f &v2) {
-        const float x1 = (v1.x() - view.cameraX) * view.scaleX;
-        const float y1 = (v1.y() - view.cameraY) * view.scaleY;
-        const float x2 = (v2.x() - view.cameraX) * view.scaleX;
-        const float y2 = (v2.y() - view.cameraY) * view.scaleY;
-        SDL_RenderLine(renderer, x1, y1, x2, y2);
+        const SDL_FPoint p1 = platformator_detail::worldToScreenPoint(v1.x(), v1.y(), view);
+        const SDL_FPoint p2 = platformator_detail::worldToScreenPoint(v2.x(), v2.y(), view);
+        SDL_RenderLine(renderer, p1.x, p1.y, p2.x, p2.y);
     };
 
     const auto drawBuffer = [&](const std::vector<DebugObject> &buffer) {
@@ -94,6 +94,7 @@ void DebugDraw::render(SDL_Renderer *renderer, const platformator_detail::Sprite
         renderFpsOverlay(renderer);
     }
 
+    SDL_SetRenderDrawColor(renderer, prevR, prevG, prevB, prevA);
     SDL_SetRenderDrawBlendMode(renderer, prevBlend);
 }
 

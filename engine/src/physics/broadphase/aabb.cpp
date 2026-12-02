@@ -70,6 +70,21 @@ void AABB::add(Collider *element)
             discardAddedPairs(std::span(*sink).subspan(firstDelta));
             sink->resize(firstDelta);
         }
+        else
+        {
+            std::vector<PairKey> stalePairs;
+            for (const auto &key : pairsWithBothAxisOverlapping)
+            {
+                if (key.a == binding->collider || key.b == binding->collider)
+                {
+                    stalePairs.push_back(key);
+                }
+            }
+            for (const auto &key : stalePairs)
+            {
+                pairsWithBothAxisOverlapping.erase(key);
+            }
+        }
         discardFailedAdd(binding);
         throw;
     }
@@ -308,7 +323,7 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
         resetGuard.active = false;
         return;
     }
-    if (colliders.size() < 64)
+    if (toRemove.size() < 64)
     {
         for (size_t i = 0; i < toRemove.size(); ++i)
         {

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/inputvalidation.h"
+#include "core/jsonvalidation.h"
 #include "platformator/animationclip.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
@@ -71,45 +72,11 @@ nlohmann::json serializeColliderBase(const Collider &collider)
                           {"collisionMask", collider.getCollisionMask()}};
 }
 
-template <typename IntT>
-IntT parseCheckedJsonInt(const nlohmann::json &value, const std::string &fieldName, const char *rangeText)
-{
-    if (value.is_boolean() || !value.is_number_integer())
-    {
-        throw std::invalid_argument(fieldName + " must be an integer in " + rangeText);
-    }
-    if (value.is_number_unsigned())
-    {
-        const auto unsignedValue = value.get<std::uint64_t>();
-        if (unsignedValue > static_cast<std::uint64_t>(std::numeric_limits<IntT>::max()))
-        {
-            throw std::out_of_range(fieldName + " is outside " + rangeText);
-        }
-        return static_cast<IntT>(unsignedValue);
-    }
-    const auto signedValue = value.get<std::int64_t>();
-    if constexpr (std::is_unsigned_v<IntT>)
-    {
-        if (signedValue < 0 || static_cast<std::uint64_t>(signedValue) > std::numeric_limits<IntT>::max())
-        {
-            throw std::out_of_range(fieldName + " is outside " + rangeText);
-        }
-        return static_cast<IntT>(signedValue);
-    }
-    else
-    {
-        if (signedValue < static_cast<std::int64_t>(std::numeric_limits<IntT>::min()) ||
-            signedValue > static_cast<std::int64_t>(std::numeric_limits<IntT>::max()))
-        {
-            throw std::out_of_range(fieldName + " is outside " + rangeText);
-        }
-        return static_cast<IntT>(signedValue);
-    }
-}
+using platformator_detail::parseCheckedJsonInt;
 
 void deserializeColliderBase(const nlohmann::json &j, Collider &collider)
 {
-    collider.setId(j.at("id").get<int>());
+    collider.setId(parseCheckedJsonInt<int>(j.at("id"), "collider.id", "[int_min, int_max]"));
     collider.setOffset(j.at("offset").get<Eigen::Vector2f>());
     collider.setIsTrigger(j.at("trigger").get<bool>());
     collider.setCollisionGroup(

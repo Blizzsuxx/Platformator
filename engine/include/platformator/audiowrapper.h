@@ -1,7 +1,5 @@
 #pragma once
 
-#include <cstddef>
-#include <memory>
 #include <string>
 
 #include <SDL3_mixer/SDL_mixer.h>

@@ -8,12 +8,12 @@ class ColliderPair;
 
 namespace physics_geometry
 {
-inline int clipSegmentToLine(ClipVertex output[2], const ClipVertex input[2], const Eigen::Vector2f &normal,
-                             float offset, EdgeNumber clipEdge) noexcept
+namespace detail
+{
+inline int clipSegmentWithDistances(ClipVertex output[2], const ClipVertex input[2], float distance0, float distance1,
+                                    EdgeNumber clipEdge) noexcept
 {
     int outputCount = 0;
-    const float distance0 = normal.dot(input[0].point) - offset;
-    const float distance1 = normal.dot(input[1].point) - offset;
 
     if (distance0 >= 0.0f)
     {
@@ -24,7 +24,7 @@ inline int clipSegmentToLine(ClipVertex output[2], const ClipVertex input[2], co
         output[outputCount++] = input[1];
     }
 
-    if (distance0 * distance1 < 0.0f)
+    if ((distance0 < 0.0f && distance1 > 0.0f) || (distance0 > 0.0f && distance1 < 0.0f))
     {
         const float interpolation = distance0 / (distance0 - distance1);
         ContactFeature feature = distance0 < 0.0f ? input[0].feature : input[1].feature;
@@ -44,6 +44,21 @@ inline int clipSegmentToLine(ClipVertex output[2], const ClipVertex input[2], co
     }
 
     return outputCount;
+}
+} // namespace detail
+
+inline int clipSegmentToLine(ClipVertex output[2], const ClipVertex input[2], const Eigen::Vector2f &normal,
+                             float offset, EdgeNumber clipEdge) noexcept
+{
+    return detail::clipSegmentWithDistances(output, input, normal.dot(input[0].point) - offset,
+                                            normal.dot(input[1].point) - offset, clipEdge);
+}
+
+inline int clipSegmentToLineRelative(ClipVertex output[2], const ClipVertex input[2], const Eigen::Vector2f &normal,
+                                     const Eigen::Vector2f &referencePoint, EdgeNumber clipEdge) noexcept
+{
+    return detail::clipSegmentWithDistances(output, input, normal.dot(input[0].point - referencePoint),
+                                            normal.dot(input[1].point - referencePoint), clipEdge);
 }
 
 inline constexpr EdgeNumber getStartVertexAdjacentEdge(EdgeNumber edgeNumber) noexcept

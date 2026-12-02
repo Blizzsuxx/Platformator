@@ -14,7 +14,7 @@ namespace platformator
 {
 Runtime::Runtime(const RuntimeOptions &runtimeOptions)
 {
-    if (activeRuntime() != nullptr)
+    if (activeRuntime().load(std::memory_order_acquire) != nullptr)
     {
         throw std::logic_error("Only one Platformator runtime can be active at a time.");
     }
@@ -37,7 +37,13 @@ Runtime::Runtime(const RuntimeOptions &runtimeOptions)
     // standalone debug controls disabled.
     if (runtimeOptions.editorSession && !gameManager->getWindow()->enableEditorSessionControls())
         throw std::runtime_error(std::string("Cannot initialize editor pause controls: ") + SDL_GetError());
-    activeRuntime() = this;
+    Runtime *expected = nullptr;
+    if (!activeRuntime().compare_exchange_strong(expected, this, std::memory_order_acq_rel, std::memory_order_acquire))
+    {
+        gameManager->shutdown();
+        gameManager.reset();
+        throw std::logic_error("Only one Platformator runtime can be active at a time.");
+    }
     if (!runtimeOptions.sceneFilePath.empty())
     {
         try
@@ -51,8 +57,9 @@ Runtime::Runtime(const RuntimeOptions &runtimeOptions)
                 Runtime *self;
                 ~ResetActiveRuntime()
                 {
-                    if (activeRuntime() == self)
-                        activeRuntime() = nullptr;
+                    Runtime *current = self;
+                    activeRuntime().compare_exchange_strong(current, nullptr, std::memory_order_acq_rel,
+                                                            std::memory_order_acquire);
                 }
             } resetGuard{this};
             gameManager->shutdown();
@@ -64,12 +71,14 @@ Runtime::Runtime(const RuntimeOptions &runtimeOptions)
 
 Runtime::~Runtime()
 {
-    if (activeRuntime() == this)
+    if (activeRuntime().load(std::memory_order_acquire) == this)
     {
         // Shutdown callbacks and resource release still have access to the live owner.
         gameManager->shutdown();
         gameManager.reset();
-        activeRuntime() = nullptr;
+        Runtime *expected = this;
+        activeRuntime().compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel,
+                                                std::memory_order_acquire);
     }
 }
 
@@ -86,7 +95,7 @@ Runtime &Runtime::current()
 
 Runtime *Runtime::tryGetCurrent()
 {
-    return activeRuntime();
+    return activeRuntime().load(std::memory_order_acquire);
 }
 
 const std::filesystem::path &Runtime::getAssetRoot() const
@@ -165,7 +174,7 @@ AudioWrapper *Runtime::loadAudio(const std::string &filePath) const
     return gameManager->assetStore().loadAudio(filePath);
 }
 
-void Runtime::loadScene(Scene &scene)
+void Runtime::loadScene(const Scene &scene)
 {
     gameManager->loadScene(scene);
 }
@@ -186,7 +195,7 @@ Template *Runtime::loadTemplate(const std::string &filePath) const
     return gameManager->assetStore().loadTemplate(filePath);
 }
 
-void Runtime::saveScene(Scene &scene)
+void Runtime::saveScene(const Scene &scene)
 {
     gameManager->setCurrentSceneFilePath(gameManager->saveScene(scene).string());
 }
@@ -303,9 +312,9 @@ void Runtime::setClearColor(std::uint8_t r, std::uint8_t g, std::uint8_t b, std:
     gameManager->getWindow()->setClearColor(r, g, b, a);
 }
 
-Runtime *&Runtime::activeRuntime()
+std::atomic<Runtime *> &Runtime::activeRuntime()
 {
-    static Runtime *runtime = nullptr;
+    static std::atomic<Runtime *> runtime{nullptr};
     return runtime;
 }
 

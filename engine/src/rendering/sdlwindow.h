@@ -21,6 +21,10 @@ class SDLWindow
     using RenderFallbackCounts = platformator_detail::SpriteRenderer::RenderFallbackCounts;
 
     SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
+    SDLWindow(const SDLWindow &) = delete;
+    SDLWindow &operator=(const SDLWindow &) = delete;
+    SDLWindow(SDLWindow &&) = delete;
+    SDLWindow &operator=(SDLWindow &&) = delete;
     ~SDLWindow();
 
     bool isRenderCullingEnabled() const noexcept;
@@ -40,8 +44,13 @@ class SDLWindow
     }
     bool isKeyDown(SDL_Scancode key) const noexcept
     {
-        return key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT &&
-            (editorKeys[static_cast<std::size_t>(key)] || SDL_GetKeyboardState(nullptr)[key]);
+        if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT)
+            return false;
+        if (editorKeys[static_cast<std::size_t>(key)])
+            return true;
+        int numKeys = 0;
+        const bool *state = SDL_GetKeyboardState(&numKeys);
+        return state != nullptr && static_cast<int>(key) < numKeys && state[key];
     }
     void setEditorMouse(float x, float y, int button = 0, bool down = false) noexcept
     {
@@ -129,6 +138,7 @@ class SDLWindow
     bool advanceFrameRequested;
     bool isSoftwareRenderer = false;
     bool editorSessionControlsEnabled = false;
+    SDL_InitFlags initializedSubsystems = 0;
     std::function<void(SDL_Renderer *, int, int)> editorSessionFrameCapture;
     platformator_detail::SpriteRenderer spriteRenderer;
 

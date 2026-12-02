@@ -5,8 +5,6 @@
 #include <stdexcept>
 #include <utility>
 
-#include <SDL3/SDL_properties.h>
-
 #include "audio/audiomanager.h"
 #include "core/runtimeaccess.h"
 
@@ -73,15 +71,7 @@ Component *Audio::clone() const
 
 void Audio::freeAudio()
 {
-    if (audioWrapper)
-    {
-        stop();
-        if (track)
-        {
-            MIX_SetTrackAudio(track.get(), nullptr);
-        }
-        audioWrapper.reset();
-    }
+    audioWrapper.reset();
 }
 
 MIX_Track *Audio::getTrack() const
@@ -118,6 +108,10 @@ bool Audio::play()
         return false;
     }
     ensureTrack();
+    if (track == nullptr)
+    {
+        return false;
+    }
     return AudioManager::playTrackWithLoops(track.get(), loopCount);
 }
 
@@ -146,7 +140,7 @@ bool Audio::replay(AudioWrapper *audioWrapper, Sint64 fadeOutFrames)
         return true;
     }
     setAudio(audioWrapper);
-    if (!stop(fadeOutFrames))
+    if (!stop(0))
     {
         return false;
     }

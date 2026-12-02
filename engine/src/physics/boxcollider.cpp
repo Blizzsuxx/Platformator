@@ -28,10 +28,7 @@ Component *BoxCollider::clone() const
     auto cloned = std::make_unique<BoxCollider>();
     cloned->setWidth(width);
     cloned->setHeight(height);
-    cloned->setOffset(offset);
-    cloned->setIsTrigger(getIsTrigger());
-    cloned->setCollisionGroup(collisionGroup);
-    cloned->setCollisionMask(collisionMask);
+    copyColliderSettingsTo(*cloned);
     return cloned.release();
 }
 

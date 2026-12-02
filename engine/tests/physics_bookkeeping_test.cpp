@@ -1,3 +1,4 @@
+#include "core/constants.h"
 #include "core/gamemanager.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
@@ -796,6 +797,169 @@ void midStepLifecycleAndSleepRegressions()
                 "A dynamic body riding a slow moving kinematic platform must not be put to sleep");
     }
 }
+
+void heavyMassSoftComplianceAndWarmStartEquivalence()
+{
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, 1);
+
+    auto runHeavyStackBatch = [](int stackCount) {
+        platformator::Runtime runtime(physicsOnly());
+        std::vector<Rigidbody *> topBodies;
+        std::vector<Rigidbody *> bottomBodies;
+        for (int i = 0; i < stackCount; ++i)
+        {
+            const float x = static_cast<float>(i) * 400.0f;
+            runtime.createGameObject()
+                ->setPosition({x, 100.0f})
+                ->addComponent<BoxCollider>(120.0f, 20.0f)
+                ->addComponent<Rigidbody>(STATIC, false);
+            auto *bottom = runtime.createGameObject()
+                               ->setPosition({x, 80.0f})
+                               ->addComponent<BoxCollider>(20.0f, 20.0f)
+                               ->addComponent<Rigidbody>(DYNAMIC, true)
+                               ->getComponent<Rigidbody>();
+            bottom->setMass(25.0f)->setFriction(0.6f)->setRestitution(0.0f);
+            auto *top = runtime.createGameObject()
+                            ->setPosition({x, 60.0f})
+                            ->addComponent<BoxCollider>(20.0f, 20.0f)
+                            ->addComponent<Rigidbody>(DYNAMIC, true)
+                            ->getComponent<Rigidbody>();
+            top->setMass(25.0f)->setFriction(0.6f)->setRestitution(0.0f);
+            bottomBodies.push_back(bottom);
+            topBodies.push_back(top);
+        }
+
+        for (int step = 0; step < 20; ++step)
+            runtime.simulateFrame(dt);
+
+        const float h = static_cast<float>(dt) / static_cast<float>(COLLISION_SOLVER_SUBSTEPS);
+        const float expectedTopImpulse = 25.0f * GRAVITY_VECTOR_Y * h;
+        const float expectedBottomImpulse = 50.0f * GRAVITY_VECTOR_Y * h;
+
+        float firstTopY = topBodies[0]->getGameObject()->getY();
+        float firstBottomY = bottomBodies[0]->getGameObject()->getY();
+        float firstTopVy = topBodies[0]->getVelocity().y();
+        float firstBottomVy = bottomBodies[0]->getVelocity().y();
+
+        for (int i = 0; i < stackCount; ++i)
+        {
+            require(!topBodies[i]->getIsSleeping() && !bottomBodies[i]->getIsSleeping(),
+                    "Heavy stack should still be actively solving before SLEEP_DELAY");
+            require(std::abs(topBodies[i]->getVelocity().y()) < 0.25f &&
+                        std::abs(bottomBodies[i]->getVelocity().y()) < 0.25f,
+                    "Heavy resting stack must settle without upward warm-start bounce or compliance collapse");
+            require(std::abs(topBodies[i]->getGameObject()->getY() - 60.0f) < 0.5f &&
+                        std::abs(bottomBodies[i]->getGameObject()->getY() - 80.0f) < 0.5f,
+                    "Heavy resting stack must stay supported without sinking through the floor");
+        }
+
+        float bottomFloorImpulse = 0.0f;
+        float midStackImpulse = 0.0f;
+        for (const ColliderPair *pair : platformator_detail::RuntimeAccess::physicsManager()->getContactPairs())
+        {
+            const Collision *col = pair->getCollision();
+            if (col == nullptr)
+                continue;
+            const auto *rbA = pair->getObjectA()->getAttachedRigidbody();
+            const auto *rbB = pair->getObjectB()->getAttachedRigidbody();
+            float sum = 0.0f;
+            for (uint32_t k = 0; k < col->getContactPoints().count; ++k)
+                sum += col->getContactPoints().points[k].accumulatedNormalImpulse;
+            if ((rbA == bottomBodies[0] && rbB == topBodies[0]) || (rbB == bottomBodies[0] && rbA == topBodies[0]))
+                midStackImpulse = sum;
+            else if ((rbA == bottomBodies[0] && rbB->getBodyType() == STATIC) ||
+                     (rbB == bottomBodies[0] && rbA->getBodyType() == STATIC))
+                bottomFloorImpulse = sum;
+        }
+        require(std::abs(midStackImpulse - expectedTopImpulse) < expectedTopImpulse * 0.05f,
+                "Stored contact impulse on upper heavy box must match single-substep weight m*g*h");
+        require(std::abs(bottomFloorImpulse - expectedBottomImpulse) < expectedBottomImpulse * 0.05f,
+                "Stored contact impulse on lower heavy box must match single-substep total weight 2*m*g*h");
+
+        for (int step = 0; step < 20; ++step)
+            runtime.simulateFrame(dt);
+        for (int i = 0; i < stackCount; ++i)
+        {
+            require(topBodies[i]->getIsSleeping() && bottomBodies[i]->getIsSleeping(),
+                    "Heavy resting stack must cleanly fall asleep after SLEEP_DELAY");
+        }
+        return std::array<float, 4>{firstTopY, firstBottomY, firstTopVy, firstBottomVy};
+    };
+
+    const auto scalarResult = runHeavyStackBatch(1);
+    const auto wideResult = runHeavyStackBatch(8);
+    for (size_t i = 0; i < scalarResult.size(); ++i)
+    {
+        require(std::abs(scalarResult[i] - wideResult[i]) < 1e-3f,
+                "Scalar and 8-wide AVX2 soft-step solver paths must agree on heavy resting stacks");
+    }
+}
+
+void transitiveWakeAndLowSpeedImpact()
+{
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, 1);
+    platformator::Runtime runtime(physicsOnly());
+    auto *mover = runtime.createGameObject()
+                      ->setPosition({0.0f, 0.0f})
+                      ->addComponent<BoxCollider>(20.0f, 20.0f)
+                      ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto *sleeperB = runtime.createGameObject()
+                         ->setPosition({19.99f, 0.0f})
+                         ->addComponent<BoxCollider>(20.0f, 20.0f)
+                         ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto *sleeperC = runtime.createGameObject()
+                         ->setPosition({39.98f, 0.0f})
+                         ->addComponent<BoxCollider>(20.0f, 20.0f)
+                         ->addComponent<Rigidbody>(DYNAMIC, false);
+    runtime.simulateFrame(dt);
+
+    auto *rbA = mover->getComponent<Rigidbody>();
+    auto *rbB = sleeperB->getComponent<Rigidbody>();
+    auto *rbC = sleeperC->getComponent<Rigidbody>();
+    rbB->setIsSleeping(true);
+    rbC->setIsSleeping(true);
+    // Deliberately slower than LINEAR_SLEEP_THRESHOLD (5.0f).
+    rbA->setVelocity({2.0f, 0.0f});
+
+    runtime.simulateFrame(dt);
+    require(!rbB->getIsSleeping() && !rbC->getIsSleeping(),
+            "Low-speed dynamic contact must transitively wake connected sleeping chain in the same frame");
+    require(rbC->getVelocity().x() > 0.1f,
+            "Downstream sleeper woken in the same frame must respond dynamically instead of acting as a static wall");
+}
+
+void referenceFaceChangeClearsWarmStart()
+{
+    platformator::Runtime runtime(physicsOnly());
+    runtime.createGameObject()
+        ->setPosition({0.0f, 0.0f})
+        ->addComponent<BoxCollider>(40.0f, 40.0f)
+        ->addComponent<Rigidbody>(STATIC, false);
+    auto *incObj = runtime.createGameObject()
+                       ->setPosition({0.0f, -26.5f})
+                       ->setRotation(0.7853981634f)
+                       ->addComponent<BoxCollider>(10.0f, 10.0f)
+                       ->addComponent<Rigidbody>(DYNAMIC, false);
+    incObj->getComponent<BoxCollider>()->setIsTrigger(true);
+    runtime.simulateFrame(dt);
+
+    auto *pm = platformator_detail::RuntimeAccess::physicsManager();
+    require(pm->getContactPairs().size() == 1, "Rotated box overlapping top face should form 1 contact");
+    auto *pair = pm->getContactPairs().front();
+    auto *collision = pair->getCollision();
+    require(collision != nullptr && collision->getContactPoints().count == 1,
+            "45-degree corner contact against top face should have 1 unclipped contact point");
+    collision->getContactPoints().points[0].accumulatedNormalImpulse = 42.0f;
+
+    // Move directly onto the right face of the same reference box without separating.
+    incObj->setPosition({26.5f, 0.0f});
+    runtime.simulateFrame(dt);
+    require(pm->getContactPairs().size() == 1 && pair->getCollision() != nullptr &&
+                pair->getCollision()->getContactPoints().count == 1,
+            "Rotated box overlapping right face should still collide with 1 contact point");
+    require(pair->getCollision()->getContactPoints().points[0].accumulatedNormalImpulse == 0.0f,
+            "Switching reference faces on the same box must not carry over stale warm-start impulses");
+}
 } // namespace
 
 int main()
@@ -840,6 +1004,9 @@ int main()
         require(staticFloorBecomesDynamicInColoredIsland(1) == staticFloorBecomesDynamicInColoredIsland(6),
                 "Converting a shared static floor to dynamic must preserve deterministic colored solving");
         midStepLifecycleAndSleepRegressions();
+        heavyMassSoftComplianceAndWarmStartEquivalence();
+        transitiveWakeAndLowSpeedImpact();
+        referenceFaceChangeClearsWarmStart();
         std::cout << "[PASS] physics bookkeeping contracts\n";
         return 0;
     }

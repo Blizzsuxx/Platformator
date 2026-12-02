@@ -140,9 +140,21 @@ void Collider::prepareSyncFromCache()
 void Collider::prepareSyncFromCache(float cellSize)
 {
     const auto *object = getGameObject();
-    cachedWorldPosition = computeOffsetWorldPosition(object, object->worldPosition, offset);
+    if (object == nullptr)
+    {
+        return;
+    }
+    const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition, offset);
+    if (!nextCachedPos.allFinite())
+    {
+        throw std::out_of_range("Collider world position must be finite");
+    }
+    cachedWorldPosition = nextCachedPos;
     updateCollider();
-    stateVersion++;
+    if (++stateVersion == UINT32_MAX)
+    {
+        ++stateVersion;
+    }
 
     if (fatBoundsValid && getIsRegisteredInGrid() && tightMinX >= fatMinX && tightMaxX <= fatMaxX &&
         tightMinY >= fatMinY && tightMaxY <= fatMaxY)

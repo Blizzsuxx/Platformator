@@ -61,9 +61,6 @@ class DebugDraw
     void toggleShowGridCells();
     void toggleShowFps();
 
-    bool isShowingColliders() const noexcept;
-    bool isShowingGridCells() const noexcept;
-
   private:
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW
     DebugDraw();
@@ -101,17 +98,7 @@ class DebugDraw
     friend class SDLWindow;
 };
 
-#if PLATFORMATOR_ENABLE_DEBUG_DRAW
-inline bool DebugDraw::isShowingColliders() const noexcept
-{
-    return showColliders;
-}
-
-inline bool DebugDraw::isShowingGridCells() const noexcept
-{
-    return showGridCells;
-}
-#else
+#if !PLATFORMATOR_ENABLE_DEBUG_DRAW
 inline void DebugDraw::addBoxColliderDebugObject(const BoxCollider &) {}
 inline void DebugDraw::addCircleColliderDebugObject(const CircleCollider &) {}
 inline void DebugDraw::addGridCellDebugObject(const GridCellKey &) {}
@@ -124,7 +111,5 @@ inline void DebugDraw::toggleShowCollisionPoints() {}
 inline void DebugDraw::toggleShowCollisionNormals() {}
 inline void DebugDraw::toggleShowGridCells() {}
 inline void DebugDraw::toggleShowFps() {}
-inline bool DebugDraw::isShowingColliders() const noexcept { return false; }
-inline bool DebugDraw::isShowingGridCells() const noexcept { return false; }
 inline void DebugDraw::render(SDL_Renderer *, const platformator_detail::SpriteRenderView &) {}
 #endif

@@ -177,7 +177,9 @@ namespace
         while (tokenStart <= value.size())
         {
             const size_t tokenEnd = value.find(',', tokenStart);
-            const std::string token = normalizeArgumentValue(value.substr(tokenStart, tokenEnd - tokenStart));
+            const size_t tokenLength =
+                tokenEnd == std::string::npos ? std::string::npos : tokenEnd - tokenStart;
+            const std::string token = normalizeArgumentValue(value.substr(tokenStart, tokenLength));
             if (token.empty())
             {
                 throw std::runtime_error("Debug draw categories cannot be empty.");
@@ -203,8 +205,17 @@ RuntimeOptions parseRuntimeOptions(int argc, char *args[], const std::string &de
     bool scenePathSpecified = false;
     EditorSessionArguments editorSession;
 
+    if (argc > 1 && args == nullptr)
+    {
+        throw std::invalid_argument("Runtime argument array cannot be null when argc > 1.");
+    }
+
     for (int index = 1; index < argc; index++)
     {
+        if (args[index] == nullptr)
+        {
+            throw std::invalid_argument("Runtime argument entries cannot be null.");
+        }
         const std::string argument = args[index];
 
         if (argument == "--scene")
@@ -285,7 +296,7 @@ RuntimeOptions parseRuntimeOptions(int argc, char *args[], const std::string &de
             continue;
         }
 
-        if (!argument.starts_with("--") && !scenePathSpecified)
+        if (!argument.starts_with('-') && !scenePathSpecified)
         {
             runtimeOptions.sceneFilePath = argument;
             scenePathSpecified = true;

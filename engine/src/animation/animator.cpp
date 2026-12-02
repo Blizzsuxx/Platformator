@@ -66,10 +66,11 @@ bool Animator::play(const AnimationClip *animationClip)
             return true;
         }
 
-        if (!animationClip->getLoop() && currentFrameIndex + 1 >= animationClip->getFrames().size())
+        if (!animationClip->getLoop() && finished)
         {
             currentFrameIndex = 0;
             accumulatedTime = 0.0;
+            finished = false;
             applyCurrentFrame();
         }
         playing = true;
@@ -78,6 +79,7 @@ bool Animator::play(const AnimationClip *animationClip)
 
     setCurrentClip(animationClip);
     playing = true;
+    finished = false;
     return true;
 }
 
@@ -86,6 +88,7 @@ void Animator::stop()
     currentFrameIndex = 0;
     accumulatedTime = 0.0;
     playing = false;
+    finished = false;
     applyCurrentFrame();
 }
 
@@ -115,7 +118,7 @@ void Animator::update(double timeDelta)
         return;
 
     const AnimationClip *clip = getCurrentClip();
-    if (!playing || clip == nullptr || clip->getFrames().empty() || playbackSpeed <= 0.0f)
+    if (!playing || !getIsCallbackEligible() || clip == nullptr || clip->getFrames().empty() || playbackSpeed <= 0.0f)
     {
         return;
     }
@@ -212,6 +215,7 @@ void Animator::advanceFrame()
     {
         accumulatedTime = 0.0;
         playing = false;
+        finished = true;
     }
     const auto callbackCount = onClipEndCallbacks.size();
     for (size_t i = 0; i < callbackCount && getIsCallbackEligible(); ++i)
@@ -235,7 +239,7 @@ void Animator::setCurrentClip(const AnimationClip *clip)
 {
     if (currentAnimationClip.get() == clip)
     {
-        if (clip == nullptr)
+        if (clip == nullptr || clip->getFrames().empty())
         {
             playing = false;
         }
@@ -245,13 +249,18 @@ void Animator::setCurrentClip(const AnimationClip *clip)
     currentAnimationClip = Asset::retain(const_cast<AnimationClip *>(clip));
     currentFrameIndex = 0;
     accumulatedTime = 0.0;
-    if (clip != nullptr)
+    finished = false;
+    if (clip != nullptr && !clip->getFrames().empty())
     {
         applyCurrentFrame();
     }
     else
     {
         playing = false;
+        if (clip != nullptr)
+        {
+            applyCurrentFrame();
+        }
     }
 }
 
@@ -277,10 +286,15 @@ void Animator::setCurrentFrameIndex(size_t frameIndex)
         currentFrameIndex = std::min(frameIndex, clip->getFrames().size() - 1);
     }
     accumulatedTime = 0.0;
+    finished = false;
     applyCurrentFrame();
 }
 
 void Animator::addOnClipEndCallback(const std::function<void()> &callback)
 {
+    if (!callback)
+    {
+        return;
+    }
     onClipEndCallbacks.push_back(callback);
 }

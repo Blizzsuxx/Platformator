@@ -202,6 +202,60 @@ int main()
             require(recorder.sampleCapacity() == 4 && recorder.samples().size() == 4,
                     "Ring buffer must wrap at configured expectedSamples rather than vector::capacity()");
         }
+        {
+            // Verify nested scope leaves do not double-count and even-N median averages the two middle values.
+            auto &recorder = BenchmarkRecorder::getInstance();
+            recorder.configure(4, {{"scenario", "median-and-nesting"},
+                                   {"seed", 0},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 0},
+                                   {"measured_steps", 4},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            const std::array<uint64_t, 4> durationsNs = {1'000'000, 2'000'000, 4'000'000, 10'000'000};
+            for (uint64_t ns : durationsNs)
+            {
+                recorder.beginFrame();
+                recorder.enterScope(BenchmarkScopeId::Physics);
+                recorder.enterScope(BenchmarkScopeId::Physics);
+                recorder.leaveScope(BenchmarkScopeId::Physics, 9'000'000);
+                recorder.leaveScope(BenchmarkScopeId::Physics, ns);
+                recorder.endFrame();
+            }
+            const auto path = std::filesystem::absolute("benchmark-median-nesting.csv");
+            recorder.writeOutputs(path.string());
+            std::ifstream csv(path);
+            std::string line;
+            bool checkedPhysicsMedian = false;
+            while (std::getline(csv, line))
+            {
+                if (line.rfind("3,scope,physics,", 0) == 0)
+                {
+                    // Columns: schema,category,name,samples,avg,median,...
+                    std::vector<std::string> cols;
+                    size_t start = 0;
+                    while (start <= line.size())
+                    {
+                        const size_t comma = line.find(',', start);
+                        cols.push_back(line.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+                        if (comma == std::string::npos)
+                            break;
+                        start = comma + 1;
+                    }
+                    require(cols.size() >= 6, "Expected summary columns for physics scope");
+                    const double avgMs = std::stod(cols[4]);
+                    const double medianMs = std::stod(cols[5]);
+                    require(std::abs(avgMs - 4.25) < 1e-6, "Nested scope leave must not double-count duration");
+                    require(std::abs(medianMs - 3.0) < 1e-6, "Even-N median must average the two middle samples");
+                    checkedPhysicsMedian = true;
+                }
+            }
+            std::filesystem::remove(path);
+            std::filesystem::remove(path.parent_path() / "benchmark-median-nesting.manifest.json");
+            std::filesystem::remove(path.parent_path() / "benchmark-median-nesting.samples.csv");
+            require(checkedPhysicsMedian, "Summary CSV must contain physics scope row");
+        }
         std::cout << "[PASS] complete-step benchmark contracts\n";
         return 0;
     }

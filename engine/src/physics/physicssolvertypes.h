@@ -428,7 +428,7 @@ inline void runSoftSteps(const SoftStepParams &params, bool hasRestitution, Inte
     {
         if (params.h > 0.0f)
             integrateVelocities();
-        if (substep == 0)
+        if (params.h > 0.0f || substep == 0)
             warmStart();
         solve(std::true_type{});
         if (params.h > 0.0f)

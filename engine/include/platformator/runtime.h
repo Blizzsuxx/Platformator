@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -59,9 +60,9 @@ class Runtime
     BaseObject *resolveHandle(ObjectHandle handle, platformator_detail::ObjectKind kind) const;
     Camera *getMainCamera() const;
     void createMainCameraIfNoMainCameraExists();
-    void loadScene(Scene &scene);
+    void loadScene(const Scene &scene);
     void loadScene(const std::string &sceneFilePath);
-    void saveScene(Scene &scene);
+    void saveScene(const Scene &scene);
     void saveScene();
     void saveScene(const std::string &sceneFilePath);
 
@@ -129,7 +130,7 @@ class Runtime
   private:
     friend class platformator_detail::RuntimeAccess;
 
-    static Runtime *&activeRuntime();
+    static std::atomic<Runtime *> &activeRuntime();
     GameManager &getGameManager() const;
 
     std::unique_ptr<PathManager> paths;

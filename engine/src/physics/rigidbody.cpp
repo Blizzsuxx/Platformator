@@ -248,6 +248,7 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
         platformator_detail::positive(mass, "dynamic mass");
     }
     const bool wasNonDynamic = this->bodyType != BodyType::DYNAMIC;
+    const bool wasStatic = this->bodyType == BodyType::STATIC;
     this->bodyType = bodyType;
     queueParticipationChange();
     if (bodyType != BodyType::DYNAMIC)
@@ -264,7 +265,13 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
     {
         if (auto *collider = object->getComponent<Collider>())
         {
-            collider->setHasNonStaticRigidbody(bodyType != BodyType::STATIC);
+            const bool isStatic = bodyType == BodyType::STATIC;
+            collider->setHasNonStaticRigidbody(!isStatic);
+            if (wasStatic != isStatic)
+            {
+                collider->invalidateFatBounds();
+                collider->scheduleSync();
+            }
             collider->invalidateResponse();
         }
     }

@@ -113,24 +113,36 @@ void PhysicsManager::narrowPhase()
     const auto &pendingPairs = *grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();
     const bool noPendingBodyChanges = pendingBodyChanges.empty();
-
-    if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers())
-    {
-        for (size_t i = 0; i < pairCount; ++i)
+    const auto processRange = [&](size_t start, size_t end, auto &&onTransition) -> uint64_t {
+        uint64_t tested = 0;
+        for (size_t i = start; i < end; ++i)
         {
-            if (i + 4 < pairCount)
+            if (i + 4 < end)
             {
                 platformator_detail::prefetchColliderPair(pendingPairs[i + 4]);
             }
             ColliderPair *pair = pendingPairs[i];
             processNarrowPhasePair(pair);
-            PLATFORMATOR_WORK_ADD(geometryPairs, pair->resultTestedGeometry ? 1 : 0);
-            PLATFORMATOR_WORK_ADD(contactTransitionChecks, 1);
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+            if (pair->resultTestedGeometry)
+            {
+                ++tested;
+            }
+#endif
             if (needsNarrowPhaseTransition(pair, noPendingBodyChanges))
             {
-                applyNarrowPhaseTransition(pair);
+                onTransition(pair);
             }
         }
+        return tested;
+    };
+
+    if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers())
+    {
+        const uint64_t tested = processRange(0, pairCount, [&](ColliderPair *pair) { applyNarrowPhaseTransition(pair); });
+        (void)tested;
+        PLATFORMATOR_WORK_ADD(geometryPairs, tested);
+        PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
     }
     else
     {
@@ -147,28 +159,9 @@ void PhysicsManager::narrowPhase()
             auto &transitions = narrowScratch.transitionChunks[chunkIdx];
             transitions.clear();
             const auto [start, end] = platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-            uint64_t tested = 0;
-#endif
-            for (size_t i = start; i < end; ++i)
-            {
-                if (i + 4 < end)
-                {
-                    platformator_detail::prefetchColliderPair(pendingPairs[i + 4]);
-                }
-                ColliderPair *pair = pendingPairs[i];
-                processNarrowPhasePair(pair);
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-                if (pair->resultTestedGeometry)
-                {
-                    ++tested;
-                }
-#endif
-                if (needsNarrowPhaseTransition(pair, noPendingBodyChanges))
-                {
-                    transitions.push_back(pair);
-                }
-            }
+            const uint64_t tested =
+                processRange(start, end, [&](ColliderPair *pair) { transitions.push_back(pair); });
+            (void)tested;
 #if PLATFORMATOR_ENABLE_WORK_PROBES
             narrowScratch.geometryCounts[chunkIdx] = tested;
 #endif

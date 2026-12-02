@@ -89,11 +89,13 @@ fs::path PathManager::resolveScenePath(const std::string &raw) const
 ResolvedAssetPath PathManager::resolveAssetPath(const std::string &raw) const
 {
     const auto canonical = canonicalizeAssetPath(raw);
+    if (canonical.empty())
+        throw std::runtime_error("Required asset not found: '" + raw + "' beneath '" + root.string() + "'");
     const auto absolute = root / fs::path(canonical).lexically_relative("assets");
     bool regular = false;
     try
     {
-        regular = !canonical.empty() && fs::is_regular_file(absolute);
+        regular = fs::is_regular_file(absolute);
     }
     catch (const fs::filesystem_error &error)
     {

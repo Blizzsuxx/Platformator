@@ -1,6 +1,5 @@
 #include "rendering/renderculling.h"
 
-#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <limits>

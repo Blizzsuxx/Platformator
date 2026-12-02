@@ -3,9 +3,6 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
-#include <memory>
-#include <string>
-#include <vector>
 
 #include <json.hpp>
 
@@ -48,6 +45,7 @@ class Animator : public Component
     double accumulatedTime;
     float playbackSpeed;
     bool playing;
+    bool finished = false;
     size_t gameManagerIndex;
     std::deque<std::function<void()>> onClipEndCallbacks;
 

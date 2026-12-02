@@ -98,7 +98,8 @@ template <typename T> class AssetReference
         assertLifetime();
         if (object != nullptr)
         {
-            return object->getFilePath();
+            const std::string &path = object->getFilePath();
+            return path.empty() ? std::nullopt : std::optional<std::string>(path);
         }
 
         return filePath;
@@ -107,7 +108,11 @@ template <typename T> class AssetReference
     bool hasFilePath() const
     {
         assertLifetime();
-        return object != nullptr || filePath.has_value();
+        if (object != nullptr)
+        {
+            return !object->getFilePath().empty();
+        }
+        return filePath.has_value();
     }
 
     std::string_view getFilePathView() const
@@ -186,6 +191,10 @@ template <typename T> class AssetReference
 
     T *resolve(platformator::Runtime &runtime)
     {
+        if (object != nullptr)
+        {
+            return get();
+        }
         const std::optional<std::string> resolvedFilePath = getFilePath();
         if (!resolvedFilePath.has_value())
         {

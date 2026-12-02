@@ -136,6 +136,21 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 {
     if (this->position == localPosition)
         return this;
+    const Eigen::Vector2f nextWorld = parent ? (localPosition + parent->immediateWorldPosition).eval() : localPosition;
+    platformator_detail::finite(nextWorld, "position");
+    if (!children.empty())
+    {
+        const Eigen::Vector2f delta = nextWorld - immediateWorldPosition;
+        std::vector<GameObject *> stack(children.begin(), children.end());
+        while (!stack.empty())
+        {
+            GameObject *node = stack.back();
+            stack.pop_back();
+            platformator_detail::finite((node->immediateWorldPosition + delta).eval(), "position");
+            for (GameObject *child : node->children)
+                stack.push_back(child);
+        }
+    }
     if (getIsRegisteredInGameManager())
     {
         platformator_detail::RuntimeAccess::gameManager().applyLocalPosition(this, localPosition);
@@ -220,6 +235,7 @@ GameObject *GameObject::setScale(const Eigen::Vector2f &scale)
     platformator_detail::positive(scale.y(), "scale.y");
     if (this->scale == scale)
         return this;
+    const bool shrunk = scale.x() < this->scale.x() || scale.y() < this->scale.y();
     this->scale = scale;
     if (getIsRegisteredInGameManager())
         platformator_detail::RuntimeAccess::gameManager().publishRenderGeometryChange(this);
@@ -231,6 +247,13 @@ GameObject *GameObject::setScale(const Eigen::Vector2f &scale)
         rigidbodyComponent->wakeUp();
     }
 
+    if (shrunk)
+    {
+        if (auto *colliderComponent = static_cast<Collider *>(components[ComponentType::COLLIDER]))
+        {
+            colliderComponent->invalidateFatBounds();
+        }
+    }
     updateCollider();
     return this;
 }

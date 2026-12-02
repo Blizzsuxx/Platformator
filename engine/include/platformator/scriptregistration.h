@@ -4,6 +4,7 @@
 #include <string_view>
 #include <stdexcept>
 #include <type_traits>
+#include <typeinfo>
 
 #include <Eigen/Dense>
 #include <SDL3/SDL.h>
@@ -116,6 +117,9 @@ void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver,
 #define PLATFORMATOR_FOR_EACH(macro, ...)                                                                              \
     PLATFORMATOR_CONCAT(PLATFORMATOR_FOR_EACH_, PLATFORMATOR_FOR_EACH_SELECT(__VA_ARGS__))(macro, __VA_ARGS__)
 
+#define PLATFORMATOR_CHECK_RESERVED_FIELD(field)                                                                       \
+    static_assert(std::string_view(#field) != "type",                                                                  \
+                  "SERIALIZABLE_SCRIPT field name 'type' is reserved for script serialization");
 #define PLATFORMATOR_METADATA_FIELD_ITEM(field) platformator::describe_script_field(#field, &SelfType::field),
 #define PLATFORMATOR_INSPECT_SCRIPT_FIELD(field)                                                                       \
     platformator::metadata_detail::append_script_field(result, #field, instance.field, limits);
@@ -154,7 +158,8 @@ void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver,
     }                                                                                                                  \
     uint8_t getUpdateMask() const noexcept override                                                                    \
     {                                                                                                                  \
-        return platformator_detail::detectBehaviorUpdateMask<Type>();                                                  \
+        return typeid(*this) == typeid(Type) ? platformator_detail::detectBehaviorUpdateMask<Type>()                   \
+                                             : Behavior::getUpdateMask();                                              \
     }
 
 #define PLATFORMATOR_SERIALIZABLE_SCRIPT_OVERRIDES(Type)                                                               \
@@ -210,6 +215,7 @@ void resolveSerializedField(T &value, platformator::ReferenceResolver &resolver,
     static platformator::ScriptDescriptor platformatorDescribeScriptMetadata()                                         \
     {                                                                                                                  \
         using SelfType = Type;                                                                                         \
+        PLATFORMATOR_FOR_EACH(PLATFORMATOR_CHECK_RESERVED_FIELD, __VA_ARGS__)                                          \
         return platformator::ScriptDescriptor{                                                                         \
             #Type, true, {PLATFORMATOR_FOR_EACH(PLATFORMATOR_METADATA_FIELD_ITEM, __VA_ARGS__)}};                      \
     }                                                                                                                  \

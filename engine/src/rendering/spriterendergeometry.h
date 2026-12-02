@@ -23,15 +23,19 @@ struct SpriteRenderView
     bool cullingEligible = false;
 };
 
+inline SDL_FPoint worldToScreenPoint(float worldX, float worldY, const SpriteRenderView &view) noexcept
+{
+    return {(worldX - view.cameraX) * view.scaleX, (worldY - view.cameraY) * view.scaleY};
+}
+
 // Shared view projection for the engine camera and the editor preview. Width
 // and height already include the sprite GameObject's local scale, matching
 // Sprite::getWidth/getHeight; only parent translation is reflected in worldX/Y.
 inline SDL_FRect makeSpriteRenderDestination(float worldX, float worldY, float width, float height,
                                              const SpriteRenderView &view) noexcept
 {
-    return {(worldX - width * 0.5f - view.cameraX) * view.scaleX,
-            (worldY - height * 0.5f - view.cameraY) * view.scaleY,
-            width * view.scaleX, height * view.scaleY};
+    const SDL_FPoint origin = worldToScreenPoint(worldX - width * 0.5f, worldY - height * 0.5f, view);
+    return {origin.x, origin.y, width * view.scaleX, height * view.scaleY};
 }
 
 inline bool isColorModulated(SDL_Color color) noexcept

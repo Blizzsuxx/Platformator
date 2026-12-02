@@ -1,7 +1,6 @@
 #pragma once
 
 #include <memory>
-#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -144,7 +143,12 @@ Resource *publishAsset(std::unordered_map<std::string, std::unique_ptr<Resource>
     }
     catch (...)
     {
-        if (inserted) cache.erase(it);
+        if (inserted)
+        {
+            // Move out before erasing so nested asset destruction cannot re-enter cache.erase().
+            auto rollbackOwned = std::move(it->second);
+            cache.erase(it);
+        }
         throw;
     }
     return it->second.get();

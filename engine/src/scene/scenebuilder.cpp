@@ -8,6 +8,7 @@
 
 #include "core/gamemanager.h"
 #include "core/objectregistry.h"
+#include "core/jsonvalidation.h"
 #include "core/pathmanager.h"
 #include "platformator/behavior.h"
 #include "platformator/camera.h"
@@ -19,14 +20,14 @@ namespace
 {
 using Json = nlohmann::json;
 using Kind = platformator_detail::ObjectKind;
-} // namespace
+constexpr size_t MaxSubtreeDepth = 256;
 
-namespace platformator_detail
+void validateObjectSubtreeIdsImpl(const Json &record, std::unordered_set<int> &ids, int64_t &next, size_t depth)
 {
-void validateObjectSubtreeIds(const Json &record, std::unordered_set<int> &ids, int64_t &next)
-{
+    if (depth > MaxSubtreeDepth)
+        throw std::invalid_argument("Scene object hierarchy exceeds maximum nesting depth");
     auto add = [&](const Json &value) {
-        const int id = value.at("id").get<int>();
+        const int id = platformator_detail::parseCheckedJsonInt<int>(value.at("id"), "object.id", "[0, int_max]");
         if (id < 0 || !ids.insert(id).second)
             throw std::invalid_argument("Negative or duplicate file ID: " + std::to_string(id));
         next = std::max(next, static_cast<int64_t>(id) + 1);
@@ -38,18 +39,21 @@ void validateObjectSubtreeIds(const Json &record, std::unordered_set<int> &ids, 
     for (const auto &component : record.at("components"))
     {
         add(component);
-        const int type = component.at("type").get<int>();
+        const int type =
+            platformator_detail::parseCheckedJsonInt<int>(component.at("type"), "component.type", "[0, int_max]");
         if (type < 0 || type >= COMPONENT_TYPE_COUNT || (slots & (1u << type)))
             throw std::invalid_argument("Unknown or duplicate component slot");
         slots |= 1u << type;
     }
     for (const auto &child : record.at("children"))
-        validateObjectSubtreeIds(child, ids, next);
+        validateObjectSubtreeIdsImpl(child, ids, next, depth + 1);
 }
 
-GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolver &resolver,
-                               SubtreeBuildSink &sink, GameObject *parent)
+GameObject *buildObjectSubtreeImpl(const Json &record, platformator::ReferenceResolver &resolver,
+                                   platformator_detail::SubtreeBuildSink &sink, GameObject *parent, size_t depth)
 {
+    if (depth > MaxSubtreeDepth)
+        throw std::invalid_argument("Scene object hierarchy exceeds maximum nesting depth");
     auto *object = sink.allocateStagedObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());
@@ -66,14 +70,28 @@ GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolv
     object->setActive(record.at("active").get<bool>());
     for (const auto &entry : record.at("components"))
     {
-        auto component = deserializeComponent(entry, resolver);
+        auto component = platformator_detail::deserializeComponent(entry, resolver);
         object->addComponent(component.get());
         auto *raw = component.release();
-        sink.addIdentity(*raw, componentObjectKind(*raw));
+        sink.addIdentity(*raw, platformator_detail::componentObjectKind(*raw));
     }
     for (const auto &child : record.at("children"))
-        buildObjectSubtree(child, resolver, sink, object);
+        buildObjectSubtreeImpl(child, resolver, sink, object, depth + 1);
     return object;
+}
+} // namespace
+
+namespace platformator_detail
+{
+void validateObjectSubtreeIds(const Json &record, std::unordered_set<int> &ids, int64_t &next)
+{
+    validateObjectSubtreeIdsImpl(record, ids, next, 0);
+}
+
+GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolver &resolver,
+                               SubtreeBuildSink &sink, GameObject *parent)
+{
+    return buildObjectSubtreeImpl(record, resolver, sink, parent, 0);
 }
 } // namespace platformator_detail
 

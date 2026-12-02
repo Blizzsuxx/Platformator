@@ -56,6 +56,10 @@ Component *Camera::clone() const
 
 void Camera::render(Sprite *sprite, SDL_Renderer *renderer, int outputWidth, int outputHeight)
 {
+    if (sprite == nullptr || renderer == nullptr || sprite->getGameObject() == nullptr)
+    {
+        return;
+    }
     const auto view = prepareRenderView(outputWidth, outputHeight, false);
     renderWithView(sprite, renderer, view);
 }
@@ -80,6 +84,10 @@ platformator_detail::SpriteRenderView Camera::prepareRenderView(int outputWidth,
 void Camera::renderWithView(Sprite *sprite, SDL_Renderer *renderer,
                             const platformator_detail::SpriteRenderView &view) const
 {
+    if (sprite == nullptr || renderer == nullptr || sprite->getGameObject() == nullptr)
+    {
+        return;
+    }
     SDL_FRect renderQuad{};
     float angleDegrees = 0.0f;
     prepareSpriteGeometry(sprite, view, renderQuad, angleDegrees);
@@ -110,7 +118,7 @@ const Eigen::Vector2f &Camera::getPublishedSpritePosition(Sprite *sprite) const
 Eigen::Vector2f Camera::worldToScreenPoint(const Eigen::Vector2f &worldPoint, int outputWidth, int outputHeight) const
 {
     const GameObject *owner = getGameObject();
-    const Eigen::Vector2f cameraPosition = owner != nullptr ? owner->worldPosition : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f cameraPosition = owner != nullptr ? owner->getPosition() : Eigen::Vector2f::Zero();
     return Eigen::Vector2f((worldPoint.x() - cameraPosition.x()) * getScaleX(outputWidth),
                            (worldPoint.y() - cameraPosition.y()) * getScaleY(outputHeight));
 }

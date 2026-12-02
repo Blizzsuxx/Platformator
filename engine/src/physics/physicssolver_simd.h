@@ -91,6 +91,7 @@ struct alignas(32) WideConstraint8
         readMaskB = 0;
     }
 };
+static_assert(sizeof(WideConstraint8) == 832, "WideConstraint8 layout must stay packed at 832 bytes");
 
 // Cold companion block: only touched on prepare, optional restitution pass, and final impulse writeback.
 struct alignas(32) WideConstraint8Cold
@@ -390,9 +391,9 @@ __attribute__((target("avx2,fma"))) inline void solvePointSoftAVX2(
         const __m256 negBias = _mm256_max_ps(_mm256_mul_ps(step.params.biasRate, penDepth), step.params.negMaxPush);
         const __m256 bias = _mm256_blendv_ps(negBias, posBias, _mm256_cmp_ps(sep, zero, _CMP_GT_OQ));
 
-        const __m256 rhs =
-            _mm256_fmadd_ps(step.params.massScale, _mm256_add_ps(vn, bias), _mm256_mul_ps(step.params.impulseScale, aN));
-        deltaN = _mm256_mul_ps(_mm256_load_ps(pt.massNormal), _mm256_sub_ps(zero, rhs));
+        const __m256 scaledMass = _mm256_mul_ps(_mm256_load_ps(pt.massNormal), step.params.massScale);
+        deltaN = _mm256_fnmadd_ps(scaledMass, _mm256_add_ps(vn, bias),
+                                  _mm256_fnmadd_ps(step.params.impulseScale, aN, zero));
     }
     else
     {

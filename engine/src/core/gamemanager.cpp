@@ -159,27 +159,44 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree
         platformator_detail::reserveForAppend(reconciliations, totalComponents);
         idToObjectMap.reserve(idToObjectMap.size() + subtree.size() + totalComponents);
 
-        for (GameObject *obj : subtree)
+        std::vector<std::pair<BaseObject *, int>> assignedIds;
+        assignedIds.reserve(subtree.size() + totalComponents);
+        const auto assignTrackedFileId = [&](BaseObject &entity) {
+            const int previousId = entity.getId();
+            assignFileId(entity);
+            assignedIds.emplace_back(&entity, previousId);
+        };
+
+        try
         {
-            assignFileId(*obj);
-            for (Component *component : obj->components)
+            for (GameObject *obj : subtree)
             {
-                if (component != nullptr)
+                assignTrackedFileId(*obj);
+                gameObjects.push_back(obj);
+                obj->setGameManagerIteratorIndex(gameObjects.size() - 1);
+                registry.add(*obj, platformator_detail::ObjectKind::GameObject);
+                idToObjectMap.insertOrAssign(obj->getId(), obj);
+                for (Component *component : obj->components)
                 {
-                    assignFileId(*component);
+                    if (component != nullptr)
+                    {
+                        assignTrackedFileId(*component);
+                        notifyComponentAdded(component);
+                    }
                 }
             }
-            gameObjects.push_back(obj);
-            obj->setGameManagerIteratorIndex(gameObjects.size() - 1);
-            registry.add(*obj, platformator_detail::ObjectKind::GameObject);
-            idToObjectMap.insertOrAssign(obj->getId(), obj);
-            for (Component *component : obj->components)
+        }
+        catch (...)
+        {
+            for (auto it = assignedIds.rbegin(); it != assignedIds.rend(); ++it)
             {
-                if (component != nullptr)
+                if (it->first->getHandle() && idToObjectMap.find(it->first->getId()) == it->first)
                 {
-                    notifyComponentAdded(component);
+                    idToObjectMap.erase(it->first->getId());
                 }
+                it->first->id = it->second;
             }
+            throw;
         }
     }
     catch (...)
@@ -330,7 +347,7 @@ void GameManager::startDeletingGameObject(GameObject *gameObject)
     gameObjectsToDelete.push_back(gameObject);
 }
 
-GameObject *GameManager::getGameObject(const std::string &name)
+GameObject *GameManager::getGameObject(const std::string &name) const
 {
     for (GameObject *gameObject : gameObjects)
     {
@@ -423,6 +440,10 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
     };
 
     std::exception_ptr error;
+    if (window)
+    {
+        window->clearDebugObjects();
+    }
     PLATFORMATOR_BENCH_FRAME_BEGIN();
     try
     {
@@ -542,6 +563,15 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
     {
         return false;
     }
+
+    struct ClearAdvanceGuard
+    {
+        SDLWindow *window;
+        ~ClearAdvanceGuard()
+        {
+            window->clearAdvanceFrameRequest();
+        }
+    } clearAdvanceGuard{window.get()};
 
     const bool shouldSimulate = window->shouldSimulateFrame();
     if (shouldSimulate)

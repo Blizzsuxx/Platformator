@@ -94,6 +94,8 @@ template <typename T> class ObjectReference
                               : resolver.findObject(*objectId, platformator_detail::objectKind<T>());
         if (!target)
         {
+            if (handle)
+                return nullptr;
             if (resolver.allowDeferredInternalReferenceError())
                 return nullptr;
             throw std::runtime_error("Missing reference target or wrong kind for ID " +

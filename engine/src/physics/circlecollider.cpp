@@ -23,10 +23,7 @@ Component *CircleCollider::clone() const
 {
     auto cloned = std::make_unique<CircleCollider>();
     cloned->setRadius(radius);
-    cloned->setOffset(offset);
-    cloned->setIsTrigger(getIsTrigger());
-    cloned->setCollisionGroup(collisionGroup);
-    cloned->setCollisionMask(collisionMask);
+    copyColliderSettingsTo(*cloned);
     return cloned.release();
 }
 

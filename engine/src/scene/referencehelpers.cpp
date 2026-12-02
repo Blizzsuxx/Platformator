@@ -33,11 +33,15 @@ void SceneReferenceScope::add(const GameObject &object)
         if (auto *component = object.getComponents()[i])
             objects.insert(component);
     for (const auto *child : object.getChildren())
+    {
+        if (!child)
+            throw std::invalid_argument("Cannot save a null child object");
         add(*child);
+    }
 }
 void validateSceneReference(const BaseObject *object)
 {
-    if (savingObjects && !savingObjects->contains(object))
+    if (savingObjects && object != nullptr && !savingObjects->contains(object))
         throw std::runtime_error("Live reference to file ID " + std::to_string(object->getId()) +
                                  " is outside the saved scene");
 }

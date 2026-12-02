@@ -191,11 +191,14 @@ nlohmann::json hierarchy_entry_json(const EntryT &entry)
 nlohmann::json script_component_snapshot(const ScriptComponent &component)
 {
     nlohmann::json behaviors = nlohmann::json::array();
-    const auto &instances = component.getBehaviors();
-    const std::size_t count = std::min(instances.size(), MaximumInspectedBehaviors);
+    const auto &started = component.getBehaviors();
+    const auto &pending = component.getPendingBehaviors();
+    const std::size_t totalCount = started.size() + pending.size();
+    const std::size_t count = std::min(totalCount, MaximumInspectedBehaviors);
     for (std::size_t index = 0; index < count; ++index)
     {
-        Behavior *behavior = instances[index];
+        Behavior *behavior =
+            index < started.size() ? started[index] : pending[index - started.size()];
         if (behavior == nullptr)
         {
             behaviors.push_back({{"provider_available", false},
@@ -266,7 +269,7 @@ nlohmann::json script_component_snapshot(const ScriptComponent &component)
                                  {"unavailable_reason", "generated field provider failed"}});
         }
     }
-    return {{"behaviors", std::move(behaviors)}, {"omitted_behavior_count", instances.size() - count}};
+    return {{"behaviors", std::move(behaviors)}, {"omitted_behavior_count", totalCount - count}};
 }
 
 nlohmann::json animator_snapshot(const Animator &value)
@@ -276,7 +279,7 @@ nlohmann::json animator_snapshot(const Animator &value)
     return {{"playing", value.getIsPlaying()}, {"paused", value.getIsPaused()},
             {"frame_index", value.getCurrentFrameIndex()},
             {"playback_speed", safe_number(value.getPlaybackSpeed())},
-            {"clip_name", bounded_utf8_prefix(clipPath, MaximumIdentifierBytes, clipNameTruncated)},
+            {"clip_name", bounded_utf8_prefix(clipPath, MaximumPathBytes, clipNameTruncated)},
             {"clip_name_truncated", clipNameTruncated}};
 }
 
@@ -285,7 +288,7 @@ nlohmann::json audio_snapshot(const Audio &value)
     bool pathTruncated = false;
     return {{"file_path", bounded_utf8_prefix(value.getFilePath(), MaximumPathBytes, pathTruncated)},
             {"path_truncated", pathTruncated}, {"auto_play", value.getAutoPlay()},
-            {"gain", safe_number(value.getGain())}, {"loop_count", safe_number(value.getLoopCount())},
+            {"gain", safe_number(value.getGain())}, {"loop_count", value.getLoopCount()},
             {"playing", value.isPlaying()}, {"paused", value.isPaused()}};
 }
 
@@ -321,10 +324,13 @@ nlohmann::json sprite_snapshot(const Sprite &value)
 {
     bool pathTruncated = false;
     const auto *texture = value.getTextureWrapper();
+    const SDL_Color color = value.getColor();
     nlohmann::json properties = {
         {"width", safe_number(value.getWidthWithoutScale())},
         {"height", safe_number(value.getHeightWithoutScale())},
         {"flip", static_cast<int>(value.getFlip())},
+        {"z_order", value.getZOrder()},
+        {"color", {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}}},
         {"asset_path", texture ? nlohmann::json(bounded_utf8_prefix(texture->getFilePath(), MaximumPathBytes,
                                                                     pathTruncated))
                                : nlohmann::json(nullptr)},

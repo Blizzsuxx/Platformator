@@ -41,6 +41,7 @@ class AudioManager
     void releaseTransientAudioPlayback(size_t index);
 
     MIX_Mixer *mixer = nullptr;
+    bool audioSubsystemInitialized = false;
     bool mixerInitialized = false;
     std::vector<TransientAudioPlayback> transientAudioPlaybacks;
     std::vector<Audio *> pendingAudioReplays;

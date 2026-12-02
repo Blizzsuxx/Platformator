@@ -302,7 +302,7 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                 }
             }
         }
-    } while (!reconciliations.empty() || !dirtyTransforms.empty());
+    } while (!reconciliations.empty() || !dirtyTransforms.empty() || physicsManager->hasPendingColliderOperations());
 }
 
 bool GameManager::hasRetiredScripts(const std::vector<GameObject *> *extraObjects) const

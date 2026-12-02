@@ -127,13 +127,15 @@ class FlatHashTable
         {
             return;
         }
+        constexpr size_t maxPowerOfTwo = size_t{1} << (std::numeric_limits<size_t>::digits - 1);
         constexpr size_t maxExpected =
-            (((std::numeric_limits<size_t>::max() >> 1) - 1) / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM;
+            ((maxPowerOfTwo - 2) / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM;
         if (expected > maxExpected)
         {
             throw std::length_error("FlatHashTable reserve capacity overflow");
         }
-        const size_t minSlots = (expected * LOAD_FACTOR_DEN) / LOAD_FACTOR_NUM + 2;
+        const size_t minSlots = (expected / LOAD_FACTOR_NUM) * LOAD_FACTOR_DEN +
+                                ((expected % LOAD_FACTOR_NUM) * LOAD_FACTOR_DEN) / LOAD_FACTOR_NUM + 2;
         const size_t targetCapacity = std::max(InitialCapacity, std::bit_ceil(minSlots));
         if (targetCapacity > slots.size())
         {
@@ -207,6 +209,11 @@ class FlatHashTable
             }
         }
 
+        constexpr size_t maxPowerOfTwo = size_t{1} << (std::numeric_limits<size_t>::digits - 1);
+        if (!slots.empty() && slots.size() >= maxPowerOfTwo)
+        {
+            throw std::length_error("FlatHashTable capacity overflow");
+        }
         rehash(slots.empty() ? InitialCapacity : slots.size() * 2);
         const size_t idx = findEmptySlot(slots, key);
         Slot slot = makeSlot();
@@ -237,7 +244,9 @@ class FlatHashTable
 
     bool exceedsLoadFactor(size_t nextCount) const noexcept
     {
-        return nextCount * LOAD_FACTOR_DEN >= slots.size() * LOAD_FACTOR_NUM;
+        const size_t maxCount = (slots.size() / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM +
+                                ((slots.size() % LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM) / LOAD_FACTOR_DEN;
+        return nextCount >= maxCount;
     }
 
     size_t findSlot(const Key &key) const noexcept

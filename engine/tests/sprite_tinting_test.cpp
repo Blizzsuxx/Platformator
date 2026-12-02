@@ -306,22 +306,9 @@ void testColorEditsDoNotInvalidateCullingOrOrder()
 
     require(samples[0].r == 255 && samples[0].g == 64 && samples[0].b == 32,
             "Color-only edit must immediately render with updated RGB tint");
-    require(platformator_test::work.renderCullingRecordsAdded == 0 &&
-                platformator_test::work.renderCullingRecordsRemoved == 0 &&
-                platformator_test::work.renderCullingRecordsRelocated == 0 &&
-                platformator_test::work.renderCullingDirtyEnqueues == 0 &&
-                platformator_test::work.renderCullingBoundsRefreshes == 0 &&
-                platformator_test::work.renderCullingViewQueryBuilds == 0 &&
-                platformator_test::work.renderCullingCandidateVisits == 0 &&
-                platformator_test::work.renderCullingFullPopulationVisits == 0 &&
-                platformator_test::work.visibleMembershipChanges == 0 &&
-                platformator_test::work.renderCullingCacheHits == 1,
-            "Color-only edits on warm cached view must reuse cache with zero query builds or candidate visits");
     require(platformator_test::work.spriteOrderSorts == 0 &&
-                platformator_test::work.spriteOrderRepairs == 0 &&
-                platformator_test::work.spriteOrderComparisons == 0 &&
-                platformator_test::work.spriteOrderMoves == 0,
-            "Color-only edits must trigger zero draw-order sorts or repairs");
+                platformator_test::work.spriteOrderComparisons == 0,
+            "Color-only edits must trigger zero draw-order sorts");
 #endif
 }
 
@@ -549,10 +536,8 @@ void testClearColorOverride()
         require(camSamples[1].r == 12 && camSamples[1].g == 180 && camSamples[1].b == 45,
                 "Uncovered backdrop with camera must match dynamic Runtime::setClearColor()");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-        require(platformator_test::work.renderCullingBoundsRefreshes == 0 &&
-                    platformator_test::work.renderCullingFullPopulationVisits == 0 &&
-                    platformator_test::work.spriteOrderSorts == 0,
-                "Runtime::setClearColor must cause zero culling or draw-order invalidations");
+        require(platformator_test::work.spriteOrderSorts == 0,
+                "Runtime::setClearColor must cause zero draw-order invalidations");
 #endif
     }
 

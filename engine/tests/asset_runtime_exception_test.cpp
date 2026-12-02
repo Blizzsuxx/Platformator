@@ -21,24 +21,6 @@ namespace
 using test_support::require;
 namespace fs = std::filesystem;
 
-void exerciseAliasTableShrink()
-{
-    platformator_detail::AssetRequestAliases aliases;
-    for (int i = 0; i < 300; ++i)
-        aliases.add("request-" + std::to_string(i), "canonical-" + std::to_string(i));
-    require(aliases.paths.bucket_count() > 64 && aliases.reverse.bucket_count() > 64,
-            "Alias capacity fixture did not grow both tables");
-    for (int i = 0; i < 299; ++i)
-        aliases.remove("canonical-" + std::to_string(i));
-    require(aliases.find("request-299") && aliases.paths.size() == 1 && aliases.reverse.size() == 1 &&
-                aliases.paths.bucket_count() <= 64 && aliases.reverse.bucket_count() <= 64,
-            "Alias tables remain oversized after eviction");
-    aliases.remove("canonical-299");
-    aliases.add("again", "again-canonical");
-    require(aliases.find("again") != nullptr, "Alias table could not be reused");
-    aliases.remove("again-canonical");
-}
-
 void exerciseClipTextureRebind(const fs::path &root)
 {
     if (!test_filesystem::supports_symlinks(root))
@@ -108,7 +90,6 @@ int main()
             RuntimeOptions options;
             options.assetRoot = root.string();
             platformator::Runtime runtime(options);
-            exerciseAliasTableShrink();
             exerciseClipTextureRebind(root);
         }
         fs::remove_all(root);

@@ -237,7 +237,6 @@ class GameManager
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();
     void synchronizeSubtree(GameObject *object);
-    void publishRenderGeometryChange(GameObject *object);
 
     // Simulation step & script dispatch
     void finishRenderedFrame(bool ranSimulationStep);

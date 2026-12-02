@@ -55,36 +55,12 @@ struct AssetRequestAliases
         if (it == reverse.end()) return;
         for (const auto &request : it->second) paths.erase(request);
         reverse.erase(it);
-        shrinkIfSparse(paths);
-        shrinkIfSparse(reverse);
     }
 
     void clear()
     {
         paths.clear();
         reverse.clear();
-        shrinkIfSparse(paths);
-        shrinkIfSparse(reverse);
-    }
-
-  private:
-    template <typename Map> static void shrinkIfSparse(Map &map)
-    {
-        // Keep small tables for normal churn; shrink geometrically after large peaks.
-        if (map.bucket_count() <= 64 || map.size() >= map.bucket_count() / 4) return;
-#if defined(_MSVC_STL_VERSION)
-        Map compact(map.size() * 2);
-        compact.merge(map);
-        map.swap(compact);
-#else
-        if (map.empty())
-        {
-            Map empty;
-            map.swap(empty);
-            return;
-        }
-        map.rehash(map.size() * 2);
-#endif
     }
 };
 

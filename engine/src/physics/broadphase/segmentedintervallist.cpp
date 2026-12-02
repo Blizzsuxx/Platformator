@@ -11,7 +11,7 @@ using platformator_detail::isProjectionKeyGreater;
 using platformator_detail::isProjectionKeyLess;
 
 SegmentedIntervalList::SegmentedIntervalList(AABB *owner, bool isPrimary)
-    : chunks(), freeChunks(), owner(owner), isPrimary(isPrimary)
+    : chunks(), owner(owner), isPrimary(isPrimary)
 {
     chunks.push_back(std::make_unique<LocalSortArray>(this));
     chunks.front()->chunkListIndex = 0;
@@ -23,16 +23,7 @@ void SegmentedIntervalList::add(ProjectionAxisBinding *binding)
     ProjectionProxy *upperProxy = &binding->maxProxy;
 
     add(lowerProxy);
-    try
-    {
-        add(upperProxy);
-    }
-    catch (...)
-    {
-        // The interval has not yet contributed checkpoints or overlaps.
-        remove(lowerProxy->getChunk(), lowerProxy->getChunkIndex());
-        throw;
-    }
+    add(upperProxy);
 
     if (!isPrimary)
     {
@@ -74,16 +65,9 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionProxy *> &s
     const size_t chunkCount = (total + BULK_CHUNK_FILL - 1) / BULK_CHUNK_FILL;
     chunks.reserve(chunkCount);
 
-    // Acquire all storage before changing endpoints or links.
-    try
+    for (size_t i = 1; i < chunkCount; ++i)
     {
-        for (size_t i = 1; i < chunkCount; ++i)
-            chunks.push_back(allocateEmptyChunk());
-    }
-    catch (...)
-    {
-        chunks.resize(1);
-        throw;
+        chunks.push_back(std::make_unique<LocalSortArray>(this));
     }
 
     LocalSortArray *prevChunk = chunks[0].get();
@@ -199,20 +183,15 @@ void SegmentedIntervalList::remove(ProjectionAxisBinding *binding)
 void SegmentedIntervalList::clear()
 {
     chunks.clear();
-    freeChunks.clear();
 }
 
 void SegmentedIntervalList::resetToEmpty()
 {
     if (chunks.empty())
     {
-        chunks.push_back(allocateEmptyChunk());
+        chunks.push_back(std::make_unique<LocalSortArray>(this));
         chunks.front()->chunkListIndex = 0;
         return;
-    }
-    for (size_t i = chunks.size(); i > 1; --i)
-    {
-        recycleChunk(std::move(chunks[i - 1]));
     }
     chunks.resize(1);
     chunks[0]->clear();
@@ -221,40 +200,15 @@ void SegmentedIntervalList::resetToEmpty()
     chunks[0]->chunkListIndex = 0;
 }
 
-std::unique_ptr<LocalSortArray> SegmentedIntervalList::allocateEmptyChunk()
-{
-    if (!freeChunks.empty())
-    {
-        auto chunk = std::move(freeChunks.back());
-        freeChunks.pop_back();
-        return chunk;
-    }
-    return std::make_unique<LocalSortArray>(this);
-}
-
-void SegmentedIntervalList::recycleChunk(std::unique_ptr<LocalSortArray> chunk)
-{
-    if (freeChunks.size() < MAX_RECYCLED_CHUNKS_PER_LIST)
-    {
-        chunk->chunkListIndex = SIZE_MAX;
-        chunk->clear();
-        chunk->setLeftChunk(nullptr);
-        chunk->setRightChunk(nullptr);
-        freeChunks.push_back(std::move(chunk));
-    }
-}
-
 void SegmentedIntervalList::eraseChunkFromList(LocalSortArray *target)
 {
     const size_t pos = target->chunkListIndex;
     assert(pos < chunks.size() && chunks[pos].get() == target);
-    auto removed = std::move(chunks[pos]);
     chunks.erase(chunks.begin() + static_cast<std::ptrdiff_t>(pos));
     for (size_t i = pos; i < chunks.size(); ++i)
     {
         chunks[i]->chunkListIndex = i;
     }
-    recycleChunk(std::move(removed));
 }
 
 void SegmentedIntervalList::repairProjection(ProjectionProxy *projection)
@@ -419,7 +373,7 @@ void SegmentedIntervalList::add(ProjectionProxy *element, size_t chunkIndex)
 {
     if (chunks[chunkIndex]->add(element) == SIZE_MAX)
     {
-        auto newChunk = allocateEmptyChunk();
+        auto newChunk = std::make_unique<LocalSortArray>(this);
         newChunk->initFromSplit(chunks[chunkIndex].get());
         chunks.insert(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex + 1), std::move(newChunk));
         for (size_t i = chunkIndex + 1; i < chunks.size(); ++i)

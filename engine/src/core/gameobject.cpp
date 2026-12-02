@@ -9,7 +9,6 @@
 #include "core/gamemanager.h"
 #include "core/inputvalidation.h"
 #include "core/membership.h"
-#include "core/objectpool.h"
 #include "core/runtimeaccess.h"
 #include "platformator/collider.h"
 #include "platformator/rigidbody.h"
@@ -27,7 +26,6 @@ void Component::setGameObject(GameObject *gameObject)
     this->gameObject = gameObject;
 }
 
-PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(GameObject, GameObject)
 
 GameObject::GameObject()
     : rotation(0.0f), sinRotation(0.0f), cosRotation(1.0f), parent(nullptr), position(Eigen::Vector2f::Zero()),
@@ -80,8 +78,6 @@ GameObject *GameObject::setRotation(const float rotation)
     this->rotation = wrapped;
     this->sinRotation = std::sin(this->rotation);
     this->cosRotation = std::cos(this->rotation);
-    if (getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().publishRenderGeometryChange(this);
     if (auto *body = getComponent<Rigidbody>())
         body->wakeUp();
 
@@ -197,8 +193,6 @@ GameObject *GameObject::setScale(const Eigen::Vector2f &scale)
         return this;
     const bool shrunk = scale.x() < this->scale.x() || scale.y() < this->scale.y();
     this->scale = scale;
-    if (getIsRegisteredInGameManager())
-        platformator_detail::RuntimeAccess::gameManager().publishRenderGeometryChange(this);
 
     Rigidbody *rigidbodyComponent = getComponent<Rigidbody>();
     if (rigidbodyComponent != nullptr)

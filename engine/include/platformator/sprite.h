@@ -20,7 +20,6 @@ class Sprite : public Component
     friend class platformator_detail::SpriteRenderer;
 
 public:
-    PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
     Sprite();
     explicit Sprite(GameObject *gameObject, TextureWrapper *textureWrapper = nullptr,

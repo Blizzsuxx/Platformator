@@ -7,7 +7,6 @@
 #include "core/jsonvalidation.h"
 #include "core/inputvalidation.h"
 #include "core/runtimeaccess.h"
-#include "core/vectorcapacity.h"
 #include "platformator/animationclip.h"
 #include "platformator/audiowrapper.h"
 #include "platformator/behavior.h"
@@ -314,7 +313,7 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
 
     std::vector<platformator::ObjectHandle> scriptHandles;
     scriptHandles.reserve(context.clonedScripts.size());
-    platformator_detail::reserveForAppend(manager.gameObjectsToDelete, context.rawClones.size());
+    manager.gameObjectsToDelete.reserve(manager.gameObjectsToDelete.size() + context.rawClones.size());
     manager.registerGameObjectSubtree(std::span<GameObject *const>(context.rawClones));
     context.ownsClones = false;
     for (const auto *script : context.clonedScripts)

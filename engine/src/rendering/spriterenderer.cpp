@@ -8,7 +8,6 @@
 #include "benchmark/workprobe.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
-#include "core/vectorcapacity.h"
 #include "platformator/camera.h"
 #include "platformator/sprite.h"
 #include "rendering/spriterendergeometry.h"
@@ -241,213 +240,53 @@ class SpriteBatcher
 } // namespace
 
 // ============================================================================
-// Visible Selection Culling
+// Lifecycle & Rendering
 // ============================================================================
 
 void SpriteRenderer::initialize()
 {
     spriteDrawOrder.emplace(SpriteDrawOrder{});
     publishOrderCapacityObservation();
-    renderCullingState = std::make_unique<RenderCullingState>();
-    renderCullingState->publishCapacityObservation();
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingStateCreations, 1);
 }
 
 void SpriteRenderer::shutdown() noexcept
 {
     clear();
-    renderCullingState.reset();
     spriteDrawOrder.reset();
     publishOrderCapacityObservation();
 }
 
-SpriteRenderer::RenderFallbackCounts SpriteRenderer::getObservedFallbackCounts() const noexcept
-{
-    return observedFallbackCounts;
-}
-
 void SpriteRenderer::publishCapacityObservation() const noexcept
 {
-    if (renderCullingState)
-        renderCullingState->publishCapacityObservation();
     publishOrderCapacityObservation();
 }
 
 void SpriteRenderer::render(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
                             const SpriteRenderView &view)
 {
-    const bool useCachedSelection = renderCullingState && prepareVisibleSelection(camera, view);
-    prepareDrawOrder(useCachedSelection);
-    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view, useCachedSelection);
-}
-
-Sprite *SpriteRenderer::resolveCullingRecordSprite(RenderCullingState::RecordIndex index,
-                                                   const RenderCullingState::Record &record) const
-{
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingHandleResolutions, 1);
-    if (index < spriteComponents.size() && spriteComponents[index]->getHandle() == record.spriteHandle)
-        return spriteComponents[index];
-    return static_cast<Sprite *>(RuntimeAccess::gameManager().resolveHandle(record.spriteHandle, ObjectKind::Sprite));
-}
-
-Sprite *SpriteRenderer::refreshCullingRecord(Camera &camera, const SpriteRenderView &view,
-                                             RenderCullingState::RecordIndex index)
-{
-    auto &record = renderCullingState->recordAt(index);
-    Sprite *sprite = resolveCullingRecordSprite(index, record);
-    if (sprite == nullptr || sprite->getTexture() == nullptr)
-    {
-        record.boundsValid = false;
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
-        return sprite;
-    }
-
-    const Eigen::Vector2f &position = camera.getPublishedSpritePosition(sprite);
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingProxyCertifications, 1);
-    record.boundsValid = makeCertifiedSpriteRenderProxy(position.x(), position.y(), sprite->getWidth(),
-                                                        sprite->getHeight(),
-                                                        sprite->getGameObject()->getRotationInDegrees(), view.scaleX,
-                                                        view.scaleY, record.bounds);
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingBoundsRefreshes, 1);
-    return sprite;
-}
-
-bool SpriteRenderer::isCullingRecordVisible(Camera &camera, const SpriteRenderView &view,
-                                            const SpriteRenderBounds &query, RenderCullingState::RecordIndex rank,
-                                            Sprite *resolvedSprite, bool hasResolvedSprite) const
-{
-    const auto &record = renderCullingState->recordAt(rank);
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingCandidateVisits, 1);
-    if (record.boundsValid && !spriteBoundsOverlap(record.bounds, query))
-        return false;
-
-    Sprite *sprite = hasResolvedSprite ? resolvedSprite : resolveCullingRecordSprite(rank, record);
-    if (sprite == nullptr)
-        return true;
-    if (!record.boundsValid && sprite->getTexture() == nullptr)
-        return true;
-    SDL_FRect destination{};
-    float angleDegrees = 0.0f;
-    camera.prepareSpriteGeometry(sprite, view, destination, angleDegrees);
-    PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-    return classifySpriteForRender(destination, angleDegrees, view) != SpriteRenderClassification::Reject;
-}
-
-void SpriteRenderer::rebuildVisibleSelection(Camera &camera, const SpriteRenderView &view,
-                                             const SpriteRenderBounds &query, bool projectionChanged)
-{
-    auto &state = *renderCullingState;
-    if (projectionChanged)
-    {
-        for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
-            refreshCullingRecord(camera, view, rank);
-    }
-    else
-    {
-        const auto queuedCount = state.dirtyCount();
-        for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
-            refreshCullingRecord(camera, view, state.dirtyAt(queued));
-    }
-
-    state.beginVisibleSelectionScratch();
-    for (RenderCullingState::RecordIndex rank = 0; rank < state.recordCount(); ++rank)
-    {
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingFullPopulationVisits, 1);
-        if (isCullingRecordVisible(camera, view, query, rank, nullptr, false))
-            state.appendVisibleSelectionScratch(rank);
-    }
-    state.publishVisibleSelectionScratch();
-}
-
-void SpriteRenderer::updateDirtyVisibleRecords(Camera &camera, const SpriteRenderView &view,
-                                               const SpriteRenderBounds &query)
-{
-    auto &state = *renderCullingState;
-    const auto queuedCount = state.dirtyCount();
-    assert(queuedCount > 0);
-    state.beginVisibleDelta();
-    for (RenderCullingState::RecordIndex queued = 0; queued < queuedCount; ++queued)
-    {
-        const auto rank = state.dirtyAt(queued);
-        Sprite *sprite = refreshCullingRecord(camera, view, rank);
-        state.updateVisibleRank(rank, isCullingRecordVisible(camera, view, query, rank, sprite, true));
-    }
-    state.finishVisibleDelta();
-}
-
-bool SpriteRenderer::prepareVisibleSelection(Camera &camera, const SpriteRenderView &view)
-{
-    if (!view.cullingEligible)
-    {
-        ++observedFallbackCounts.mappingFallbacks;
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingMappingFallbacks, 1);
-        return false;
-    }
-
-    auto &state = *renderCullingState;
-    const SpriteRenderViewKey currentView = makeSpriteRenderViewKey(camera.getHandle(), view);
-    if (state.selectionValid() && state.dirtyCount() == 0 && sameSpriteRenderView(state.viewKey(), currentView))
-    {
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingCacheHits, 1);
-        return true;
-    }
-
-    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingViewQueryBuilds, 1);
-    SpriteRenderBounds query;
-    if (!currentView.valid || !makeCertifiedRenderViewQuery(view, query))
-    {
-        ++observedFallbackCounts.numericFallbacks;
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingNumericFallbacks, 1);
-        return false;
-    }
-
-    const bool projectionChanged = !sameSpriteRenderProjection(state.projectionKey(), currentView.projection);
-    const bool viewChanged = !sameSpriteRenderView(state.viewKey(), currentView);
-    if (projectionChanged)
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingProjectionRebuilds, 1);
-
-    if (projectionChanged || viewChanged || !state.selectionValid())
-        rebuildVisibleSelection(camera, view, query, projectionChanged);
-    else
-        updateDirtyVisibleRecords(camera, view, query);
-
-    state.setPreparedViewKey(currentView);
-    state.clearDirtyQueue();
-    return true;
+    prepareDrawOrder();
+    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view);
 }
 
 // ============================================================================
 // Draw Ordering
 // ============================================================================
 
-void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
+void SpriteRenderer::prepareDrawOrder()
 {
     if (!spriteDrawOrder)
         return;
 
     auto &order = *spriteDrawOrder;
-    const size_t population = spriteComponents.size();
-    const auto selection = SpriteDrawOrder::Selection::forFrame(useCachedSelection ? renderCullingState.get() : nullptr,
-                                                                population);
-    const bool membershipChanged = order.preparedSelection != selection;
-
-    if (!order.orderDirty && !membershipChanged)
+    if (!order.orderDirty)
         return;
 
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderPreparations, 1);
     order.entries.clear();
-    const auto appendRank = [&](size_t rank) {
+    const size_t population = spriteComponents.size();
+    for (size_t rank = 0; rank < population; ++rank)
+    {
         order.entries.push_back({rank, spriteComponents[rank]->getZOrder(), order.sequenceBySlot[rank]});
-    };
-    if (useCachedSelection)
-    {
-        for (const size_t rank : renderCullingState->visibleRanks())
-            appendRank(rank);
-    }
-    else
-    {
-        for (size_t rank = 0; rank < population; ++rank)
-            appendRank(rank);
     }
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderEntries, order.entries.size());
 
@@ -457,7 +296,6 @@ void SpriteRenderer::prepareDrawOrder(bool useCachedSelection)
         std::sort(order.entries.begin(), order.entries.end(), spriteDrawEntryLess<SpriteDrawEntry>);
     }
 
-    order.preparedSelection = selection;
     order.orderDirty = false;
 }
 
@@ -495,7 +333,7 @@ void SpriteRenderer::add(Sprite *spriteComponent)
     }
 
     const size_t newIndex = spriteComponents.size();
-    reserveForAppend(spriteComponents, 1);
+    spriteComponents.push_back(spriteComponent);
     if (spriteDrawOrder)
     {
         const size_t capacity = spriteComponents.capacity();
@@ -503,17 +341,9 @@ void SpriteRenderer::add(Sprite *spriteComponent)
             spriteDrawOrder->sequenceBySlot.reserve(capacity);
         if (spriteDrawOrder->entries.capacity() < capacity)
             spriteDrawOrder->entries.reserve(capacity);
-    }
-
-    // The culling state reserves its slot before appending. Everything after it is non-allocating.
-    if (renderCullingState)
-        renderCullingState->appendRecord(spriteComponent->getHandle());
-    if (spriteDrawOrder)
-    {
         spriteDrawOrder->sequenceBySlot.push_back(spriteDrawOrder->nextSequence++);
         spriteDrawOrder->invalidateForPopulationChange();
     }
-    spriteComponents.push_back(spriteComponent);
     spriteComponent->windowIndex = newIndex;
     publishOrderCapacityObservation();
 }
@@ -531,8 +361,6 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
 
     if (spriteDrawOrder)
         spriteDrawOrder->invalidateForPopulationChange();
-    if (renderCullingState)
-        renderCullingState->removeRecord(removeIndex);
 
     if (removeIndex != lastIndex)
     {
@@ -551,32 +379,10 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
     publishOrderCapacityObservation();
 }
 
-void SpriteRenderer::geometryChanged(Sprite *spriteComponent) noexcept
+void SpriteRenderer::orderChanged(const Sprite &) noexcept
 {
-    if (!renderCullingState || spriteComponent == nullptr || !spriteComponent->getIsRegisteredInWindow())
-        return;
-
-    renderCullingState->markDirty(spriteComponent->getWindowIndex(), spriteComponent->getHandle());
-}
-
-void SpriteRenderer::orderChanged(const Sprite &sprite) noexcept
-{
-    const size_t slot = sprite.windowIndex;
-    if (!spriteDrawOrder)
-        return;
-    auto &order = *spriteDrawOrder;
-    if (order.orderDirty)
-        return;
-    const auto *culling = renderCullingState.get();
-    if (slot >= spriteComponents.size() || !order.preparedSelection.isCurrent(culling))
-    {
-        order.orderDirty = true;
-        return;
-    }
-    if (!order.preparedSelection.includes(slot, culling))
-        return;
-
-    order.orderDirty = true;
+    if (spriteDrawOrder)
+        spriteDrawOrder->orderDirty = true;
 }
 
 // ============================================================================
@@ -584,7 +390,7 @@ void SpriteRenderer::orderChanged(const Sprite &sprite) noexcept
 // ============================================================================
 
 void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
-                                           const SpriteRenderView &view, bool useCachedSelection)
+                                           const SpriteRenderView &view)
 {
     if (!spriteDrawOrder || spriteDrawOrder->entries.empty())
         return;
@@ -613,22 +419,13 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
 
         SDL_FRect dst{};
         float angleDegrees = 0.0f;
-        if (useCachedSelection)
+        camera.prepareSpriteGeometry(sprite, view, dst, angleDegrees);
+        if (view.cullingEligible)
         {
-            const auto &spritePos = camera.getPublishedSpritePosition(sprite);
-            dst = platformator_detail::makeSpriteRenderDestination(spritePos.x(), spritePos.y(), sprite->getWidth(),
-                                                                   sprite->getHeight(), view);
-        }
-        else
-        {
-            camera.prepareSpriteGeometry(sprite, view, dst, angleDegrees);
-            if (view.cullingEligible)
-            {
-                PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-                if (platformator_detail::classifySpriteForRender(dst, angleDegrees, view) ==
-                    platformator_detail::SpriteRenderClassification::Reject)
-                    continue;
-            }
+            PLATFORMATOR_RENDER_VISIBILITY_CHECK();
+            if (platformator_detail::classifySpriteForRender(dst, angleDegrees, view) ==
+                platformator_detail::SpriteRenderClassification::Reject)
+                continue;
         }
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
@@ -659,8 +456,6 @@ void SpriteRenderer::clear() noexcept
 
     std::vector<SDL_Vertex>().swap(spriteBatchVertices);
     std::vector<int>().swap(spriteBatchIndices);
-    if (renderCullingState)
-        renderCullingState->releaseStorage();
     if (spriteDrawOrder)
         spriteDrawOrder->releaseStorage();
     publishOrderCapacityObservation();

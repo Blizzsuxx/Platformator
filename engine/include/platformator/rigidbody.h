@@ -21,7 +21,6 @@ class Rigidbody : public Component
     friend class PhysicsManager;
 
   public:
-    PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
     Rigidbody();
     Rigidbody(GameObject *gameObject);

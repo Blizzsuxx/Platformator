@@ -1,9 +1,7 @@
 #include "platformator/circlecollider.h"
 
 #include "core/inputvalidation.h"
-#include "core/objectpool.h"
 
-PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(CircleCollider, CircleCollider)
 
 CircleCollider::CircleCollider()
     : Collider(ComponentType::COLLIDER, ColliderType::CircleCollider), radius(1.0f), publishedRadius(1.0f)

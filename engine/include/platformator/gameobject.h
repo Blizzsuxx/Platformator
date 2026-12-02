@@ -81,7 +81,6 @@ class GameObject : public BaseObject
     friend class Camera;
 
   public:
-    PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
     GameObject(const GameObject &) = delete;
     GameObject &operator=(const GameObject &) = delete;

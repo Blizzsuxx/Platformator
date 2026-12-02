@@ -11,7 +11,6 @@
 class BoxCollider : public Collider
 {
   public:
-    PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
     BoxCollider(GameObject *gameObject, float width, float height);
     BoxCollider();

@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <vector>
 
 #include "core/flatmap.h"
 #include "core/slotpool.h"
@@ -64,36 +63,16 @@ class FlatCellMap
     {
         return *table.findOrEmplace(key, [&]() {
             beforeCreate();
-            if (!recycledCells.empty())
-            {
-                GridCell *cell = recycledCells.back();
-                recycledCells.pop_back();
-                cell->resetKey(key);
-                return cell;
-            }
             return cellPool.create(key, owner);
         });
     }
 
-    bool eraseAndMaybeRecycle(const GridCellKey &key, size_t maxRecycled) noexcept
+    bool erase(const GridCellKey &key)
     {
         GridCell *cell = table.extract(key);
         if (cell == nullptr)
         {
             return false;
-        }
-
-        if (recycledCells.size() < maxRecycled)
-        {
-            try
-            {
-                recycledCells.push_back(cell);
-                return true;
-            }
-            catch (...)
-            {
-                // Fall back to releasing the cell to the slot pool if recycling storage cannot grow.
-            }
         }
 
         cellPool.destroy(cell);
@@ -103,18 +82,12 @@ class FlatCellMap
     void clear() noexcept
     {
         table.forEach([this](const GridCellKey &, GridCell *cell) { cellPool.destroy(cell); });
-        for (GridCell *cell : recycledCells)
-        {
-            cellPool.destroy(cell);
-        }
-        recycledCells.clear();
         table.clearAndRelease();
         cellPool.clear();
     }
 
   private:
     platformator_detail::ChunkedSlotPool<GridCell, 16, 256> cellPool;
-    std::vector<GridCell *> recycledCells;
     Table table;
 };
 

@@ -18,8 +18,6 @@ class Sprite;
 class SDLWindow
 {
   public:
-    using RenderFallbackCounts = platformator_detail::SpriteRenderer::RenderFallbackCounts;
-
     SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
     SDLWindow(const SDLWindow &) = delete;
     SDLWindow &operator=(const SDLWindow &) = delete;
@@ -28,7 +26,6 @@ class SDLWindow
     ~SDLWindow();
 
     bool isRenderCullingEnabled() const noexcept;
-    RenderFallbackCounts getObservedRenderFallbackCounts() const noexcept;
 
     void handleSDLEvents();
     void setEditorKey(SDL_Scancode key, bool down) noexcept
@@ -97,10 +94,6 @@ class SDLWindow
     void removeSpriteComponent(Sprite *sprite)
     {
         spriteRenderer.remove(sprite);
-    }
-    void notifySpriteGeometryChanged(Sprite *sprite) noexcept
-    {
-        spriteRenderer.geometryChanged(sprite);
     }
     void notifySpriteOrderChanged(const Sprite &sprite) noexcept
     {

@@ -201,15 +201,6 @@ Result runWorkerFrame(size_t workers, bool enableCulling)
         result.bodies.push_back(state);
     }
     test_support::require(late->applied, "LateUpdate did not apply the same-step geometry edit");
-    if (enableCulling)
-    {
-        test_support::require(result.work.renderCullingDirtyEnqueues == population &&
-                                  result.work.renderCullingBoundsRefreshes == population,
-                              "Worker movement and late edits must publish once per affected Sprite after worker join");
-        test_support::require(result.work.renderCullingCandidateVisits == population &&
-                                  result.work.renderCullingCacheHits == 0,
-                              "Worker-updated cached-linear bounds must update only dirty visible memberships cleanly");
-    }
     return result;
 }
 
@@ -254,8 +245,6 @@ int main()
                                   parallel.submissions.size() < submitAll.submissions.size(),
                               "Worker cached-linear must cull offscreen sprites while matching submit-all pixels");
         std::cout << "[PASS] render_culling_worker_test workers=1/" << physicalWorkers
-                  << " moved_records=" << parallel.work.renderCullingBoundsRefreshes
-                  << " worker_enqueues=" << parallel.work.renderCullingDirtyEnqueues
                   << " same_frame_pixels=verified collider_geometry=verified late_update=verified\n";
         return 0;
     }

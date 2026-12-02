@@ -8,8 +8,7 @@
 namespace platformator_benchmark
 {
 BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[]);
-nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window = nullptr,
-                                     const SDLWindow::RenderFallbackCounts &observedFallbacks = {});
+nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window = nullptr);
 void runBenchmark(const BenchmarkRunnerOptions &options);
 void printUsage(FILE *output);
 } // namespace platformator_benchmark

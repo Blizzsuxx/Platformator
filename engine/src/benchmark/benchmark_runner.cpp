@@ -273,21 +273,16 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
     return options;
 }
 
-nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window,
-                                     const SDLWindow::RenderFallbackCounts &observedFallbacks)
+nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window)
 {
     const bool headless = window != nullptr ? window->isHeadless() : options.runtimeOptions.windowSettings.headless;
     const bool rendering = options.renderFrames && !headless;
-    return {{"requested_mode", "cached-linear"},
+    return {{"requested_mode", "linear"},
             {"requested_enabled", true},
             {"headless", !rendering},
             {"disabled", false},
-            {"effective_policy", rendering ? "cached-linear" : "headless-no-rendering"},
-            {"effective_enabled", rendering},
-            {"observed_mapping_fallbacks", observedFallbacks.mappingFallbacks},
-            {"observed_numeric_fallbacks", observedFallbacks.numericFallbacks},
-            {"observed_frame_fallbacks",
-             observedFallbacks.mappingFallbacks + observedFallbacks.numericFallbacks}};
+            {"effective_policy", rendering ? "linear" : "headless-no-rendering"},
+            {"effective_enabled", rendering}};
 }
 
 namespace
@@ -509,9 +504,6 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const auto initial = box2dScenario && warmup == 0
                              ? sceneStart
                              : validatePhysicalState(runtime, options, scenario.expectedPopulation, false, warmup != 0);
-    const auto fallbacksBeforeMeasured = window != nullptr
-                                             ? window->getObservedRenderFallbackCounts()
-                                             : SDLWindow::RenderFallbackCounts{};
     const std::string_view buildConfig = PLATFORMATOR_BENCH_CONFIGURATION;
     const std::string_view buildSanitizer = PLATFORMATOR_BENCH_SANITIZER;
     const bool cleanBuildForTiming = !PLATFORMATOR_ENABLE_WORK_PROBES && !PLATFORMATOR_ENABLE_DEBUG_LOGGING &&
@@ -542,16 +534,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
         recorder.updateMetadata({{"render_backend", renderBackend}});
     for (int i = 0; running && i < options.measureFrameCount; ++i)
         running = step();
-    const auto fallbacksAfterMeasured = window != nullptr
-                                            ? window->getObservedRenderFallbackCounts()
-                                            : SDLWindow::RenderFallbackCounts{};
-    const SDLWindow::RenderFallbackCounts observedFallbacks{
-        fallbacksAfterMeasured.mappingFallbacks - fallbacksBeforeMeasured.mappingFallbacks,
-        fallbacksAfterMeasured.numericFallbacks - fallbacksBeforeMeasured.numericFallbacks};
     if (renderScenario && recorder.renderSampleCount() != static_cast<size_t>(options.measureFrameCount))
         throw std::runtime_error("Render benchmark did not complete the requested number of frames");
-    if (renderScenario && (observedFallbacks.mappingFallbacks || observedFallbacks.numericFallbacks))
-        throw std::runtime_error("Render benchmark unexpectedly fell back from cached culling");
     const bool finalContactsReady = warmup > 0 || !recorder.samples().empty();
     const auto final =
         validatePhysicalState(runtime, options, scenario.expectedPopulation, options.validateInvariants, finalContactsReady);
@@ -565,7 +549,7 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
                 .back()
                 .counters[static_cast<size_t>(platformator_detail::BenchmarkCounterId::ActiveCollisionCount)] == 0)
         throw std::runtime_error("Narrow-phase workload produced no accepted contacts");
-    recorder.updateMetadata({{"linear_render_culling", renderCullingMetadata(options, window, observedFallbacks)},
+    recorder.updateMetadata({{"linear_render_culling", renderCullingMetadata(options, window)},
                              {"physical_invariants", final},
                              {"stopped_on_quit", !running}});
     if (!options.csvOutputPath.empty())

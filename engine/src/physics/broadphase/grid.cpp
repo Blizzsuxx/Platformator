@@ -206,7 +206,7 @@ bool Grid::removeGridCellIfEmpty(GridCell *cell)
         return false;
     }
 
-    return cells.eraseAndMaybeRecycle(cell->getCellKey(), MAX_RECYCLED_GRID_CELLS);
+    return cells.erase(cell->getCellKey());
 }
 
 GridCell *Grid::findCell(const GridCellKey &key)
@@ -747,7 +747,7 @@ void Grid::reclaimEmptyCellsAndMaybeResize()
     }
 }
 
-void Grid::queueNarrowPhasePairsSerial()
+void Grid::queuePendingNarrowPhasePairs()
 {
     const size_t opCount = pendingColliderOperations.size();
     for (size_t i = 0; i < opCount; ++i)
@@ -764,151 +764,6 @@ void Grid::queueNarrowPhasePairsSerial()
         collider->gridQueueIndex = Collider::INVALID_INDEX;
         collider->dirty = 0;
     }
-}
-
-void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs)
-{
-    buildPairQueueRanges(useUniformChunks, totalAdjacentPairs);
-
-    // Workers claim pairs in serial order without writing pair or collider indices.
-    collectNarrowPhasePairs();
-    publishNarrowPhasePairs();
-}
-
-void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs)
-{
-    const size_t opCount = pendingColliderOperations.size();
-    scratch.pairQueueRanges.clear();
-    if (useUniformChunks)
-    {
-        const size_t chunkCount = std::min<size_t>(32, (opCount + 127) / 128);
-        for (size_t c = 0; c < chunkCount; ++c)
-        {
-            scratch.pairQueueRanges.push_back(platformator_detail::balancedChunkRange(c, opCount, chunkCount));
-        }
-    }
-    else
-    {
-        const size_t targetPerChunk = std::max<size_t>(2048, (totalAdjacentPairs + 31) / 32);
-        size_t chunkStart = 0;
-        size_t chunkWeight = 0;
-        for (size_t idx = 0; idx < opCount; ++idx)
-        {
-            Collider *collider = pendingColliderOperations[idx];
-            if (collider->desiredInGrid)
-            {
-                chunkWeight += collider->adjacentPairs.size();
-            }
-            if (chunkWeight >= targetPerChunk && scratch.pairQueueRanges.size() < 63)
-            {
-                scratch.pairQueueRanges.emplace_back(chunkStart, idx + 1);
-                chunkStart = idx + 1;
-                chunkWeight = 0;
-            }
-        }
-        if (chunkStart < opCount)
-        {
-            scratch.pairQueueRanges.emplace_back(chunkStart, opCount);
-        }
-    }
-}
-
-void Grid::collectNarrowPhasePairs()
-{
-    const size_t chunkCount = scratch.pairQueueRanges.size();
-    if (scratch.pairQueueChunks.size() < chunkCount)
-    {
-        scratch.pairQueueChunks.resize(chunkCount);
-    }
-
-    // The earliest eligible queued endpoint owns each pair.
-    tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
-        auto &local = scratch.pairQueueChunks[chunkIdx];
-        local.clear();
-        const auto [start, end] = scratch.pairQueueRanges[chunkIdx];
-        for (size_t idx = start; idx < end; ++idx)
-        {
-            if (idx + 2 < end)
-            {
-                platformator_detail::prefetchRead(pendingColliderOperations[idx + 2]);
-            }
-            Collider *collider = pendingColliderOperations[idx];
-            if (!collider->desiredInGrid || collider->adjacentPairs.empty())
-            {
-                continue;
-            }
-            const auto &adj = collider->adjacentPairs;
-            const size_t adjCount = adj.size();
-            const float cMinX = collider->getTightMinX();
-            const float cMaxX = collider->getTightMaxX();
-            const float cMinY = collider->getTightMinY();
-            const float cMaxY = collider->getTightMaxY();
-            for (size_t j = 0; j < adjCount; ++j)
-            {
-                if (j + 4 < adjCount)
-                {
-                    platformator_detail::prefetchRead(adj[j + 4]);
-                }
-                ColliderPair *pair = adj[j];
-                if (pair == nullptr || pair->getIsQueuedForNarrowPhase())
-                {
-                    continue;
-                }
-                const Collider *other = pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-                if ((!other->desiredInGrid || static_cast<size_t>(other->gridQueueIndex) > idx) &&
-                    (pair->getCollision() != nullptr || other->overlapsTightBounds(cMinX, cMaxX, cMinY, cMaxY)))
-                {
-                    local.push_back(pair);
-                }
-            }
-        }
-    });
-}
-
-void Grid::publishNarrowPhasePairs()
-{
-    const size_t chunkCount = scratch.pairQueueRanges.size();
-    // Prefix offsets publish the collected ranges in exact serial order.
-    scratch.pairQueueOffsets.resize(chunkCount);
-    size_t writeOffset = pendingNarrowPhasePairs.size();
-    for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx)
-    {
-        scratch.pairQueueOffsets[chunkIdx] = writeOffset;
-        writeOffset += scratch.pairQueueChunks[chunkIdx].size();
-    }
-    const bool hasWrites = writeOffset > pendingNarrowPhasePairs.size();
-    if (hasWrites)
-    {
-        pendingNarrowPhasePairs.resize(writeOffset);
-    }
-
-    // All workers have finished reading collider indices before this pass clears them.
-    tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
-        if (hasWrites)
-        {
-            const auto &local = scratch.pairQueueChunks[chunkIdx];
-            const size_t localCount = local.size();
-            size_t outIdx = scratch.pairQueueOffsets[chunkIdx];
-            for (size_t j = 0; j < localCount; ++j)
-            {
-                if (j + 4 < localCount)
-                {
-                    platformator_detail::prefetchWrite(local[j + 4]);
-                }
-                ColliderPair *pair = local[j];
-                pair->setNarrowPhaseQueueIndex(outIdx);
-                pendingNarrowPhasePairs[outIdx] = pair;
-                ++outIdx;
-            }
-        }
-        const auto [start, end] = scratch.pairQueueRanges[chunkIdx];
-        for (size_t idx = start; idx < end; ++idx)
-        {
-            Collider *collider = pendingColliderOperations[idx];
-            collider->gridQueueIndex = Collider::INVALID_INDEX;
-            collider->dirty = 0;
-        }
-    });
 }
 
 void Grid::flushPendingWork()
@@ -939,36 +794,8 @@ void Grid::flushPendingWork()
         scratch.responseDirtyColliders.clear();
     }
 
-    queuePendingNarrowPhasePairs(opCount, hasWorkers);
+    queuePendingNarrowPhasePairs();
     pendingColliderOperations.clear();
-}
-
-void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers)
-{
-    if (!hasWorkers)
-    {
-        queueNarrowPhasePairsSerial();
-        return;
-    }
-    if (operationCount >= 1024)
-    {
-        queueNarrowPhasePairsParallel(/*useUniformChunks=*/true, 0);
-        return;
-    }
-
-    size_t totalAdjacentPairs = 0;
-    for (auto *collider : pendingColliderOperations)
-    {
-        if (collider->desiredInGrid)
-        {
-            totalAdjacentPairs += collider->adjacentPairs.size();
-        }
-    }
-
-    if (totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD)
-        queueNarrowPhasePairsParallel(/*useUniformChunks=*/false, totalAdjacentPairs);
-    else
-        queueNarrowPhasePairsSerial();
 }
 
 void Grid::clearAll()

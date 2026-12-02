@@ -56,11 +56,6 @@ bool SDLWindow::isRenderCullingEnabled() const noexcept
     return renderer != nullptr;
 }
 
-SDLWindow::RenderFallbackCounts SDLWindow::getObservedRenderFallbackCounts() const noexcept
-{
-    return spriteRenderer.getObservedFallbackCounts();
-}
-
 SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings)
     : window(nullptr), renderer(nullptr), audioManager(nullptr), mainCamera(nullptr),
       debugDraw(DebugDraw::getInstance()), windowSettings(windowSettings),

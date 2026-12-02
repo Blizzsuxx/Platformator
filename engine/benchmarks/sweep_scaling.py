@@ -349,7 +349,7 @@ def main(argv=None, *, limits=None, env=None):
             run_workload = comparison_workload(manifest)
             if render_scenario and (run_workload["render_profile"] != args.render_profile
                                     or manifest["resolved_parameters"]["sprite_count"] != count
-                                    or run_workload["render_culling_policy"] != "cached-linear"):
+                                    or run_workload["render_culling_policy"] != "linear"):
                 raise ValueError("Runner did not use the requested render workload")
             if workload is not None and run_workload != workload:
                 raise ValueError("Runner changed the resolved workload between repetitions")

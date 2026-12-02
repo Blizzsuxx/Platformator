@@ -65,7 +65,6 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         MOVED_ROTATED = Rigidbody::INTEGRATE_ROTATED,
         MOVED_FAST_ROOT_LEAF = 1u << 2,
         MOVED_NEED_PUBLISH = 1u << 3,
-        MOVED_HAS_SPRITE = 1u << 4,
     };
 
     auto &manager = platformator_detail::RuntimeAccess::gameManager();
@@ -74,7 +73,6 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
             translated && object->parent == nullptr && object->position != object->worldPosition;
         if (rotated && !handledBySubtreeSync)
         {
-            manager.publishRenderGeometryChange(object);
             object->updateCollider();
         }
         if (translated)
@@ -95,17 +93,10 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
             {
                 PLATFORMATOR_WORK_ADD(transformVisits, 1);
             }
-            if ((flags & MOVED_NEED_PUBLISH) != 0)
+            if ((flags & MOVED_NEED_PUBLISH) != 0 && fastCollider != nullptr)
             {
-                if ((flags & MOVED_HAS_SPRITE) != 0)
-                {
-                    manager.publishRenderGeometryChange(body->getGameObject());
-                }
-                if (fastCollider != nullptr)
-                {
-                    PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
-                    grid.queueSyncCollider(fastCollider);
-                }
+                PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+                grid.queueSyncCollider(fastCollider);
             }
             return;
         }
@@ -157,10 +148,6 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
             if (worldChanged || rotated)
             {
                 flags |= MOVED_NEED_PUBLISH;
-                if (object->getComponent<Sprite>() != nullptr)
-                {
-                    flags |= MOVED_HAS_SPRITE;
-                }
                 if (auto *collider = object->getComponent<Collider>())
                 {
                     collider->dirty |= Collider::Geometry;

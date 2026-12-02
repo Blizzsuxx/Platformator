@@ -30,16 +30,19 @@ void GridCell::flushPendingOperations()
         collidersToRemove.clear();
     }
 
-    for (Collider *collider : collidersToSync)
+    if (!collidersToSync.empty())
     {
-        if (isColliderInactiveForCell(collider))
+        for (Collider *collider : collidersToSync)
         {
-            continue;
-        }
+            if (isColliderInactiveForCell(collider))
+            {
+                continue;
+            }
 
-        aabb.repair(collider);
+            aabb.repair(collider);
+        }
+        collidersToSync.clear();
     }
-    collidersToSync.clear();
 
     if (!collidersToAdd.empty())
     {

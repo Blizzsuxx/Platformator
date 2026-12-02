@@ -1,11 +1,9 @@
 #include "platformator/sprite.h"
-#include "core/objectpool.h"
 #include "core/runtimeaccess.h"
 #include "platformator/runtime.h"
 #include "platformator/texturewrapper.h"
 #include "rendering/sdlwindow.h"
 
-PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(Sprite, Sprite)
 
 Sprite::Sprite()
     : Component(ComponentType::SPRITE), region(), flip(SDL_FLIP_NONE), width(0.0f), height(0.0f)
@@ -126,20 +124,12 @@ void Sprite::setFlip(SDL_FlipMode flip)
 
 void Sprite::setWidth(float width)
 {
-    if (this->width == width)
-        return;
     this->width = width;
-    if (getIsRegisteredInWindow())
-        platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
 void Sprite::setHeight(float height)
 {
-    if (this->height == height)
-        return;
     this->height = height;
-    if (getIsRegisteredInWindow())
-        platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
 void Sprite::setSourceRect(const SDL_FRect &sourceRect)
@@ -178,23 +168,12 @@ void Sprite::setAlpha(std::uint8_t alpha)
 
 void Sprite::setTextureWrapper(TextureWrapper *textureWrapper)
 {
-    if (region.getTextureWrapper() == textureWrapper)
-    {
-        return;
-    }
-
-    const bool previouslyDrawable = getTexture() != nullptr;
     region.setTextureWrapper(textureWrapper);
-    if (getIsRegisteredInWindow() && previouslyDrawable != (getTexture() != nullptr))
-        platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
 void Sprite::setTextureRegion(const TextureRegion &newRegion)
 {
-    const bool previouslyDrawable = getTexture() != nullptr;
     region = newRegion;
-    if (getIsRegisteredInWindow() && previouslyDrawable != (getTexture() != nullptr))
-        platformator_detail::RuntimeAccess::window()->notifySpriteGeometryChanged(this);
 }
 
 bool Sprite::getIsRegisteredInWindow() const

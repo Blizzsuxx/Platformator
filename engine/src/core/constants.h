@@ -37,8 +37,6 @@ constexpr float FAT_AABB_MAX_VELOCITY_LEAD = 48.0f;
 
 constexpr size_t MAX_CHUNK_SIZE = 32;
 constexpr size_t CHUNK_MERGE_THRESHOLD = MAX_CHUNK_SIZE - 4;
-constexpr size_t MAX_RECYCLED_CHUNKS_PER_LIST = 8;
-constexpr size_t MAX_RECYCLED_GRID_CELLS = 4096;
 
 // ============================================================================
 // Soft-Contact TGS Solver
@@ -58,5 +56,4 @@ constexpr size_t GRID_UPDATE_PARALLEL_THRESHOLD = 64;
 constexpr size_t GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD = 512;
 constexpr size_t GRID_CELL_FLUSH_PARALLEL_THRESHOLD = 16;
 constexpr size_t GRID_CELL_FLUSH_DENSE_MIN_CELLS = 4;
-constexpr size_t GRID_PAIR_QUEUE_PARALLEL_THRESHOLD = 4096;
 constexpr size_t PAIR_DELTA_PARALLEL_SORT_THRESHOLD = 1024;

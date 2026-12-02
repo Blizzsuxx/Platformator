@@ -173,12 +173,11 @@ int main()
         const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
                                                            defaultArguments.data());
         const auto defaultMetadata = renderCullingMetadata(defaults);
-        test_support::require(defaultMetadata.at("requested_mode") == "cached-linear" &&
+        test_support::require(defaultMetadata.at("requested_mode") == "linear" &&
                                   defaultMetadata.at("headless") == true &&
                                   defaultMetadata.at("disabled") == false &&
                                   defaultMetadata.at("effective_policy") == "headless-no-rendering" &&
-                                  defaultMetadata.at("effective_enabled") == false &&
-                                  defaultMetadata.at("observed_frame_fallbacks") == 0,
+                                  defaultMetadata.at("effective_enabled") == false,
                               "Headless benchmark metadata must report resolved policy separately");
 
         std::array<char *, 2> renderArguments{const_cast<char *>("platformator_benchmark_runner"),
@@ -188,9 +187,9 @@ int main()
         const auto renderedMetadata = renderCullingMetadata(rendered);
         test_support::require(renderedMetadata.at("headless") == false &&
                                   renderedMetadata.at("disabled") == false &&
-                                  renderedMetadata.at("effective_policy") == "cached-linear" &&
+                                  renderedMetadata.at("effective_policy") == "linear" &&
                                   renderedMetadata.at("effective_enabled") == true,
-                              "Rendered default benchmark metadata must resolve cached-linear");
+                              "Rendered default benchmark metadata must resolve linear");
 
         std::array<char *, 2> disabledArguments{const_cast<char *>("platformator_benchmark_runner"),
                                                 const_cast<char *>("--no-render-culling")};

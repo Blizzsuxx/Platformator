@@ -9,7 +9,6 @@
 class CircleCollider : public Collider
 {
   public:
-    PLATFORMATOR_DECLARE_POOLED_ALLOCATORS()
 
     CircleCollider();
     CircleCollider(GameObject *gameObject, float radius);

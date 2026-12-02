@@ -37,7 +37,6 @@ void GameManager::synchronizeSubtree(GameObject *object)
                 body->wakeUp();
             }
             node->worldPosition = nextPosition;
-            publishRenderGeometryChange(node);
         }
         node->immediateWorldPosition = nextPosition;
         PLATFORMATOR_WORK_ADD(transformVisits, 1);
@@ -64,18 +63,6 @@ void GameManager::synchronizeSubtree(GameObject *object)
         {
             stack.push_back(*it);
         }
-    }
-}
-
-void GameManager::publishRenderGeometryChange(GameObject *object)
-{
-    if (object == nullptr || !object->getIsRegisteredInGameManager())
-    {
-        return;
-    }
-    if (auto *sprite = object->getComponent<Sprite>())
-    {
-        window->notifySpriteGeometryChanged(sprite);
     }
 }
 

@@ -6,7 +6,6 @@
 #include <stdexcept>
 
 #include "benchmark/benchmark.h"
-#include "core/objectpool.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
 #include "platformator/scene.h"
@@ -185,7 +184,6 @@ void GameManager::commitSceneTransition(SceneRequest selected)
         // Any scene request queued by exit callbacks during retirement commits on the following step.
         reconcilePending(error);
         drainRetirements(error);
-        platformator_detail::releaseEmptyObjectPools();
         if (error)
         {
             std::rethrow_exception(error);
@@ -194,7 +192,6 @@ void GameManager::commitSceneTransition(SceneRequest selected)
     }
 
     clearAllSceneObjects(error);
-    platformator_detail::releaseEmptyObjectPools();
 
     if (clearing)
     {
@@ -258,6 +255,5 @@ void GameManager::shutdown()
     }
     audioManager->clearTransientAudio();
     assets.freeAll();
-    platformator_detail::releaseEmptyObjectPools();
     shutdownComplete = true;
 }

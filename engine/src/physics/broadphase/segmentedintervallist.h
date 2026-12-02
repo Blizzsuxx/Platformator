@@ -116,12 +116,9 @@ class SegmentedIntervalList
     void swap(LocalSortArray *leftChunk, platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
               LocalSortArray *rightChunk, platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
 
-    std::unique_ptr<LocalSortArray> allocateEmptyChunk();
-    void recycleChunk(std::unique_ptr<LocalSortArray> chunk);
     void eraseChunkFromList(LocalSortArray *target);
 
     std::vector<std::unique_ptr<LocalSortArray>> chunks;
-    std::vector<std::unique_ptr<LocalSortArray>> freeChunks;
     AABB *owner;
 
     // Only the primary axis maintains checkpoints and emits overlap transitions on add/remove.

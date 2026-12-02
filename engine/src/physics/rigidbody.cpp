@@ -1,7 +1,6 @@
 #include "platformator/rigidbody.h"
 #include "core/constants.h"
 #include "core/inputvalidation.h"
-#include "core/objectpool.h"
 #include "physics/physicsmanager.h"
 #include "platformator/boxcollider.h"
 #include "platformator/circlecollider.h"
@@ -9,7 +8,6 @@
 
 #include <numbers>
 
-PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(Rigidbody, Rigidbody)
 
 Rigidbody::Rigidbody() : Rigidbody(nullptr, BodyType::DYNAMIC, true)
 {

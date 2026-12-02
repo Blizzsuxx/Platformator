@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <span>
 #include <vector>
 
 #include "core/flatmap.h"
@@ -72,15 +71,9 @@ class AABB
   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
-    // Run X and Y axis operations concurrently when allowed, binding activeDeltaSink to overrideSink
-    // for the duration so TBB task stealing cannot alias two workers onto a thread-bound TLS buffer.
-    template <typename FnX, typename FnY>
-    void runAxesInParallelOrSerial(bool parallel, std::vector<PairDelta> *overrideSink, FnX &&fnX, FnY &&fnY);
-
     void repairAxis(SegmentedIntervalList &list, platformator_detail::ProjectionAxisBinding &axisBinding);
     void clearAllMatchedBindings(std::vector<ColliderBinding *> &matched);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
-    std::vector<PairDelta> *getPairDeltaSink();
     void axisOverlapBegin(Collider *colliderA, Collider *colliderB);
     void axisOverlapEnd(Collider *colliderA, Collider *colliderB);
 

@@ -1,9 +1,7 @@
 #include "platformator/boxcollider.h"
 
 #include "core/inputvalidation.h"
-#include "core/objectpool.h"
 
-PLATFORMATOR_DEFINE_POOLED_ALLOCATORS(BoxCollider, BoxCollider)
 
 BoxCollider::BoxCollider(GameObject *gameObject, const float width, const float height)
     : Collider(gameObject, ComponentType::COLLIDER, ColliderType::BoxCollider), width(width), height(height),

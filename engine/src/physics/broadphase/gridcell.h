@@ -21,7 +21,6 @@ class GridCell
     AABB *getAABB() noexcept { return &aabb; }
     const AABB *getAABB() const noexcept { return &aabb; }
     const GridCellKey &getCellKey() const noexcept { return key; }
-    void resetKey(GridCellKey newKey) noexcept { key = newKey; }
 
     bool isQueuedForEmpty() const noexcept { return queuedForEmpty; }
     void markQueuedForEmpty() noexcept { queuedForEmpty = true; }

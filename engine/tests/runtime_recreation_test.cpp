@@ -140,15 +140,15 @@ int main()
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Render-culling runtime recreation fixture did not render");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-            require(platformator_test::work.renderCullingOwnedRecords == 1 &&
-                        platformator_test::work.renderCullingOwnedBytes > 0,
-                    "First runtime did not prepare its renderer-owned culling cache");
+            require(platformator_test::work.spriteOrderOwnedRecords == 1 &&
+                        platformator_test::work.spriteOrderOwnedBytes > 0,
+                    "First runtime did not prepare its renderer-owned sprite ordering storage");
 #endif
             runtime.clearScene();
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-            require(platformator_test::work.renderCullingOwnedRecords == 0 &&
-                        platformator_test::work.renderCullingOwnedBytes == 0,
-                    "Clearing a runtime scene must release renderer cache capacity");
+            require(platformator_test::work.spriteOrderOwnedRecords == 0 &&
+                        platformator_test::work.spriteOrderOwnedBytes == 0,
+                    "Clearing a runtime scene must release renderer storage");
 #endif
         }
         {
@@ -164,9 +164,9 @@ int main()
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Recreated render-culling runtime did not render");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-            require(platformator_test::work.renderCullingOwnedRecords == 1 &&
-                        platformator_test::work.renderCullingOwnedBytes > 0,
-                    "Recreated runtime inherited an empty or retired render cache");
+            require(platformator_test::work.spriteOrderOwnedRecords == 1 &&
+                        platformator_test::work.spriteOrderOwnedBytes > 0,
+                    "Recreated runtime inherited empty or retired renderer storage");
 #endif
         }
 

@@ -19,8 +19,6 @@ protected:
 
 private:
     SDL_Texture *texture;
-
-    void destroyTexture();
 };
 
 struct TextureRegion

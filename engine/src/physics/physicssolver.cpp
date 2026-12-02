@@ -401,6 +401,20 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
     }
 
     const Eigen::Vector2f &normal = collision->getNormal();
+    const auto resolveSingleKinematic = [&](Rigidbody *rigidBody, const Eigen::Vector2f &approachNormal) {
+        const Eigen::Vector2f velocity = rigidBody->getVelocity();
+        const float normalSpeed = velocity.dot(approachNormal);
+        if (normalSpeed > 0.0f)
+        {
+            rigidBody->setVelocity(velocity - normalSpeed * approachNormal);
+        }
+        if (perBodyCorrection > 0.0f)
+        {
+            GameObject *gameObject = rigidBody->getGameObject();
+            gameObject->position -= perBodyCorrection * approachNormal;
+            platformator_detail::RuntimeAccess::gameManager().queueTransform(gameObject);
+        }
+    };
     if (referenceIsKinematic && incidentIsKinematic)
     {
         const Eigen::Vector2f vRef = refBody->getVelocity();
@@ -426,28 +440,10 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
     }
     if (referenceIsKinematic)
     {
-        resolveKinematicBodyAgainstNormal(refBody, normal, perBodyCorrection);
+        resolveSingleKinematic(refBody, normal);
     }
     if (incidentIsKinematic)
     {
-        resolveKinematicBodyAgainstNormal(incBody, -normal, perBodyCorrection);
-    }
-}
-
-void PhysicsManager::resolveKinematicBodyAgainstNormal(Rigidbody *rigidBody, const Eigen::Vector2f &approachNormal,
-                                                       float correctionDistance)
-{
-    const Eigen::Vector2f velocity = rigidBody->getVelocity();
-    const float normalSpeed = velocity.dot(approachNormal);
-    if (normalSpeed > 0.0f)
-    {
-        rigidBody->setVelocity(velocity - normalSpeed * approachNormal);
-    }
-
-    if (correctionDistance > 0.0f)
-    {
-        GameObject *gameObject = rigidBody->getGameObject();
-        gameObject->position -= correctionDistance * approachNormal;
-        platformator_detail::RuntimeAccess::gameManager().queueTransform(gameObject);
+        resolveSingleKinematic(incBody, -normal);
     }
 }

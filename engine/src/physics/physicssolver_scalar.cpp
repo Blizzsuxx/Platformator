@@ -74,10 +74,9 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
         const uint32_t idxA = mapBody(contact.refBody);
         const uint32_t idxB = mapBody(contact.incBody);
         local.emplace_back();
-        SolverConstraint &c = local.back();
-        prepareSolverConstraint(SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB},
-                                buf.states.data(), buf.forces.data(), params, c);
-        anyRestitution |= platformator_detail::constraintHasActiveRestitution(c, params.restitutionThreshold);
+        anyRestitution |= prepareSolverConstraint(
+            SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB}, buf.states.data(),
+            buf.forces.data(), params, local.back());
     }
 
     if (local.empty())
@@ -124,7 +123,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
 // Constraint Pre-Step & Scalar Soft-Step Kernels
 // ============================================================================
 
-void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
+bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
                                              const SolverBodyForce *bodyForces, const SoftStepParams &params,
                                              SolverConstraint &outConstraint) noexcept
 {
@@ -169,6 +168,7 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
                                                                 bodyForces[job.bodyIndexB], nX, nY, params.h);
     }
 
+    bool hasActiveRestitution = false;
     for (uint8_t i = 0; i < pointCount; ++i)
     {
         const ClipPointWithData &cp = contactPoints.points[i];
@@ -193,13 +193,19 @@ void PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
         outConstraint.massTangent[i] = kTangent > 0.0f ? 1.0f / kTangent : 0.0f;
 
         outConstraint.baseSeparation[i] = cp.separation;
-        outConstraint.relativeVelocity[i] =
+        const float relVel =
             material.restitution > 0.0f
                 ? platformator_detail::contactPointNormalVelocity(predicted.dvN, predicted.wA, predicted.wB, rnA, rnB)
                 : 0.0f;
+        outConstraint.relativeVelocity[i] = relVel;
+        if (material.restitution > 0.0f && relVel < -params.restitutionThreshold)
+        {
+            hasActiveRestitution = true;
+        }
         outConstraint.accumulatedNormalImpulse[i] = cp.accumulatedNormalImpulse;
         outConstraint.accumulatedTangentImpulse[i] = cp.accumulatedTangentImpulse;
     }
+    return hasActiveRestitution;
 }
 
 void PhysicsManager::applyWarmStart(const SolverConstraint &constraint, SolverBodyState &bodyA,

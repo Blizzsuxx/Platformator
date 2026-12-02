@@ -46,35 +46,6 @@ BaseObject *ActiveReferenceResolver::findHandle(platformator::ObjectHandle handl
     return manager.resolveHandle(handle, kind);
 }
 
-AssetRetentionLedger::AssetRetentionLedger() = default;
-AssetRetentionLedger::~AssetRetentionLedger() = default;
-AssetRetentionLedger::AssetRetentionLedger(AssetRetentionLedger &&) noexcept = default;
-AssetRetentionLedger &AssetRetentionLedger::operator=(AssetRetentionLedger &&) noexcept = default;
-
-TextureWrapper *AssetRetentionLedger::retain(TextureWrapper *asset)
-{
-    textures.push_back(Asset::retain(asset));
-    return asset;
-}
-
-AudioWrapper *AssetRetentionLedger::retain(AudioWrapper *asset)
-{
-    audio.push_back(Asset::retain(asset));
-    return asset;
-}
-
-AnimationClip *AssetRetentionLedger::retain(AnimationClip *asset)
-{
-    clips.push_back(Asset::retain(asset));
-    return asset;
-}
-
-Template *AssetRetentionLedger::retain(Template *asset)
-{
-    templates.push_back(Asset::retain(asset));
-    return asset;
-}
-
 TextureWrapper *RetainingReferenceResolver::loadTexture(const std::string &path)
 {
     return retainedAssets.retain(RuntimeReferenceResolver::loadTexture(path));

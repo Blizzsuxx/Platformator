@@ -52,8 +52,8 @@ class Audio : public Component
   private:
     friend class GameManager;
     friend class AudioManager;
-    AudioWrapper::Reference audioWrapper;
-    AudioWrapper::Reference pendingReplay;
+    Asset::Reference<AudioWrapper> audioWrapper;
+    Asset::Reference<AudioWrapper> pendingReplay;
     mutable std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track{nullptr, MIX_DestroyTrack};
     float gain;
     int loopCount;
@@ -61,7 +61,6 @@ class Audio : public Component
     bool pendingStopClear = false;
 
     void ensureTrack() const;
-    void freeAudio();
     void cancelPendingReplay();
     void finishPendingReplay();
 };

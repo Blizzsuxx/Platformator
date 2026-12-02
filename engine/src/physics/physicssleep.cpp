@@ -22,6 +22,14 @@ bool isBodyQuiet(const Rigidbody *body) noexcept
     return body->getVelocity().squaredNorm() <= linearThresholdSq &&
            std::abs(body->getAngularVelocity()) <= ANGULAR_SLEEP_THRESHOLD;
 }
+
+void advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &toSleep)
+{
+    if (timer >= SLEEP_DELAY)
+        toSleep.push_back(body);
+    else
+        body->setSleepTimer(timer);
+}
 } // namespace
 
 // ============================================================================
@@ -100,15 +108,7 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
             continue;
         }
         const uint32_t root = scratch.dsu.find(static_cast<uint32_t>(i));
-        const double timer = scratch.compQuiet[root] ? scratch.compTimer[root] + timeDelta : 0.0;
-        if (timer >= SLEEP_DELAY)
-        {
-            toSleep.push_back(body);
-        }
-        else
-        {
-            body->setSleepTimer(timer);
-        }
+        advanceSleepTimer(body, scratch.compQuiet[root] ? scratch.compTimer[root] + timeDelta : 0.0, toSleep);
     }
 }
 
@@ -151,19 +151,9 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, doubl
             }
         }
         const double timer = quiet ? minTimer + timeDelta : 0.0;
-        if (timer >= SLEEP_DELAY)
+        for (Rigidbody *body : island.bodies)
         {
-            for (Rigidbody *body : island.bodies)
-            {
-                toSleep.push_back(body);
-            }
-        }
-        else
-        {
-            for (Rigidbody *body : island.bodies)
-            {
-                body->setSleepTimer(timer);
-            }
+            advanceSleepTimer(body, timer, toSleep);
         }
         return candidateCount;
     }
@@ -241,15 +231,7 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
             {
                 continue;
             }
-            const double timer = isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0;
-            if (timer >= SLEEP_DELAY)
-            {
-                bodiesToSleep.push_back(body);
-            }
-            else
-            {
-                body->setSleepTimer(timer);
-            }
+            advanceSleepTimer(body, isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0, bodiesToSleep);
         }
     }
 

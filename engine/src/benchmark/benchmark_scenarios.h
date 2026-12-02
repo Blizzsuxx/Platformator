@@ -121,7 +121,6 @@ struct RigidBodyContainerScenarioSettings
 
 struct RigidBodyContainerLayout
 {
-    size_t totalBodyCount = 0;
     size_t columnCount = 1;
     float cellSize = 0.0f;
     float interiorWidth = 0.0f;
@@ -175,7 +174,6 @@ struct AddRemoveScenarioSettings
 
 struct AddRemoveScenarioLayout
 {
-    size_t totalSlotCount = 0;
     size_t columnCount = 1;
     float cellSize = 0.0f;
     float width = 0.0f;

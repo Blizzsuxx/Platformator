@@ -33,7 +33,7 @@ class AudioManager
   private:
     struct TransientAudioPlayback
     {
-        AudioWrapper::Reference audio;
+        Asset::Reference<AudioWrapper> audio;
         std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track;
     };
 

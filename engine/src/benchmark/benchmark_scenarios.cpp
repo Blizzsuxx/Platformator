@@ -147,88 +147,40 @@ bool isAddRemoveScenario(const BenchmarkScenario scenario)
     return scenario == BenchmarkScenario::AddAndRemove || scenario == BenchmarkScenario::MovingAddAndRemove;
 }
 
-BenchmarkScenario parseScenario(const std::string &value)
+namespace
 {
-    if (value == "broad_phase" || value == "broad-phase" || value == "broadphase")
-    {
-        return BenchmarkScenario::BroadPhase;
-    }
+constexpr std::array<std::pair<BenchmarkScenario, const char *>, 12> kScenarioNames{{
+    {BenchmarkScenario::BroadPhase, "broad_phase"},
+    {BenchmarkScenario::BroadPhaseStress, "broad_phase_stress"},
+    {BenchmarkScenario::NarrowPhase, "narrow_phase"},
+    {BenchmarkScenario::RigidBodyContainer, "rigid_body_container"},
+    {BenchmarkScenario::AddAndRemove, "add_and_remove"},
+    {BenchmarkScenario::MovingAddAndRemove, "moving_add_and_remove"},
+    {BenchmarkScenario::PersistentContacts, "persistent_contacts"},
+    {BenchmarkScenario::IdealWorld, "ideal_world"},
+    {BenchmarkScenario::RenderCulling, "render_culling"},
+    {BenchmarkScenario::LargePyramid, "large_pyramid"},
+    {BenchmarkScenario::ManyPyramids, "many_pyramids"},
+    {BenchmarkScenario::Smash, "smash"},
+}};
 
-    if (value == "broad_phase_stress" || value == "broad-phase-stress" || value == "broadphasestress")
-    {
-        return BenchmarkScenario::BroadPhaseStress;
-    }
-
-    if (value == "narrow_phase" || value == "narrow-phase" || value == "narrowphase")
-    {
-        return BenchmarkScenario::NarrowPhase;
-    }
-
-    if (value == "rigid_body_container" || value == "rigid-body-container" || value == "rigidbody_container" ||
-        value == "rigidbody-container" || value == "container")
-    {
-        return BenchmarkScenario::RigidBodyContainer;
-    }
-
-    if (value == "add_and_remove" || value == "add-and-remove" || value == "addandremove")
-    {
-        return BenchmarkScenario::AddAndRemove;
-    }
-
-    if (value == "moving_add_and_remove" || value == "moving-add-and-remove" || value == "movingaddandremove" ||
-        value == "add_and_remove_moving" || value == "add-and-remove-moving" || value == "addandremovemoving")
-    {
-        return BenchmarkScenario::MovingAddAndRemove;
-    }
-
-    if (value == "persistent_contacts")
-        return BenchmarkScenario::PersistentContacts;
-
-    if (value == "ideal_world" || value == "ideal-world" || value == "idealworld")
-        return BenchmarkScenario::IdealWorld;
-
-    if (value == "render_culling")
-        return BenchmarkScenario::RenderCulling;
-
-    for (const auto &scene : box2dScenarios)
-        if (value == scene.name)
-            return scene.scenario;
-
-    throw std::runtime_error("Unknown benchmark scenario: " + value);
-}
-
-const char *scenarioName(const BenchmarkScenario scenario)
+struct BenchmarkBodySpec
 {
-    switch (scenario)
-    {
-    case BenchmarkScenario::BroadPhase:
-        return "broad_phase";
-    case BenchmarkScenario::BroadPhaseStress:
-        return "broad_phase_stress";
-    case BenchmarkScenario::NarrowPhase:
-        return "narrow_phase";
-    case BenchmarkScenario::RigidBodyContainer:
-        return "rigid_body_container";
-    case BenchmarkScenario::AddAndRemove:
-        return "add_and_remove";
-    case BenchmarkScenario::MovingAddAndRemove:
-        return "moving_add_and_remove";
-    case BenchmarkScenario::PersistentContacts:
-        return "persistent_contacts";
-    case BenchmarkScenario::IdealWorld:
-        return "ideal_world";
-    case BenchmarkScenario::RenderCulling:
-        return "render_culling";
-    case BenchmarkScenario::LargePyramid:
-    case BenchmarkScenario::ManyPyramids:
-    case BenchmarkScenario::Smash:
-        return findBox2DScenario(scenario)->name;
-    case BenchmarkScenario::None:
-        return "scene";
-    }
-
-    return "scene";
-}
+    std::string name;
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    float radius = 0.0f;
+    BodyType bodyType = STATIC;
+    bool gravity = false;
+    Eigen::Vector2f velocity = Eigen::Vector2f::Zero();
+    bool isTrigger = false;
+    float friction = 0.0f;
+    float restitution = 0.0f;
+    float angularVelocity = 0.0f;
+    bool attachSprite = false;
+};
 
 std::string formatIndexedName(const std::string &prefix, const size_t index)
 {
@@ -237,54 +189,37 @@ std::string formatIndexedName(const std::string &prefix, const size_t index)
     return buffer;
 }
 
-GameObject *configureBenchmarkBody(GameObject *object, const Eigen::Vector2f &velocity, const bool isTrigger,
-                                   const float friction, const float restitution, const float angularVelocity,
-                                   const bool attachSprite, const char *texturePath, const float spriteWidth,
-                                   const float spriteHeight)
+GameObject *createBenchmarkBody(platformator::Runtime &runtime, const BenchmarkBodySpec &spec)
 {
-    if (attachSprite)
+    GameObject *object = runtime.createGameObject()
+                             ->setName(spec.name)
+                             ->addComponent<Rigidbody>(spec.bodyType, spec.gravity);
+    if (spec.radius > 0.0f)
     {
-        object->addComponent<Sprite>(texturePath, spriteWidth, spriteHeight);
+        object->addComponent<CircleCollider>(spec.radius);
+    }
+    else
+    {
+        object->addComponent<BoxCollider>(spec.width, spec.height);
+    }
+    object->setPosition(Eigen::Vector2f(spec.x, spec.y));
+
+    if (spec.attachSprite)
+    {
+        const char *texturePath = spec.radius > 0.0f ? "assets/textures/red_circle.png"
+                                                     : "assets/textures/black_square.png";
+        const float spriteW = spec.radius > 0.0f ? spec.radius * 2.0f : spec.width;
+        const float spriteH = spec.radius > 0.0f ? spec.radius * 2.0f : spec.height;
+        object->addComponent<Sprite>(texturePath, spriteW, spriteH);
     }
 
     object->getComponent<Rigidbody>()
-        ->setVelocity(velocity)
-        ->setAngularVelocity(angularVelocity)
-        ->setFriction(friction)
-        ->setRestitution(restitution);
-
-    object->getComponent<Collider>()->setIsTrigger(isTrigger);
+        ->setVelocity(spec.velocity)
+        ->setAngularVelocity(spec.angularVelocity)
+        ->setFriction(spec.friction)
+        ->setRestitution(spec.restitution);
+    object->getComponent<Collider>()->setIsTrigger(spec.isTrigger);
     return object;
-}
-
-GameObject *createBenchmarkBox(platformator::Runtime &runtime, const std::string &name, const float x, const float y,
-                               const float width, const float height, const BodyType bodyType, const bool gravity,
-                               const Eigen::Vector2f &velocity, const bool isTrigger, const float friction = 0.0f,
-                               const float restitution = 0.0f, const float angularVelocity = 0.0f,
-                               const bool attachSprite = false)
-{
-    GameObject *object = runtime.createGameObject()
-                             ->setName(name)
-                             ->addComponent<Rigidbody>(bodyType, gravity)
-                             ->addComponent<BoxCollider>(width, height)
-                             ->setPosition(Eigen::Vector2f(x, y));
-    return configureBenchmarkBody(object, velocity, isTrigger, friction, restitution, angularVelocity, attachSprite,
-                                  "assets/textures/black_square.png", width, height);
-}
-
-GameObject *createBenchmarkCircle(platformator::Runtime &runtime, const std::string &name, const float x, const float y,
-                                  const float radius, const BodyType bodyType, const bool gravity,
-                                  const Eigen::Vector2f &velocity, const bool isTrigger, const float friction = 0.0f,
-                                  const float restitution = 0.0f, const float angularVelocity = 0.0f,
-                                  const bool attachSprite = false)
-{
-    GameObject *object = runtime.createGameObject()
-                             ->setName(name)
-                             ->addComponent<Rigidbody>(bodyType, gravity)
-                             ->addComponent<CircleCollider>(radius)
-                             ->setPosition(Eigen::Vector2f(x, y));
-    return configureBenchmarkBody(object, velocity, isTrigger, friction, restitution, angularVelocity, attachSprite,
-                                  "assets/textures/red_circle.png", radius * 2.0f, radius * 2.0f);
 }
 
 RigidBodyContainerScenarioSettings makeRigidBodyContainerScenarioSettings(const BenchmarkRunnerOptions &options)
@@ -334,46 +269,59 @@ AddRemoveScenarioSettings makeAddRemoveScenarioSettings(const BenchmarkRunnerOpt
     return settings;
 }
 
+struct GridLayoutMetrics
+{
+    size_t columnCount = 1;
+    float cellSize = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    float left = 0.0f;
+    float top = 0.0f;
+};
+
+GridLayoutMetrics computeGridLayout(size_t itemCount, float maxBodyExtent, float cellPadding, float spawnMargin,
+                                    float minimumWidth, float minimumHeight, bool scaleColumnsByAspect)
+{
+    const float cellSize = maxBodyExtent + cellPadding;
+    const float usableWidth = std::max(minimumWidth - 2.0f * spawnMargin, cellSize);
+    size_t columnCount = std::max<size_t>(1, static_cast<size_t>(usableWidth / cellSize));
+    if (scaleColumnsByAspect)
+    {
+        const double aspectRatio = static_cast<double>(minimumWidth) / static_cast<double>(minimumHeight);
+        const size_t scaledColumns = std::max<size_t>(
+            1, static_cast<size_t>(std::ceil(std::sqrt(static_cast<double>(itemCount) * aspectRatio))));
+        columnCount = std::max(columnCount, scaledColumns);
+    }
+    const size_t rowCount = std::max<size_t>(1, (itemCount + columnCount - 1) / columnCount);
+    const float width = std::max(minimumWidth, static_cast<float>(columnCount) * cellSize + 2.0f * spawnMargin);
+    const float height = std::max(minimumHeight, static_cast<float>(rowCount) * cellSize + 2.0f * spawnMargin);
+    return {columnCount, cellSize, width, height, -0.5f * width, -0.5f * height};
+}
+
+Eigen::Vector2f gridCellCenter(float left, float top, float spawnMargin, float cellSize, size_t columnCount,
+                               size_t index)
+{
+    const float x = left + spawnMargin + (static_cast<float>(index % columnCount) + 0.5f) * cellSize;
+    const float y = top + spawnMargin + (static_cast<float>(index / columnCount) + 0.5f) * cellSize;
+    return {x, y};
+}
+
 RigidBodyContainerLayout calculateRigidBodyContainerLayout(const RigidBodyContainerScenarioSettings &settings)
 {
-    const size_t totalBodyCount = static_cast<size_t>(settings.boxCount + settings.circleCount);
-    const float maxBodyExtent = std::max({settings.boxWidth, settings.boxHeight, settings.circleRadius * 2.0f});
-    const float cellSize = maxBodyExtent + settings.cellPadding;
-    const float usableWidth = std::max(settings.minimumInteriorWidth - 2.0f * settings.spawnMargin, cellSize);
-    const size_t minColumnCount = std::max<size_t>(1, static_cast<size_t>(usableWidth / cellSize));
-    const double aspectRatio =
-        static_cast<double>(settings.minimumInteriorWidth) / static_cast<double>(settings.minimumInteriorHeight);
-    const size_t scaledColumnCount = std::max<size_t>(
-        1, static_cast<size_t>(std::ceil(std::sqrt(static_cast<double>(totalBodyCount) * aspectRatio))));
-    const size_t columnCount = std::max(minColumnCount, scaledColumnCount);
-    const size_t rowCount = std::max<size_t>(1, (totalBodyCount + columnCount - 1) / columnCount);
-    const float interiorWidth = std::max(settings.minimumInteriorWidth,
-                                         static_cast<float>(columnCount) * cellSize + 2.0f * settings.spawnMargin);
-    const float interiorHeight =
-        std::max(settings.minimumInteriorHeight, static_cast<float>(rowCount) * cellSize + 2.0f * settings.spawnMargin);
-
-    return RigidBodyContainerLayout{
-        totalBodyCount,         columnCount, cellSize, interiorWidth, interiorHeight, -0.5f * interiorWidth,
-        -0.5f * interiorHeight,
-    };
+    const auto m = computeGridLayout(
+        static_cast<size_t>(settings.boxCount + settings.circleCount),
+        std::max({settings.boxWidth, settings.boxHeight, settings.circleRadius * 2.0f}), settings.cellPadding,
+        settings.spawnMargin, settings.minimumInteriorWidth, settings.minimumInteriorHeight, true);
+    return {m.columnCount, m.cellSize, m.width, m.height, m.left, m.top};
 }
 
 AddRemoveScenarioLayout calculateAddRemoveScenarioLayout(const AddRemoveScenarioSettings &settings)
 {
-    const size_t totalSlotCount = static_cast<size_t>(settings.steadyBodyCount);
-    const float maxBodyExtent = std::max({settings.boxWidth, settings.boxHeight, settings.circleRadius * 2.0f});
-    const float cellSize = maxBodyExtent + settings.cellPadding;
-    const float usableWidth = std::max(settings.minimumWidth - 2.0f * settings.spawnMargin, cellSize);
-    const size_t columnCount = std::max<size_t>(1, static_cast<size_t>(usableWidth / cellSize));
-    const size_t rowCount = std::max<size_t>(1, (totalSlotCount + columnCount - 1) / columnCount);
-    const float width =
-        std::max(settings.minimumWidth, static_cast<float>(columnCount) * cellSize + 2.0f * settings.spawnMargin);
-    const float height =
-        std::max(settings.minimumHeight, static_cast<float>(rowCount) * cellSize + 2.0f * settings.spawnMargin);
-
-    return AddRemoveScenarioLayout{
-        totalSlotCount, columnCount, cellSize, width, height, -0.5f * width, -0.5f * height,
-    };
+    const auto m = computeGridLayout(
+        static_cast<size_t>(settings.steadyBodyCount),
+        std::max({settings.boxWidth, settings.boxHeight, settings.circleRadius * 2.0f}), settings.cellPadding,
+        settings.spawnMargin, settings.minimumWidth, settings.minimumHeight, false);
+    return {m.columnCount, m.cellSize, m.width, m.height, m.left, m.top};
 }
 
 BroadPhaseStressScenarioLayout calculateBroadPhaseStressScenarioLayout(const BroadPhaseStressScenarioSettings &settings)
@@ -388,32 +336,18 @@ BroadPhaseStressScenarioLayout calculateBroadPhaseStressScenarioLayout(const Bro
     const float height =
         settings.boxHeight + static_cast<float>(std::max<size_t>(0, rowCount - 1)) * settings.spawnStepY;
 
-    return BroadPhaseStressScenarioLayout{
-        totalBodyCount, columnCount, width, height, -0.5f * width, -0.5f * height,
-    };
+    return {totalBodyCount, columnCount, width, height, -0.5f * width, -0.5f * height};
 }
 
 Eigen::Vector2f calculateRigidBodyContainerSpawnPosition(const RigidBodyContainerLayout &layout,
                                                          const RigidBodyContainerScenarioSettings &settings,
                                                          const size_t spawnIndex)
 {
-    const size_t columnIndex = spawnIndex % layout.columnCount;
-    const size_t rowIndex = spawnIndex / layout.columnCount;
-    const float x = layout.left + settings.spawnMargin + (static_cast<float>(columnIndex) + 0.5f) * layout.cellSize;
-    const float y = layout.top + settings.spawnMargin + (static_cast<float>(rowIndex) + 0.5f) * layout.cellSize;
+    const Eigen::Vector2f base =
+        gridCellCenter(layout.left, layout.top, settings.spawnMargin, layout.cellSize, layout.columnCount, spawnIndex);
     const float xJitter = static_cast<float>(static_cast<int>(spawnIndex % 3) - 1) * 2.0f;
     const float yJitter = static_cast<float>(static_cast<int>(spawnIndex % 4) - 1) * 1.5f;
-    return Eigen::Vector2f(x + xJitter, y + yJitter);
-}
-
-Eigen::Vector2f calculateAddRemoveSpawnPosition(const AddRemoveScenarioLayout &layout,
-                                                const AddRemoveScenarioSettings &settings, const size_t slotIndex)
-{
-    const size_t columnIndex = slotIndex % layout.columnCount;
-    const size_t rowIndex = slotIndex / layout.columnCount;
-    const float x = layout.left + settings.spawnMargin + (static_cast<float>(columnIndex) + 0.5f) * layout.cellSize;
-    const float y = layout.top + settings.spawnMargin + (static_cast<float>(rowIndex) + 0.5f) * layout.cellSize;
-    return Eigen::Vector2f(x, y);
+    return {base.x() + xJitter, base.y() + yJitter};
 }
 
 Eigen::Vector2f calculateBroadPhaseStressSpawnPosition(const BroadPhaseStressScenarioLayout &layout,
@@ -485,19 +419,9 @@ Eigen::Vector2f calculateRigidBodyContainerInitialVelocity(const size_t spawnInd
 Eigen::Vector2f calculateBroadPhaseStressPhaseCenter(const BroadPhaseStressScenarioSettings &settings,
                                                      const size_t phaseIndex)
 {
-    switch (phaseIndex % 4)
-    {
-    case 0:
-        return Eigen::Vector2f(-settings.phaseOffset, -settings.phaseOffset);
-    case 1:
-        return Eigen::Vector2f(settings.phaseOffset, -settings.phaseOffset);
-    case 2:
-        return Eigen::Vector2f(-settings.phaseOffset, settings.phaseOffset);
-    case 3:
-        return Eigen::Vector2f(settings.phaseOffset, settings.phaseOffset);
-    }
-
-    return Eigen::Vector2f::Zero();
+    const float sx = (phaseIndex & 1u) ? settings.phaseOffset : -settings.phaseOffset;
+    const float sy = (phaseIndex & 2u) ? settings.phaseOffset : -settings.phaseOffset;
+    return {sx, sy};
 }
 
 float calculateRigidBodyContainerAngularVelocity(const size_t spawnIndex)
@@ -515,61 +439,28 @@ void createEnclosureWalls(platformator::Runtime &runtime, float cx, float cy, fl
     const float halfHeight = interiorHeight * 0.5f;
     const float horizontalWallWidth = interiorWidth + 2.0f * wallThickness;
     const float verticalWallHeight = interiorHeight + 2.0f * wallThickness;
-    const Eigen::Vector2f zeroVelocity = Eigen::Vector2f::Zero();
-
-    createBenchmarkBox(runtime, floorName, cx, cy + halfHeight + wallThickness * 0.5f + floorExtraOffset,
-                       horizontalWallWidth, wallThickness, STATIC, false, zeroVelocity, false, friction, restitution,
-                       0.0f, attachSprites);
-    createBenchmarkBox(runtime, ceilingName, cx, cy - halfHeight - wallThickness * 0.5f, horizontalWallWidth,
-                       wallThickness, STATIC, false, zeroVelocity, false, friction, restitution, 0.0f, attachSprites);
-    createBenchmarkBox(runtime, leftName, cx - halfWidth - wallThickness * 0.5f, cy, wallThickness, verticalWallHeight,
-                       STATIC, false, zeroVelocity, false, friction, restitution, 0.0f, attachSprites);
-    createBenchmarkBox(runtime, rightName, cx + halfWidth + wallThickness * 0.5f, cy, wallThickness, verticalWallHeight,
-                       STATIC, false, zeroVelocity, false, friction, restitution, 0.0f, attachSprites);
-}
-
-void createRigidBodyContainerWalls(platformator::Runtime &runtime, const RigidBodyContainerScenarioSettings &settings,
-                                   const RigidBodyContainerLayout &layout, const bool attachSprites)
-{
-    // Add a small floor margin (20.0f) to prevent initial overlaps with spawned bodies.
-    createEnclosureWalls(runtime, 0.0f, 0.0f, layout.interiorWidth, layout.interiorHeight, settings.wallThickness,
-                         20.0f, settings.friction, settings.restitution, attachSprites, "Container Floor",
-                         "Container Ceiling", "Container Left Wall", "Container Right Wall");
-}
-
-void printRigidBodyContainerScenarioDetails(const RigidBodyContainerScenarioSettings &settings,
-                                            const RigidBodyContainerLayout &layout)
-{
-    std::fprintf(stdout,
-                 "[Benchmark][Scenario] box_count=%d circle_count=%d container_width=%.1f container_height=%.1f\n",
-                 settings.boxCount, settings.circleCount, layout.interiorWidth, layout.interiorHeight);
-}
-
-void printBroadPhaseStressScenarioDetails(const BroadPhaseStressScenarioSettings &settings,
-                                          const BroadPhaseStressScenarioLayout &layout)
-{
-    std::fprintf(stdout,
-                 "[Benchmark][Scenario] body_count=%d cluster_width=%.1f cluster_height=%.1f phase_offset=%.1f\n",
-                 settings.bodyCount, layout.width, layout.height, settings.phaseOffset);
-}
-
-void printAddRemoveScenarioDetails(const AddRemoveScenarioSettings &settings, const AddRemoveScenarioLayout &layout)
-{
-    std::fprintf(stdout,
-                 "[Benchmark][Scenario] steady_count=%d add_count=%d remove_count=%d steady_box_count=%d "
-                 "steady_circle_count=%d grid_width=%.1f grid_height=%.1f body_type=%s trigger=%s moving=%s\n",
-                 settings.steadyBodyCount, settings.addCountPerFrame, settings.removeCountPerFrame,
-                 settings.steadyBoxCount, settings.steadyCircleCount, layout.width, layout.height,
-                 bodyTypeName(settings.bodyType), settings.isTrigger ? "true" : "false",
-                 settings.movingBodies ? "true" : "false");
+    const auto addWall = [&](const std::string &name, float x, float y, float w, float h) {
+        createBenchmarkBody(runtime, {.name = name,
+                                      .x = x,
+                                      .y = y,
+                                      .width = w,
+                                      .height = h,
+                                      .friction = friction,
+                                      .restitution = restitution,
+                                      .attachSprite = attachSprites});
+    };
+    addWall(floorName, cx, cy + halfHeight + wallThickness * 0.5f + floorExtraOffset, horizontalWallWidth,
+            wallThickness);
+    addWall(ceilingName, cx, cy - halfHeight - wallThickness * 0.5f, horizontalWallWidth, wallThickness);
+    addWall(leftName, cx - halfWidth - wallThickness * 0.5f, cy, wallThickness, verticalWallHeight);
+    addWall(rightName, cx + halfWidth + wallThickness * 0.5f, cy, wallThickness, verticalWallHeight);
 }
 
 void buildBroadPhaseScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options)
 {
     const int laneCount = std::max(1, options.broadPhaseElementCount);
     constexpr float laneStepY = 80.0f;
-    constexpr float laneWidth = 48.0f;
-    constexpr float laneHeight = 48.0f;
+    constexpr float laneSize = 48.0f;
     constexpr std::array<float, 16> startXPattern = {-1400.0f, 1470.0f, -1540.0f, 1610.0f, -1680.0f, 1750.0f,
                                                      -1820.0f, 1890.0f, -1960.0f, 2030.0f, -2100.0f, 2170.0f,
                                                      -2240.0f, 2310.0f, -2380.0f, 2450.0f};
@@ -583,10 +474,14 @@ void buildBroadPhaseScenario(platformator::Runtime &runtime, const BenchmarkRunn
     for (int laneIndex = 0; laneIndex < laneCount; ++laneIndex)
     {
         const size_t patternIndex = (static_cast<size_t>(laneIndex) + options.seed) % startXPattern.size();
-        createBenchmarkBox(
-            runtime, formatIndexedName("Lane Mover", static_cast<size_t>(laneIndex)), startXPattern[patternIndex],
-            laneStartY + static_cast<float>(laneIndex) * laneStepY, laneWidth, laneHeight, KINEMATIC, false,
-            Eigen::Vector2f(velocityXPattern[patternIndex], 0.0f), false, 0.0f, 0.0f, 0.0f, options.renderFrames);
+        createBenchmarkBody(runtime, {.name = formatIndexedName("Lane Mover", static_cast<size_t>(laneIndex)),
+                                      .x = startXPattern[patternIndex],
+                                      .y = laneStartY + static_cast<float>(laneIndex) * laneStepY,
+                                      .width = laneSize,
+                                      .height = laneSize,
+                                      .bodyType = KINEMATIC,
+                                      .velocity = {velocityXPattern[patternIndex], 0.0f},
+                                      .attachSprite = options.renderFrames});
     }
 }
 
@@ -597,7 +492,9 @@ void buildBroadPhaseStressScenario(platformator::Runtime &runtime, const Benchma
     state.movingBodies.reserve(state.layout.totalBodyCount);
     state.phaseIndex = options.seed % 4;
 
-    printBroadPhaseStressScenarioDetails(state.settings, state.layout);
+    std::fprintf(stdout,
+                 "[Benchmark][Scenario] body_count=%d cluster_width=%.1f cluster_height=%.1f phase_offset=%.1f\n",
+                 state.settings.bodyCount, state.layout.width, state.layout.height, state.settings.phaseOffset);
 
     const Eigen::Vector2f phaseCenter = calculateBroadPhaseStressPhaseCenter(state.settings, state.phaseIndex);
 
@@ -606,11 +503,13 @@ void buildBroadPhaseStressScenario(platformator::Runtime &runtime, const Benchma
         const Eigen::Vector2f position =
             phaseCenter + calculateBroadPhaseStressSpawnPosition(state.layout, state.settings, spawnIndex);
 
-        GameObject *object =
-            createBenchmarkBox(runtime, formatIndexedName("Dense Broad Mover", spawnIndex), position.x(), position.y(),
-                               state.settings.boxWidth, state.settings.boxHeight, STATIC, false,
-                               Eigen::Vector2f::Zero(), true, 0.0f, 0.0f, 0.0f, options.renderFrames);
-
+        GameObject *object = createBenchmarkBody(runtime, {.name = formatIndexedName("Dense Broad Mover", spawnIndex),
+                                                           .x = position.x(),
+                                                           .y = position.y(),
+                                                           .width = state.settings.boxWidth,
+                                                           .height = state.settings.boxHeight,
+                                                           .isTrigger = true,
+                                                           .attachSprite = options.renderFrames});
         if (BoxCollider *collider = object->getComponent<BoxCollider>())
         {
             collider->setCollisionMask(0);
@@ -620,51 +519,17 @@ void buildBroadPhaseStressScenario(platformator::Runtime &runtime, const Benchma
     }
 }
 
-void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState &state)
+std::vector<float> generateCenteredAxisPositions(const int count, const float extent)
 {
-    state.phaseIndex = (state.phaseIndex + 1) % 4;
-    const Eigen::Vector2f phaseCenter = calculateBroadPhaseStressPhaseCenter(state.settings, state.phaseIndex);
-
-    for (size_t spawnIndex = 0; spawnIndex < state.movingBodies.size(); ++spawnIndex)
-    {
-        GameObject *object = state.movingBodies[spawnIndex];
-
-        object->setPosition(phaseCenter +
-                            calculateBroadPhaseStressSpawnPosition(state.layout, state.settings, spawnIndex));
-    }
-}
-
-std::vector<float> generateCenteredAxisPositions(const int count, const float step, const float offset = 0.0f)
-{
+    const int clampedCount = std::max(1, count);
+    if (clampedCount == 1)
+        return {0.0f};
     std::vector<float> positions;
-    const int clampedCount = std::max(1, count);
     positions.reserve(static_cast<size_t>(clampedCount));
-
-    if (clampedCount == 1)
-    {
-        positions.push_back(offset);
-        return positions;
-    }
-
-    const float start = -0.5f * static_cast<float>(clampedCount - 1) * step + offset;
+    const float step = (2.0f * extent) / static_cast<float>(clampedCount - 1);
     for (int index = 0; index < clampedCount; ++index)
-    {
-        positions.push_back(start + static_cast<float>(index) * step);
-    }
-
+        positions.push_back(-extent + static_cast<float>(index) * step);
     return positions;
-}
-
-std::vector<float> generateCenteredAxisPositionsForExtent(const int count, const float extent,
-                                                          const float offset = 0.0f)
-{
-    const int clampedCount = std::max(1, count);
-    if (clampedCount == 1)
-    {
-        return {offset};
-    }
-
-    return generateCenteredAxisPositions(clampedCount, (2.0f * extent) / static_cast<float>(clampedCount - 1), offset);
 }
 
 NarrowPhaseScenarioLayout calculateNarrowPhaseScenarioLayout(const BenchmarkRunnerOptions &options)
@@ -674,10 +539,10 @@ NarrowPhaseScenarioLayout calculateNarrowPhaseScenarioLayout(const BenchmarkRunn
 
     // Use the exact same physics geometry for headless and rendered runs so --render
     // never alters collision topology.
-    layout.columnPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
-    layout.rowPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 125.0f);
-    layout.horizontalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
-    layout.verticalBandPositions = generateCenteredAxisPositionsForExtent(layout.elementCount, 140.0f);
+    layout.columnPositions = generateCenteredAxisPositions(layout.elementCount, 125.0f);
+    layout.rowPositions = generateCenteredAxisPositions(layout.elementCount, 125.0f);
+    layout.horizontalBandPositions = generateCenteredAxisPositions(layout.elementCount, 140.0f);
+    layout.verticalBandPositions = generateCenteredAxisPositions(layout.elementCount, 140.0f);
     layout.lineWidth = 360.0f;
     layout.lineHeight = 360.0f;
     return layout;
@@ -699,73 +564,64 @@ void buildNarrowPhaseScenario(platformator::Runtime &runtime, const BenchmarkRun
 
     for (size_t index = 0; index < layout.columnPositions.size(); ++index)
     {
-        createBenchmarkBox(runtime, formatIndexedName("Trigger Column", index), layout.columnPositions[index], 0.0f,
-                           layout.columnWidth, layout.lineHeight, STATIC, false, Eigen::Vector2f::Zero(), true, 0.0f,
-                           0.0f, 0.0f, options.renderFrames);
+        createBenchmarkBody(runtime, {.name = formatIndexedName("Trigger Column", index),
+                                      .x = layout.columnPositions[index],
+                                      .width = layout.columnWidth,
+                                      .height = layout.lineHeight,
+                                      .isTrigger = true,
+                                      .attachSprite = options.renderFrames});
     }
 
     for (size_t index = 0; index < layout.rowPositions.size(); ++index)
     {
-        createBenchmarkBox(runtime, formatIndexedName("Trigger Row", index), 0.0f, layout.rowPositions[index],
-                           layout.lineWidth, layout.rowHeight, STATIC, false, Eigen::Vector2f::Zero(), true, 0.0f, 0.0f,
-                           0.0f, options.renderFrames);
+        createBenchmarkBody(runtime, {.name = formatIndexedName("Trigger Row", index),
+                                      .y = layout.rowPositions[index],
+                                      .width = layout.lineWidth,
+                                      .height = layout.rowHeight,
+                                      .isTrigger = true,
+                                      .attachSprite = options.renderFrames});
     }
 
     for (size_t index = 0; index < layout.horizontalBandPositions.size(); ++index)
     {
-        state.horizontalBands.push_back(createBenchmarkBox(
-            runtime, formatIndexedName("Horizontal Band", index), 0.0f, layout.horizontalBandPositions[index],
-            layout.lineWidth, layout.bandThickness, KINEMATIC, false,
-            Eigen::Vector2f(0.0f, bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()]), true, 0.0f,
-            0.0f, 0.0f, options.renderFrames));
+        const float speed = bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()];
+        state.horizontalBands.push_back(createBenchmarkBody(runtime, {.name = formatIndexedName("Horizontal Band", index),
+                                                                      .y = layout.horizontalBandPositions[index],
+                                                                      .width = layout.lineWidth,
+                                                                      .height = layout.bandThickness,
+                                                                      .bodyType = KINEMATIC,
+                                                                      .velocity = {0.0f, speed},
+                                                                      .isTrigger = true,
+                                                                      .attachSprite = options.renderFrames}));
     }
 
     for (size_t index = 0; index < layout.verticalBandPositions.size(); ++index)
     {
-        state.verticalBands.push_back(createBenchmarkBox(
-            runtime, formatIndexedName("Vertical Band", index), layout.verticalBandPositions[index], 0.0f,
-            layout.bandThickness, layout.lineHeight, KINEMATIC, false,
-            Eigen::Vector2f(bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()], 0.0f), true, 0.0f,
-            0.0f, 0.0f, options.renderFrames));
-    }
-}
-
-void applyNarrowPhaseScenarioMotion(NarrowPhaseScenarioState &state)
-{
-    const float bound = state.bandBound;
-    for (GameObject *band : state.horizontalBands)
-    {
-        if (auto *body = band ? band->getComponent<Rigidbody>() : nullptr)
-        {
-            const float y = band->getPosition().y();
-            const Eigen::Vector2f velocity = body->getVelocity();
-            if ((y >= bound && velocity.y() > 0.0f) || (y <= -bound && velocity.y() < 0.0f))
-            {
-                body->setVelocity({velocity.x(), -velocity.y()});
-            }
-        }
-    }
-    for (GameObject *band : state.verticalBands)
-    {
-        if (auto *body = band ? band->getComponent<Rigidbody>() : nullptr)
-        {
-            const float x = band->getPosition().x();
-            const Eigen::Vector2f velocity = body->getVelocity();
-            if ((x >= bound && velocity.x() > 0.0f) || (x <= -bound && velocity.x() < 0.0f))
-            {
-                body->setVelocity({-velocity.x(), velocity.y()});
-            }
-        }
+        const float speed = bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()];
+        state.verticalBands.push_back(createBenchmarkBody(runtime, {.name = formatIndexedName("Vertical Band", index),
+                                                                    .x = layout.verticalBandPositions[index],
+                                                                    .width = layout.bandThickness,
+                                                                    .height = layout.lineHeight,
+                                                                    .bodyType = KINEMATIC,
+                                                                    .velocity = {speed, 0.0f},
+                                                                    .isTrigger = true,
+                                                                    .attachSprite = options.renderFrames}));
     }
 }
 
 void buildRigidBodyContainerScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
-                              const RigidBodyContainerScenarioSettings &settings, const RigidBodyContainerLayout &layout)
+                                     const RigidBodyContainerScenarioSettings &settings,
+                                     const RigidBodyContainerLayout &layout)
 {
     const bool attachSprites = options.renderFrames;
 
-    createRigidBodyContainerWalls(runtime, settings, layout, attachSprites);
-    printRigidBodyContainerScenarioDetails(settings, layout);
+    // Add a small floor margin (20.0f) to prevent initial overlaps with spawned bodies.
+    createEnclosureWalls(runtime, 0.0f, 0.0f, layout.interiorWidth, layout.interiorHeight, settings.wallThickness,
+                         20.0f, settings.friction, settings.restitution, attachSprites, "Container Floor",
+                         "Container Ceiling", "Container Left Wall", "Container Right Wall");
+    std::fprintf(stdout,
+                 "[Benchmark][Scenario] box_count=%d circle_count=%d container_width=%.1f container_height=%.1f\n",
+                 settings.boxCount, settings.circleCount, layout.interiorWidth, layout.interiorHeight);
 
     int spawnedBoxCount = 0;
     int spawnedCircleCount = 0;
@@ -774,28 +630,30 @@ void buildRigidBodyContainerScenario(platformator::Runtime &runtime, const Bench
     {
         const bool shouldSpawnBox =
             spawnedBoxCount < settings.boxCount && (spawnedCircleCount >= settings.circleCount || spawnIndex % 2 == 0);
-
         const Eigen::Vector2f position = calculateRigidBodyContainerSpawnPosition(layout, settings, spawnIndex);
-        const Eigen::Vector2f velocity = calculateRigidBodyContainerInitialVelocity(spawnIndex + options.seed);
-        const float angularVelocity = calculateRigidBodyContainerAngularVelocity(spawnIndex);
-
+        BenchmarkBodySpec spec{
+            .x = position.x(),
+            .y = position.y(),
+            .bodyType = DYNAMIC,
+            .gravity = true,
+            .velocity = calculateRigidBodyContainerInitialVelocity(spawnIndex + options.seed),
+            .friction = settings.friction,
+            .restitution = settings.restitution,
+            .angularVelocity = calculateRigidBodyContainerAngularVelocity(spawnIndex),
+            .attachSprite = attachSprites,
+        };
         if (shouldSpawnBox)
         {
-            createBenchmarkBox(runtime, formatIndexedName("Container Box", static_cast<size_t>(spawnedBoxCount)),
-                               position.x(), position.y(), settings.boxWidth, settings.boxHeight, DYNAMIC, true,
-                               velocity, false, settings.friction, settings.restitution, angularVelocity,
-                               attachSprites);
-            spawnedBoxCount++;
+            spec.name = formatIndexedName("Container Box", static_cast<size_t>(spawnedBoxCount++));
+            spec.width = settings.boxWidth;
+            spec.height = settings.boxHeight;
         }
         else
         {
-            createBenchmarkCircle(runtime,
-                                  formatIndexedName("Container Circle", static_cast<size_t>(spawnedCircleCount)),
-                                  position.x(), position.y(), settings.circleRadius, DYNAMIC, true, velocity, false,
-                                  settings.friction, settings.restitution, angularVelocity, attachSprites);
-            spawnedCircleCount++;
+            spec.name = formatIndexedName("Container Circle", static_cast<size_t>(spawnedCircleCount++));
+            spec.radius = settings.circleRadius;
         }
-
+        createBenchmarkBody(runtime, spec);
         spawnIndex++;
     }
 }
@@ -804,28 +662,32 @@ AddRemoveManagedBody spawnAddRemoveManagedBody(platformator::Runtime &runtime, A
                                                const size_t slotIndex, const bool attachSprites)
 {
     const AddRemoveScenarioSettings &settings = state.settings;
-    const Eigen::Vector2f position = calculateAddRemoveSpawnPosition(state.layout, settings, slotIndex);
-    const bool useBox = state.slotUsesBox[slotIndex];
+    const Eigen::Vector2f position = gridCellCenter(state.layout.left, state.layout.top, settings.spawnMargin,
+                                                    state.layout.cellSize, state.layout.columnCount, slotIndex);
     const size_t spawnIndex = state.spawnedBoxCount + state.spawnedCircleCount;
-    const Eigen::Vector2f velocity =
-        settings.movingBodies ? calculateAddRemoveInitialVelocity(spawnIndex + state.seed) : Eigen::Vector2f::Zero();
-
-    if (useBox)
-    {
-        return AddRemoveManagedBody{
-            createBenchmarkBox(runtime, formatIndexedName("Churn Box", state.spawnedBoxCount++), position.x(),
-                               position.y(), settings.boxWidth, settings.boxHeight, settings.bodyType, false, velocity,
-                               settings.isTrigger, settings.friction, settings.restitution, 0.0f, attachSprites),
-            slotIndex,
-        };
-    }
-
-    return AddRemoveManagedBody{
-        createBenchmarkCircle(runtime, formatIndexedName("Churn Circle", state.spawnedCircleCount++), position.x(),
-                              position.y(), settings.circleRadius, settings.bodyType, false, velocity,
-                              settings.isTrigger, settings.friction, settings.restitution, 0.0f, attachSprites),
-        slotIndex,
+    BenchmarkBodySpec spec{
+        .x = position.x(),
+        .y = position.y(),
+        .bodyType = settings.bodyType,
+        .velocity = settings.movingBodies ? calculateAddRemoveInitialVelocity(spawnIndex + state.seed)
+                                          : Eigen::Vector2f::Zero(),
+        .isTrigger = settings.isTrigger,
+        .friction = settings.friction,
+        .restitution = settings.restitution,
+        .attachSprite = attachSprites,
     };
+    if (state.slotUsesBox[slotIndex])
+    {
+        spec.name = formatIndexedName("Churn Box", state.spawnedBoxCount++);
+        spec.width = settings.boxWidth;
+        spec.height = settings.boxHeight;
+    }
+    else
+    {
+        spec.name = formatIndexedName("Churn Circle", state.spawnedCircleCount++);
+        spec.radius = settings.circleRadius;
+    }
+    return {createBenchmarkBody(runtime, spec), slotIndex};
 }
 
 void buildAddRemoveScenario(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options,
@@ -839,7 +701,13 @@ void buildAddRemoveScenario(platformator::Runtime &runtime, const BenchmarkRunne
     state.spawnedCircleCount = 0;
 
     const bool attachSprites = options.renderFrames;
-    printAddRemoveScenarioDetails(state.settings, state.layout);
+    std::fprintf(stdout,
+                 "[Benchmark][Scenario] steady_count=%d add_count=%d remove_count=%d steady_box_count=%d "
+                 "steady_circle_count=%d grid_width=%.1f grid_height=%.1f body_type=%s trigger=%s moving=%s\n",
+                 state.settings.steadyBodyCount, state.settings.addCountPerFrame, state.settings.removeCountPerFrame,
+                 state.settings.steadyBoxCount, state.settings.steadyCircleCount, state.layout.width,
+                 state.layout.height, bodyTypeName(state.settings.bodyType),
+                 state.settings.isTrigger ? "true" : "false", state.settings.movingBodies ? "true" : "false");
 
     for (size_t slotIndex = 0; slotIndex < static_cast<size_t>(state.settings.steadyBodyCount); ++slotIndex)
     {
@@ -847,52 +715,15 @@ void buildAddRemoveScenario(platformator::Runtime &runtime, const BenchmarkRunne
     }
 }
 
-void applyAddRemoveScenarioChurn(platformator::Runtime &runtime, AddRemoveScenarioState &state,
-                                 const bool attachSprites)
-{
-    const size_t removeCount =
-        std::min(static_cast<size_t>(state.settings.removeCountPerFrame), state.activeBodies.size());
-    for (size_t index = 0; index < removeCount; ++index)
-    {
-        const AddRemoveManagedBody removedBody = state.activeBodies.front();
-        state.activeBodies.pop_front();
-        runtime.destroyGameObject(removedBody.object);
-        state.freeSlotIndices.push_back(removedBody.slotIndex);
-    }
-
-    const size_t addCount =
-        std::min(static_cast<size_t>(state.settings.addCountPerFrame), state.freeSlotIndices.size());
-    for (size_t index = 0; index < addCount; ++index)
-    {
-        const size_t slotIndex = state.freeSlotIndices.back();
-        state.freeSlotIndices.pop_back();
-        state.activeBodies.push_back(spawnAddRemoveManagedBody(runtime, state, slotIndex, attachSprites));
-    }
-}
-
 class ContactObserver : public Behavior
 {
   public:
-    std::string getTypeName() const override
-    {
-        return "BenchmarkContactObserver";
-    }
-    void serialize(nlohmann::json &j) const override
-    {
-        j = nlohmann::json::object();
-    }
-    void deserialize(const nlohmann::json &) override
-    {
-    }
-    void resolveReferences(platformator::ReferenceResolver &) override
-    {
-    }
-    void onCollisionEnter(const Collision *, Collider *, double) override
-    {
-    }
-    void onCollisionExit(Collider *, double) override
-    {
-    }
+    std::string getTypeName() const override { return "BenchmarkContactObserver"; }
+    void serialize(nlohmann::json &j) const override { j = nlohmann::json::object(); }
+    void deserialize(const nlohmann::json &) override {}
+    void resolveReferences(platformator::ReferenceResolver &) override {}
+    void onCollisionEnter(const Collision *, Collider *, double) override {}
+    void onCollisionExit(Collider *, double) override {}
 };
 
 void buildPersistentContacts(platformator::Runtime &runtime, const BenchmarkRunnerOptions &options)
@@ -966,26 +797,31 @@ void buildIdealWorldScenario(platformator::Runtime &runtime, const BenchmarkRunn
              localIndex < static_cast<size_t>(IDEAL_WORLD_BODIES_PER_CHAMBER) && spawned < totalBodies;
              ++localIndex, ++spawned)
         {
-            const size_t bCol = localIndex % 5;
-            const size_t bRow = localIndex / 5;
             const float jitterX = static_cast<float>(static_cast<int>(spawned % 3) - 1) * 1.5f;
             const float jitterY = static_cast<float>(static_cast<int>(spawned % 4) - 1) * 1.0f;
-            const float bx = cx + (static_cast<float>(bCol) - 2.0f) * bodyStep + jitterX;
-            const float by = cy + (static_cast<float>(bRow) - 1.5f) * bodyStep + jitterY;
-            const Eigen::Vector2f velocity = calculateRigidBodyContainerInitialVelocity(spawned + options.seed);
-            const float angularVelocity = calculateRigidBodyContainerAngularVelocity(spawned);
-
+            BenchmarkBodySpec spec{
+                .x = cx + (static_cast<float>(localIndex % 5) - 2.0f) * bodyStep + jitterX,
+                .y = cy + (static_cast<float>(localIndex / 5) - 1.5f) * bodyStep + jitterY,
+                .bodyType = DYNAMIC,
+                .gravity = true,
+                .velocity = calculateRigidBodyContainerInitialVelocity(spawned + options.seed),
+                .friction = friction,
+                .restitution = restitution,
+                .angularVelocity = calculateRigidBodyContainerAngularVelocity(spawned),
+                .attachSprite = attachSprites,
+            };
             if (spawned % 2 == 0)
             {
-                createBenchmarkBox(runtime, formatIndexedName("Ideal Box", spawned), bx, by, boxSize, boxSize, DYNAMIC,
-                                   true, velocity, false, friction, restitution, angularVelocity, attachSprites);
+                spec.name = formatIndexedName("Ideal Box", spawned);
+                spec.width = boxSize;
+                spec.height = boxSize;
             }
             else
             {
-                createBenchmarkCircle(runtime, formatIndexedName("Ideal Circle", spawned), bx, by, circleRadius,
-                                      DYNAMIC, true, velocity, false, friction, restitution, angularVelocity,
-                                      attachSprites);
+                spec.name = formatIndexedName("Ideal Circle", spawned);
+                spec.radius = circleRadius;
             }
+            createBenchmarkBody(runtime, spec);
         }
     }
 }
@@ -998,10 +834,15 @@ void buildBox2DScenario(platformator::Runtime &runtime, const BenchmarkRunnerOpt
         platformator_detail::RuntimeAccess::physicsManager()->disableSleepingForBenchmark();
 
     const auto addBox = [&](float x, float y, float width, float height, BodyType type, float density = 1.0f) {
-        auto *body = createBenchmarkBox(runtime, "", x * box2dUnitsPerMeter, -y * box2dUnitsPerMeter,
-                                        width * box2dUnitsPerMeter, height * box2dUnitsPerMeter, type,
-                                        !smash && type == DYNAMIC, Eigen::Vector2f::Zero(), false, 0.6f, 0.0f, 0.0f,
-                                        options.renderFrames)->getComponent<Rigidbody>();
+        auto *body = createBenchmarkBody(runtime, {.x = x * box2dUnitsPerMeter,
+                                                   .y = -y * box2dUnitsPerMeter,
+                                                   .width = width * box2dUnitsPerMeter,
+                                                   .height = height * box2dUnitsPerMeter,
+                                                   .bodyType = type,
+                                                   .gravity = !smash && type == DYNAMIC,
+                                                   .friction = 0.6f,
+                                                   .attachSprite = options.renderFrames})
+                         ->getComponent<Rigidbody>();
         if (type == DYNAMIC)
             body->setMass(width * height * density);
         return body;
@@ -1046,6 +887,83 @@ void buildBox2DScenario(platformator::Runtime &runtime, const BenchmarkRunnerOpt
         platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
         for (auto *block : blocks)
             block->setIsSleeping(true);
+    }
+}
+} // namespace
+
+BenchmarkScenario parseScenario(const std::string &value)
+{
+    for (const auto &[scenario, name] : kScenarioNames)
+    {
+        if (value == name)
+            return scenario;
+    }
+    throw std::runtime_error("Unknown benchmark scenario: " + value);
+}
+
+const char *scenarioName(const BenchmarkScenario scenario)
+{
+    for (const auto &[entry, name] : kScenarioNames)
+    {
+        if (entry == scenario)
+            return name;
+    }
+    return "scene";
+}
+
+void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState &state)
+{
+    state.phaseIndex = (state.phaseIndex + 1) % 4;
+    const Eigen::Vector2f phaseCenter = calculateBroadPhaseStressPhaseCenter(state.settings, state.phaseIndex);
+
+    for (size_t spawnIndex = 0; spawnIndex < state.movingBodies.size(); ++spawnIndex)
+    {
+        state.movingBodies[spawnIndex]->setPosition(
+            phaseCenter + calculateBroadPhaseStressSpawnPosition(state.layout, state.settings, spawnIndex));
+    }
+}
+
+void applyNarrowPhaseScenarioMotion(NarrowPhaseScenarioState &state)
+{
+    const auto bounceBands = [bound = state.bandBound](const std::vector<GameObject *> &bands, int axis) {
+        for (GameObject *band : bands)
+        {
+            if (auto *body = band ? band->getComponent<Rigidbody>() : nullptr)
+            {
+                const float coord = band->getPosition()[axis];
+                Eigen::Vector2f velocity = body->getVelocity();
+                if ((coord >= bound && velocity[axis] > 0.0f) || (coord <= -bound && velocity[axis] < 0.0f))
+                {
+                    velocity[axis] = -velocity[axis];
+                    body->setVelocity(velocity);
+                }
+            }
+        }
+    };
+    bounceBands(state.horizontalBands, 1);
+    bounceBands(state.verticalBands, 0);
+}
+
+void applyAddRemoveScenarioChurn(platformator::Runtime &runtime, AddRemoveScenarioState &state,
+                                 const bool attachSprites)
+{
+    const size_t removeCount =
+        std::min(static_cast<size_t>(state.settings.removeCountPerFrame), state.activeBodies.size());
+    for (size_t index = 0; index < removeCount; ++index)
+    {
+        const AddRemoveManagedBody removedBody = state.activeBodies.front();
+        state.activeBodies.pop_front();
+        runtime.destroyGameObject(removedBody.object);
+        state.freeSlotIndices.push_back(removedBody.slotIndex);
+    }
+
+    const size_t addCount =
+        std::min(static_cast<size_t>(state.settings.addCountPerFrame), state.freeSlotIndices.size());
+    for (size_t index = 0; index < addCount; ++index)
+    {
+        const size_t slotIndex = state.freeSlotIndices.back();
+        state.freeSlotIndices.pop_back();
+        state.activeBodies.push_back(spawnAddRemoveManagedBody(runtime, state, slotIndex, attachSprites));
     }
 }
 

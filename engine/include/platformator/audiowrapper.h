@@ -9,13 +9,6 @@
 class AudioWrapper : public Asset
 {
 public:
-    // Owns one existing reference; use retain() to acquire a new reference.
-    using Reference = Asset::Reference<AudioWrapper>;
-    static Reference retain(AudioWrapper *audio)
-    {
-        return Asset::retain(audio);
-    }
-
     AudioWrapper(MIX_Audio *audio, const std::string &filePath);
     ~AudioWrapper() override;
 
@@ -26,6 +19,4 @@ protected:
 
 private:
     MIX_Audio *audio;
-
-    void destroyAudio();
 };

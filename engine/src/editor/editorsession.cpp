@@ -26,32 +26,12 @@ namespace platformator
 {
 namespace
 {
-constexpr std::size_t FrameMappingBytes = editor_session::EmbeddedFrameMappingBytes;
-constexpr std::size_t FrameSlotBytes = editor_session::EmbeddedFrameSlotBytes;
-constexpr std::size_t FrameWidth = static_cast<std::size_t>(editor_session::EmbeddedFrameWidth);
-constexpr std::size_t FrameHeight = static_cast<std::size_t>(editor_session::EmbeddedFrameHeight);
-constexpr std::size_t FrameStride = editor_session::EmbeddedFrameStride;
 constexpr std::size_t ReadChunkBytes = 16U * 1024U;
 constexpr auto MinimumCaptureInterval = std::chrono::microseconds(
     (1'000'000 + editor_session::EmbeddedFrameMaxHz - 1) / editor_session::EmbeddedFrameMaxHz);
 constexpr std::size_t ReservedFrameMessages = 8;
 constexpr std::size_t ReservedFrameBytes = 16U * 1024U;
 constexpr std::size_t FrameReadyEventHeadroomBytes = 1024;
-
-bool readOptionalInt(const nlohmann::json &body, const char *key, int defaultValue, int &out)
-{
-    return platformator_detail::readOptionalJsonInt(body, key, defaultValue, out);
-}
-
-bool readOptionalFloat(const nlohmann::json &body, const char *key, float defaultValue, float &out)
-{
-    return platformator_detail::readOptionalJsonFloat(body, key, defaultValue, out);
-}
-
-bool readOptionalBool(const nlohmann::json &body, const char *key, bool defaultValue, bool &out)
-{
-    return platformator_detail::readOptionalJsonBool(body, key, defaultValue, out);
-}
 
 #if !defined(_WIN32)
 std::string system_error(const char *operation, int error)
@@ -90,14 +70,14 @@ void *validate_and_map_frame_descriptor(int mappingFd, std::size_t &outMappingBy
     if (descriptorFlags < 0 || statusFlags < 0 || ::fstat(mappingFd, &status) != 0)
         throw std::invalid_argument(system_error("cannot inspect session frame mapping", errno));
     if ((statusFlags & O_ACCMODE) != O_RDWR || !S_ISREG(status.st_mode) ||
-        status.st_size < 0 || static_cast<std::uint64_t>(status.st_size) != FrameMappingBytes)
+        status.st_size < 0 || static_cast<std::uint64_t>(status.st_size) != editor_session::EmbeddedFrameMappingBytes)
         throw std::invalid_argument("frame mapping descriptor must name exactly two 640x360 RGBA8 slots");
     if (::fcntl(mappingFd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
         throw std::runtime_error(system_error("cannot make frame mapping close-on-exec", errno));
-    void *address = ::mmap(nullptr, FrameMappingBytes, PROT_READ | PROT_WRITE, MAP_SHARED, mappingFd, 0);
+    void *address = ::mmap(nullptr, editor_session::EmbeddedFrameMappingBytes, PROT_READ | PROT_WRITE, MAP_SHARED, mappingFd, 0);
     if (address == MAP_FAILED)
         throw std::runtime_error(system_error("cannot map editor-session frame slots", errno));
-    outMappingBytes = FrameMappingBytes;
+    outMappingBytes = editor_session::EmbeddedFrameMappingBytes;
     return address;
 }
 
@@ -474,9 +454,9 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         int scancode = 0;
         int keycode = 0;
         int modifiers = 0;
-        if (!readOptionalInt(message.body, "scancode", 0, scancode) ||
-            !readOptionalInt(message.body, "keycode", 0, keycode) ||
-            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode <= 0 ||
+        if (!platformator_detail::readOptionalJsonInt(message.body, "scancode", 0, scancode) ||
+            !platformator_detail::readOptionalJsonInt(message.body, "keycode", 0, keycode) ||
+            !platformator_detail::readOptionalJsonInt(message.body, "modifiers", 0, modifiers) || scancode <= 0 ||
             scancode >= SDL_SCANCODE_COUNT || modifiers < 0 || modifiers > 0xFFFF)
         {
             fail("malformed key input request", runtimeSerial);
@@ -515,7 +495,8 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         }
         float x = 0.0f;
         float y = 0.0f;
-        if (!readOptionalFloat(message.body, "x", 0.0f, x) || !readOptionalFloat(message.body, "y", 0.0f, y))
+        if (!platformator_detail::readOptionalJsonFloat(message.body, "x", 0.0f, x) ||
+            !platformator_detail::readOptionalJsonFloat(message.body, "y", 0.0f, y))
         {
             fail("malformed mouse_move input request", runtimeSerial);
             return false;
@@ -542,9 +523,10 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         bool down = true;
         float x = 0.0f;
         float y = 0.0f;
-        if (!readOptionalInt(message.body, "button", 1, button) || button < 1 || button > 255 ||
-            !readOptionalBool(message.body, "down", true, down) || !readOptionalFloat(message.body, "x", 0.0f, x) ||
-            !readOptionalFloat(message.body, "y", 0.0f, y))
+        if (!platformator_detail::readOptionalJsonInt(message.body, "button", 1, button) || button < 1 || button > 255 ||
+            !platformator_detail::readOptionalJsonBool(message.body, "down", true, down) ||
+            !platformator_detail::readOptionalJsonFloat(message.body, "x", 0.0f, x) ||
+            !platformator_detail::readOptionalJsonFloat(message.body, "y", 0.0f, y))
         {
             fail("malformed mouse_button input request", runtimeSerial);
             return false;
@@ -679,105 +661,83 @@ std::optional<std::size_t> EditorSessionService::find_available_frame_slot(
 }
 
 bool EditorSessionService::readback_frame_to_slot(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer,
-                                                  int width, int height, std::size_t slotIndex) noexcept
+                                                  int width, int height, std::size_t slotIndex)
 {
-    try
+    using namespace editor_session;
+    int outputWidth = 0;
+    int outputHeight = 0;
+    if (width != EmbeddedFrameWidth || height != EmbeddedFrameHeight ||
+        !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight) ||
+        outputWidth != EmbeddedFrameWidth || outputHeight != EmbeddedFrameHeight)
     {
-        int outputWidth = 0;
-        int outputHeight = 0;
-        if (width != static_cast<int>(FrameWidth) || height != static_cast<int>(FrameHeight) ||
-            !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight) ||
-            outputWidth != static_cast<int>(FrameWidth) || outputHeight != static_cast<int>(FrameHeight))
-        {
-            fail("session renderer output is not exactly 640x360", runtimeSerial);
-            return false;
-        }
-        if (mappingAddress_ == nullptr || mappingBytes_ != FrameMappingBytes || nextFrameSequence_ == 0)
-        {
-            fail("session frame mapping or sequence is unavailable", runtimeSerial);
-            return false;
-        }
-
-        using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
-        SurfacePtr readback(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
-        if (!readback || readback->w != static_cast<int>(FrameWidth) || readback->h != static_cast<int>(FrameHeight) ||
-            readback->pixels == nullptr)
-        {
-            fail(std::string("session frame readback failed: ") + SDL_GetError(), runtimeSerial);
-            return false;
-        }
-        if (!SDL_LockSurface(readback.get()))
-        {
-            fail(std::string("session frame readback could not be locked: ") + SDL_GetError(), runtimeSerial);
-            return false;
-        }
-
-        auto *destination = static_cast<std::byte *>(mappingAddress_) + slotIndex * FrameSlotBytes;
-        bool converted = true;
-        if (readback->format == SDL_PIXELFORMAT_RGBA32 && readback->pitch >= static_cast<int>(FrameStride))
-        {
-            const auto *source = static_cast<const std::byte *>(readback->pixels);
-            for (std::size_t row = 0; row < FrameHeight; ++row)
-                std::copy_n(source + row * static_cast<std::size_t>(readback->pitch), FrameStride,
-                            destination + row * FrameStride);
-        }
-        else
-        {
-            converted = SDL_ConvertPixels(static_cast<int>(FrameWidth), static_cast<int>(FrameHeight), readback->format,
-                                          readback->pixels, readback->pitch, SDL_PIXELFORMAT_RGBA32, destination,
-                                          static_cast<int>(FrameStride));
-        }
-        SDL_UnlockSurface(readback.get());
-        readback.reset();
-        if (!converted)
-        {
-            fail("session readback could not be converted to bounded RGBA8 pixels", runtimeSerial);
-            return false;
-        }
-        std::atomic_thread_fence(std::memory_order_release);
-        return true;
-    }
-    catch (const std::exception &error)
-    {
-        fail(error.what(), runtimeSerial);
+        fail("session renderer output is not exactly 640x360", runtimeSerial);
         return false;
     }
-    catch (...)
+    if (mappingAddress_ == nullptr || mappingBytes_ != EmbeddedFrameMappingBytes || nextFrameSequence_ == 0)
     {
-        fail("unknown failure during session frame readback", runtimeSerial);
+        fail("session frame mapping or sequence is unavailable", runtimeSerial);
         return false;
     }
+
+    using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+    SurfacePtr readback(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
+    if (!readback || readback->w != EmbeddedFrameWidth || readback->h != EmbeddedFrameHeight ||
+        readback->pixels == nullptr)
+    {
+        fail(std::string("session frame readback failed: ") + SDL_GetError(), runtimeSerial);
+        return false;
+    }
+    if (!SDL_LockSurface(readback.get()))
+    {
+        fail(std::string("session frame readback could not be locked: ") + SDL_GetError(), runtimeSerial);
+        return false;
+    }
+
+    auto *destination = static_cast<std::byte *>(mappingAddress_) + slotIndex * EmbeddedFrameSlotBytes;
+    bool converted = true;
+    if (readback->format == SDL_PIXELFORMAT_RGBA32 && readback->pitch >= static_cast<int>(EmbeddedFrameStride))
+    {
+        const auto *source = static_cast<const std::byte *>(readback->pixels);
+        for (std::size_t row = 0; row < static_cast<std::size_t>(EmbeddedFrameHeight); ++row)
+            std::copy_n(source + row * static_cast<std::size_t>(readback->pitch), EmbeddedFrameStride,
+                        destination + row * EmbeddedFrameStride);
+    }
+    else
+    {
+        converted = SDL_ConvertPixels(EmbeddedFrameWidth, EmbeddedFrameHeight, readback->format,
+                                      readback->pixels, readback->pitch, SDL_PIXELFORMAT_RGBA32, destination,
+                                      static_cast<int>(EmbeddedFrameStride));
+    }
+    SDL_UnlockSurface(readback.get());
+    readback.reset();
+    if (!converted)
+    {
+        fail("session readback could not be converted to bounded RGBA8 pixels", runtimeSerial);
+        return false;
+    }
+    std::atomic_thread_fence(std::memory_order_release);
+    return true;
 }
 
 void EditorSessionService::publish_frame_ready(std::uint64_t runtimeSerial, std::size_t slotIndex,
-                                               std::chrono::steady_clock::time_point now) noexcept
+                                               std::chrono::steady_clock::time_point now)
 {
-    try
-    {
-        const std::uint64_t frameSequence = nextFrameSequence_;
-        const bool queued = enqueue_event(
-            "frame_ready",
-            nlohmann::json{{"slot", slotIndex}, {"frame_sequence", frameSequence},
-                           {"width", FrameWidth}, {"height", FrameHeight},
-                           {"stride", FrameStride}, {"format", "rgba8"}},
-            runtimeSerial, false);
-        if (!queued)
-            return;
+    const std::uint64_t frameSequence = nextFrameSequence_;
+    const bool queued = enqueue_event(
+        "frame_ready",
+        nlohmann::json{{"slot", slotIndex}, {"frame_sequence", frameSequence},
+                       {"width", editor_session::EmbeddedFrameWidth},
+                       {"height", editor_session::EmbeddedFrameHeight},
+                       {"stride", editor_session::EmbeddedFrameStride}, {"format", "rgba8"}},
+        runtimeSerial, false);
+    if (!queued)
+        return;
 
-        frameSlotSequences_[slotIndex] = frameSequence;
-        nextFrameSequence_ =
-            frameSequence == std::numeric_limits<std::uint64_t>::max() ? 0 : frameSequence + 1;
-        lastFrameCapture_ = now;
-        flush_events();
-    }
-    catch (const std::exception &error)
-    {
-        fail(error.what(), runtimeSerial);
-    }
-    catch (...)
-    {
-        fail("unknown failure publishing session frame", runtimeSerial);
-    }
+    frameSlotSequences_[slotIndex] = frameSequence;
+    nextFrameSequence_ =
+        frameSequence == std::numeric_limits<std::uint64_t>::max() ? 0 : frameSequence + 1;
+    lastFrameCapture_ = now;
+    flush_events();
 }
 
 void EditorSessionService::capture_frame(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer,

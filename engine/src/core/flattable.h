@@ -17,8 +17,8 @@ namespace platformator_detail
 template <typename Slot, typename Traits, size_t InitialCapacity = 8, size_t MaxRetainedClearCapacity = SIZE_MAX>
 class FlatHashTable
 {
-    static_assert(InitialCapacity >= 2 && std::has_single_bit(InitialCapacity),
-                  "InitialCapacity must be a power of two >= 2");
+    static_assert(InitialCapacity >= 4 && std::has_single_bit(InitialCapacity),
+                  "InitialCapacity must be a power of two >= 4");
 
   public:
     using Key = typename Traits::KeyType;
@@ -68,12 +68,6 @@ class FlatHashTable
         }
         const Slot &slot = slots[findSlot(key)];
         return Traits::isEmpty(slot) ? nullptr : &slot;
-    }
-
-    template <typename MakeSlot>
-    bool tryInsert(const Key &key, MakeSlot &&makeSlot)
-    {
-        return emplaceIfAbsent(key, std::forward<MakeSlot>(makeSlot)) != nullptr;
     }
 
     template <typename MakeSlot, typename OnExisting>

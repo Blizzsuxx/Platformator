@@ -196,9 +196,18 @@ __attribute__((target("avx2,fma"))) inline void finalizeWideEffectiveMasses8AVX2
 
 template <typename BodyStateT, float BodyStateT::*FirstField>
 __attribute__((target("avx2,fma"))) inline void gatherBodyVec4x8AVX2(const uint32_t idx[8], const BodyStateT *bodies,
-                                                                     __m256 &c0, __m256 &c1, __m256 &c2,
-                                                                     __m256 &c3) noexcept
+                                                                     uint8_t readMask, __m256 &c0, __m256 &c1,
+                                                                     __m256 &c2, __m256 &c3) noexcept
 {
+    if (readMask == 0)
+    {
+        c0 = _mm256_setzero_ps();
+        c1 = _mm256_setzero_ps();
+        c2 = _mm256_setzero_ps();
+        c3 = _mm256_setzero_ps();
+        return;
+    }
+
     const __m256 r0 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_load_ps(&(bodies[idx[0]].*FirstField))),
                                            _mm_load_ps(&(bodies[idx[4]].*FirstField)), 1);
     const __m256 r1 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_load_ps(&(bodies[idx[1]].*FirstField))),
@@ -224,15 +233,7 @@ __attribute__((target("avx2,fma"))) inline void gatherBodyVels8AVX2(const uint32
                                                                     uint8_t readMask, __m256 &vx, __m256 &vy,
                                                                     __m256 &w, __m256 &invM) noexcept
 {
-    if (readMask == 0)
-    {
-        vx = _mm256_setzero_ps();
-        vy = _mm256_setzero_ps();
-        w = _mm256_setzero_ps();
-        invM = _mm256_setzero_ps();
-        return;
-    }
-    gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::vx>(idx, bodies, vx, vy, w, invM);
+    gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::vx>(idx, bodies, readMask, vx, vy, w, invM);
 }
 
 template <typename BodyStateT>
@@ -240,15 +241,22 @@ __attribute__((target("avx2,fma"))) inline void gatherBodyDeltas8AVX2(const uint
                                                                       uint8_t readMask, __m256 &dpX, __m256 &dpY,
                                                                       __m256 &dAngle, __m256 &invI) noexcept
 {
-    if (readMask == 0)
-    {
-        dpX = _mm256_setzero_ps();
-        dpY = _mm256_setzero_ps();
-        dAngle = _mm256_setzero_ps();
-        invI = _mm256_setzero_ps();
-        return;
-    }
-    gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::dpX>(idx, bodies, dpX, dpY, dAngle, invI);
+    gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::dpX>(idx, bodies, readMask, dpX, dpY, dAngle, invI);
+}
+
+template <typename BodyStateT, bool Masked>
+__attribute__((target("avx2,fma"), always_inline)) inline void storeScatteredRows8AVX2(
+    const uint32_t idx[8], BodyStateT *bodies, __m256 row04, __m256 row15, __m256 row26, __m256 row37,
+    uint8_t writeMask) noexcept
+{
+    if (!Masked || (writeMask & (1u << 0))) _mm_store_ps(&bodies[idx[0]].vx, _mm256_castps256_ps128(row04));
+    if (!Masked || (writeMask & (1u << 1))) _mm_store_ps(&bodies[idx[1]].vx, _mm256_castps256_ps128(row15));
+    if (!Masked || (writeMask & (1u << 2))) _mm_store_ps(&bodies[idx[2]].vx, _mm256_castps256_ps128(row26));
+    if (!Masked || (writeMask & (1u << 3))) _mm_store_ps(&bodies[idx[3]].vx, _mm256_castps256_ps128(row37));
+    if (!Masked || (writeMask & (1u << 4))) _mm_store_ps(&bodies[idx[4]].vx, _mm256_extractf128_ps(row04, 1));
+    if (!Masked || (writeMask & (1u << 5))) _mm_store_ps(&bodies[idx[5]].vx, _mm256_extractf128_ps(row15, 1));
+    if (!Masked || (writeMask & (1u << 6))) _mm_store_ps(&bodies[idx[6]].vx, _mm256_extractf128_ps(row26, 1));
+    if (!Masked || (writeMask & (1u << 7))) _mm_store_ps(&bodies[idx[7]].vx, _mm256_extractf128_ps(row37, 1));
 }
 
 template <typename BodyStateT>
@@ -273,25 +281,12 @@ __attribute__((target("avx2,fma"))) inline void scatterBodyVels8AVX2(const uint3
 
     if (writeMask == 0xFFu)
     {
-        _mm_store_ps(&bodies[idx[0]].vx, _mm256_castps256_ps128(row04));
-        _mm_store_ps(&bodies[idx[1]].vx, _mm256_castps256_ps128(row15));
-        _mm_store_ps(&bodies[idx[2]].vx, _mm256_castps256_ps128(row26));
-        _mm_store_ps(&bodies[idx[3]].vx, _mm256_castps256_ps128(row37));
-        _mm_store_ps(&bodies[idx[4]].vx, _mm256_extractf128_ps(row04, 1));
-        _mm_store_ps(&bodies[idx[5]].vx, _mm256_extractf128_ps(row15, 1));
-        _mm_store_ps(&bodies[idx[6]].vx, _mm256_extractf128_ps(row26, 1));
-        _mm_store_ps(&bodies[idx[7]].vx, _mm256_extractf128_ps(row37, 1));
-        return;
+        storeScatteredRows8AVX2<BodyStateT, false>(idx, bodies, row04, row15, row26, row37, writeMask);
     }
-
-    if (writeMask & (1u << 0)) _mm_store_ps(&bodies[idx[0]].vx, _mm256_castps256_ps128(row04));
-    if (writeMask & (1u << 1)) _mm_store_ps(&bodies[idx[1]].vx, _mm256_castps256_ps128(row15));
-    if (writeMask & (1u << 2)) _mm_store_ps(&bodies[idx[2]].vx, _mm256_castps256_ps128(row26));
-    if (writeMask & (1u << 3)) _mm_store_ps(&bodies[idx[3]].vx, _mm256_castps256_ps128(row37));
-    if (writeMask & (1u << 4)) _mm_store_ps(&bodies[idx[4]].vx, _mm256_extractf128_ps(row04, 1));
-    if (writeMask & (1u << 5)) _mm_store_ps(&bodies[idx[5]].vx, _mm256_extractf128_ps(row15, 1));
-    if (writeMask & (1u << 6)) _mm_store_ps(&bodies[idx[6]].vx, _mm256_extractf128_ps(row26, 1));
-    if (writeMask & (1u << 7)) _mm_store_ps(&bodies[idx[7]].vx, _mm256_extractf128_ps(row37, 1));
+    else
+    {
+        storeScatteredRows8AVX2<BodyStateT, true>(idx, bodies, row04, row15, row26, row37, writeMask);
+    }
 }
 
 template <typename BodyStateT>

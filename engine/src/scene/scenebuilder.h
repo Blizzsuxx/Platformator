@@ -5,7 +5,7 @@
 #include <unordered_set>
 #include <vector>
 #include <json.hpp>
-#include "core/flatidmap.h"
+#include "core/flatmap.h"
 #include "scene/referenceresolver.h"
 
 class GameManager;

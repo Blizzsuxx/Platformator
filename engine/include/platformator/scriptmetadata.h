@@ -122,323 +122,119 @@ nlohmann::json script_descriptor_json(const ScriptDescriptor &descriptor);
 
 namespace metadata_detail
 {
-// ============================================================================
-// Field Descriptor Traits (editor schema)
-// ============================================================================
+template <typename T> struct IsBoundedSequence : std::false_type {};
+template <typename T, typename A> struct IsBoundedSequence<std::vector<T, A>> : std::true_type {};
+template <typename T, typename A> struct IsBoundedSequence<std::deque<T, A>> : std::true_type {};
+template <typename T, typename A> struct IsBoundedSequence<std::list<T, A>> : std::true_type {};
+template <typename T, std::size_t N> struct IsBoundedSequence<std::array<T, N>> : std::true_type {};
 
-template <ScriptFieldKind Kind> struct SimpleScriptFieldTraits
-{
-    static constexpr ScriptFieldKind kind = Kind;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        return {std::string(name), kind};
-    }
-};
+template <typename T> struct IsOptional : std::false_type {};
+template <typename T> struct IsOptional<std::optional<T>> : std::true_type { using Inner = T; };
 
-template <typename T, typename Enable = void>
-struct ScriptFieldTraits : SimpleScriptFieldTraits<ScriptFieldKind::OpaqueJson>
-{
-};
+template <typename T> struct IsObjectReference : std::false_type {};
+template <typename T> struct IsObjectReference<::ObjectReference<T>> : std::true_type { using Target = T; };
 
-template <> struct ScriptFieldTraits<bool> : SimpleScriptFieldTraits<ScriptFieldKind::Boolean>
-{
-};
+template <typename T> struct IsAssetReference : std::false_type {};
+template <typename T> struct IsAssetReference<::AssetReference<T>> : std::true_type { using Target = T; };
 
-template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>>>
+template <typename T> constexpr std::pair<std::string_view, std::string_view> object_type_names() noexcept
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::SignedInteger;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.minimum = std::to_string(static_cast<std::int64_t>(std::numeric_limits<T>::lowest()));
-        descriptor.maximum = std::to_string(static_cast<std::int64_t>(std::numeric_limits<T>::max()));
-        return descriptor;
-    }
-};
+    if constexpr (std::is_same_v<T, GameObject>) return {"GameObject", "game_object"};
+    else if constexpr (std::is_same_v<T, Component>) return {"Component", "component"};
+    else if constexpr (std::is_same_v<T, Camera>) return {"Camera", "camera"};
+    else if constexpr (std::is_same_v<T, Collider>) return {"Collider", "collider"};
+    else if constexpr (std::is_same_v<T, BoxCollider>) return {"BoxCollider", "box_collider"};
+    else if constexpr (std::is_same_v<T, CircleCollider>) return {"CircleCollider", "circle_collider"};
+    else if constexpr (std::is_same_v<T, Rigidbody>) return {"Rigidbody", "rigidbody"};
+    else if constexpr (std::is_same_v<T, Sprite>) return {"Sprite", "sprite"};
+    else if constexpr (std::is_same_v<T, Animator>) return {"Animator", "animator"};
+    else if constexpr (std::is_same_v<T, Audio>) return {"Audio", "audio"};
+    else if constexpr (std::is_same_v<T, ScriptComponent>) return {"ScriptComponent", "script_component"};
+    else return {"unknown", "object"};
+}
 
-template <typename T>
-struct ScriptFieldTraits<T, std::enable_if_t<std::is_integral_v<T> && std::is_unsigned_v<T> &&
-                                              !std::is_same_v<T, bool>>>
+template <typename T> constexpr std::string_view asset_target_name() noexcept
 {
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::UnsignedInteger;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.minimum = "0";
-        descriptor.maximum = std::to_string(static_cast<std::uint64_t>(std::numeric_limits<T>::max()));
-        return descriptor;
-    }
-};
-
-template <typename T>
-struct ScriptFieldTraits<T, std::enable_if_t<std::is_floating_point_v<T>>>
-    : SimpleScriptFieldTraits<ScriptFieldKind::Number>
-{
-};
-
-template <> struct ScriptFieldTraits<std::string> : SimpleScriptFieldTraits<ScriptFieldKind::String>
-{
-};
+    if constexpr (std::is_same_v<T, TextureWrapper>) return "Texture";
+    else if constexpr (std::is_same_v<T, AudioWrapper>) return "Audio";
+    else if constexpr (std::is_same_v<T, AnimationClip>) return "AnimationClip";
+    else if constexpr (std::is_same_v<T, Template>) return "Template";
+    else return "Asset";
+}
 
 template <typename T> std::vector<ScriptEnumValue> known_enum_values()
 {
-    return {};
+    if constexpr (std::is_same_v<T, BodyType>)
+        return {{"DYNAMIC", DYNAMIC}, {"STATIC", STATIC}, {"KINEMATIC", KINEMATIC}};
+    else if constexpr (std::is_same_v<T, SDL_FlipMode>)
+        return {{"NONE", SDL_FLIP_NONE}, {"HORIZONTAL", SDL_FLIP_HORIZONTAL},
+                {"VERTICAL", SDL_FLIP_VERTICAL}, {"HORIZONTAL_AND_VERTICAL", SDL_FLIP_HORIZONTAL_AND_VERTICAL}};
+    else
+        return {};
 }
 
-template <> inline std::vector<ScriptEnumValue> known_enum_values<BodyType>()
+template <typename T> constexpr ScriptFieldKind script_field_kind() noexcept
 {
-    return {{"DYNAMIC", DYNAMIC}, {"STATIC", STATIC}, {"KINEMATIC", KINEMATIC}};
+    using V = std::remove_cvref_t<T>;
+    if constexpr (std::is_same_v<V, bool>) return ScriptFieldKind::Boolean;
+    else if constexpr (std::is_integral_v<V> && std::is_signed_v<V>) return ScriptFieldKind::SignedInteger;
+    else if constexpr (std::is_integral_v<V> && std::is_unsigned_v<V>) return ScriptFieldKind::UnsignedInteger;
+    else if constexpr (std::is_floating_point_v<V>) return ScriptFieldKind::Number;
+    else if constexpr (std::is_same_v<V, std::string>) return ScriptFieldKind::String;
+    else if constexpr (std::is_enum_v<V>) return ScriptFieldKind::Enum;
+    else if constexpr (std::is_same_v<V, Eigen::Vector2f>) return ScriptFieldKind::Vector2;
+    else if constexpr (std::is_same_v<V, SDL_FRect>) return ScriptFieldKind::Rectangle;
+    else if constexpr (IsBoundedSequence<V>::value) return ScriptFieldKind::Array;
+    else if constexpr (IsOptional<V>::value) return ScriptFieldKind::Optional;
+    else if constexpr (IsObjectReference<V>::value) return ScriptFieldKind::ObjectReference;
+    else if constexpr (IsAssetReference<V>::value) return ScriptFieldKind::AssetReference;
+    else return ScriptFieldKind::OpaqueJson;
 }
 
-template <> inline std::vector<ScriptEnumValue> known_enum_values<SDL_FlipMode>()
+template <typename T> ScriptFieldDescriptor describe_field(std::string_view name)
 {
-    return {{"NONE", SDL_FLIP_NONE}, {"HORIZONTAL", SDL_FLIP_HORIZONTAL},
-            {"VERTICAL", SDL_FLIP_VERTICAL}, {"HORIZONTAL_AND_VERTICAL", SDL_FLIP_HORIZONTAL_AND_VERTICAL}};
+    using V = std::remove_cvref_t<T>;
+    ScriptFieldDescriptor d{std::string(name), script_field_kind<V>()};
+    if constexpr (std::is_integral_v<V> && !std::is_same_v<V, bool>)
+    {
+        if constexpr (std::is_signed_v<V>)
+        {
+            d.minimum = std::to_string(static_cast<std::int64_t>(std::numeric_limits<V>::lowest()));
+            d.maximum = std::to_string(static_cast<std::int64_t>(std::numeric_limits<V>::max()));
+        }
+        else
+        {
+            d.minimum = "0";
+            d.maximum = std::to_string(static_cast<std::uint64_t>(std::numeric_limits<V>::max()));
+        }
+    }
+    else if constexpr (std::is_enum_v<V>)
+        d.enumValues = known_enum_values<V>();
+    else if constexpr (IsBoundedSequence<V>::value)
+        d.element = std::make_shared<ScriptFieldDescriptor>(describe_field<typename V::value_type>("element"));
+    else if constexpr (IsOptional<V>::value)
+    {
+        d.nullable = true;
+        d.element = std::make_shared<ScriptFieldDescriptor>(describe_field<typename IsOptional<V>::Inner>("value"));
+    }
+    else if constexpr (IsObjectReference<V>::value)
+    {
+        d.targetType = object_type_names<typename IsObjectReference<V>::Target>().first;
+        d.nullable = true;
+    }
+    else if constexpr (IsAssetReference<V>::value)
+    {
+        d.targetType = asset_target_name<typename IsAssetReference<V>::Target>();
+        d.nullable = true;
+    }
+    return d;
 }
-
-template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<std::is_enum_v<T>>>
-{
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Enum;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.enumValues = known_enum_values<T>();
-        return descriptor;
-    }
-};
-
-template <> struct ScriptFieldTraits<Eigen::Vector2f> : SimpleScriptFieldTraits<ScriptFieldKind::Vector2>
-{
-};
-
-template <> struct ScriptFieldTraits<SDL_FRect> : SimpleScriptFieldTraits<ScriptFieldKind::Rectangle>
-{
-};
-
-template <typename T> struct IsBoundedSequence : std::false_type
-{
-};
-template <typename T, typename Allocator>
-struct IsBoundedSequence<std::vector<T, Allocator>> : std::true_type
-{
-};
-template <typename T, typename Allocator>
-struct IsBoundedSequence<std::deque<T, Allocator>> : std::true_type
-{
-};
-template <typename T, typename Allocator>
-struct IsBoundedSequence<std::list<T, Allocator>> : std::true_type
-{
-};
-template <typename T, std::size_t Size>
-struct IsBoundedSequence<std::array<T, Size>> : std::true_type
-{
-};
-
-template <typename T> struct ScriptFieldTraits<T, std::enable_if_t<IsBoundedSequence<T>::value>>
-{
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Array;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.element =
-            std::make_shared<ScriptFieldDescriptor>(ScriptFieldTraits<typename T::value_type>::describe("element"));
-        return descriptor;
-    }
-};
-
-template <typename T> struct ScriptFieldTraits<std::optional<T>>
-{
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::Optional;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.nullable = true;
-        descriptor.element = std::make_shared<ScriptFieldDescriptor>(ScriptFieldTraits<T>::describe("value"));
-        return descriptor;
-    }
-};
-
-template <typename T> struct ObjectTargetName
-{
-    static constexpr std::string_view value = "unknown";
-};
-
-template <> struct ObjectTargetName<GameObject>
-{
-    static constexpr std::string_view value = "GameObject";
-};
-template <> struct ObjectTargetName<Component>
-{
-    static constexpr std::string_view value = "Component";
-};
-template <> struct ObjectTargetName<Camera>
-{
-    static constexpr std::string_view value = "Camera";
-};
-template <> struct ObjectTargetName<Collider>
-{
-    static constexpr std::string_view value = "Collider";
-};
-template <> struct ObjectTargetName<BoxCollider>
-{
-    static constexpr std::string_view value = "BoxCollider";
-};
-template <> struct ObjectTargetName<CircleCollider>
-{
-    static constexpr std::string_view value = "CircleCollider";
-};
-template <> struct ObjectTargetName<Rigidbody>
-{
-    static constexpr std::string_view value = "Rigidbody";
-};
-template <> struct ObjectTargetName<Sprite>
-{
-    static constexpr std::string_view value = "Sprite";
-};
-template <> struct ObjectTargetName<Animator>
-{
-    static constexpr std::string_view value = "Animator";
-};
-template <> struct ObjectTargetName<Audio>
-{
-    static constexpr std::string_view value = "Audio";
-};
-template <> struct ObjectTargetName<ScriptComponent>
-{
-    static constexpr std::string_view value = "ScriptComponent";
-};
-
-template <typename T> struct ObjectHandleKindName
-{
-    static constexpr std::string_view value = "object";
-};
-template <> struct ObjectHandleKindName<GameObject>
-{
-    static constexpr std::string_view value = "game_object";
-};
-template <> struct ObjectHandleKindName<Component>
-{
-    static constexpr std::string_view value = "component";
-};
-template <> struct ObjectHandleKindName<Camera>
-{
-    static constexpr std::string_view value = "camera";
-};
-template <> struct ObjectHandleKindName<Collider>
-{
-    static constexpr std::string_view value = "collider";
-};
-template <> struct ObjectHandleKindName<BoxCollider>
-{
-    static constexpr std::string_view value = "box_collider";
-};
-template <> struct ObjectHandleKindName<CircleCollider>
-{
-    static constexpr std::string_view value = "circle_collider";
-};
-template <> struct ObjectHandleKindName<Rigidbody>
-{
-    static constexpr std::string_view value = "rigidbody";
-};
-template <> struct ObjectHandleKindName<Sprite>
-{
-    static constexpr std::string_view value = "sprite";
-};
-template <> struct ObjectHandleKindName<Animator>
-{
-    static constexpr std::string_view value = "animator";
-};
-template <> struct ObjectHandleKindName<Audio>
-{
-    static constexpr std::string_view value = "audio";
-};
-template <> struct ObjectHandleKindName<ScriptComponent>
-{
-    static constexpr std::string_view value = "script_component";
-};
-
-template <typename T> struct AssetTargetName
-{
-    static constexpr std::string_view value = "Asset";
-};
-template <> struct AssetTargetName<TextureWrapper>
-{
-    static constexpr std::string_view value = "Texture";
-};
-template <> struct AssetTargetName<AudioWrapper>
-{
-    static constexpr std::string_view value = "Audio";
-};
-template <> struct AssetTargetName<AnimationClip>
-{
-    static constexpr std::string_view value = "AnimationClip";
-};
-
-template <> struct AssetTargetName<Template>
-{
-    static constexpr std::string_view value = "Template";
-};
-
-template <typename T> struct ScriptFieldTraits<ObjectReference<T>>
-{
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::ObjectReference;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.targetType = ObjectTargetName<T>::value;
-        descriptor.nullable = true;
-        return descriptor;
-    }
-};
-
-template <typename T> struct ScriptFieldTraits<AssetReference<T>>
-{
-    static constexpr ScriptFieldKind kind = ScriptFieldKind::AssetReference;
-    static ScriptFieldDescriptor describe(std::string_view name)
-    {
-        ScriptFieldDescriptor descriptor{std::string(name), kind};
-        descriptor.targetType = AssetTargetName<T>::value;
-        descriptor.nullable = true;
-        return descriptor;
-    }
-};
-
-template <typename Owner, typename T> ScriptFieldDescriptor describe_script_field(std::string_view name,
-                                                                                    T Owner::*)
-{
-    return ScriptFieldTraits<std::remove_cv_t<T>>::describe(name);
-}
-
-// ============================================================================
-// Runtime Field Inspection (read-only, bounded)
-// ============================================================================
-
-template <typename T> struct IsOptional : std::false_type
-{
-};
-template <typename T> struct IsOptional<std::optional<T>> : std::true_type
-{
-};
-
-template <typename T> struct IsObjectReference : std::false_type
-{
-};
-template <typename T> struct IsObjectReference<::ObjectReference<T>> : std::true_type
-{
-    using Target = T;
-};
-
-template <typename T> struct IsAssetReference : std::false_type
-{
-};
-template <typename T> struct IsAssetReference<::AssetReference<T>> : std::true_type
-{
-    using Target = T;
-};
 
 std::string bounded_utf8_prefix(std::string_view text, std::size_t byteLimit, bool &truncated);
 nlohmann::json inspect_script_float(double value);
+void commit_inspected_field(ScriptInspectionResult &result, const ScriptInspectionLimits &limits,
+                            std::string_view name, ScriptFieldKind kind, bool available, bool truncated,
+                            nlohmann::json value);
 
 template <typename T>
 nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits &limits,
@@ -463,11 +259,10 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
     }
     else if constexpr (std::is_enum_v<Value>)
     {
-        using Underlying = std::underlying_type_t<Value>;
-        const auto numeric = static_cast<Underlying>(value);
+        const auto numeric = static_cast<std::underlying_type_t<Value>>(value);
         nlohmann::json result{{"value", numeric}};
         for (const auto &known : known_enum_values<Value>())
-            if (static_cast<std::int64_t>(known.value) == static_cast<std::int64_t>(numeric))
+            if (known.value == static_cast<std::int64_t>(numeric))
             {
                 result["name"] = known.name;
                 break;
@@ -475,49 +270,41 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
         return result;
     }
     else if constexpr (std::is_same_v<Value, Eigen::Vector2f>)
-        return nlohmann::json{{"x", inspect_script_float(static_cast<double>(value.x()))},
-                              {"y", inspect_script_float(static_cast<double>(value.y()))}};
+        return {{"x", inspect_script_float(static_cast<double>(value.x()))},
+                {"y", inspect_script_float(static_cast<double>(value.y()))}};
     else if constexpr (std::is_same_v<Value, SDL_FRect>)
-        return nlohmann::json{{"x", inspect_script_float(static_cast<double>(value.x))},
-                              {"y", inspect_script_float(static_cast<double>(value.y))},
-                              {"w", inspect_script_float(static_cast<double>(value.w))},
-                              {"h", inspect_script_float(static_cast<double>(value.h))}};
+        return {{"x", inspect_script_float(static_cast<double>(value.x))},
+                {"y", inspect_script_float(static_cast<double>(value.y))},
+                {"w", inspect_script_float(static_cast<double>(value.w))},
+                {"h", inspect_script_float(static_cast<double>(value.h))}};
     else if constexpr (IsOptional<Value>::value)
-    {
-        if (!value)
-            return nullptr;
-        return inspect_script_value(*value, limits, available, truncated,
-                                    remainingArrayItems, remainingStringBytes);
-    }
+        return value ? inspect_script_value(*value, limits, available, truncated,
+                                            remainingArrayItems, remainingStringBytes)
+                     : nlohmann::json(nullptr);
     else if constexpr (IsObjectReference<Value>::value)
     {
+        const auto [targetName, kindName] = object_type_names<typename IsObjectReference<Value>::Target>();
         const auto handle = value.getHandle();
         const auto fileId = value.getReferencedId();
         nlohmann::json summary{
-            {"target_kind", std::string(ObjectTargetName<typename IsObjectReference<Value>::Target>::value)},
+            {"target_kind", std::string(targetName)},
             {"state", handle ? (fileId ? "resolved" : "stale") : (fileId ? "unresolved" : "empty")},
-            {"file_id", fileId ? nlohmann::json(*fileId) : nlohmann::json(nullptr)}};
-        if (handle)
-            summary["handle"] = {
-                {"runtime_serial", handle.runtimeSerial},
-                {"slot", handle.slot},
-                {"generation", handle.generation},
-                {"kind", std::string(ObjectHandleKindName<typename IsObjectReference<Value>::Target>::value)}};
-        else
-            summary["handle"] = nullptr;
+            {"file_id", fileId ? nlohmann::json(*fileId) : nlohmann::json(nullptr)},
+            {"handle", handle ? nlohmann::json{{"runtime_serial", handle.runtimeSerial}, {"slot", handle.slot},
+                                               {"generation", handle.generation}, {"kind", std::string(kindName)}}
+                              : nlohmann::json(nullptr)}};
         return summary;
     }
     else if constexpr (IsAssetReference<Value>::value)
     {
-        const std::string targetKind(AssetTargetName<typename IsAssetReference<Value>::Target>::value);
+        const std::string targetKind(asset_target_name<typename IsAssetReference<Value>::Target>());
         if (!value.hasFilePath())
-            return nlohmann::json{{"target_kind", targetKind}, {"assigned", false}};
+            return {{"target_kind", targetKind}, {"assigned", false}};
         auto boundedPath = bounded_utf8_prefix(value.getFilePathView(),
             std::min(limits.maxStringBytes, remainingStringBytes), truncated);
         remainingStringBytes -= boundedPath.size();
-        return nlohmann::json{{"target_kind", targetKind},
-                              {"assigned", true}, {"runtime_serial", value.getRuntimeSerial()},
-                              {"path", boundedPath}};
+        return {{"target_kind", targetKind}, {"assigned", true},
+                {"runtime_serial", value.getRuntimeSerial()}, {"path", boundedPath}};
     }
     else if constexpr (IsBoundedSequence<Value>::value)
     {
@@ -553,45 +340,26 @@ nlohmann::json inspect_script_value(const T &value, const ScriptInspectionLimits
 
 template <typename T>
 void append_script_field(ScriptInspectionResult &result, std::string_view name, const T &value,
-                         const ScriptInspectionLimits &requestedLimits)
+                         const ScriptInspectionLimits &limits)
 {
-    const auto limits = bounded_script_inspection_limits(requestedLimits);
     if (result.fields.size() >= limits.maxFields || result.outputTruncated)
     {
         ++result.omittedFieldCount;
         result.outputTruncated = true;
         return;
     }
-
-    using Value = std::remove_cvref_t<T>;
     bool available = true;
     bool truncated = false;
     std::size_t remainingArrayItems = limits.maxArrayItems;
     std::size_t remainingStringBytes = limits.maxStringBytes;
     auto jsonValue = inspect_script_value(value, limits, available, truncated,
                                           remainingArrayItems, remainingStringBytes);
-    const auto reason = available ? std::string{} :
-        std::string("field type is not allowlisted for read-only inspection");
-    const std::string_view kindName(script_field_kind_name(ScriptFieldTraits<Value>::kind));
-    const std::size_t projectedBytes = name.size() + kindName.size() +
-        reason.size() + jsonValue.dump().size() + 64;
-    if (result.retainedOutputBytes >= limits.maxOutputBytes ||
-        projectedBytes > limits.maxOutputBytes - result.retainedOutputBytes)
-    {
-        ++result.omittedFieldCount;
-        result.outputTruncated = true;
-        return;
-    }
-    result.fields.push_back({std::string(name), std::string(kindName), available,
-                             truncated, std::move(jsonValue), reason});
-    result.retainedOutputBytes += projectedBytes;
+    commit_inspected_field(result, limits, name, script_field_kind<T>(), available, truncated, std::move(jsonValue));
 }
-
 } // namespace metadata_detail
 
-template <typename Owner, typename T> ScriptFieldDescriptor describe_script_field(std::string_view name,
-                                                                                  T Owner::*member)
+template <typename Owner, typename T> ScriptFieldDescriptor describe_script_field(std::string_view name, T Owner::*)
 {
-    return metadata_detail::describe_script_field(name, member);
+    return metadata_detail::describe_field<T>(name);
 }
 } // namespace platformator

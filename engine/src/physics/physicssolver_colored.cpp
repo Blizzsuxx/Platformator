@@ -108,18 +108,12 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
                 for (size_t i = 0; i < count; ++i)
                 {
                     tailOut.emplace_back();
-                    SolverConstraint &sc = tailOut.back();
-                    prepareSolverConstraint(batch[i], buf.states.data(), buf.forces.data(), params, sc);
-                    localRestitution |=
-                        platformator_detail::constraintHasActiveRestitution(sc, params.restitutionThreshold);
+                    localRestitution |= prepareSolverConstraint(batch[i], buf.states.data(), buf.forces.data(), params,
+                                                                tailOut.back());
                 }
                 return;
             }
-            if (wideCount >= wideOut.size())
-            {
-                wideOut.resize(wideCount + 1);
-                coldOut.resize(wideCount + 1);
-            }
+            assert(wideCount < wideOut.size());
             WideConstraint8 &wide = wideOut[wideCount];
             WideConstraint8Cold &cold = coldOut[wideCount];
             ++wideCount;
@@ -233,10 +227,9 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
             markTouched(idxA);
             markTouched(idxB);
             cs.overflowConstraints.emplace_back();
-            SolverConstraint &sc = cs.overflowConstraints.back();
-            prepareSolverConstraint(SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB},
-                                    buf.states.data(), buf.forces.data(), params, sc);
-            if (platformator_detail::constraintHasActiveRestitution(sc, params.restitutionThreshold))
+            if (prepareSolverConstraint(
+                    SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB}, buf.states.data(),
+                    buf.forces.data(), params, cs.overflowConstraints.back()))
             {
                 restitutionColorMask.fetch_or(uint32_t{1} << IslandColorGraph::OVERFLOW_COLOR,
                                               std::memory_order_relaxed);
@@ -448,31 +441,34 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
     auto *bodyData = buf.states.data();
     const auto *forceData = buf.forces.data();
     cs.constraints.resize(constraintCount);
+    bool anyRestitution = false;
     if (!allowParallel || constraintCount < PARALLEL_PRESTEP_THRESHOLD)
     {
         for (size_t i = 0; i < constraintCount; ++i)
         {
-            prepareSolverConstraint(cs.preStepJobs[i], bodyData, forceData, params, cs.constraints[i]);
+            anyRestitution |=
+                prepareSolverConstraint(cs.preStepJobs[i], bodyData, forceData, params, cs.constraints[i]);
         }
     }
     else
     {
+        std::atomic<bool> atomicRestitution{false};
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, constraintCount, 64),
             [&](const auto &range) {
+                bool localRestitution = false;
                 for (size_t i = range.begin(); i != range.end(); ++i)
                 {
-                    prepareSolverConstraint(cs.preStepJobs[i], bodyData, forceData, params, cs.constraints[i]);
+                    localRestitution |=
+                        prepareSolverConstraint(cs.preStepJobs[i], bodyData, forceData, params, cs.constraints[i]);
+                }
+                if (localRestitution)
+                {
+                    atomicRestitution.store(true, std::memory_order_relaxed);
                 }
             },
             tbb::static_partitioner(), context);
-    }
-
-    bool anyRestitution = false;
-    for (size_t i = 0; i < constraintCount; ++i)
-    {
-        anyRestitution |=
-            platformator_detail::constraintHasActiveRestitution(cs.constraints[i], params.restitutionThreshold);
+        anyRestitution = atomicRestitution.load(std::memory_order_relaxed);
     }
 
     const size_t overflowBegin = colorBegin[IslandColorGraph::OVERFLOW_COLOR];

@@ -114,43 +114,27 @@ namespace
 
     void applyDebugDrawToken(DebugSettings &debugSettings, const std::string &token)
     {
-        if (token == "colliders")
-        {
-            debugSettings.showColliders = true;
-            return;
-        }
-
-        if (token == "points")
-        {
-            debugSettings.showCollisionPoints = true;
-            return;
-        }
-
-        if (token == "normals")
-        {
-            debugSettings.showCollisionNormals = true;
-            return;
-        }
-
         if (token == "collisions")
         {
             debugSettings.showCollisionPoints = true;
             debugSettings.showCollisionNormals = true;
             return;
         }
-
-        if (token == "gridcells")
+        static constexpr std::pair<const char *, bool DebugSettings::*> kFlags[] = {
+            {"colliders", &DebugSettings::showColliders},
+            {"points", &DebugSettings::showCollisionPoints},
+            {"normals", &DebugSettings::showCollisionNormals},
+            {"gridcells", &DebugSettings::showGridCells},
+            {"fps", &DebugSettings::showFps},
+        };
+        for (const auto &[name, field] : kFlags)
         {
-            debugSettings.showGridCells = true;
-            return;
+            if (token == name)
+            {
+                debugSettings.*field = true;
+                return;
+            }
         }
-
-        if (token == "fps")
-        {
-            debugSettings.showFps = true;
-            return;
-        }
-
         throw std::runtime_error("Unknown debug draw category: " + token);
     }
 

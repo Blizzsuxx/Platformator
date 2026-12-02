@@ -78,7 +78,9 @@ class AssetStore
     Resource *loadCached(Cache<Resource> &cache, const std::string &filePath, const std::string &resolveRequest,
                          bool required, const char *emptyMessage, BuildFn &&build);
     template <typename Resource, typename BuildFn>
-    Resource *reloadCached(Cache<Resource> &cache, const std::string &filePath, BuildFn &&build);
+    Resource *reloadCached(Cache<Resource> &cache, const std::string &filePath, const char *emptyMessage,
+                           BuildFn &&build, bool inputValid = true);
+    template <typename Resource> void freeCached(Cache<Resource> &cache, Resource *resource, const char *label);
 
     GameManager &owner;
     Cache<TextureWrapper> textures;

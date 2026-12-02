@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "core/flatset.h"
+#include "core/jsonvalidation.h"
 #include "core/objectregistry.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
@@ -75,22 +76,6 @@ nlohmann::json rect_json(const SDL_FRect &rect)
 {
     return {{"x", safe_number(rect.x)}, {"y", safe_number(rect.y)},
             {"w", safe_number(rect.w)}, {"h", safe_number(rect.h)}};
-}
-
-bool read_unsigned(const nlohmann::json &value, std::uint64_t &result)
-{
-    if (value.is_number_unsigned())
-    {
-        result = value.get<std::uint64_t>();
-        return true;
-    }
-    if (!value.is_number_integer())
-        return false;
-    const auto signedValue = value.get<std::int64_t>();
-    if (signedValue < 0)
-        return false;
-    result = static_cast<std::uint64_t>(signedValue);
-    return true;
 }
 
 struct PendingHierarchyObject
@@ -430,15 +415,15 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
     const auto revisionValue = message.body.find("snapshot_revision");
     const bool hasCursor = cursorValue != message.body.end();
     const bool hasRevision = revisionValue != message.body.end();
-    if (hasCursor != hasRevision || (hasCursor && !read_unsigned(*cursorValue, cursor)) ||
-        (hasRevision && !read_unsigned(*revisionValue, snapshotRevision)))
+    if (hasCursor != hasRevision || (hasCursor && !platformator_detail::tryParseJsonInt(*cursorValue, cursor)) ||
+        (hasRevision && !platformator_detail::tryParseJsonInt(*revisionValue, snapshotRevision)))
         return respond("invalid", {{"message", "continuations require unsigned cursor and snapshot_revision"}});
 
     std::size_t pageSize = MaximumHierarchyPageItems;
     if (const auto pageSizeValue = message.body.find("page_size"); pageSizeValue != message.body.end())
     {
         std::uint64_t requestedPageSize = 0;
-        if (!read_unsigned(*pageSizeValue, requestedPageSize) || requestedPageSize == 0 ||
+        if (!platformator_detail::tryParseJsonInt(*pageSizeValue, requestedPageSize) || requestedPageSize == 0 ||
             requestedPageSize > MaximumHierarchyPageItems)
             return respond("invalid", {{"message", "page_size must be between 1 and 64"}});
         pageSize = static_cast<std::size_t>(requestedPageSize);
@@ -482,9 +467,6 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message &me
         }
     }
 
-    if (cursor > hierarchySnapshot_.size())
-        return respond("invalid", {{"snapshot_revision", snapshotRevision},
-                                    {"message", "cursor is beyond the snapshot"}});
     const std::size_t start = static_cast<std::size_t>(cursor);
     const std::size_t finish = std::min(start + pageSize, hierarchySnapshot_.size());
     nlohmann::json objects = nlohmann::json::array();
@@ -516,10 +498,10 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
     std::uint64_t slot = 0;
     std::uint64_t generation = 0;
     if (handleValue == message.body.end() || !handleValue->is_object() ||
-        !handleValue->contains("slot") || !read_unsigned((*handleValue)["slot"], slot) ||
+        !handleValue->contains("slot") || !platformator_detail::tryParseJsonInt((*handleValue)["slot"], slot) ||
         slot > std::numeric_limits<std::uint32_t>::max() ||
         !handleValue->contains("generation") ||
-        !read_unsigned((*handleValue)["generation"], generation) || generation == 0 ||
+        !platformator_detail::tryParseJsonInt((*handleValue)["generation"], generation) || generation == 0 ||
         !handleValue->contains("kind") || !(*handleValue)["kind"].is_string() ||
         (*handleValue)["kind"].get<std::string>() != "game_object")
         return respond("invalid", {{"message", "inspect_object requires a game_object handle"}});
@@ -527,7 +509,7 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
     if (const auto handleSerialIt = handleValue->find("runtime_serial"); handleSerialIt != handleValue->end())
     {
         std::uint64_t handleRuntimeSerial = 0;
-        if (!read_unsigned(*handleSerialIt, handleRuntimeSerial))
+        if (!platformator_detail::tryParseJsonInt(*handleSerialIt, handleRuntimeSerial))
             return respond("invalid", {{"message", "inspect_object handle runtime_serial must be an unsigned integer"}});
         if (handleRuntimeSerial != runtimeSerial)
         {
@@ -611,7 +593,7 @@ bool EditorSessionService::handle_inspection_request(const editor_session::Messa
 
     const auto serialValue = message.body.find("runtime_serial");
     std::uint64_t requestedRuntimeSerial = 0;
-    if (serialValue == message.body.end() || !read_unsigned(*serialValue, requestedRuntimeSerial))
+    if (serialValue == message.body.end() || !platformator_detail::tryParseJsonInt(*serialValue, requestedRuntimeSerial))
         return respond("invalid", {{"message", "runtime_serial must be an unsigned integer"}});
 
     auto *runtime = Runtime::tryGetCurrent();

@@ -44,16 +44,6 @@ AudioManager *RuntimeAccess::audioManager()
     return gameManager().getAudioManager();
 }
 
-TextureWrapper *RuntimeAccess::loadTexture(const std::string &filePath)
-{
-    return runtime().loadTexture(filePath);
-}
-
-AudioWrapper *RuntimeAccess::loadAudio(const std::string &filePath)
-{
-    return runtime().loadAudio(filePath);
-}
-
 void RuntimeAccess::freeTexture(TextureWrapper *textureWrapper)
 {
     gameManager().assetStore().freeTexture(textureWrapper);
@@ -72,10 +62,5 @@ void RuntimeAccess::freeAnimationClip(AnimationClip *animationClip)
 void RuntimeAccess::freeTemplate(Template *tpl)
 {
     gameManager().assetStore().freeTemplate(tpl);
-}
-
-bool RuntimeAccess::playAndForget(AudioWrapper *audioWrapper, float gain, int loopCount)
-{
-    return audioManager()->playAndForget(audioWrapper, gain, loopCount);
 }
 } // namespace platformator_detail

@@ -2,7 +2,7 @@
 
 #include "assets/assetstore.h"
 #include "audio/audiomanager.h"
-#include "core/flatidmap.h"
+#include "core/flatmap.h"
 #include "core/objectregistry.h"
 #include "physics/physicsmanager.h"
 #include "platformator/debugsettings.h"

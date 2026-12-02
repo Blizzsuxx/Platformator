@@ -8,7 +8,11 @@ AudioWrapper::AudioWrapper(MIX_Audio *audio, const std::string &filePath)
 
 AudioWrapper::~AudioWrapper()
 {
-    destroyAudio();
+    if (audio != nullptr)
+    {
+        MIX_DestroyAudio(audio);
+        audio = nullptr;
+    }
 }
 
 MIX_Audio *AudioWrapper::getAudio() const
@@ -19,13 +23,4 @@ MIX_Audio *AudioWrapper::getAudio() const
 void AudioWrapper::freeFromRuntime()
 {
     platformator_detail::RuntimeAccess::freeAudio(this);
-}
-
-void AudioWrapper::destroyAudio()
-{
-    if (audio != nullptr)
-    {
-        MIX_DestroyAudio(audio);
-        audio = nullptr;
-    }
 }

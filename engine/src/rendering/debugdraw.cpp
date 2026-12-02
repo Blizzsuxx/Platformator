@@ -13,13 +13,6 @@
 
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW
 
-DebugDraw::DebugDraw()
-    : debugObjectsBuffer(), physicsDebugObjectsBuffer(), showColliders(false), showCollisionPoints(false),
-      showCollisionNormals(false), showGridCells(false), showFps(false), hasLastFrameTime(false), lastFrameTime(),
-      fpsSampleAccumSeconds(0.0), fpsSampleFrames(0), displayedFps(0.0), displayedFrameMs(0.0)
-{
-}
-
 void DebugDraw::resetFpsSampling(bool clearDisplayed) noexcept
 {
     hasLastFrameTime = false;
@@ -138,8 +131,6 @@ void DebugDraw::renderFpsOverlay(SDL_Renderer *renderer)
     float prevScaleX = 1.0f;
     float prevScaleY = 1.0f;
     SDL_GetRenderScale(renderer, &prevScaleX, &prevScaleY);
-    Uint8 prevR = 0, prevG = 0, prevB = 0, prevA = 255;
-    SDL_GetRenderDrawColor(renderer, &prevR, &prevG, &prevB, &prevA);
 
     constexpr float textScale = 2.0f;
     constexpr float padX = 6.0f;
@@ -170,18 +161,6 @@ void DebugDraw::renderFpsOverlay(SDL_Renderer *renderer)
     SDL_RenderDebugText(renderer, boxX + padX, boxY + padY, label);
 
     SDL_SetRenderScale(renderer, prevScaleX, prevScaleY);
-    SDL_SetRenderDrawColor(renderer, prevR, prevG, prevB, prevA);
-}
-
-void DebugDraw::addDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a, bool closed)
-{
-    debugObjectsBuffer.emplace_back(std::move(vertices), r, g, b, a, closed);
-}
-
-void DebugDraw::addPhysicsDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
-                                      bool closed)
-{
-    physicsDebugObjectsBuffer.emplace_back(std::move(vertices), r, g, b, a, closed);
 }
 
 void DebugDraw::addBoxColliderDebugObject(const BoxCollider &collider)
@@ -192,8 +171,7 @@ void DebugDraw::addBoxColliderDebugObject(const BoxCollider &collider)
     }
 
     const auto &v = collider.getVertices();
-    std::vector<Eigen::Vector2f> ordered = {v[0], v[1], v[2], v[3]};
-    addPhysicsDebugObject(std::move(ordered), 0x00, 0xFF, 0x00, 0xCC, true);
+    physicsDebugObjectsBuffer.push_back({{v[0], v[1], v[2], v[3]}, 0x00, 0xFF, 0x00, 0xCC, true});
 }
 
 void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
@@ -213,13 +191,13 @@ void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
         float angle = static_cast<float>(i) / numSegments * 2.0f * std::numbers::pi_v<float>;
         vertices.emplace_back(center.x() + radius * std::cos(angle), center.y() + radius * std::sin(angle));
     }
-    addPhysicsDebugObject(std::move(vertices), 0x00, 0xFF, 0x00, 0xCC, true);
+    physicsDebugObjectsBuffer.push_back({std::move(vertices), 0x00, 0xFF, 0x00, 0xCC, true});
 
     // Rotation indicator line from center to edge
     const GameObject *owner = collider.getGameObject();
     float rot = owner != nullptr ? owner->getRotation() : 0.0f;
     Eigen::Vector2f edge(center.x() + radius * std::cos(rot), center.y() + radius * std::sin(rot));
-    addPhysicsDebugObject({center, edge}, 0x00, 0xCC, 0x00, 0xCC, false);
+    physicsDebugObjectsBuffer.push_back({{center, edge}, 0x00, 0xCC, 0x00, 0xCC, false});
 }
 
 void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey)
@@ -236,13 +214,9 @@ void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey)
     float maxX = minX + cellSize;
     float maxY = minY + cellSize;
 
-    std::vector<Eigen::Vector2f> vertices = {
-        Eigen::Vector2f(minX, minY),
-        Eigen::Vector2f(maxX, minY),
-        Eigen::Vector2f(maxX, maxY),
-        Eigen::Vector2f(minX, maxY)};
-
-    addPhysicsDebugObject(std::move(vertices), 0x30, 0x90, 0xFF, 0x55, true);
+    physicsDebugObjectsBuffer.push_back({{Eigen::Vector2f(minX, minY), Eigen::Vector2f(maxX, minY),
+                                          Eigen::Vector2f(maxX, maxY), Eigen::Vector2f(minX, maxY)},
+                                         0x30, 0x90, 0xFF, 0x55, true});
 }
 
 void DebugDraw::addCollisionDebugObject(const Collision &collision)
@@ -266,15 +240,15 @@ void DebugDraw::addCollisionDebugObject(const Collision &collision)
         for (size_t i = 0; i < contactPoints.count; ++i)
         {
             const Eigen::Vector2f &contactPoint = contactPoints.points[i].point.point;
-            addDebugObject(
-                std::vector<Eigen::Vector2f>{contactPoint + Eigen::Vector2f(-size, -size), contactPoint + Eigen::Vector2f(size, size),
-                                             contactPoint + Eigen::Vector2f(-size, size), contactPoint + Eigen::Vector2f(size, -size)},
-                0xFF, 0x20, 0x20, 0xFF, false);
+            debugObjectsBuffer.push_back(
+                {{contactPoint + Eigen::Vector2f(-size, -size), contactPoint + Eigen::Vector2f(size, size),
+                  contactPoint + Eigen::Vector2f(-size, size), contactPoint + Eigen::Vector2f(size, -size)},
+                 0xFF, 0x20, 0x20, 0xFF, false});
 
-            addDebugObject(
-                std::vector<Eigen::Vector2f>{contactPoint + Eigen::Vector2f(0, -size), contactPoint + Eigen::Vector2f(size, 0),
-                                             contactPoint + Eigen::Vector2f(0, size), contactPoint + Eigen::Vector2f(-size, 0)},
-                0xFF, 0x60, 0x60, 0xFF, true);
+            debugObjectsBuffer.push_back(
+                {{contactPoint + Eigen::Vector2f(0, -size), contactPoint + Eigen::Vector2f(size, 0),
+                  contactPoint + Eigen::Vector2f(0, size), contactPoint + Eigen::Vector2f(-size, 0)},
+                 0xFF, 0x60, 0x60, 0xFF, true});
         }
     }
 
@@ -290,19 +264,17 @@ void DebugDraw::addCollisionDebugObject(const Collision &collision)
         float normalLength = 20.0f; // Fixed length for visibility
         Eigen::Vector2f tip = contactPoint + normal * normalLength;
 
-        addDebugObject(std::vector<Eigen::Vector2f>{contactPoint, tip}, 0xFF, 0xFF, 0x00, 0xFF, false);
+        debugObjectsBuffer.push_back({{contactPoint, tip}, 0xFF, 0xFF, 0x00, 0xFF, false});
 
         Eigen::Vector2f perp(-normal.y(), normal.x());
         float arrowSize = 6.0f;
         Eigen::Vector2f arrowBase = tip - normal * arrowSize;
-        addDebugObject(
-            std::vector<Eigen::Vector2f>{tip, arrowBase + perp * arrowSize * 0.5f,
-                                         tip, arrowBase - perp * arrowSize * 0.5f},
-            0xFF, 0xFF, 0x00, 0xFF, false);
+        debugObjectsBuffer.push_back({{tip, arrowBase + perp * arrowSize * 0.5f, tip, arrowBase - perp * arrowSize * 0.5f},
+                                      0xFF, 0xFF, 0x00, 0xFF, false});
 
         Eigen::Vector2f barLeft = tip + perp * 4.0f;
         Eigen::Vector2f barRight = tip - perp * 4.0f;
-        addDebugObject(std::vector<Eigen::Vector2f>{barLeft, barRight}, 0xFF, 0xAA, 0x00, 0xFF, false);
+        debugObjectsBuffer.push_back({{barLeft, barRight}, 0xFF, 0xAA, 0x00, 0xFF, false});
     }
 }
 
@@ -379,11 +351,6 @@ void DebugDraw::toggleShowFps()
     {
         resetFpsSampling(false);
     }
-}
-
-DebugObject::DebugObject(std::vector<Eigen::Vector2f> vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a, bool closed)
-    : vertices(std::move(vertices)), r(r), g(g), b(b), a(a), closed(closed)
-{
 }
 
 #endif

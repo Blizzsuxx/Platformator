@@ -22,9 +22,6 @@ class Collision;
 
 namespace platformator_detail
 {
-inline constexpr uint32_t STATIC_SOLVER_BODY_SLOT = 0;
-inline constexpr uint32_t UNMAPPED_SOLVER_BODY = std::numeric_limits<uint32_t>::max();
-
 struct SoftStepParams
 {
     float h = 0.0f;
@@ -404,22 +401,6 @@ struct PhysicsScratch
         bodiesToSleep.clear();
     }
 };
-
-inline bool constraintHasActiveRestitution(const SolverConstraint &constraint, float restitutionThreshold) noexcept
-{
-    if (constraint.solverRestitution <= 0.0f)
-    {
-        return false;
-    }
-    for (uint8_t i = 0; i < constraint.pointCount; ++i)
-    {
-        if (constraint.relativeVelocity[i] < -restitutionThreshold)
-        {
-            return true;
-        }
-    }
-    return false;
-}
 
 template <typename IntegrateVel, typename WarmStart, typename Solve, typename IntegratePos, typename Restitution>
 inline void runSoftSteps(const SoftStepParams &params, bool hasRestitution, IntegrateVel &&integrateVelocities,

@@ -294,134 +294,88 @@ void GameManager::reconcilePending(std::exception_ptr &error)
     } while (!reconciliations.empty() || !dirtyTransforms.empty() || physicsManager->hasPendingColliderOperations());
 }
 
+namespace
+{
+template <typename Fn>
+void forEachRetiredObject(const std::vector<GameObject *> &queued, const std::vector<GameObject *> *extraObjects,
+                          Fn &&fn)
+{
+    for (auto *object : queued)
+        fn(object);
+    if (extraObjects != nullptr)
+    {
+        for (auto *object : *extraObjects)
+            fn(object);
+    }
+}
+} // namespace
+
 bool GameManager::hasRetiredScripts(const std::vector<GameObject *> *extraObjects) const
 {
     for (auto *component : retiredComponents)
     {
         if (component->getType() == ComponentType::SCRIPT)
-        {
             return true;
-        }
     }
-    for (auto *object : gameObjectsToDelete)
-    {
+    bool found = false;
+    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
         if (object->components[ComponentType::SCRIPT] != nullptr)
-        {
-            return true;
-        }
-    }
-    if (extraObjects != nullptr)
-    {
-        for (auto *object : *extraObjects)
-        {
-            if (object->components[ComponentType::SCRIPT] != nullptr)
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+            found = true;
+    });
+    return found;
 }
 
 void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &error,
                                                         const std::vector<GameObject *> *extraObjects)
 {
-    const auto enterDestroyCallbacks = [](GameObject *object) {
+    // Move the whole batch into the callback phase before invoking any script.
+    for (auto *component : retiredComponents)
+        component->lifecycle = ObjectLifecycle::DestroyCallbacks;
+    forEachRetiredObject(gameObjectsToDelete, extraObjects, [](GameObject *object) {
         object->lifecycle = ObjectLifecycle::DestroyCallbacks;
         for (auto *component : object->components)
         {
             if (component)
-            {
                 component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-            }
         }
-    };
-
-    // Move the whole batch into the callback phase before invoking any script.
-    for (auto *component : retiredComponents)
-    {
-        component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-    }
-    for (auto *object : gameObjectsToDelete)
-    {
-        enterDestroyCallbacks(object);
-    }
-    if (extraObjects != nullptr)
-    {
-        for (auto *object : *extraObjects)
-        {
-            enterDestroyCallbacks(object);
-        }
-    }
+    });
 
     for (auto *component : retiredComponents)
     {
         if (component->getType() == ComponentType::SCRIPT)
-        {
             runDestructionCallbacks(static_cast<ScriptComponent *>(component), error);
-        }
     }
-    for (auto *object : gameObjectsToDelete)
-    {
+    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
         if (auto *script = object->getComponent<ScriptComponent>())
-        {
             runDestructionCallbacks(script, error);
-        }
-    }
-    if (extraObjects != nullptr)
-    {
-        for (auto *object : *extraObjects)
-        {
-            if (auto *script = object->getComponent<ScriptComponent>())
-            {
-                runDestructionCallbacks(script, error);
-            }
-        }
-    }
+    });
 }
 
 void GameManager::deleteRetiredEntities(const std::vector<GameObject *> *extraObjects)
 {
+    const auto detachAndEraseComponent = [this](Component *component) {
+        if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+            physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
+        registry.erase(*component);
+    };
+
     for (auto *component : retiredComponents)
     {
-        if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
-        {
-            physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
-        }
-        registry.erase(*component);
+        detachAndEraseComponent(component);
         delete component;
     }
     retiredComponents.clear();
 
-    const auto deleteObject = [this](GameObject *object) {
+    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
         for (auto *component : object->components)
         {
             if (component)
-            {
-                if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
-                {
-                    physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
-                }
-                registry.erase(*component);
-            }
+                detachAndEraseComponent(component);
         }
         registry.erase(*object);
         delete object;
-    };
-
-    for (auto *object : gameObjectsToDelete)
-    {
-        deleteObject(object);
-    }
+    });
     gameObjectsToDelete.clear();
-
-    if (extraObjects != nullptr)
-    {
-        for (auto *object : *extraObjects)
-        {
-            deleteObject(object);
-        }
-    }
 }
 
 void GameManager::drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects)

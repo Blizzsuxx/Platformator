@@ -28,12 +28,9 @@ class RuntimeAccess
     static PhysicsManager *physicsManager();
     static SDLWindow *window();
     static AudioManager *audioManager();
-    static TextureWrapper *loadTexture(const std::string &filePath);
-    static AudioWrapper *loadAudio(const std::string &filePath);
     static void freeTexture(TextureWrapper *textureWrapper);
     static void freeAudio(AudioWrapper *audioWrapper);
     static void freeAnimationClip(AnimationClip *animationClip);
     static void freeTemplate(Template *tpl);
-    static bool playAndForget(AudioWrapper *audioWrapper, float gain, int loopCount);
 };
 } // namespace platformator_detail

@@ -312,6 +312,14 @@ void PhysicsManager::flushPendingColliderOperations()
 
 void PhysicsManager::clearAll()
 {
+    const auto resetSupportAndIsland = [](Rigidbody *body) {
+        body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
+        body->supportDelta = 0;
+        body->supportContactCount = 0;
+        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
+        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+        body->solverColorMask = 0;
+    };
     for (Rigidbody *body : registeredBodies)
     {
         body->physicsManagerIndex = Rigidbody::INVALID_INDEX;
@@ -319,12 +327,7 @@ void PhysicsManager::clearAll()
         body->movingKinematicIndex = Rigidbody::INVALID_INDEX;
         body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-        body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-        body->supportDelta = 0;
-        body->supportContactCount = 0;
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-        body->solverColorMask = 0;
+        resetSupportAndIsland(body);
     }
     for (Rigidbody *body : pendingBodyChanges)
     {
@@ -332,12 +335,7 @@ void PhysicsManager::clearAll()
     }
     for (Rigidbody *body : supportDeltaBodies)
     {
-        body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-        body->supportDelta = 0;
-        body->supportContactCount = 0;
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-        body->solverColorMask = 0;
+        resetSupportAndIsland(body);
     }
     for (Collider *collider : colliderComponents)
     {

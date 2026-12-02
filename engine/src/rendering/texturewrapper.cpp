@@ -8,7 +8,11 @@ TextureWrapper::TextureWrapper(SDL_Texture *texture, const std::string &filePath
 
 TextureWrapper::~TextureWrapper()
 {
-    destroyTexture();
+    if (texture != nullptr)
+    {
+        SDL_DestroyTexture(texture);
+        texture = nullptr;
+    }
 }
 
 SDL_Texture *TextureWrapper::getTexture() const
@@ -19,13 +23,4 @@ SDL_Texture *TextureWrapper::getTexture() const
 void TextureWrapper::freeFromRuntime()
 {
     platformator_detail::RuntimeAccess::freeTexture(this);
-}
-
-void TextureWrapper::destroyTexture()
-{
-    if (texture != nullptr)
-    {
-        SDL_DestroyTexture(texture);
-        texture = nullptr;
-    }
 }

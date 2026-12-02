@@ -4,10 +4,6 @@
 
 #include "platformator/runtime.h"
 
-Behavior::Behavior() : gameObject(nullptr)
-{
-}
-
 Behavior::Behavior(const Behavior &other)
     : scriptComponent(nullptr), gameObject(nullptr), detectedUpdateMask(other.detectedUpdateMask)
 {

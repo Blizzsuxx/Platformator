@@ -112,11 +112,19 @@ class CloneReferenceResolver final : public platformator_detail::RuntimeReferenc
 
 struct Template::CloneContext
 {
-    std::vector<std::unique_ptr<GameObject, ObjectDeleter>> clonedObjects;
     std::vector<GameObject *> rawClones;
     platformator_detail::FlatIdMap protoIdToClone;
     std::vector<ScriptComponent *> clonedScripts;
     bool trackIds = false;
+    bool ownsClones = true;
+
+    ~CloneContext() noexcept
+    {
+        if (!ownsClones)
+            return;
+        for (GameObject *clone : rawClones)
+            delete clone;
+    }
 };
 
 GameObject *Template::cloneSubtree(const GameObject &proto, GameObject *clonedParent,
@@ -124,8 +132,8 @@ GameObject *Template::cloneSubtree(const GameObject &proto, GameObject *clonedPa
 {
     std::unique_ptr<GameObject, Template::ObjectDeleter> cloneObj(new GameObject());
     GameObject *rawClone = cloneObj.get();
-    context.clonedObjects.push_back(std::move(cloneObj));
     context.rawClones.push_back(rawClone);
+    cloneObj.release();
 
     rawClone->setName(proto.getName());
     rawClone->setTag(proto.getTag());
@@ -286,7 +294,6 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     const float initialRootRot = worldRotation.value_or(protoRoot.getRotation());
 
     CloneContext context;
-    context.clonedObjects.reserve(objects.size());
     context.rawClones.reserve(objects.size());
     context.trackIds = hasScripts;
     if (hasScripts)
@@ -309,8 +316,7 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     scriptHandles.reserve(context.clonedScripts.size());
     platformator_detail::reserveForAppend(manager.gameObjectsToDelete, context.rawClones.size());
     manager.registerGameObjectSubtree(std::span<GameObject *const>(context.rawClones));
-    for (auto &obj : context.clonedObjects)
-        obj.release();
+    context.ownsClones = false;
     for (const auto *script : context.clonedScripts)
         scriptHandles.push_back(script->getHandle());
 

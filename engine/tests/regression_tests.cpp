@@ -26,7 +26,6 @@
 #include "platformator/camera.h"
 #include "platformator/circlecollider.h"
 #include "core/constants.h"
-#include "core/flatidmap.h"
 #include "core/flatmap.h"
 #include "core/flatset.h"
 #include "core/slotpool.h"

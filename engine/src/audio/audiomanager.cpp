@@ -15,7 +15,6 @@
 #include "platformator/gameobject.h"
 
 AudioManager::AudioManager(bool headless)
-    : mixer(nullptr), audioSubsystemInitialized(false), mixerInitialized(false)
 {
     if (headless)
     {
@@ -147,7 +146,7 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
         return false;
     }
 
-    transientAudioPlaybacks.push_back({AudioWrapper::retain(audioWrapper), std::move(track)});
+    transientAudioPlaybacks.push_back({Asset::retain(audioWrapper), std::move(track)});
     return true;
 }
 

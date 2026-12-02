@@ -30,15 +30,10 @@ void PhysicsManager::reserveBodyParticipationChanges(size_t count)
 
 void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)
 {
-    if (body->participationQueueIndex != Rigidbody::INVALID_INDEX)
+    if (membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, true))
     {
-        return;
+        PLATFORMATOR_WORK_ADD(bodyParticipationEnqueues, 1);
     }
-
-    const auto index = static_cast<uint32_t>(pendingBodyChanges.size());
-    pendingBodyChanges.push_back(body);
-    body->participationQueueIndex = index;
-    PLATFORMATOR_WORK_ADD(bodyParticipationEnqueues, 1);
 }
 
 void PhysicsManager::cancelBodyParticipationChange(Rigidbody *body)

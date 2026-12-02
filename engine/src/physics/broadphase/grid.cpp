@@ -1103,10 +1103,5 @@ void Grid::queueSyncCollider(Collider *collider)
 }
 bool Grid::queueCollider(Collider *collider)
 {
-    if (collider->gridQueueIndex != Collider::INVALID_INDEX)
-        return false;
-    const auto index = static_cast<uint32_t>(pendingColliderOperations.size());
-    pendingColliderOperations.push_back(collider);
-    collider->gridQueueIndex = index;
-    return true;
+    return membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true);
 }

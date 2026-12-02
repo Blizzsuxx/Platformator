@@ -39,20 +39,13 @@ class ActiveReferenceResolver : public RuntimeReferenceResolver
 
 struct AssetRetentionLedger
 {
-    AssetRetentionLedger();
-    ~AssetRetentionLedger();
-    AssetRetentionLedger(AssetRetentionLedger &&) noexcept;
-    AssetRetentionLedger &operator=(AssetRetentionLedger &&) noexcept;
+    std::vector<Asset::Reference<Asset>> retained;
 
-    std::vector<Asset::Reference<TextureWrapper>> textures;
-    std::vector<Asset::Reference<AudioWrapper>> audio;
-    std::vector<Asset::Reference<AnimationClip>> clips;
-    std::vector<Asset::Reference<Template>> templates;
-
-    TextureWrapper *retain(TextureWrapper *asset);
-    AudioWrapper *retain(AudioWrapper *asset);
-    AnimationClip *retain(AnimationClip *asset);
-    Template *retain(Template *asset);
+    template <typename T> T *retain(T *asset)
+    {
+        retained.push_back(Asset::retain<Asset>(asset));
+        return asset;
+    }
 };
 
 class RetainingReferenceResolver : public RuntimeReferenceResolver

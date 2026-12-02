@@ -46,36 +46,27 @@ class ChunkedSlotPool
     T *create(Args &&...args)
     {
         Slot *slot = acquireSlot();
+        T *object = nullptr;
         if constexpr (std::is_nothrow_constructible_v<T, Args...>)
         {
-            T *object = std::construct_at(reinterpret_cast<T *>(slot->storage), std::forward<Args>(args)...);
-#ifndef NDEBUG
-            ++liveCount;
-#endif
-            return object;
+            object = std::construct_at(reinterpret_cast<T *>(slot->storage), std::forward<Args>(args)...);
         }
         else
         {
-            struct SlotRollback
+            try
             {
-                ChunkedSlotPool *pool;
-                Slot *slot;
-                ~SlotRollback()
-                {
-                    if (slot != nullptr)
-                    {
-                        pool->releaseSlot(slot);
-                    }
-                }
-            } rollback{this, slot};
-
-            T *object = std::construct_at(reinterpret_cast<T *>(slot->storage), std::forward<Args>(args)...);
-            rollback.slot = nullptr;
-#ifndef NDEBUG
-            ++liveCount;
-#endif
-            return object;
+                object = std::construct_at(reinterpret_cast<T *>(slot->storage), std::forward<Args>(args)...);
+            }
+            catch (...)
+            {
+                releaseSlot(slot);
+                throw;
+            }
         }
+#ifndef NDEBUG
+        ++liveCount;
+#endif
+        return object;
     }
 
     void destroy(T *object) noexcept

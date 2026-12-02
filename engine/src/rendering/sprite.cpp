@@ -1,6 +1,7 @@
 #include "platformator/sprite.h"
 #include "core/objectpool.h"
 #include "core/runtimeaccess.h"
+#include "platformator/runtime.h"
 #include "platformator/texturewrapper.h"
 #include "rendering/sdlwindow.h"
 
@@ -23,7 +24,7 @@ Sprite::Sprite(GameObject *gameObject, const char *filePath, float width, float 
 
 Sprite::Sprite(GameObject *gameObject, const char *filePath, SDL_FlipMode flip, float width, float height)
     : Sprite(gameObject,
-             filePath != nullptr ? platformator_detail::RuntimeAccess::loadTexture(filePath) : nullptr, flip, width,
+             filePath != nullptr ? platformator::Runtime::current().loadTexture(filePath) : nullptr, flip, width,
              height)
 {
 }

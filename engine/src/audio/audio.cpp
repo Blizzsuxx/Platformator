@@ -7,6 +7,17 @@
 
 #include "audio/audiomanager.h"
 #include "core/runtimeaccess.h"
+#include "platformator/runtime.h"
+
+namespace
+{
+float sanitizeGain(float gain)
+{
+    if (!std::isfinite(gain))
+        throw std::invalid_argument("Audio gain must be finite");
+    return std::max(0.0f, gain);
+}
+} // namespace
 
 Audio::Audio(GameObject *gameObject) : Audio(gameObject, static_cast<AudioWrapper *>(nullptr), 1.0f, false, 0)
 {
@@ -21,16 +32,14 @@ Audio::Audio(GameObject *gameObject, const char *filePath, float gain, bool auto
 {
     if (filePath)
     {
-        setAudio(platformator_detail::RuntimeAccess::loadAudio(filePath));
+        setAudio(platformator::Runtime::current().loadAudio(filePath));
     }
 }
 
 Audio::Audio(GameObject *gameObject, AudioWrapper *audioWrapper, float gain, bool autoPlay, int loopCount)
     : Component(gameObject, ComponentType::AUDIO), audioWrapper(),
-      gain(std::isfinite(gain) ? std::max(0.0f, gain) : 0.0f), loopCount(loopCount), autoPlay(autoPlay)
+      gain(sanitizeGain(gain)), loopCount(loopCount), autoPlay(autoPlay)
 {
-    if (!std::isfinite(gain))
-        throw std::invalid_argument("Audio gain must be finite");
     if (gameObject != nullptr)
         ensureTrack();
     setAudio(audioWrapper);
@@ -56,7 +65,7 @@ Audio::~Audio()
 {
     cancelPendingReplay();
     track.reset();
-    freeAudio();
+    audioWrapper.reset();
 }
 
 Component *Audio::clone() const
@@ -67,11 +76,6 @@ Component *Audio::clone() const
     cloned->setLoopCount(getLoopCount());
     cloned->setAutoPlay(autoPlay);
     return cloned.release();
-}
-
-void Audio::freeAudio()
-{
-    audioWrapper.reset();
 }
 
 MIX_Track *Audio::getTrack() const
@@ -124,7 +128,7 @@ bool Audio::play(AudioWrapper *audioWrapper)
 bool Audio::replay(AudioWrapper *audioWrapper, Sint64 fadeOutFrames)
 {
     // Retain before cancellation: the argument may be the pending target's only reference.
-    auto retained = AudioWrapper::retain(audioWrapper);
+    auto retained = Asset::retain(audioWrapper);
     cancelPendingReplay();
     if (track && fadeOutFrames > 0 && MIX_TrackPlaying(track.get()))
     {
@@ -181,7 +185,7 @@ bool Audio::resume()
 
 void Audio::setAudio(AudioWrapper *audio)
 {
-    auto retained = AudioWrapper::retain(audio);
+    auto retained = Asset::retain(audio);
     cancelPendingReplay();
     if (audioWrapper.get() == audio)
         return;
@@ -223,9 +227,7 @@ void Audio::finishPendingReplay()
 
 void Audio::setGain(float gain)
 {
-    if (!std::isfinite(gain))
-        throw std::invalid_argument("Audio gain must be finite");
-    this->gain = std::max(0.0f, gain);
+    this->gain = sanitizeGain(gain);
     if (track != nullptr)
     {
         MIX_SetTrackGain(track.get(), this->gain);
@@ -260,15 +262,10 @@ bool Audio::playAndForget(AudioWrapper *audioWrapper)
         return false;
     }
 
-    return platformator_detail::RuntimeAccess::playAndForget(audioWrapper, gain, loopCount);
+    return platformator_detail::RuntimeAccess::audioManager()->playAndForget(audioWrapper, gain, loopCount);
 }
 
 bool Audio::playAndForget()
 {
-    if (!audioWrapper)
-    {
-        return false;
-    }
-
     return playAndForget(audioWrapper.get());
 }

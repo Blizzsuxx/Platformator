@@ -84,9 +84,9 @@ class EditorSessionService
     bool pump_impl(std::uint64_t runtimeSerial, ::SDLWindow *window);
     std::optional<std::size_t> find_available_frame_slot(std::chrono::steady_clock::time_point now) const noexcept;
     bool readback_frame_to_slot(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer, int width, int height,
-                                std::size_t slotIndex) noexcept;
+                                std::size_t slotIndex);
     void publish_frame_ready(std::uint64_t runtimeSerial, std::size_t slotIndex,
-                             std::chrono::steady_clock::time_point now) noexcept;
+                             std::chrono::steady_clock::time_point now);
     void capture_frame(std::uint64_t runtimeSerial, ::SDL_Renderer *renderer,
                        int width, int height) noexcept;
     bool enqueue_event(std::string type, nlohmann::json body,

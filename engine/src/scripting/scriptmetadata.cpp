@@ -64,8 +64,6 @@ std::string bounded_utf8_prefix(std::string_view text, std::size_t byteLimit, bo
             result.append(replacement);
         offset += valid ? width : 1;
     }
-    if (offset < text.size())
-        truncated = true;
     return result;
 }
 
@@ -76,6 +74,26 @@ nlohmann::json inspect_script_float(double value)
     if (std::isnan(value))
         return "NaN";
     return value < 0.0 ? nlohmann::json("-Infinity") : nlohmann::json("Infinity");
+}
+
+void commit_inspected_field(ScriptInspectionResult &result, const ScriptInspectionLimits &limits,
+                            std::string_view name, ScriptFieldKind kind, bool available, bool truncated,
+                            nlohmann::json value)
+{
+    const std::string reason = available ? std::string{} :
+        std::string("field type is not allowlisted for read-only inspection");
+    const std::string_view kindName(script_field_kind_name(kind));
+    const std::size_t projectedBytes = name.size() + kindName.size() + reason.size() + value.dump().size() + 64;
+    if (result.retainedOutputBytes >= limits.maxOutputBytes ||
+        projectedBytes > limits.maxOutputBytes - result.retainedOutputBytes)
+    {
+        ++result.omittedFieldCount;
+        result.outputTruncated = true;
+        return;
+    }
+    result.fields.push_back({std::string(name), std::string(kindName), available,
+                             truncated, std::move(value), reason});
+    result.retainedOutputBytes += projectedBytes;
 }
 } // namespace metadata_detail
 

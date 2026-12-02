@@ -193,13 +193,28 @@ std::unique_ptr<TextureWrapper> AssetStore::wrapTexture(SDL_Texture *rawTexture,
 }
 
 template <typename Resource, typename BuildFn>
-Resource *AssetStore::reloadCached(Cache<Resource> &cache, const std::string &filePath, BuildFn &&build)
+Resource *AssetStore::reloadCached(Cache<Resource> &cache, const std::string &filePath, const char *emptyMessage,
+                                   BuildFn &&build, bool inputValid)
 {
     requireIdleReloadBoundary();
+    if (!inputValid || filePath.empty())
+    {
+        throw std::invalid_argument(emptyMessage);
+    }
     const auto resolved = PathManager::getInstance().resolveAssetPath(filePath);
     std::unique_ptr<Resource> replacement = build(resolved);
     owner.tagAssetRuntime(*replacement);
     return cache.replace(filePath, resolved.canonicalPath, std::move(replacement));
+}
+
+template <typename Resource> void AssetStore::freeCached(Cache<Resource> &cache, Resource *resource, const char *label)
+{
+    if (resource == nullptr)
+    {
+        return;
+    }
+    PLATFORMATOR_LOG("Freeing %s: %s\n", label, resource->getFilePath().c_str());
+    cache.free(resource);
 }
 
 SDL_Renderer *AssetStore::requireRenderer(const std::string &filePath) const
@@ -267,25 +282,18 @@ std::uint64_t AssetStore::textureCacheBytes() const noexcept
 
 TextureWrapper *AssetStore::reloadTexture(const std::string &filePath, SDL_Surface *preparedSurface)
 {
-    if (filePath.empty() || preparedSurface == nullptr)
-    {
-        requireIdleReloadBoundary();
-        throw std::invalid_argument("Prepared texture reload requires a path and decoded surface");
-    }
-    return reloadCached(textures, filePath, [&](const auto &resolved) {
-        return wrapTexture(SDL_CreateTextureFromSurface(requireRenderer(filePath), preparedSurface), filePath,
-                           resolved.canonicalPath);
-    });
+    return reloadCached(
+        textures, filePath, "Prepared texture reload requires a path and decoded surface",
+        [&](const auto &resolved) {
+            return wrapTexture(SDL_CreateTextureFromSurface(requireRenderer(filePath), preparedSurface), filePath,
+                               resolved.canonicalPath);
+        },
+        preparedSurface != nullptr);
 }
 
 void AssetStore::freeTexture(TextureWrapper *textureWrapper)
 {
-    if (textureWrapper == nullptr)
-    {
-        return;
-    }
-    PLATFORMATOR_LOG("Freeing texture: %s\n", textureWrapper->getFilePath().c_str());
-    textures.free(textureWrapper);
+    freeCached(textures, textureWrapper, "texture");
 }
 
 AudioWrapper *AssetStore::loadAudio(const std::string &filePath, bool required)
@@ -309,12 +317,7 @@ AudioWrapper *AssetStore::loadAudio(const std::string &filePath, bool required)
 
 void AssetStore::freeAudio(AudioWrapper *audioWrapper)
 {
-    if (audioWrapper == nullptr)
-    {
-        return;
-    }
-    PLATFORMATOR_LOG("Freeing audio: %s\n", audioWrapper->getFilePath().c_str());
-    audio.free(audioWrapper);
+    freeCached(audio, audioWrapper, "audio");
 }
 
 AnimationClip *AssetStore::loadAnimationClip(const std::string &filePath)
@@ -407,12 +410,7 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip &replacement, con
 
 AnimationClip *AssetStore::reloadAnimationClip(const std::string &filePath, const nlohmann::json &preparedDocument)
 {
-    if (filePath.empty())
-    {
-        requireIdleReloadBoundary();
-        throw std::invalid_argument("Animation path is empty");
-    }
-    return reloadCached(animations, filePath, [&](const auto &resolved) {
+    return reloadCached(animations, filePath, "Animation path is empty", [&](const auto &resolved) {
         auto replacement = std::make_unique<AnimationClip>();
         ActiveReferenceResolver resolver(owner);
         try
@@ -432,12 +430,7 @@ AnimationClip *AssetStore::reloadAnimationClip(const std::string &filePath, cons
 
 void AssetStore::freeAnimationClip(AnimationClip *animationClip)
 {
-    if (animationClip == nullptr)
-    {
-        return;
-    }
-    PLATFORMATOR_LOG("Freeing animation clip: %s\n", animationClip->getFilePath().c_str());
-    animations.free(animationClip);
+    freeCached(animations, animationClip, "animation clip");
 }
 
 Template *AssetStore::loadTemplate(const std::string &filePath, bool required, bool *deferredCyclic)
@@ -492,12 +485,7 @@ Template *AssetStore::loadTemplate(const std::string &filePath, bool required, b
 
 void AssetStore::freeTemplate(Template *tpl)
 {
-    if (tpl == nullptr)
-    {
-        return;
-    }
-    PLATFORMATOR_LOG("Freeing template: %s\n", tpl->getFilePath().c_str());
-    templates.free(tpl);
+    freeCached(templates, tpl, "template");
 }
 
 void AssetStore::freeAll()

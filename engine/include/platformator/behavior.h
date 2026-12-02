@@ -31,7 +31,7 @@ class Behavior
     friend class ScriptComponent;
 
   public:
-    Behavior();
+    Behavior() = default;
     Behavior(const Behavior &);
     virtual ~Behavior() = default;
     virtual Behavior *clone() const;

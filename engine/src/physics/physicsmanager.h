@@ -24,6 +24,10 @@ struct WideConstraint8Cold;
 
 namespace platformator_detail
 {
+// Slot 0 in every solver body array is a shared read-only zero-velocity body for static/sleeping endpoints.
+inline constexpr uint32_t STATIC_SOLVER_BODY_SLOT = 0;
+inline constexpr uint32_t UNMAPPED_SOLVER_BODY = std::numeric_limits<uint32_t>::max();
+
 struct SoftStepParams;
 struct SolverBodyForce;
 struct SolverBodyDelta;
@@ -136,8 +140,8 @@ private:
     using PersistentIsland = platformator_detail::PersistentIsland;
 
     // Slot 0 in every solver body array is a shared read-only zero-velocity body for static/sleeping endpoints.
-    static constexpr uint32_t STATIC_SOLVER_BODY_SLOT = 0;
-    static constexpr uint32_t UNMAPPED_SOLVER_BODY = std::numeric_limits<uint32_t>::max();
+    static constexpr uint32_t STATIC_SOLVER_BODY_SLOT = platformator_detail::STATIC_SOLVER_BODY_SLOT;
+    static constexpr uint32_t UNMAPPED_SOLVER_BODY = platformator_detail::UNMAPPED_SOLVER_BODY;
 
     static uint32_t *findIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
                                         uint32_t *islandLocalIndices) noexcept
@@ -318,7 +322,7 @@ private:
                                     Collision *collision, const Rigidbody *rbA, const Rigidbody *rbB, uint32_t idxA,
                                     uint32_t idxB, const SolverBodyState *bodies, const SolverBodyForce *bodyForces,
                                     const BodyPrepCache *bodyPrep, const SoftStepParams &params) noexcept;
-    static void prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
+    static bool prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
                                         const SolverBodyForce *bodyForces, const SoftStepParams &params,
                                         SolverConstraint &outConstraint) noexcept;
     static void applyWarmStart(const SolverConstraint &constraint, SolverBodyState &bodyA, SolverBodyState &bodyB) noexcept;
@@ -340,8 +344,6 @@ private:
     void solveIslands(const SoftStepParams &params, size_t totalContacts);
     void resolveKinematicPairs();
     void resolveKinematicCollision(const Collision *collision, Rigidbody *refBody, Rigidbody *incBody);
-    void resolveKinematicBodyAgainstNormal(Rigidbody *rigidBody, const Eigen::Vector2f &approachNormal,
-                                           float correctionDistance);
     static PhysicsEvent makePhysicsEvent(PhysicsEvent::EventType type, const ColliderPair *pair,
                                          Collision *collision) noexcept;
 

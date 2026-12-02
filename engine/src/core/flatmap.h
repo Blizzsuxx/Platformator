@@ -24,13 +24,6 @@ class FlatHashMap
         ValuePtr value = nullptr;
     };
 
-    FlatHashMap() = default;
-    ~FlatHashMap() = default;
-    FlatHashMap(const FlatHashMap &) = default;
-    FlatHashMap &operator=(const FlatHashMap &) = default;
-    FlatHashMap(FlatHashMap &&) noexcept = default;
-    FlatHashMap &operator=(FlatHashMap &&) noexcept = default;
-
     bool empty() const noexcept
     {
         return table.empty();
@@ -156,3 +149,12 @@ class FlatHashMap
 template <typename Key, typename Value, size_t InitialCapacity = 8, size_t MaxRetainedClearCapacity = SIZE_MAX>
 using FlatPointerMap =
     FlatHashMap<Key *, Value *, FlatPointerHash<Key>, std::equal_to<Key *>, InitialCapacity, MaxRetainedClearCapacity>;
+
+class BaseObject;
+
+namespace platformator_detail
+{
+// Open-addressing linear-probing ID table with backward-shift deletion (no tombstones).
+// Uses value == nullptr as the empty sentinel so all 32-bit signed file IDs are valid keys.
+using FlatIdMap = FlatHashMap<int, BaseObject *, FlatInt32Hash, std::equal_to<int>, 16>;
+} // namespace platformator_detail

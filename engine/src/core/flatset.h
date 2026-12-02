@@ -73,13 +73,6 @@ class FlatHashSet
 
     using iterator = const_iterator;
 
-    FlatHashSet() = default;
-    ~FlatHashSet() = default;
-    FlatHashSet(const FlatHashSet &) = default;
-    FlatHashSet &operator=(const FlatHashSet &) = default;
-    FlatHashSet(FlatHashSet &&) noexcept = default;
-    FlatHashSet &operator=(FlatHashSet &&) noexcept = default;
-
     bool empty() const noexcept
     {
         return table.empty();
@@ -98,7 +91,7 @@ class FlatHashSet
     bool insert(const Key &key)
     {
         assert(!IsEmpty{}(key));
-        return table.tryInsert(key, [&]() -> const Key & { return key; });
+        return table.emplaceIfAbsent(key, [&]() -> const Key & { return key; }) != nullptr;
     }
 
     size_t erase(const Key &key) noexcept

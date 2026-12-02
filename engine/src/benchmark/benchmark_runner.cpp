@@ -85,189 +85,120 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
     std::optional<int> workers, warmupFrames, measureFrames;
     std::optional<double> timeDelta;
 
+    struct IntFlag
+    {
+        const char *name;
+        int BenchmarkRunnerOptions::*field;
+        bool positive;
+        bool renderOption = false;
+    };
+    static constexpr IntFlag kIntFlags[] = {
+        {"--contact-pair-count", &BenchmarkRunnerOptions::contactPairCount, true},
+        {"--sprite-count", &BenchmarkRunnerOptions::spriteCount, true, true},
+        {"--repetitions", &BenchmarkRunnerOptions::repetitions, true},
+        {"--run-index", &BenchmarkRunnerOptions::runIndex, false},
+        {"--box-count", &BenchmarkRunnerOptions::boxCount, false},
+        {"--circle-count", &BenchmarkRunnerOptions::circleCount, false},
+        {"--broad-count", &BenchmarkRunnerOptions::broadPhaseElementCount, true},
+        {"--narrow-count", &BenchmarkRunnerOptions::narrowPhaseElementCount, true},
+        {"--ideal-count", &BenchmarkRunnerOptions::idealWorldBodyCount, true},
+        {"--steady-count", &BenchmarkRunnerOptions::addRemoveSteadyCount, true},
+        {"--add-count", &BenchmarkRunnerOptions::addRemoveAddCount, false},
+        {"--remove-count", &BenchmarkRunnerOptions::addRemoveRemoveCount, false},
+    };
+
     for (int index = 1; index < argc; index++)
     {
         const std::string argument = args[index];
-        if (argument == "--contact-pair-count")
+        const auto nextValue = [&]() { return requireArgumentValue(argc, args, index, argument); };
+
+        bool matchedIntFlag = false;
+        for (const auto &flag : kIntFlags)
         {
-            options.contactPairCount =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
+            if (argument == flag.name)
+            {
+                const std::string value = nextValue();
+                options.*(flag.field) =
+                    flag.positive ? parsePositiveInteger(value, argument) : parseNonNegativeInteger(value, argument);
+                renderScenarioOptionSpecified |= flag.renderOption;
+                matchedIntFlag = true;
+                break;
+            }
         }
+        if (matchedIntFlag)
+            continue;
+
         if (argument == "--scripted-endpoints")
         {
-            options.scriptedEndpoints =
-                parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
+            options.scriptedEndpoints = parseNonNegativeInteger(nextValue(), argument);
             if (options.scriptedEndpoints > 2)
                 throw std::runtime_error("--scripted-endpoints must be 0, 1 or 2");
-            continue;
         }
-        if (argument == "--validate-invariants")
+        else if (argument == "--validate-invariants")
         {
             options.validateInvariants = true;
-            continue;
         }
-        if (argument == "--render-profile")
+        else if (argument == "--render-profile")
         {
-            options.renderProfile = parseRenderProfile(requireArgumentValue(argc, args, index, argument));
+            options.renderProfile = parseRenderProfile(nextValue());
             renderScenarioOptionSpecified = true;
-            continue;
         }
-        if (argument == "--sprite-count")
+        else if (argument == "--workers")
         {
-            options.spriteCount = parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            renderScenarioOptionSpecified = true;
-            continue;
+            workers = parsePositiveInteger(nextValue(), argument);
         }
-        if (argument == "--repetitions")
+        else if (argument == "--seed")
         {
-            options.repetitions = parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-        if (argument == "--run-index")
-        {
-            options.runIndex = parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-        if (argument == "--workers")
-        {
-            workers = parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-        if (argument == "--seed")
-        {
-            const auto value = requireArgumentValue(argc, args, index, argument);
+            const auto value = nextValue();
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.seed);
             if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
                 throw std::runtime_error("--seed must be a nonnegative integer");
-            continue;
         }
-        if (argument == "--asset-root")
+        else if (argument == "--asset-root")
         {
-            options.runtimeOptions.assetRoot = requireArgumentValue(argc, args, index, argument);
-            continue;
+            options.runtimeOptions.assetRoot = nextValue();
         }
-
-        if (argument == "--scene")
+        else if (argument == "--scene")
         {
             if (options.scenario != BenchmarkScenario::None)
-            {
                 throw std::runtime_error("--scene cannot be combined with --scenario.");
-            }
-
-            options.runtimeOptions.sceneFilePath = requireArgumentValue(argc, args, index, argument);
+            options.runtimeOptions.sceneFilePath = nextValue();
             scenePathSpecified = true;
-            continue;
         }
-
-        if (argument == "--scenario")
+        else if (argument == "--scenario")
         {
             if (scenePathSpecified)
-            {
                 throw std::runtime_error("--scenario cannot be combined with --scene.");
-            }
-
-            options.scenario = parseScenario(requireArgumentValue(argc, args, index, argument));
+            options.scenario = parseScenario(nextValue());
             options.runtimeOptions.sceneFilePath.clear();
-            continue;
         }
-
-        if (argument == "--warmup-frames")
+        else if (argument == "--warmup-frames")
         {
-            warmupFrames =
-                parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
+            warmupFrames = parseNonNegativeInteger(nextValue(), argument);
         }
-
-        if (argument == "--measure-frames")
+        else if (argument == "--measure-frames")
         {
-            measureFrames =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
+            measureFrames = parsePositiveInteger(nextValue(), argument);
         }
-
-        if (argument == "--dt")
+        else if (argument == "--dt")
         {
-            timeDelta = parsePositiveDouble(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
+            timeDelta = parsePositiveDouble(nextValue(), argument);
         }
-
-        if (argument == "--box-count")
+        else if (argument == "--churn-count")
         {
-            options.boxCount = parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--circle-count")
-        {
-            options.circleCount = parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--broad-count")
-        {
-            options.broadPhaseElementCount =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--narrow-count")
-        {
-            options.narrowPhaseElementCount =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--ideal-count")
-        {
-            options.idealWorldBodyCount =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--steady-count")
-        {
-            options.addRemoveSteadyCount =
-                parsePositiveInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--add-count")
-        {
-            options.addRemoveAddCount =
-                parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--remove-count")
-        {
-            options.addRemoveRemoveCount =
-                parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
-            continue;
-        }
-
-        if (argument == "--churn-count")
-        {
-            const int churnCount = parseNonNegativeInteger(requireArgumentValue(argc, args, index, argument), argument);
+            const int churnCount = parseNonNegativeInteger(nextValue(), argument);
             options.addRemoveAddCount = churnCount;
             options.addRemoveRemoveCount = churnCount;
-            continue;
         }
-
-        if (argument == "--csv-output" || argument == "--csv")
+        else if (argument == "--csv-output" || argument == "--csv")
         {
-            options.csvOutputPath = requireArgumentValue(argc, args, index, argument);
-            continue;
+            options.csvOutputPath = nextValue();
         }
-
-        if (argument == "--debug-draw")
+        else if (argument == "--debug-draw")
         {
-            options.runtimeOptions.debugSettings =
-                platformator_detail::parseDebugDrawSettings(requireArgumentValue(argc, args, index, argument));
-            continue;
+            options.runtimeOptions.debugSettings = platformator_detail::parseDebugDrawSettings(nextValue());
         }
-
-        if (argument == "--render" || argument == "--render-uncapped")
+        else if (argument == "--render" || argument == "--render-uncapped")
         {
             options.renderFrames = true;
             options.uncappedRendering = argument == "--render-uncapped";
@@ -275,17 +206,16 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
             options.runtimeOptions.windowSettings.width = 1600;
             options.runtimeOptions.windowSettings.height = 900;
             options.runtimeOptions.windowSettings.keepAspectRatio = true;
-            continue;
         }
-
-        if (!argument.starts_with("--") && !scenePathSpecified && options.scenario == BenchmarkScenario::None)
+        else if (!argument.starts_with("--") && !scenePathSpecified && options.scenario == BenchmarkScenario::None)
         {
             options.runtimeOptions.sceneFilePath = argument;
             scenePathSpecified = true;
-            continue;
         }
-
-        throw std::runtime_error("Unknown benchmark argument: " + argument);
+        else
+        {
+            throw std::runtime_error("Unknown benchmark argument: " + argument);
+        }
     }
 
     if (findBox2DScenario(options.scenario))

@@ -319,7 +319,7 @@ def main(argv=None, *, limits=None, env=None):
     if args.asset_root:
         base += ["--asset-root", str(Path(args.asset_root).resolve())]
     if args.render and not render_scenario:
-        base += ["--render"]
+        base += ["--render-uncapped"]
     if args.no_render_culling:
         base += ["--no-render-culling"]
     if args.validate_invariants:

@@ -90,6 +90,7 @@ struct BenchmarkRunnerOptions
     int addRemoveAddCount = DEFAULT_ADD_REMOVE_CHURN_COUNT;
     int addRemoveRemoveCount = DEFAULT_ADD_REMOVE_CHURN_COUNT;
     bool renderFrames = false;
+    bool uncappedRendering = false;
     std::string csvOutputPath;
     size_t workers = std::max(1u, std::thread::hardware_concurrency());
     uint64_t seed = 0;

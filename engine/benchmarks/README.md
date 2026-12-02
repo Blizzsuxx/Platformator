@@ -15,6 +15,8 @@ cmake --build --preset benchmark --target cross_engine_benchmarks
 
 The build uses the Box2D sources checked into `engine/benchmarks/box2d/` and writes the runners to `build/benchmark/`. The comparison and native tools share one Box2D 3.2.0 build. Box2D 2.4.2 is built as a single-threaded comparison baseline.
 
+Use `--render` to watch a scenario at up to 120 FPS in any build. Add `--debug-draw fps` to show the FPS overlay in builds with debug drawing enabled. The frame wait runs outside the recorded timing scopes. Use `--render-uncapped` for visible timing runs. The sweeper uses uncapped rendering when passed `--render`.
+
 ## Cross-engine scaling
 
 The comparison runs Platformator, Box2D 2.4.2, Box2D 3.2.0, and Godot in Node2D and PhysicsServer2D modes.

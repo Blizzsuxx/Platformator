@@ -1,3 +1,4 @@
+#include "benchmark/benchmark.h"
 #include "benchmark/benchmark_runner.h"
 
 #include "platformator/camera.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -17,6 +19,33 @@ namespace
 {
 using platformator_benchmark::parseBenchmarkRunnerOptions;
 using platformator_benchmark::renderCullingMetadata;
+
+void checkPreviewPacing()
+{
+    std::array arguments{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "2",
+                         "--warmup-frames", "0", "--measure-frames", "24", "--workers", "1", "--render"};
+    std::array<char *, arguments.size()> argv;
+    std::transform(arguments.begin(), arguments.end(), argv.begin(), [](const char *arg) {
+        return const_cast<char *>(arg);
+    });
+    auto options = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
+    options.runtimeOptions.windowSettings.width = 320;
+    options.runtimeOptions.windowSettings.height = 180;
+
+    const auto start = std::chrono::steady_clock::now();
+    platformator_benchmark::runBenchmark(options);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    const auto &recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    test_support::require(recorder.renderSampleCount() == static_cast<size_t>(options.measureFrameCount) &&
+                              elapsed >= std::chrono::duration<double>(options.measureFrameCount * FRAME_TIME),
+                          "Visible previews must pace rendered frames at the runtime frame cap");
+
+    argv.back() = const_cast<char *>("--render-uncapped");
+    const auto uncapped = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
+    test_support::require(uncapped.renderFrames && uncapped.uncappedRendering &&
+                              !uncapped.runtimeOptions.windowSettings.hidden,
+                          "Visible timing runs must be able to opt out of frame pacing");
+}
 
 void checkRenderProfiles()
 {
@@ -139,6 +168,7 @@ int main()
     {
         checkRenderProfiles();
         checkNarrowPhaseParityAndBoundedMotion();
+        checkPreviewPacing();
         std::array<char *, 1> defaultArguments{const_cast<char *>("platformator_benchmark_runner")};
         const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
                                                            defaultArguments.data());

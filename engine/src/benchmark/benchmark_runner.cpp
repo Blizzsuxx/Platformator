@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -270,9 +272,10 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
             continue;
         }
 
-        if (argument == "--render")
+        if (argument == "--render" || argument == "--render-uncapped")
         {
             options.renderFrames = true;
+            options.uncappedRendering = argument == "--render-uncapped";
             options.runtimeOptions.windowSettings.headless = false;
             options.runtimeOptions.windowSettings.width = 1600;
             options.runtimeOptions.windowSettings.height = 900;
@@ -511,6 +514,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     platformator::Runtime runtime(options.runtimeOptions);
     const auto *window = platformator_detail::RuntimeAccess::window();
     const bool renderScenario = options.scenario == BenchmarkScenario::RenderCulling;
+    const bool paceFrames = options.renderFrames && !options.runtimeOptions.windowSettings.hidden &&
+                            !options.uncappedRendering;
     nlohmann::json renderBackend;
     if (renderScenario || options.renderFrames)
     {
@@ -527,6 +532,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
             throw std::runtime_error("Render benchmark requires an identifiable SDL backend");
         renderBackend = {{"video_driver", videoDriver}, {"renderer", rendererName}, {"vsync", vsync},
                          {"width", window->getRenderWidth()}, {"height", window->getRenderHeight()}};
+        if (paceFrames)
+            renderBackend["frame_rate_cap"] = TARGET_FPS;
     }
     auto scenario = resolveScenario(options);
     buildScenario(runtime, options, scenario);
@@ -545,7 +552,10 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const auto sceneStart = box2dScenario
                                 ? validatePhysicalState(runtime, options, scenario.expectedPopulation, false, false)
                                 : nlohmann::json{};
+    using Clock = std::chrono::steady_clock;
+    constexpr auto frameInterval = std::chrono::ceil<Clock::duration>(std::chrono::duration<double>(FRAME_TIME));
     const auto step = [&]() {
+        const auto frameStart = paceFrames ? Clock::now() : Clock::time_point{};
         bool running = true;
         if (options.renderFrames)
             running = callback ? runtime.simulateAndRenderFrameWithCustomCallback(options.timeDelta, callback)
@@ -556,6 +566,8 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
             runtime.simulateFrame(options.timeDelta);
         if (options.validateInvariants)
             validatePhysicalState(runtime, options, scenario.expectedPopulation);
+        if (paceFrames && running)
+            std::this_thread::sleep_until(frameStart + frameInterval);
         return running;
     };
     int warmup = 0;
@@ -634,9 +646,12 @@ void printUsage(FILE *output)
         "[--warmup-frames N] [--measure-frames N] [--dt seconds] [--box-count N] [--circle-count N] [--broad-count N] "
         "[--contact-pair-count N] [--scripted-endpoints 0|1|2] [--narrow-count N] [--ideal-count N] [--steady-count N] "
         "[--add-count N] [--remove-count N] [--churn-count N] [--csv-output|--csv path] [--repetitions N] "
-        "[--run-index N] [--workers N] [--seed N] [--validate-invariants] [--asset-root path] [--render] "
+        "[--run-index N] [--workers N] [--seed N] [--validate-invariants] [--asset-root path] "
+        "[--render|--render-uncapped] "
         "[--no-render-culling] [--debug-draw <categories>]\n"
+        "--render caps visible playback at %d FPS. --render-uncapped runs it at full speed.\n"
         "Render scenario: [--sprite-count N] [--render-profile "
-        "all_visible|half_visible|ten_percent_visible|none_visible|moving_camera|moving_sprites|moving_both]\n");
+        "all_visible|half_visible|ten_percent_visible|none_visible|moving_camera|moving_sprites|moving_both]\n",
+        TARGET_FPS);
 }
 } // namespace platformator_benchmark

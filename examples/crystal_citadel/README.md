@@ -24,7 +24,7 @@ cmake --build build/crystal_citadel --parallel 4
 build/crystal_citadel/crystal_citadel
 ```
 
-`POST_BUILD` copies `assets/` next to the binary (excluding `assets/behaviors/`) and `Release` builds disable `PLATFORMATOR_ENABLE_DEBUG_TOOLS` automatically.
+`POST_BUILD` copies `assets/` next to the binary (excluding `assets/behaviors/`). `Release` builds default to disabling `PLATFORMATOR_ENABLE_DEBUG_LOGGING` and `PLATFORMATOR_ENABLE_DEBUG_DRAW`.
 
 Install a stripped, relocatable standalone bundle (`$ORIGIN/../lib` on Linux, `@loader_path/../lib` on macOS):
 

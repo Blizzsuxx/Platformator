@@ -2,7 +2,7 @@
 
 #include "buildconfig.h"
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
 #include <chrono>
 #endif
 #include <vector>
@@ -22,7 +22,7 @@ namespace platformator_detail
 struct SpriteRenderView;
 }
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
 class DebugObject
 {
   public:
@@ -65,7 +65,7 @@ class DebugDraw
     bool isShowingGridCells() const noexcept;
 
   private:
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     DebugDraw();
 #else
     DebugDraw() = default;
@@ -74,7 +74,7 @@ class DebugDraw
 
     void render(SDL_Renderer *renderer, const platformator_detail::SpriteRenderView &view);
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     void addDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a, bool closed);
     void addPhysicsDebugObject(std::vector<Eigen::Vector2f> &&vertices, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
                                bool closed);
@@ -101,7 +101,7 @@ class DebugDraw
     friend class SDLWindow;
 };
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
 inline bool DebugDraw::isShowingColliders() const noexcept
 {
     return showColliders;

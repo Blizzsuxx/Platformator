@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <numbers>
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
 
 DebugDraw::DebugDraw()
     : debugObjectsBuffer(), physicsDebugObjectsBuffer(), showColliders(false), showCollisionPoints(false),

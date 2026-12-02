@@ -146,6 +146,11 @@ int main()
                         manifest.contains("boundaries") && manifest.contains("build") && manifest.contains("machine") &&
                         manifest.contains("dependencies"),
                     "A run must record schema, boundaries, resolved parameters and build/machine/dependency identity");
+            const auto &build = manifest.at("build");
+            require(build.at("debug_logging") == bool(PLATFORMATOR_ENABLE_DEBUG_LOGGING) &&
+                        build.at("debug_draw") == bool(PLATFORMATOR_ENABLE_DEBUG_DRAW) &&
+                        build.at("debug_tools") == (PLATFORMATOR_ENABLE_DEBUG_LOGGING || PLATFORMATOR_ENABLE_DEBUG_DRAW),
+                    "The manifest records both debug features and their combined state");
             const auto &boundaries = manifest.at("boundaries");
             require(boundaries.contains("step_hook") && boundaries.contains("retirement") &&
                         boundaries.contains("deferred_grid_flush"),

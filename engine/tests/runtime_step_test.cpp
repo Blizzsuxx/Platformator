@@ -91,7 +91,7 @@ void requireVisibleCullingWork(const std::string &label)
 
 void renderedPausePaths()
 {
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     RuntimeOptions options;
     options.debugSettings.startPaused = true;
     options.debugSettings.showColliders = true;
@@ -136,7 +136,7 @@ void renderedPausePaths()
 #endif
 }
 
-void renderedCullingWithoutDebugTools()
+void renderedCullingWithoutDebugDraw()
 {
     platformator::Runtime runtime;
     addVisibleRenderFixture(runtime);
@@ -178,10 +178,10 @@ int main()
             }
             require(nonFiniteRejected, "Non-finite elapsed time must be rejected");
         }
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
         renderedPausePaths();
 #else
-        renderedCullingWithoutDebugTools();
+        renderedCullingWithoutDebugDraw();
 #endif
 
         std::string trace;

@@ -85,7 +85,7 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair *pair)
 
 void PhysicsManager::emitNarrowPhaseDebugDraw() const
 {
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     for (int32_t islandId : activeIslandIds)
     {
         for (const ColliderPair *pair : scratch->persistentIslands[static_cast<size_t>(islandId)].contacts)

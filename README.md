@@ -6,7 +6,7 @@ A C++20 2D game engine using SDL3, Eigen and oneTBB, with component-based object
 
 Use a C++20 compiler, CMake 3.21+ with presets, Ninja, and SDL system development prerequisites. Dependencies are bundled. Python 3 is used by benchmark tooling/tests; the Python GUI is unnecessary.
 
-The default preset builds an optimized Release engine and editor with debug tools disabled:
+The default preset builds an optimized Release engine and editor with debug logging and drawing disabled.
 
 ```sh
 cmake --preset default
@@ -15,6 +15,13 @@ cmake --build --preset default --parallel 6
 
 Launch the editor with `build/default/platformator_editor`. For Debug, replace
 `default` with `debug` in both commands and the executable path.
+
+Set `PLATFORMATOR_ENABLE_DEBUG_LOGGING` for engine diagnostic logs and
+`PLATFORMATOR_ENABLE_DEBUG_DRAW` for runtime overlays and standalone pause and step controls.
+Each CMake setting defaults to `AUTO`, which enables the feature in `Debug` and
+`RelWithDebInfo` and disables it in other build types. Set either to `ON` or `OFF`
+to override its default independently. For example, `cmake --preset debug -DPLATFORMATOR_ENABLE_DEBUG_LOGGING=OFF`
+keeps the debug overlays available in a quieter build.
 
 Tests and benchmarks have separate build directories:
 
@@ -44,7 +51,7 @@ Build structure and standalone component commands are documented in [BUILD_LAYOU
 
 Headless scenes must use physics-compatible resources; texture/audio asset loading requires the corresponding desktop backend. Tests own their fixture assets under `engine/tests/fixtures/assets`; nonempty asset requests must resolve successfully and do not automatically fall back. Examples build as standalone projects; see [Mario](examples/mario/CMakeLists.txt) (e.g. `cmake -S examples/mario -B build/mario && cmake --build build/mario`). Desktop options include `--window-width`, `--window-height`, `--fullscreen`, `--maximized`, `--keep-aspect-ratio`, `--debug-draw` and `--start-paused`.
 
-Game pause (F5 in debug builds, or the editor's Pause control) freezes game audio along with simulation. Playback positions and fades resume from where they stopped; sounds requested while paused wait for resume. Single-stepping keeps audio suspended. Individually paused sounds retain their state, and editor asset previews remain independent.
+Game pause (F5 with debug drawing enabled, or the editor's Pause control) freezes game audio along with simulation. Playback positions and fades resume from where they stopped; sounds requested while paused wait for resume. Single-stepping keeps audio suspended. Individually paused sounds retain their state, and editor asset previews remain independent.
 
 ## Embed or install
 

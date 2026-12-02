@@ -453,7 +453,7 @@ namespace
     void audioPauseControls()
     {
         checkAudioPauseControls(true);
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
         checkAudioPauseControls(false);
 #endif
     }
@@ -475,13 +475,13 @@ namespace
         Runtime runtime(options);
         auto *window = platformator_detail::RuntimeAccess::window();
         const auto device = mixerDevice(platformator_detail::RuntimeAccess::audioManager()->getMixer());
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
         require(SDL_AudioDevicePaused(device), "Paused startup must suspend audio before scene autoplay");
 #else
-        require(!SDL_AudioDevicePaused(device), "Standalone production builds must ignore debug-only pause");
+        require(!SDL_AudioDevicePaused(device), "Standalone builds without debug drawing must ignore debug-only pause");
 #endif
         require(window->enableEditorSessionControls() && SDL_AudioDevicePaused(device),
-                "Editor controls must synchronize a stored paused startup state, including without debug tools");
+                "Editor controls must synchronize a stored paused startup state in every build");
         auto *audio = runtime.createGameObject()->addComponent<Audio>(runtime.loadAudio(otherAudioPath), 1.0f, true)->getComponent<Audio>();
         SDL_Delay(100);
         require(audio->isPlaying() && MIX_GetTrackPlaybackPosition(audio->getTrack()) == 0,

@@ -248,7 +248,9 @@ nlohmann::json BenchmarkRecorder::manifest() const
                        {"configuration", PLATFORMATOR_BENCH_CONFIGURATION},
                        {"sanitizer", PLATFORMATOR_BENCH_SANITIZER},
                        {"work_probes", bool(PLATFORMATOR_ENABLE_WORK_PROBES)},
-                       {"debug_tools", bool(PLATFORMATOR_ENABLE_DEBUG_TOOLS)}};
+                       {"debug_logging", bool(PLATFORMATOR_ENABLE_DEBUG_LOGGING)},
+                       {"debug_draw", bool(PLATFORMATOR_ENABLE_DEBUG_DRAW)},
+                       {"debug_tools", PLATFORMATOR_ENABLE_DEBUG_LOGGING || PLATFORMATOR_ENABLE_DEBUG_DRAW}};
     result["machine"] = machine();
     result["dependencies"] = {{"SDL", dependencyVersion(SDL_GetVersion())},
                               {"SDL_image", dependencyVersion(IMG_Version())},

@@ -290,7 +290,7 @@ namespace platformator_editor
         }
         ImGui::Checkbox("Production Build", &preferences.production);
         if (preferences.production)
-            ImGui::TextDisabled("Release build: debug tools, overlays, and start-paused are disabled.");
+            ImGui::TextDisabled("Production launches omit overlay and start-paused options.");
 
         if (!discovery_.configurePresets.empty())
         {

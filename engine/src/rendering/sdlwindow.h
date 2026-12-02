@@ -137,7 +137,7 @@ class SDLWindow
     bool setPaused(bool value) noexcept;
     void close();
     void updateRenderSize();
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     void handleDebugKeyEvent(SDL_Keycode key);
 #endif
 };

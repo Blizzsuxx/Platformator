@@ -189,7 +189,7 @@ void SDLWindow::close()
     SDL_Quit();
 }
 
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
 void SDLWindow::handleDebugKeyEvent(SDL_Keycode key)
 {
     switch (key)
@@ -250,7 +250,7 @@ void SDLWindow::handleSDLEvents()
         {
             updateRenderSize();
         }
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
         else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
         {
             handleDebugKeyEvent(event.key.key);
@@ -363,7 +363,7 @@ bool SDLWindow::isRunning() const
 
 bool SDLWindow::pauseControlsEnabled() const noexcept
 {
-#if PLATFORMATOR_ENABLE_DEBUG_TOOLS
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW
     return true;
 #else
     return editorSessionControlsEnabled;

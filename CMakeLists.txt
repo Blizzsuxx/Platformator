@@ -15,8 +15,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(PLATFORMATOR_IS_TOP_LEVEL ON)
 endif()
 
-# User-facing choices: component selection, tests, and benchmark products.
-# Runtime features and observation hooks follow the selected build purpose.
+# User-facing choices: component selection, tests, benchmarks, and debug features.
 option(BUILD_TESTING "Build engine/editor correctness tests" OFF)
 option(PLATFORMATOR_BUILD_BENCHMARKS "Build engine/editor benchmark tools" OFF)
 option(PLATFORMATOR_BUILD_BOX2D_BENCHMARKS "Build Box2D runners with the engine benchmark tools" OFF)
@@ -28,10 +27,19 @@ option(PLATFORMATOR_BUILD_EDITOR "Build the desktop editor" ${platformator_defau
 option(PLATFORMATOR_INSTALL "Enable SDK/editor installation rules" ${PLATFORMATOR_IS_TOP_LEVEL})
 mark_as_advanced(PLATFORMATOR_INSTALL)
 
-set(PLATFORMATOR_ENABLE_DEBUG_TOOLS OFF)
+set(platformator_default_debug_features OFF)
 if(CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
-    set(PLATFORMATOR_ENABLE_DEBUG_TOOLS ON)
+    set(platformator_default_debug_features ON)
 endif()
+set(PLATFORMATOR_ENABLE_DEBUG_LOGGING AUTO CACHE STRING "Enable engine debug logging (AUTO, ON, or OFF)")
+set(PLATFORMATOR_ENABLE_DEBUG_DRAW AUTO CACHE STRING "Enable debug drawing and standalone pause controls (AUTO, ON, or OFF)")
+foreach(debug_feature PLATFORMATOR_ENABLE_DEBUG_LOGGING PLATFORMATOR_ENABLE_DEBUG_DRAW)
+    set_property(CACHE ${debug_feature} PROPERTY STRINGS AUTO ON OFF)
+    if(${debug_feature} STREQUAL "AUTO")
+        set(${debug_feature} ${platformator_default_debug_features})
+    endif()
+endforeach()
+
 set(PLATFORMATOR_ENABLE_BENCHMARKS ${PLATFORMATOR_BUILD_BENCHMARKS})
 set(PLATFORMATOR_BUILD_TESTS ${BUILD_TESTING})
 set(PLATFORMATOR_ENABLE_WORK_PROBES ${BUILD_TESTING})

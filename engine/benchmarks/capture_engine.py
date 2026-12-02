@@ -73,6 +73,11 @@ def compare(before, after):
     for key in ("compiler", "flags", "configuration", "sanitizer", "work_probes", "debug_tools"):
         if baseline["build"][key] != candidate["build"][key]:
             raise ValueError(f"Capture builds differ in {key}")
+    for key in ("debug_logging", "debug_draw"):
+        # Older builds enabled or disabled both features together.
+        old, new = (report["build"].get(key, report["build"]["debug_tools"]) for report in reports)
+        if old != new:
+            raise ValueError(f"Capture builds differ in {key}")
     if baseline["workloads"].keys() != candidate["workloads"].keys():
         raise ValueError("Capture workload lists differ")
 

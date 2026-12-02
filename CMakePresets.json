@@ -57,6 +57,21 @@
         "PLATFORMATOR_SANITIZER": "none",
         "PLATFORMATOR_INSTALL": "OFF"
       }
+    },
+    {
+      "name": "benchmark-debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/benchmark-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "OFF",
+        "PLATFORMATOR_BUILD_EDITOR": "ON",
+        "PLATFORMATOR_BUILD_BENCHMARKS": "ON",
+        "PLATFORMATOR_BUILD_BOX2D_BENCHMARKS": "ON",
+        "PLATFORMATOR_SANITIZER": "none",
+        "PLATFORMATOR_INSTALL": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -75,6 +90,10 @@
     {
       "name": "benchmark",
       "configurePreset": "benchmark"
+    },
+    {
+      "name": "benchmark-debug",
+      "configurePreset": "benchmark-debug"
     }
   ],
   "testPresets": [
@@ -93,6 +112,13 @@
     {
       "name": "benchmark",
       "configurePreset": "benchmark",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "benchmark-debug",
+      "configurePreset": "benchmark-debug",
       "output": {
         "outputOnFailure": true
       }

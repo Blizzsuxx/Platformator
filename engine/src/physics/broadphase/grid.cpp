@@ -205,7 +205,7 @@ bool Grid::removeGridCellIfEmpty(GridCell *cell)
         return false;
     }
 
-    return cells.erase(cell->getCellKey());
+    return cells.eraseAndMaybeRecycle(cell->getCellKey(), MAX_RECYCLED_GRID_CELLS);
 }
 
 GridCell *Grid::findCell(const GridCellKey &key)

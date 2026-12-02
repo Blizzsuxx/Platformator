@@ -37,6 +37,7 @@ constexpr float FAT_AABB_MAX_VELOCITY_LEAD = 48.0f;
 
 constexpr size_t MAX_CHUNK_SIZE = 32;
 constexpr size_t CHUNK_MERGE_THRESHOLD = MAX_CHUNK_SIZE - 4;
+constexpr size_t MAX_RECYCLED_GRID_CELLS = 4096;
 
 // ============================================================================
 // Soft-Contact TGS Solver

@@ -349,7 +349,7 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
 
     const double maxAbsCoord =
         std::max({1.0, std::abs(seg.startX), std::abs(seg.startY), std::abs(seg.endX), std::abs(seg.endY)});
-    const double boundaryCoordEps = std::max(1e-4, 1e-6 * maxAbsCoord);
+    const double boundaryCoordEps = std::min(std::max(1e-4, 1e-6 * maxAbsCoord), 0.25 * cellSize);
     const double tCornerEps = 1e-7 * std::max(1.0, seg.tEnd) + 1e-12;
 
     std::array<GridCellKey, 16> recentCells{};
@@ -491,9 +491,7 @@ template <typename CellVisitor>
 void visitRayCellsFallback(const FlatCellMap &cells, double cellSize, const Eigen::Vector2f &origin,
                            const Eigen::Vector2d &dir, const double &limit, const CellVisitor &visitCell)
 {
-    for (const auto &entry : cells)
-    {
-        const GridCellKey &key = entry.first;
+    cells.forEach([&](const GridCellKey &key, const GridCell &cell) {
         const double cMinX = static_cast<double>(key.x) * cellSize;
         const double cMaxX = static_cast<double>(key.x + 1) * cellSize;
         const double cMinY = static_cast<double>(key.y) * cellSize;
@@ -502,9 +500,9 @@ void visitRayCellsFallback(const FlatCellMap &cells, double cellSize, const Eige
         double cTExit = 0.0;
         if (rayIntersectsAABBInterval(origin, dir, limit, cMinX, cMaxX, cMinY, cMaxY, 1e-2, cTEnter, cTExit))
         {
-            visitCell(entry.second, cTEnter, cTExit);
+            visitCell(cell, cTEnter, cTExit);
         }
-    }
+    });
 }
 
 // The visitor can shorten the limit. Read it again after visiting cells so the
@@ -548,7 +546,9 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     const std::int64_t maxSteps = std::abs(endCx - startCx) + std::abs(endCy - startCy) + 1;
 
     constexpr std::int64_t kMaxGridDdaSteps = 65536;
-    if (maxSteps <= kMaxGridDdaSteps)
+    const std::int64_t sparseStepLimit =
+        std::min<std::int64_t>(kMaxGridDdaSteps, static_cast<std::int64_t>(cells.size()) * 2 + 16);
+    if (maxSteps <= sparseStepLimit)
     {
         const RayGridSegment seg{ox,     oy,     dx,      dy,      tStart, tEnd,   startX,  startY,
                                  endX,   endY,   startCx, startCy, endCx,  endCy,  maxSteps};

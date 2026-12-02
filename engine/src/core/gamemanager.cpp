@@ -24,6 +24,12 @@
 
 namespace
 {
+struct ClearAdvanceRequest
+{
+    SDLWindow &window;
+    ~ClearAdvanceRequest() { window.clearAdvanceFrameRequest(); }
+};
+
 template <typename MemberFn>
 void dispatchScriptUpdate(const std::vector<ScriptComponent *> &scripts, MemberFn fn, double timeDelta)
 {
@@ -528,11 +534,11 @@ void GameManager::loop(const std::function<bool(SDLWindow &)> &ownerThreadServic
         {
             break;
         }
+        const ClearAdvanceRequest clearAdvance{*window};
         const bool paused = window->isSimulationPaused();
         const auto steps = clock.advance(elapsed, paused, paused && window->shouldSimulateFrame());
         for (unsigned i = 0; i < steps && window->isRunning(); ++i)
         {
-            window->clearDebugObjects();
             runSimulationStep(FIXED_TIME_STEP);
             if (afterSimulationStep)
             {
@@ -541,7 +547,6 @@ void GameManager::loop(const std::function<bool(SDLWindow &)> &ownerThreadServic
         }
         if (!window->isRunning())
         {
-            window->clearAdvanceFrameRequest();
             break;
         }
         finishRenderedFrame(steps != 0);
@@ -564,19 +569,11 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
         return false;
     }
 
-    struct ClearAdvanceGuard
-    {
-        SDLWindow *window;
-        ~ClearAdvanceGuard()
-        {
-            window->clearAdvanceFrameRequest();
-        }
-    } clearAdvanceGuard{window.get()};
+    const ClearAdvanceRequest clearAdvance{*window};
 
     const bool shouldSimulate = window->shouldSimulateFrame();
     if (shouldSimulate)
     {
-        window->clearDebugObjects();
         runSimulationStep(timeDelta, customCallback);
     }
     finishRenderedFrame(shouldSimulate);
@@ -599,7 +596,6 @@ void GameManager::finishRenderedFrame(bool ranSimulationStep)
         PhaseGuard renderPhase(*this, Phase::Rendering);
         window->render();
     }
-    window->clearAdvanceFrameRequest();
 }
 
 // ============================================================================
@@ -786,7 +782,7 @@ void GameManager::startPendingScripts()
             continue;
         }
         script->startPendingBehaviors(resolver);
-        if (script->isRegisteredWithSystems())
+        if (script->isRegisteredWithSystems() && script->canDispatch())
         {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }

@@ -233,14 +233,15 @@ class Collider : public Component
         dst.setCollisionMask(collisionMask);
     }
 
-    void notifyShapeChanged();
+    void notifyShapeChanged(bool refreshInertia = true);
+    void publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize);
 
     void updateGridCellRange()
     {
         gridCellRange = gridCellRangeCache;
     }
 
-    virtual void updateCollider() = 0;
+    virtual void updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) = 0;
 
   private:
     enum Dirty : uint8_t
@@ -250,6 +251,7 @@ class Collider : public Component
         Response = 4
     };
 
+    void markDirty(Dirty change);
     void setIsRegisteredInGrid(bool isRegisteredInGrid) noexcept
     {
         flags = static_cast<ColliderFlags>(isRegisteredInGrid ? (flags | IS_REGISTERED_IN_GRID)

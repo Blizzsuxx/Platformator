@@ -72,18 +72,9 @@ void AABB::add(Collider *element)
         }
         else
         {
-            std::vector<PairKey> stalePairs;
-            for (const auto &key : pairsWithBothAxisOverlapping)
-            {
-                if (key.a == binding->collider || key.b == binding->collider)
-                {
-                    stalePairs.push_back(key);
-                }
-            }
-            for (const auto &key : stalePairs)
-            {
-                pairsWithBothAxisOverlapping.erase(key);
-            }
+            bindingMap.forEach([&](Collider *other, ColliderBinding *) {
+                pairsWithBothAxisOverlapping.erase(PairKey(element, other));
+            });
         }
         discardFailedAdd(binding);
         throw;

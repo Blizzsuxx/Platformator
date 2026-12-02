@@ -344,11 +344,6 @@ Rigidbody *Rigidbody::addImpulse(const Eigen::Vector2f &impulse)
         return this;
     }
 
-    if (getIsSleeping() && impulse.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
-    {
-        wakeUp();
-    }
-
     this->setVelocity(this->getVelocity() + impulse * this->getInverseMass());
     return this;
 }

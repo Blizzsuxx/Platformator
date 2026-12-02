@@ -29,7 +29,7 @@ bool isBodyQuiet(const Rigidbody *body) noexcept
 // ============================================================================
 
 void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta,
-                                              bool hasMovingKinematics, SleepScratch &scratch,
+                                              SleepScratch &scratch,
                                               std::vector<Rigidbody *> &toSleep)
 {
     // Mixed island (some bodies unsupported or already sleeping): preserve exact sleep-candidate connectivity.
@@ -44,6 +44,8 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
 
     for (const ColliderPair *pair : island.contacts)
     {
+        if (pair->getCollision() == nullptr)
+            continue;
         const auto [rbA, rbB] = pairRigidbodies(pair);
         if (rbA == nullptr || rbB == nullptr ||
             rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX ||
@@ -67,9 +69,6 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
         scratch.compTimer[root] = std::min(scratch.compTimer[root], body->getSleepTimer());
     }
 
-    const auto disturbsCandidate = [hasMovingKinematics](const Rigidbody *rb) {
-        return (hasMovingKinematics && rb->isMovingKinematic()) || (rb->isAwakeDynamic() && !isBodyQuiet(rb));
-    };
     for (const ColliderPair *pair : island.contacts)
     {
         if (pair->getCollision() == nullptr)
@@ -81,12 +80,12 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland &island, do
         {
             continue;
         }
-        if (rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX && disturbsCandidate(rbA) &&
+        if (rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX && hasWakeMotion(rbA) &&
             rbB->solverIslandId == island.id && rbB->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
         {
             scratch.compQuiet[scratch.dsu.find(rbB->solverIslandBodyIndex)] = 0;
         }
-        if (rbB->sleepCandidateIndex == Rigidbody::INVALID_INDEX && disturbsCandidate(rbB) &&
+        if (rbB->sleepCandidateIndex == Rigidbody::INVALID_INDEX && hasWakeMotion(rbB) &&
             rbA->solverIslandId == island.id && rbA->sleepCandidateIndex != Rigidbody::INVALID_INDEX)
         {
             scratch.compQuiet[scratch.dsu.find(rbA->solverIslandBodyIndex)] = 0;
@@ -169,7 +168,7 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, doubl
         return candidateCount;
     }
 
-    evaluateMixedIslandSleep(island, timeDelta, hasMovingKinematics, scratch, toSleep);
+    evaluateMixedIslandSleep(island, timeDelta, scratch, toSleep);
     return candidateCount;
 }
 

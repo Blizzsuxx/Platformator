@@ -378,6 +378,51 @@ void checkDeferredReconciliationRetry()
                 "Retry must register unfinished components exactly once, ahead of new work");
 }
 
+void checkExitErrorSurvivesReconciliationFailure()
+{
+    using namespace test_support;
+    struct ExitError {};
+    struct ExitProbe : test_support::Behavior
+    {
+        explicit ExitProbe(GameObject *owner) : owner(owner) {}
+        void onCollisionExit(Collider *, double) override
+        {
+            ++calls;
+            owner->addComponent<Rigidbody>(DYNAMIC, false);
+            allocationsUntilFailure = 1;
+            throw ExitError{};
+        }
+        GameObject *owner;
+        int calls = 0;
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto *owner = runtime.createGameObject();
+    auto *observer = runtime.createGameObject()->addComponent<BoxCollider>(10.f, 10.f)->addComponent<ScriptComponent>();
+    auto *probe = observer->getComponent<ScriptComponent>()->addBehavior(new ExitProbe(owner));
+    auto *victim = runtime.createGameObject()->addComponent<BoxCollider>(10.f, 10.f);
+    runtime.simulateFrame(dt);
+    bool sawExitError = false;
+    try
+    {
+        victim->setActive(false);
+    }
+    catch (const ExitError &)
+    {
+        sawExitError = true;
+    }
+    catch (const std::bad_alloc &)
+    {
+    }
+    allocationsUntilFailure = 0;
+    auto *body = owner->getComponent<Rigidbody>();
+    require(sawExitError && body && !body->getIsRegisteredInPhysicsManager(),
+            "The original exit error must survive a failed follow-up registration");
+    platformator_detail::RuntimeAccess::gameManager().commitMutations();
+    require(body->getIsRegisteredInPhysicsManager() && probe->calls == 1,
+            "Retry must publish the pending body without repeating the callback");
+}
+
 void checkIntervalSplitRetry()
 {
     using platformator_detail::ProjectionAxisBinding;
@@ -525,11 +570,10 @@ void checkGridQueueAndPairDrainRetry()
         auto *collider = box->getComponent<BoxCollider>();
         require(collider->getIsRegisteredInGrid(), "Collider must register in the grid after retry");
         size_t populatedCells = 0;
-        for (const auto &entry : grid.getCells())
-        {
-            if (!entry.second.getAABB()->getIsEmpty())
+        grid.getCells().forEach([&](const GridCellKey &, const GridCell &cell) {
+            if (!cell.getAABB()->getIsEmpty())
                 ++populatedCells;
-        }
+        });
         require(populatedCells == 1, "Retried grid queue flush must populate the collider's cell");
         if (!failed)
             break;
@@ -563,6 +607,54 @@ void checkGridQueueAndPairDrainRetry()
         if (!failed)
             break;
     }
+}
+
+void checkGridMoveRetry(bool changeTarget)
+{
+    using namespace test_support;
+    size_t failures = 0;
+    for (size_t failAt = 1; failAt <= 64; ++failAt)
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto &manager = platformator_detail::RuntimeAccess::gameManager();
+        auto &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        auto *object = runtime.createGameObject()->setPosition({5.f, 5.f})->addComponent<BoxCollider>(20.f, 20.f);
+        auto *collider = object->getComponent<BoxCollider>();
+        const auto oldRange = collider->getGridCellRange();
+        object->setPosition({405.f, 405.f});
+        bool failed = false;
+        allocationsUntilFailure = failAt;
+        try
+        {
+            manager.commitMutations();
+        }
+        catch (const std::bad_alloc &)
+        {
+            failed = true;
+        }
+        allocationsUntilFailure = 0;
+        if (!failed)
+            break;
+        ++failures;
+
+        const float target = changeTarget ? 6.f : 405.f;
+        if (changeTarget)
+            object->setPosition({target, target});
+        manager.commitMutations();
+        const auto expectedRange = changeTarget ? oldRange : GridCellRange(1, 2, 1, 2);
+        require(collider->getGridCellRange() == expectedRange, "Retry must publish the latest cell range");
+        size_t populatedCells = 0;
+        grid.getCells().forEach([&](const GridCellKey &key, const GridCell &cell) {
+            require(key.x >= expectedRange.minX && key.x <= expectedRange.maxX && key.y >= expectedRange.minY &&
+                        key.y <= expectedRange.maxY,
+                    "Retry must reclaim cells outside the final range");
+            populatedCells += !cell.getAABB()->getIsEmpty();
+        });
+        require(populatedCells == 4, "Retry must publish the complete cell membership");
+        const auto hit = runtime.raycast({target - 20.f, target}, {1.f, 0.f}, 40.f);
+        require(hit && hit->collider == collider, "Raycast must find the collider at its retried position");
+    }
+    require(failures > 4 && failures < 64, "Allocation sweep must exercise failures and reach success");
 }
 
 void checkPositionRetryMovesCollider()
@@ -644,6 +736,7 @@ int main(int argc, char **argv)
         }
         checkPhysicsRegistrationAllocations();
         checkDeferredReconciliationRetry();
+        checkExitErrorSurvivesReconciliationFailure();
         checkIntervalSplitRetry();
         checkCheckpointAllocationFailureDuringSplit();
         checkRegistrationCapacity();
@@ -653,6 +746,8 @@ int main(int argc, char **argv)
         checkCellAddAllocationFailure();
         checkCellAddPreservesPairsOnRetry();
         checkGridQueueAndPairDrainRetry();
+        checkGridMoveRetry(false);
+        checkGridMoveRetry(true);
         checkPositionRetryMovesCollider();
         std::cout << "[PASS] membership allocation failure and retry\n";
         return 0;

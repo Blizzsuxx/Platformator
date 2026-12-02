@@ -43,7 +43,12 @@ void GridCell::flushPendingOperations()
 
     if (!collidersToAdd.empty())
     {
-        std::erase_if(collidersToAdd, [](const Collider *collider) { return isColliderInactiveForCell(collider); });
+        std::erase_if(collidersToAdd, [this](const Collider *collider) {
+            if (isColliderInactiveForCell(collider) || !collider->getIsRegisteredInGrid())
+                return true;
+            const auto &range = collider->getGridCellRange();
+            return key.x < range.minX || key.x > range.maxX || key.y < range.minY || key.y > range.maxY;
+        });
         aabb.addBatch(collidersToAdd);
         collidersToAdd.clear();
     }

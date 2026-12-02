@@ -24,7 +24,7 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
             writer.writerow([3, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
         for counter in COUNTERS:
             writer.writerow([3, "counter", counter, 10, 1, "", "", "", 1, 1, "count"])
-    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": 3, "workers": workers, "seed": seed,
+    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": 3, "workers": workers, "effective_workers": workers, "seed": seed,
         "dt": 1 / 120, "measured_steps": 10, "requested_measured_steps": 10, "warmup_steps": warmup, "repetitions": 5, "repetition_index": repetition,
         "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
         "validation_mode": "boundary-only", "timing_eligible": True,
@@ -177,6 +177,32 @@ class SweepContract(unittest.TestCase):
 
 
 class PlotAndFailureContract(unittest.TestCase):
+    def test_worker_affinity_mismatch_rejects_fresh_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "runner"
+            runner.touch()
+            output = root / "aggregate.csv"
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.wait.return_value = 0
+            process.poll.return_value = 0
+
+            def start(command, **_kwargs):
+                path = Path(command[command.index("--csv-output") + 1])
+                fixture(path, workers=6)
+                manifest_path = path.with_suffix(".manifest.json")
+                manifest = json.loads(manifest_path.read_text())
+                manifest["effective_workers"] = 1
+                manifest_path.write_text(json.dumps(manifest))
+                return process
+
+            with patch.object(sweep.subprocess, "Popen", side_effect=start):
+                with self.assertRaisesRegex(ValueError, "Requested 6 workers but runner reported 1 available"):
+                    sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--counts", "10",
+                                "--workers", "6", "--output", str(output)])
+            self.assertFalse(output.exists())
+
     def test_odd_population_is_preserved(self):
         from types import SimpleNamespace
         command = sweep.apply_count_argument([], SimpleNamespace(scenario="rigid_body_container"), 11)

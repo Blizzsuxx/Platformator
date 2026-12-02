@@ -475,6 +475,68 @@ int main()
             }
         }
 
+        runtime.clearScene();
+        const auto deepPath = directory / "depth-boundary.scene";
+        auto *deepParent = runtime.createGameObject()->setName("depth-root");
+        for (int depth = 1; depth <= 256; ++depth)
+        {
+            auto *child = runtime.createGameObject();
+            deepParent->addChild(child);
+            deepParent = child;
+        }
+        runtime.saveScene(deepPath.string());
+        const auto deepContents = read(deepPath);
+        deepParent->addChild(runtime.createGameObject());
+        require(failure([&] { runtime.saveScene(deepPath.string()); }).find("nesting depth") != std::string::npos &&
+                    read(deepPath) == deepContents,
+                "An over-depth save must leave the prior scene file intact");
+        runtime.loadScene(deepPath.string());
+        deepParent = runtime.getGameObject("depth-root");
+        for (int depth = 1; depth <= 256; ++depth)
+        {
+            require(deepParent && deepParent->getChildren().size() == 1, "The maximum supported hierarchy must reload");
+            deepParent = deepParent->getChildren().front();
+        }
+        require(deepParent->getChildren().empty(), "Saved hierarchy must have exactly the supported depth");
+
+        // Strict integer validation for ObjectReference and SDL_FlipMode JSON deserialization.
+        for (const nlohmann::json badRef : {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(int64_t{1} << 40)})
+        {
+            ObjectReference<GameObject> ref;
+            require(!failure([&] { from_json(badRef, ref); }).empty(),
+                    "ObjectReference::from_json must reject non-integer or out-of-range JSON values");
+        }
+        for (const nlohmann::json badFlip : {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(-1), nlohmann::json(99)})
+        {
+            SDL_FlipMode flip = SDL_FLIP_NONE;
+            require(!failure([&] { from_json(badFlip, flip); }).empty(),
+                    "SDL_FlipMode::from_json must reject non-integer or out-of-range values");
+        }
+
+        // Finished non-looping Animator::resume() and clone() contracts.
+        {
+            AnimationClip clip;
+            clip.loop = false;
+            clip.frames.resize(2);
+            clip.frames[0].duration = 0.05f;
+            clip.frames[1].duration = 0.05f;
+            auto *obj = runtime.createGameObject();
+            auto *animator = obj->addComponent<Animator>()->getComponent<Animator>();
+            int endCount = 0;
+            animator->addOnClipEndCallback([&] { ++endCount; });
+            animator->play(&clip);
+            animator->update(0.15);
+            require(!animator->getIsPlaying() && endCount == 1 && animator->getCurrentFrameIndex() == 1,
+                    "Non-looping clip must finish on its last frame");
+            std::unique_ptr<Animator> cloned(static_cast<Animator *>(animator->clone()));
+            cloned->play(&clip);
+            require(cloned->getCurrentFrameIndex() == 0 && cloned->getIsPlaying(),
+                    "Cloning a finished non-looping animator must preserve finished state so play() restarts at frame 0");
+            animator->resume();
+            require(animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
+                    "Resuming a finished non-looping animator must restart at frame 0");
+        }
+
         std::filesystem::remove_all(directory);
         std::cout << "[PASS] scene I/O contracts\n";
         return 0;

@@ -232,6 +232,41 @@ void largeCoordinateBoxClipping()
                 "Large-coordinate clipping separation must remain accurate");
     }
 }
+
+void changedShapeWakesBody(bool resize)
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<CircleCollider>(5)
+                       ->addComponent<Rigidbody>(DYNAMIC, false);
+    runtime.createGameObject()->setPosition({12, 0})->addComponent<CircleCollider>(5)
+        ->addComponent<Rigidbody>(STATIC, false);
+    auto *body = object->getComponent<Rigidbody>();
+    body->setIsSleeping(true);
+    runtime.simulateFrame(dt);
+
+    auto *circle = object->getComponent<CircleCollider>();
+    if (resize)
+        circle->setRadius(10);
+    else
+        circle->setOffset({5, 0});
+    runtime.simulateFrame(dt);
+    require(!body->getIsSleeping() && object->getX() < 0,
+            "A sleeping collider edited into an obstacle must wake and resolve the overlap");
+}
+
+void impulseWakeUsesVelocityDelta()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<CircleCollider>(2)
+                       ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto *body = object->getComponent<Rigidbody>();
+    body->setMass(1000.0f);
+    body->setIsSleeping(true);
+    body->addImpulse({1.0f, 0.0f}); // deltaV = 0.001 < WAKE_LINEAR_EPSILON (0.005)
+    require(body->getIsSleeping(), "A heavy sleeping body must not wake on a sub-threshold velocity change");
+    body->addImpulse({10.0f, 0.0f}); // total v = 0.011 > WAKE_LINEAR_EPSILON
+    require(!body->getIsSleeping(), "An impulse producing above-threshold velocity must wake a sleeping body");
+}
 } // namespace
 int main()
 {
@@ -253,6 +288,9 @@ int main()
         parameters();
         unchangedProperties();
         largeCoordinateBoxClipping();
+        changedShapeWakesBody(true);
+        changedShapeWakesBody(false);
+        impulseWakeUsesVelocityDelta();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
     }

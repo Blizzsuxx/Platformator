@@ -81,7 +81,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         if (translated)
         {
             // The manager synchronizes this batch before any callbacks or reads.
-            manager.queueTransform(object, false);
+            manager.queueTransform(object);
         }
     };
 

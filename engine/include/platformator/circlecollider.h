@@ -29,7 +29,7 @@ class CircleCollider : public Collider
     float radius;
     float publishedRadius;
 
-    void updateCollider() final;
+    void updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) final;
 };
 
 template <> struct ComponentTypeFor<CircleCollider>

@@ -367,4 +367,12 @@ bool InspectionPageGate::try_begin() noexcept
     inFlight_ = true;
     return true;
 }
+
+void InspectionPageGate::consume_bytes(std::size_t bytes) noexcept
+{
+    if (bytesThroughResponse_ == 0)
+        return;
+    bytesThroughResponse_ -= std::min(bytes, bytesThroughResponse_);
+    inFlight_ = bytesThroughResponse_ != 0;
+}
 } // namespace platformator::editor_session

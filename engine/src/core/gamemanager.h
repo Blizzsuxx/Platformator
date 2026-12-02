@@ -235,8 +235,7 @@ class GameManager
     void setComponentSystemsRegistration(Component *component, bool registered);
 
     // Transform synchronization
-    void applyLocalPosition(GameObject *object, const Eigen::Vector2f &localPosition);
-    void queueTransform(GameObject *object, bool refreshImmediate = true);
+    void queueTransform(GameObject *object);
     void reserveTransformWork(const GameObject &object);
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();

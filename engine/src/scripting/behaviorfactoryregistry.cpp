@@ -11,59 +11,56 @@ void BehaviorFactoryRegistry::registerFactory(const std::string &typeName, std::
     {
         throw std::invalid_argument("Behavior factory for '" + typeName + "' must not be null");
     }
-    factories[typeName] = std::move(factory);
+    registrations[typeName].factory = std::move(factory);
 }
 
 void BehaviorFactoryRegistry::registerDescriptorProvider(
     const std::string &typeName, platformator::ScriptDescriptorProvider provider)
 {
     if (provider != nullptr)
-        descriptorProviders[typeName].push_back(provider);
+        registrations[typeName].descriptorProviders.push_back(provider);
 }
 
 void BehaviorFactoryRegistry::registerInspectionProvider(
     const std::string &typeName, platformator::ScriptInspectionProvider provider)
 {
     if (provider != nullptr)
-        inspectionProviders[typeName] = provider;
+        registrations[typeName].inspectionProvider = provider;
 }
 
 platformator::ScriptInspectionResult BehaviorFactoryRegistry::inspectFields(
     std::string_view typeName, const Behavior &instance, platformator::ScriptInspectionLimits limits) const
 {
-    const auto provider = inspectionProviders.find(typeName);
-    if (provider == inspectionProviders.end())
+    const auto entry = registrations.find(typeName);
+    if (entry == registrations.end() || entry->second.inspectionProvider == nullptr)
         return {};
-    return provider->second(instance, platformator::bounded_script_inspection_limits(limits));
+    return entry->second.inspectionProvider(instance, platformator::bounded_script_inspection_limits(limits));
 }
 
 Behavior *BehaviorFactoryRegistry::createBehavior(std::string_view typeName) const
 {
-    auto it = factories.find(typeName);
-    if (it != factories.end())
-    {
-        return it->second();
-    }
-    return nullptr;
+    const auto entry = registrations.find(typeName);
+    return entry != registrations.end() && entry->second.factory ? entry->second.factory() : nullptr;
 }
 
 std::optional<platformator::ScriptDescriptor>
 BehaviorFactoryRegistry::findDescriptor(std::string_view typeName) const
 {
-    if (!factories.contains(typeName))
+    const auto entry = registrations.find(typeName);
+    if (entry == registrations.end() || !entry->second.factory)
         return std::nullopt;
-    const auto providers = descriptorProviders.find(typeName);
-    if (providers == descriptorProviders.end() || providers->second.empty())
+    const auto &providers = entry->second.descriptorProviders;
+    if (providers.empty())
         return platformator::ScriptDescriptor{std::string(typeName), false, {}};
-    auto descriptor = providers->second.front()();
+    auto descriptor = providers.front()();
     descriptor.name = std::string(typeName);
     descriptor.fieldSchemaAvailable = true;
-    if (providers->second.size() > 1)
+    if (providers.size() > 1)
     {
         const auto expected = platformator::script_descriptor_json(descriptor);
-        for (std::size_t index = 1; index < providers->second.size(); ++index)
+        for (std::size_t index = 1; index < providers.size(); ++index)
         {
-            auto duplicate = providers->second[index]();
+            auto duplicate = providers[index]();
             duplicate.name = descriptor.name;
             duplicate.fieldSchemaAvailable = true;
             if (platformator::script_descriptor_json(duplicate) != expected)
@@ -76,11 +73,11 @@ BehaviorFactoryRegistry::findDescriptor(std::string_view typeName) const
 std::vector<platformator::ScriptDescriptor> BehaviorFactoryRegistry::registeredDescriptors() const
 {
     std::vector<std::string> names;
-    names.reserve(factories.size());
-    for (const auto &[name, factory] : factories)
+    names.reserve(registrations.size());
+    for (const auto &[name, registration] : registrations)
     {
-        (void)factory;
-        names.push_back(name);
+        if (registration.factory)
+            names.push_back(name);
     }
     std::sort(names.begin(), names.end());
 

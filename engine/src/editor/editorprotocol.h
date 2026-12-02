@@ -143,10 +143,15 @@ class InspectionPageGate
 {
   public:
     bool try_begin() noexcept;
-    void complete() noexcept { inFlight_ = false; }
+    void mark_response_queued(std::size_t bytesThroughResponse) noexcept
+    {
+        bytesThroughResponse_ = bytesThroughResponse;
+    }
+    void consume_bytes(std::size_t bytes) noexcept;
     bool in_flight() const noexcept { return inFlight_; }
 
   private:
     bool inFlight_ = false;
+    std::size_t bytesThroughResponse_ = 0;
 };
 } // namespace platformator::editor_session

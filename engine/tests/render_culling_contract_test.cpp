@@ -14,12 +14,11 @@
 
 namespace
 {
-RuntimeOptions makeOptions(bool enableCulling, bool headless)
+RuntimeOptions makeOptions(bool headless)
 {
     RuntimeOptions options;
     options.windowSettings.width = 320;
     options.windowSettings.height = 240;
-    options.windowSettings.enableRenderCulling = enableCulling;
     options.windowSettings.headless = headless;
     return options;
 }
@@ -27,21 +26,20 @@ RuntimeOptions makeOptions(bool enableCulling, bool headless)
 void checkInactiveModesDoNotCreateState()
 {
     test_support::headlessEnvironment();
-    for (const auto [enabled, headless] :
-         {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}, std::pair{false, true}})
+    for (const bool headless : {false, true})
     {
         platformator_test::work = {};
-        const auto options = makeOptions(enabled, headless);
+        const auto options = makeOptions(headless);
 
         platformator::Runtime runtime(options);
         const auto *window = platformator_detail::RuntimeAccess::window();
         test_support::require(window != nullptr, "Runtime missing SDLWindow");
-        test_support::require(window->isRenderCullingEnabled() == (enabled && !headless),
-                              "Window render culling state must match enableRenderCulling && !headless");
+        test_support::require(window->isRenderCullingEnabled() == !headless,
+                              "Window render culling state must match !headless");
 
-        const size_t expectedCreations = enabled && !headless ? 1 : 0;
+        const size_t expectedCreations = headless ? 0 : 1;
         test_support::require(platformator_test::work.renderCullingStateCreations == expectedCreations,
-                              "State creation must be limited to renderer-backed enabled culling");
+                              "State creation must be limited to renderer-backed runtimes");
 
         if (!headless)
         {
@@ -51,18 +49,9 @@ void checkInactiveModesDoNotCreateState()
                                ->getComponent<Sprite>();
             test_support::require(sprite != nullptr, "Could not create a public Sprite consumer");
             runtime.simulateAndRenderFrame(test_support::dt);
-            if (expectedCreations == 0)
-            {
-                test_support::require(platformator_test::work.renderCullingDirtyEnqueues == 0 &&
-                                          platformator_test::work.renderCullingOwnedBytes == 0,
-                                      "Submit-all mode must not enqueue geometry changes or allocate culling state");
-            }
-            else
-            {
-                test_support::require(platformator_test::work.renderCullingOwnedRecords == 1 &&
-                                          platformator_test::work.renderCullingOwnedBytes > 0,
-                                      "Cached-linear mode must retain common culling state for live sprites");
-            }
+            test_support::require(platformator_test::work.renderCullingOwnedRecords == 1 &&
+                                      platformator_test::work.renderCullingOwnedBytes > 0,
+                                  "Cached-linear mode must retain common culling state for live sprites");
         }
         else
         {
@@ -92,7 +81,7 @@ void checkNoCameraAndDirectCameraContracts()
     test_support::headlessEnvironment();
     {
         platformator_test::work = {};
-        platformator::Runtime runtime(makeOptions(true, false));
+        platformator::Runtime runtime(makeOptions(false));
         size_t presents = 0;
         platformator_test::RenderObservation observation;
         observation.readbackContext = &presents;
@@ -108,7 +97,7 @@ void checkNoCameraAndDirectCameraContracts()
 
     {
         platformator_test::work = {};
-        platformator::Runtime runtime(makeOptions(true, false));
+        platformator::Runtime runtime(makeOptions(false));
         runtime.createMainCameraIfNoMainCameraExists();
         auto *object = runtime.createGameObject()->setPosition({-800.0f, 30.0f});
         auto *sprite = object->addComponent<Sprite>(static_cast<TextureWrapper *>(nullptr), SDL_FLIP_NONE, 20.0f, 20.0f)

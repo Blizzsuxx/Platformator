@@ -24,7 +24,7 @@ class SpriteRenderer
         std::size_t numericFallbacks = 0;
     };
 
-    void initialize(bool enableCachedCulling);
+    void initialize();
     void shutdown() noexcept;
     void add(Sprite *sprite);
     void remove(Sprite *sprite);

@@ -143,6 +143,7 @@ int main()
                 file >> manifest;
             }
             require(manifest.at("schema_version") == 3 && manifest.at("measured_steps") == 64 &&
+                        manifest.at("complete_capture") == true &&
                         manifest.contains("boundaries") && manifest.contains("build") && manifest.contains("machine") &&
                         manifest.contains("dependencies"),
                     "A run must record schema, boundaries, resolved parameters and build/machine/dependency identity");
@@ -185,6 +186,8 @@ int main()
             require(!runtime.simulateAndRenderFrame(dt) && recorder.samples().size() == 1 &&
                         recorder.renderSampleCount() == 1,
                     "Quit cannot count a skipped step or render sample");
+            require(recorder.manifest().at("complete_capture") == false,
+                    "An early quit must report an incomplete capture even when all samples were retained");
         }
         {
             platformator::Runtime runtime(physicsOnly());
@@ -201,6 +204,8 @@ int main()
                 runtime.simulateFrame(dt);
             require(recorder.sampleCapacity() == 4 && recorder.samples().size() == 4,
                     "Ring buffer must wrap at configured expectedSamples rather than vector::capacity()");
+            require(recorder.manifest().at("complete_capture") == false,
+                    "A capture with overwritten samples must report incomplete");
         }
         {
             // Verify nested scope leaves do not double-count and even-N median averages the two middle values.

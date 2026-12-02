@@ -53,7 +53,7 @@ bool hasDefaultRenderMapping(SDL_Renderer *renderer, int expectedWidth, int expe
 
 bool SDLWindow::isRenderCullingEnabled() const noexcept
 {
-    return !windowSettings.headless && renderer != nullptr && windowSettings.enableRenderCulling;
+    return renderer != nullptr;
 }
 
 SDLWindow::RenderFallbackCounts SDLWindow::getObservedRenderFallbackCounts() const noexcept
@@ -79,7 +79,7 @@ SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &
 
         if (renderer != nullptr)
         {
-            spriteRenderer.initialize(windowSettings.enableRenderCulling);
+            spriteRenderer.initialize();
         }
     }
     catch (...)
@@ -255,7 +255,8 @@ void SDLWindow::handleSDLEvents()
         {
             quit = true;
         }
-        else if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+        else if ((event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
+                 (window == nullptr || event.window.windowID == SDL_GetWindowID(window)))
         {
             updateRenderSize();
         }
@@ -284,12 +285,8 @@ void SDLWindow::render()
     {
         debugDraw.collectPhysicsDebugObjects();
 
-        bool cullingEligible = false;
-        if (windowSettings.enableRenderCulling)
-        {
-            PLATFORMATOR_RENDER_ELIGIBILITY_CHECK();
-            cullingEligible = hasDefaultRenderMapping(renderer, renderWidth, renderHeight);
-        }
+        PLATFORMATOR_RENDER_ELIGIBILITY_CHECK();
+        const bool cullingEligible = hasDefaultRenderMapping(renderer, renderWidth, renderHeight);
         const auto renderView = mainCamera->prepareRenderView(renderWidth, renderHeight, cullingEligible);
 
         spriteRenderer.render(renderer, isSoftwareRenderer, *mainCamera, renderView);

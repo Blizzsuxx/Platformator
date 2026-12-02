@@ -46,12 +46,14 @@ private:
         }
     };
 
+    struct Registration
+    {
+        std::function<Behavior *()> factory;
+        std::vector<platformator::ScriptDescriptorProvider> descriptorProviders;
+        platformator::ScriptInspectionProvider inspectionProvider = nullptr;
+    };
+
     BehaviorFactoryRegistry() = default;
     ~BehaviorFactoryRegistry() = default;
-    std::unordered_map<std::string, std::function<Behavior *()>, TransparentStringHash, std::equal_to<>> factories;
-    std::unordered_map<std::string, std::vector<platformator::ScriptDescriptorProvider>, TransparentStringHash,
-                       std::equal_to<>>
-        descriptorProviders;
-    std::unordered_map<std::string, platformator::ScriptInspectionProvider, TransparentStringHash, std::equal_to<>>
-        inspectionProviders;
+    std::unordered_map<std::string, Registration, TransparentStringHash, std::equal_to<>> registrations;
 };

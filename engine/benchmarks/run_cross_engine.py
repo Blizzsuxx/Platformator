@@ -120,7 +120,8 @@ def execute(command, cwd, log, limits, env):
 
 def read_platformator(engine, scenario, count, repeat, raw):
     manifest = load_manifest(raw)
-    expected = {"scenario": scenario, "seed": 0, "workers": engine.workers, "dt": 1 / FPS, "warmup_steps": WARMUP,
+    expected = {"scenario": scenario, "seed": 0, "workers": engine.workers, "effective_workers": engine.workers,
+                "dt": 1 / FPS, "warmup_steps": WARMUP,
                 "measured_steps": MEASURE, "repetitions": REPS, "repetition_index": repeat, "rendering": False,
                 "timing_eligible": True}
     build = manifest["build"]
@@ -130,7 +131,7 @@ def read_platformator(engine, scenario, count, repeat, raw):
         "rigid_body_container": {"box_count": count // 2, "circle_count": count - count // 2},
         "ideal_world": {"dynamic_body_count": count, "static_wall_count": walls},
     }[scenario]
-    if any(manifest[k] != v for k, v in expected.items()) or any(
+    if any(manifest.get(k) != v for k, v in expected.items()) or any(
             manifest["resolved_parameters"][k] != v for k, v in resolved.items()):
         raise ValueError(f"Unexpected Platformator settings in {raw}")
     if (build["configuration"] != "Release" or build["sanitizer"] != "none"

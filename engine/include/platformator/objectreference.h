@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cassert>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <type_traits>
 #include <json.hpp>
@@ -145,7 +147,26 @@ template <typename T> void to_json(nlohmann::json &j, const ObjectReference<T> &
 template <typename T> void from_json(const nlohmann::json &j, ObjectReference<T> &reference)
 {
     if (j.is_null())
+    {
         reference.clear();
+        return;
+    }
+    if (!j.is_number_integer())
+        throw std::invalid_argument("ObjectReference ID must be an integer or null");
+    int id = 0;
+    if (j.is_number_unsigned())
+    {
+        const auto raw = j.get<uint64_t>();
+        if (raw > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("ObjectReference ID is out of int range");
+        id = static_cast<int>(raw);
+    }
     else
-        reference.setReferencedId(j.get<int>());
+    {
+        const auto raw = j.get<int64_t>();
+        if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
+            throw std::invalid_argument("ObjectReference ID is out of int range");
+        id = static_cast<int>(raw);
+    }
+    reference.setReferencedId(id);
 }

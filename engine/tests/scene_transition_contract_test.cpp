@@ -219,6 +219,18 @@ int main()
         require(runtime.getGameObject("old") && !runtime.getGameObject("survivor"),
                 "Retirement exit requests commit on the following step");
 
+        auto *observer = runtime.createGameObject()->setName("observer")->addComponent<BoxCollider>(20, 20)
+                             ->addComponent<ScriptComponent>();
+        observer->getComponent<ScriptComponent>()->addBehavior(new ExitRequest(b.string(), exits));
+        auto *inactive = runtime.createGameObject()->setName("victim")->addComponent<BoxCollider>(20, 20);
+        runtime.simulateFrame(dt);
+        inactive->setActive(false);
+        require(exits == 2 && runtime.getGameObject("observer") == observer && runtime.getGameObject("old"),
+                "An idle collision-exit callback must leave its scene request queued");
+        runtime.simulateFrame(dt);
+        require(runtime.getGameObject("new") && !runtime.getGameObject("observer"),
+                "An idle collision-exit request must commit on the following simulation step");
+
         // Regression test: mutating Sprite/Collider/Rigidbody inside onDestroy during bulk scene teardown
         // must not access cleared render culling state or enqueue dangling pointers into physics/grid queues.
         {

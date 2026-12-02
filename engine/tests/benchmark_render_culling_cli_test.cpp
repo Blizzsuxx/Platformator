@@ -172,8 +172,6 @@ int main()
         std::array<char *, 1> defaultArguments{const_cast<char *>("platformator_benchmark_runner")};
         const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
                                                            defaultArguments.data());
-        test_support::require(defaults.runtimeOptions.windowSettings.enableRenderCulling,
-                              "Benchmark runner culling must default to enabled");
         const auto defaultMetadata = renderCullingMetadata(defaults);
         test_support::require(defaultMetadata.at("requested_mode") == "cached-linear" &&
                                   defaultMetadata.at("headless") == true &&
@@ -194,22 +192,18 @@ int main()
                                   renderedMetadata.at("effective_enabled") == true,
                               "Rendered default benchmark metadata must resolve cached-linear");
 
-        std::array<char *, 4> disabledArguments{const_cast<char *>("platformator_benchmark_runner"),
-                                                const_cast<char *>("--no-render-culling"),
-                                                const_cast<char *>("--no-render-culling"),
-                                                const_cast<char *>("--render")};
-        const auto disabled = parseBenchmarkRunnerOptions(static_cast<int>(disabledArguments.size()),
-                                                           disabledArguments.data());
-        test_support::require(!disabled.runtimeOptions.windowSettings.enableRenderCulling,
-                              "Repeated benchmark opt-out must remain idempotently disabled");
-        const auto disabledMetadata = renderCullingMetadata(disabled);
-        test_support::require(disabledMetadata.at("requested_mode") == "disabled" &&
-                                  disabledMetadata.at("requested_enabled") == false &&
-                                  disabledMetadata.at("disabled") == true &&
-                                  disabledMetadata.at("headless") == false &&
-                                  disabledMetadata.at("effective_policy") == "submit-all" &&
-                                  disabledMetadata.at("effective_enabled") == false,
-                              "Rendered disabled mode metadata must report opt-out");
+        std::array<char *, 2> disabledArguments{const_cast<char *>("platformator_benchmark_runner"),
+                                                const_cast<char *>("--no-render-culling")};
+        bool rejectedOptOut = false;
+        try
+        {
+            (void)parseBenchmarkRunnerOptions(static_cast<int>(disabledArguments.size()), disabledArguments.data());
+        }
+        catch (const std::runtime_error &)
+        {
+            rejectedOptOut = true;
+        }
+        test_support::require(rejectedOptOut, "--no-render-culling must be rejected");
 
         std::cout << "[PASS] benchmark render culling CLI and policy metadata\n";
         return 0;

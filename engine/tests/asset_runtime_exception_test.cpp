@@ -1,6 +1,9 @@
 #include "scene/scenebuilder.h"
 #include "assets/assetrequestaliases.h"
+#include "assets/assetstore.h"
+#include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
+#include "filesystem_test_support.h"
 #include "test_support.h"
 #include <platformator/assetreference.h>
 #include <platformator/scene.h>
@@ -285,6 +288,59 @@ void exerciseScenePreparation(platformator::Runtime &runtime, const fs::path &sc
     require(failures > 0, "Scene preparation did not exercise allocation failures");
     std::cout << "scene allocations=" << total << " injected_failures=" << failures << '\n';
 }
+
+void exerciseClipTextureRebind(const fs::path &root)
+{
+    if (!test_filesystem::supports_symlinks(root))
+    {
+        return;
+    }
+    const auto textures = root / "textures";
+    const auto firstAlias = textures / "rebind-first.png";
+    const auto secondAlias = textures / "rebind-second.png";
+    fs::copy_file(textures / "missing.png", textures / "rebind-a.png", fs::copy_options::overwrite_existing);
+    fs::copy_file(textures / "missing.png", textures / "rebind-b.png", fs::copy_options::overwrite_existing);
+    fs::remove(firstAlias);
+    fs::remove(secondAlias);
+    fs::create_symlink("rebind-a.png", firstAlias);
+    fs::create_symlink("rebind-b.png", secondAlias);
+
+    auto &assets = platformator_detail::RuntimeAccess::gameManager().assetStore();
+    const std::string first = "assets/textures/rebind-first.png";
+    const std::string second = "assets/textures/rebind-second.png";
+    auto *textureA = assets.loadTexture(first);
+    auto *textureB = assets.loadTexture(second);
+    require(textureA->getReferenceCount() == 0 && textureB->getReferenceCount() == 0,
+            "The cache aliases must have no independently retained textures");
+
+    fs::remove(firstAlias);
+    fs::remove(secondAlias);
+    fs::create_symlink("rebind-b.png", firstAlias);
+    fs::create_symlink("rebind-a.png", secondAlias);
+
+    nlohmann::json document;
+    {
+        std::ifstream input(root / "animations/missing.animset");
+        input >> document;
+    }
+    auto frame = document.at("frames").at(0);
+    frame["textureWrapperFilePath"] = first;
+    document["frames"][0] = frame;
+    frame["textureWrapperFilePath"] = second;
+    document["frames"].push_back(frame);
+
+    auto clip = Asset::retain(assets.reloadAnimationClip("assets/animations/missing.animset", document));
+    const auto &frames = clip->getFrames();
+    require(frames.size() == 2 && frames[0].getTextureWrapper() == textureB &&
+                frames[1].getTextureWrapper() == textureA,
+            "Reload must bind both frames to their current texture targets");
+    require(assets.findTexture(first) == textureB && assets.findTexture(second) == textureA &&
+                textureA->getReferenceCount() == 1 && textureB->getReferenceCount() == 1,
+            "Retargeted aliases must resolve to the textures owned by the replacement clip");
+    clip.reset();
+    require(assets.findTexture(first) == nullptr && assets.findTexture(second) == nullptr,
+            "Releasing the replacement clip must release both textures and their aliases");
+}
 }
 
 int main()
@@ -339,6 +395,7 @@ int main()
                 [&](const auto &path) { return runtime.loadAudio(path); }, runtime);
             exerciseReferenceFailures<AnimationClip>("animation", "assets/animations/" + longName + ".animset", animation,
                 [&](const auto &path) { return runtime.loadAnimationClip(path); }, runtime);
+            exerciseClipTextureRebind(root);
         }
         fs::remove_all(root);
         std::cout << "[PASS] runtime asset allocation failures and scene preparation\n";

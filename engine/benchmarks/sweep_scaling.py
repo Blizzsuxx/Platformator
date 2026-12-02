@@ -281,7 +281,6 @@ def main(argv=None, *, limits=None, env=None):
     parser.add_argument("--asset-root")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--render-profile", choices=RENDER_PROFILES)
-    parser.add_argument("--no-render-culling", action="store_true")
     parser.add_argument("--raw-output-dir", "--raw-dir", dest="raw_dir")
     parser.add_argument("--validate-invariants", action="store_true", help="Per-step contact/support oracle; results are not performance measurements")
     parser.add_argument("--output", default="benchmark_scaling.csv")
@@ -292,8 +291,6 @@ def main(argv=None, *, limits=None, env=None):
     elif args.render_profile:
         parser.error("--render-profile requires --scenario render_culling")
     args.render = args.render or render_scenario
-    if args.no_render_culling and not args.render:
-        parser.error("--no-render-culling requires a rendered workload")
     if args.warmup_frames < 0 or args.measure_frames <= 0 or args.workers <= 0 or args.seed < 0 or args.repetitions < (1 if args.validate_invariants else 5) or args.steady_count <= 0:
         raise ValueError("Use nonnegative warmup/seed, positive steps/workers/population, and at least five independent repetitions")
     if not math.isfinite(args.dt) or args.dt <= 0 or not math.isfinite(args.cooldown_seconds) or args.cooldown_seconds < 0:
@@ -320,8 +317,6 @@ def main(argv=None, *, limits=None, env=None):
         base += ["--asset-root", str(Path(args.asset_root).resolve())]
     if args.render and not render_scenario:
         base += ["--render-uncapped"]
-    if args.no_render_culling:
-        base += ["--no-render-culling"]
     if args.validate_invariants:
         base += ["--validate-invariants"]
     rows = []
@@ -354,7 +349,7 @@ def main(argv=None, *, limits=None, env=None):
             run_workload = comparison_workload(manifest)
             if render_scenario and (run_workload["render_profile"] != args.render_profile
                                     or manifest["resolved_parameters"]["sprite_count"] != count
-                                    or run_workload["render_culling_policy"] != ("submit-all" if args.no_render_culling else "cached-linear")):
+                                    or run_workload["render_culling_policy"] != "cached-linear"):
                 raise ValueError("Runner did not use the requested render workload")
             if workload is not None and run_workload != workload:
                 raise ValueError("Runner changed the resolved workload between repetitions")
@@ -364,6 +359,9 @@ def main(argv=None, *, limits=None, env=None):
                 raise ValueError("Validation instrumentation does not match the requested mode")
             if build.get("configuration") != "Release" or build.get("sanitizer") != "none" or build.get("work_probes") or build.get("debug_tools"):
                 raise ValueError("Performance sweeps require Release without sanitizer/work/debug instrumentation")
+            if manifest.get("effective_workers") != args.workers:
+                raise ValueError(f"Requested {args.workers} workers but runner reported "
+                                 f"{manifest.get('effective_workers')} available")
             if (manifest["workers"] != args.workers or manifest["seed"] != args.seed or manifest["measured_steps"] != args.measure_frames
                     or manifest["warmup_steps"] != args.warmup_frames or manifest["repetitions"] != args.repetitions
                     or manifest.get("repetition_index") != repetition or not math.isclose(manifest["dt"], args.dt, rel_tol=1e-12)

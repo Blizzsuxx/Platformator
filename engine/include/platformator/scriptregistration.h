@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -284,5 +285,12 @@ inline void to_json(nlohmann::json &j, const SDL_FlipMode &flipMode)
 
 inline void from_json(const nlohmann::json &j, SDL_FlipMode &flipMode)
 {
-    flipMode = static_cast<SDL_FlipMode>(j.get<int>());
+    if (!j.is_number_integer())
+        throw std::invalid_argument("SDL_FlipMode must be an integer");
+    const auto raw = j.get<int64_t>();
+    constexpr int64_t validMask =
+        static_cast<int64_t>(SDL_FLIP_HORIZONTAL) | static_cast<int64_t>(SDL_FLIP_VERTICAL);
+    if (raw < 0 || (raw & ~validMask) != 0)
+        throw std::invalid_argument("SDL_FlipMode value is out of range");
+    flipMode = static_cast<SDL_FlipMode>(raw);
 }

@@ -192,8 +192,7 @@ class GameObject : public BaseObject
     GameObject *applyLocalPosition(const Eigen::Vector2f &localPosition);
     void detachFromParent();
     void updateCollider();
-    void queueTransform(bool refreshImmediate = true);
-    void refreshImmediatePositions();
+    void queueTransform();
     void attachComponent(Component *component);
     void flushMutations();
     Component *getColliderByShape(bool box) const;

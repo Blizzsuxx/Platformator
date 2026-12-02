@@ -44,7 +44,7 @@ Resource *AssetStore::Cache<Resource>::lookupCanonical(const std::string &reques
     return found->second.get();
 }
 
-template <typename Resource> Resource *AssetStore::Cache<Resource>::find(const std::string &request)
+template <typename Resource> Resource *AssetStore::Cache<Resource>::find(const std::string &request) const
 {
     if (request.empty())
     {
@@ -58,7 +58,8 @@ template <typename Resource> Resource *AssetStore::Cache<Resource>::find(const s
     try
     {
         const auto canonical = PathManager::getInstance().canonicalizeAssetPath(request);
-        return lookupCanonical(request, canonical);
+        const auto found = entries.find(canonical);
+        return found == entries.end() ? nullptr : found->second.get();
     }
     catch (...)
     {
@@ -220,7 +221,7 @@ TextureWrapper *AssetStore::loadTexture(const std::string &filePath, bool requir
                       });
 }
 
-TextureWrapper *AssetStore::findTexture(const std::string &filePath)
+TextureWrapper *AssetStore::findTexture(const std::string &filePath) const
 {
     return textures.find(filePath);
 }
@@ -346,7 +347,7 @@ AnimationClip *AssetStore::loadAnimationClip(const std::string &filePath, platfo
                       });
 }
 
-AnimationClip *AssetStore::findAnimationClip(const std::string &filePath)
+AnimationClip *AssetStore::findAnimationClip(const std::string &filePath) const
 {
     return animations.find(filePath);
 }
@@ -365,7 +366,7 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip &replacement, con
     struct PendingFrameRebind
     {
         std::size_t index;
-        TextureWrapper *texture;
+        Asset::Reference<TextureWrapper> texture;
         std::string request;
         std::string canonicalPath;
     };
@@ -395,11 +396,11 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip &replacement, con
         {
             continue;
         }
-        pending.push_back({index, cachedTexture->second.get(), request, resolvedTexture.canonicalPath});
+        pending.push_back({index, Asset::retain(cachedTexture->second.get()), request, resolvedTexture.canonicalPath});
     }
     for (const auto &entry : pending)
     {
-        replacement.frames[entry.index].setTextureWrapper(entry.texture);
+        replacement.frames[entry.index].setTextureWrapper(entry.texture.get());
         textures.aliases.rebind(entry.request, entry.canonicalPath);
     }
 }
@@ -441,6 +442,10 @@ void AssetStore::freeAnimationClip(AnimationClip *animationClip)
 
 Template *AssetStore::loadTemplate(const std::string &filePath, bool required, bool *deferredCyclic)
 {
+    if (deferredCyclic != nullptr)
+    {
+        *deferredCyclic = false;
+    }
     const std::string normalizedRequest =
         (filePath.starts_with("templates/") || filePath.starts_with("templates\\")) ? "assets/" + filePath : filePath;
     return loadCached(templates, filePath, normalizedRequest, required, "Required template path is empty",

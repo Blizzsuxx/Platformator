@@ -1,5 +1,9 @@
 #include "runtime_work_probe.h"
 #include "test_support.h"
+#include "core/runtimeaccess.h"
+#include "physics/physicsmanager.h"
+
+#include <oneapi/tbb/global_control.h>
 #include "core/constants.h"
 
 #include <oneapi/tbb/parallel_for.h>
@@ -928,6 +932,79 @@ void testPrunedLimitDoesNotClampFartherCollider()
                 all[1].gameObject == fartherObj && all[1].distance > 0.0f,
             "Pruned search limit must not clamp a farther lower-ID collider down to best.distance");
 }
+
+void testRaycastAfterGridPreparationFailure(size_t workers)
+{
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto *moved = runtime.createGameObject()->addComponent<BoxCollider>(4.0f, 4.0f);
+    auto *invalid = runtime.createGameObject()->setPosition({-30.0f, 0.0f})->addComponent<BoxCollider>(4.0f, 4.0f);
+    runtime.createGameObject()->setPosition({1003.0f, 0.0f})->addComponent<BoxCollider>(4.0f, 4.0f);
+    std::vector<GameObject *> fillers;
+    if (workers > 1)
+    {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 512; ++i)
+            {
+                fillers.push_back(runtime.createGameObject()->setPosition({10.0f * i, 50.0f})
+                                      ->addComponent<BoxCollider>(2.0f, 2.0f));
+            }
+        });
+    }
+    runtime.simulateFrame(dt);
+
+    const auto *invalidCollider = invalid->getComponent<BoxCollider>();
+    const auto oldCenter = invalidCollider->getCachedWorldPosition();
+    const auto oldVertex = invalidCollider->getVertices().front();
+    const auto oldVersion = invalidCollider->getStateVersion();
+    const float oldMinX = invalidCollider->getTightMinX();
+    bool rejected = false;
+    try
+    {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            moved->setPosition({1000.0f, 0.0f});
+            invalid->getComponent<BoxCollider>()->setWidth(12.0f);
+            invalid->setPosition({1e14f, 0.0f});
+            for (auto *object : fillers)
+            {
+                object->setLocalPosition({object->getX(), 100.0f});
+            }
+        });
+    }
+    catch (const std::out_of_range &)
+    {
+        rejected = true;
+    }
+    require(rejected, "The out-of-range collider must interrupt grid preparation");
+    require(invalidCollider->getCachedWorldPosition() == oldCenter && invalidCollider->getVertices().front() == oldVertex &&
+                invalidCollider->getTightMinX() == oldMinX && invalidCollider->getStateVersion() == oldVersion,
+            "A rejected range must preserve the last valid collider geometry and version");
+    invalid->setPosition({-30.0f, 0.0f});
+    runtime.simulateFrame(dt);
+
+    const auto hit = runtime.raycast({990.0f, 0.0f}, {1.0f, 0.0f}, 25.0f);
+    require(hit && hit->gameObject == moved && nearFloat(hit->distance, 8.0f),
+            "A valid collider move must reach its new cells after a failed grid preparation");
+    const auto &contacts = platformator_detail::RuntimeAccess::physicsManager()->getContactPairs();
+    require(contacts.size() == 1, "The recovered grid update must generate the new contact");
+}
+
+void testLargeCoordinateParallelAndSparseRaycast()
+{
+    platformator::Runtime runtime(physicsOnly());
+    // At x = 1e8, unclamped 1e-6 * maxAbsCoord = 100 would exceed smaller grid cell sizes.
+    auto *target = runtime.createGameObject()->setPosition({1.0e8f, 0.0f})->addComponent<BoxCollider>(10.0f, 10.0f);
+    auto *distant = runtime.createGameObject()->setPosition({0.0f, 0.0f})->addComponent<BoxCollider>(10.0f, 10.0f);
+    runtime.simulateFrame(dt);
+
+    const auto parallelHit = runtime.raycast({1.0e8f - 40.0f, 0.0f}, {1.0f, 0.0f}, 100.0f);
+    require(parallelHit && parallelHit->gameObject == target && nearFloat(parallelHit->distance, 35.0f, 1e-2f),
+            "Large-coordinate axis-aligned raycast must still hit its target accurately");
+
+    const auto sparseHit = runtime.raycast({-50.0f, 0.0f}, {1.0f, 0.0f}, 2.0e8f);
+    require(sparseHit && sparseHit->gameObject == distant && nearFloat(sparseHit->distance, 45.0f),
+            "Long raycast across a sparse grid must hit the nearest collider cleanly");
+}
 } // namespace
 
 int main()
@@ -952,6 +1029,9 @@ int main()
         testRaycastNearGridIndexLimits();
         testObliqueTangentCircles();
         testPrunedLimitDoesNotClampFartherCollider();
+        testRaycastAfterGridPreparationFailure(1);
+        testRaycastAfterGridPreparationFailure(6);
+        testLargeCoordinateParallelAndSparseRaycast();
         std::cout << "[PASS] raycast tests\n";
         return 0;
     }

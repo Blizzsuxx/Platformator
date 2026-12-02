@@ -64,11 +64,11 @@ def read_box2d_run(path, args):
 
 def read_platformator_run(path, args, repetition):
     manifest = load_manifest(path)
-    expected = {"scenario": args.scenario, "workers": args.workers, "dt": 1 / 60,
+    expected = {"scenario": args.scenario, "workers": args.workers, "effective_workers": args.workers, "dt": 1 / 60,
                 "warmup_steps": args.warmup_steps, "measured_steps": args.measure_steps,
                 "repetitions": args.repetitions, "repetition_index": repetition - 1,
                 "rendering": False, "render_samples": 0, "timing_eligible": True}
-    if any(manifest[key] != value for key, value in expected.items()):
+    if any(manifest.get(key) != value for key, value in expected.items()):
         raise RuntimeError("Unexpected Platformator run settings")
     build = manifest["build"]
     if build["configuration"] != "Release" or build["sanitizer"] != "none" or build["work_probes"] or build["debug_tools"]:

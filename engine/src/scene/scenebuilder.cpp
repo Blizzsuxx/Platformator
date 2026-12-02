@@ -15,17 +15,15 @@
 #include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
 #include "scene/scenecomponentio.h"
+#include "scene/referenceserialization.h"
 
 namespace
 {
 using Json = nlohmann::json;
 using Kind = platformator_detail::ObjectKind;
-constexpr size_t MaxSubtreeDepth = 256;
-
 void validateObjectSubtreeIdsImpl(const Json &record, std::unordered_set<int> &ids, int64_t &next, size_t depth)
 {
-    if (depth > MaxSubtreeDepth)
-        throw std::invalid_argument("Scene object hierarchy exceeds maximum nesting depth");
+    platformator_detail::validateSceneDepth(depth);
     auto add = [&](const Json &value) {
         const int id = platformator_detail::parseCheckedJsonInt<int>(value.at("id"), "object.id", "[0, int_max]");
         if (id < 0 || !ids.insert(id).second)
@@ -52,8 +50,7 @@ void validateObjectSubtreeIdsImpl(const Json &record, std::unordered_set<int> &i
 GameObject *buildObjectSubtreeImpl(const Json &record, platformator::ReferenceResolver &resolver,
                                    platformator_detail::SubtreeBuildSink &sink, GameObject *parent, size_t depth)
 {
-    if (depth > MaxSubtreeDepth)
-        throw std::invalid_argument("Scene object hierarchy exceeds maximum nesting depth");
+    platformator_detail::validateSceneDepth(depth);
     auto *object = sink.allocateStagedObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());

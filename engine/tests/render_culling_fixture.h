@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -340,12 +341,63 @@ class RenderCullingFixture
     RenderCullingFixture(int outputWidth = 320, int outputHeight = 240, float cameraWidth = 320.0f,
                          float cameraHeight = 240.0f, bool enableCulling = true, bool headless = false,
                          const std::filesystem::path &assetRoot = {})
-        : runtime_(makeOptions(outputWidth, outputHeight, enableCulling, headless, assetRoot)), camera_(nullptr),
-          records_(), identities_(), headless_(headless)
+        : runtime_(makeOptions(outputWidth, outputHeight, headless, assetRoot)), camera_(nullptr),
+          records_(), identities_(), headless_(headless), submitAllOracle_(!enableCulling)
     {
         createCamera(cameraWidth, cameraHeight, 0.0f, 0.0f);
         records_.reserve(64);
         identities_.reserve(64);
+    }
+
+    bool renderFrame(double dt, const std::function<void(double)> &stepHook = {},
+                     const std::function<void()> &renderOnly = {})
+    {
+        SDL_Renderer *appliedViewportRenderer = nullptr;
+        const auto applyOracleViewport = [&] {
+            if (!submitAllOracle_)
+                return;
+            SDL_Renderer *r = runtime_.getRenderer();
+            if (r == nullptr || SDL_GetRenderTarget(r) != nullptr || SDL_RenderViewportSet(r))
+                return;
+            float sx = 1.0f, sy = 1.0f;
+            int lw = 0, lh = 0;
+            SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+            if (!SDL_GetRenderScale(r, &sx, &sy) || sx != 1.0f || sy != 1.0f ||
+                !SDL_GetRenderLogicalPresentation(r, &lw, &lh, &mode) ||
+                mode != SDL_LOGICAL_PRESENTATION_DISABLED || lw != 0 || lh != 0)
+                return;
+            int w = 0, h = 0;
+            if (!SDL_GetRenderOutputSize(r, &w, &h) || w <= 0 || h <= 0)
+                return;
+            const SDL_Rect full{0, 0, w, h};
+            if (SDL_SetRenderViewport(r, &full))
+                appliedViewportRenderer = r;
+        };
+        struct RestoreViewport
+        {
+            SDL_Renderer *&renderer;
+            ~RestoreViewport()
+            {
+                if (renderer != nullptr)
+                    SDL_SetRenderViewport(renderer, nullptr);
+            }
+        } restore{appliedViewportRenderer};
+
+        if (renderOnly)
+        {
+            applyOracleViewport();
+            renderOnly();
+            return true;
+        }
+        if (stepHook)
+        {
+            return runtime_.simulateAndRenderFrameWithCustomCallback(dt, [&](double stepDt) {
+                stepHook(stepDt);
+                applyOracleViewport();
+            });
+        }
+        applyOracleViewport();
+        return runtime_.simulateAndRenderFrame(dt);
     }
 
     RenderCullingFixture(const RenderCullingFixture &) = delete;
@@ -535,6 +587,7 @@ class RenderCullingFixture
     std::vector<SpriteRecord> records_;
     std::unordered_map<const Sprite *, platformator_test::SpriteIdentity> identities_;
     bool headless_;
+    bool submitAllOracle_;
 
     void createCamera(float width, float height, float x, float y)
     {
@@ -546,15 +599,7 @@ class RenderCullingFixture
         camera_->setCamera(SDL_FRect{x, y, width, height});
     }
 
-    template <typename Settings> static void setCullingIfSupported(Settings &settings, bool enabled)
-    {
-        if constexpr (requires(Settings &value) { value.enableRenderCulling = enabled; })
-        {
-            settings.enableRenderCulling = enabled;
-        }
-    }
-
-    static RuntimeOptions makeOptions(int outputWidth, int outputHeight, bool enableCulling, bool headless,
+    static RuntimeOptions makeOptions(int outputWidth, int outputHeight, bool headless,
                                       const std::filesystem::path &assetRoot)
     {
         if (outputWidth <= 0 || outputHeight <= 0)
@@ -565,7 +610,6 @@ class RenderCullingFixture
         options.windowSettings.width = outputWidth;
         options.windowSettings.height = outputHeight;
         options.windowSettings.headless = headless;
-        setCullingIfSupported(options.windowSettings, enableCulling);
         options.assetRoot = assetRoot.string();
         return options;
     }

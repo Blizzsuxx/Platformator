@@ -473,7 +473,6 @@ void checkCachedLinearGrowthRetryAndRelease()
         platformator_test::work = {};
         RuntimeOptions options{};
         options.windowSettings.hidden = true;
-        options.windowSettings.enableRenderCulling = true;
         platformator::Runtime runtime(options);
         SDLWindow *windowPtr = platformator_detail::RuntimeAccess::window();
         test_support::require(windowPtr != nullptr, "Hidden runtime must own SDLWindow");

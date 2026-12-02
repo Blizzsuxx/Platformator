@@ -411,7 +411,10 @@ bool EditorSessionService::send_inspection_response(const char *eventType, std::
 {
     details["status"] = std::move(status);
     details["request_sequence"] = requestSequence;
-    return enqueue_inspection_event(eventType, std::move(details), runtimeSerial);
+    if (!enqueue_inspection_event(eventType, std::move(details), runtimeSerial))
+        return false;
+    inspectionPageGate_.mark_response_queued(outgoing_.bytes());
+    return true;
 }
 
 bool EditorSessionService::handle_list_objects(const editor_session::Message &message, Runtime &runtime,
@@ -553,13 +556,15 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
         parent = handle_json(parentObject->getHandle(), platformator_detail::ObjectKind::GameObject);
 
     nlohmann::json children = nlohmann::json::array();
-    const auto &objectChildren = object->getChildren();
-    const std::size_t childCount = std::min(objectChildren.size(), MaximumHierarchyPageItems);
-    for (std::size_t index = 0; index < childCount; ++index)
+    std::size_t omittedChildCount = 0;
+    for (GameObject *child : object->getChildren())
     {
-        GameObject *child = objectChildren[index];
-        if (child != nullptr && child->getLifecycle() == ObjectLifecycle::Live)
+        if (child == nullptr || child->getLifecycle() != ObjectLifecycle::Live)
+            continue;
+        if (children.size() < MaximumHierarchyPageItems)
             children.push_back(handle_json(child->getHandle(), platformator_detail::ObjectKind::GameObject));
+        else
+            ++omittedChildCount;
     }
     nlohmann::json components = nlohmann::json::array();
     Component *const *objectComponents = object->getComponents();
@@ -581,7 +586,7 @@ bool EditorSessionService::handle_inspect_object(const editor_session::Message &
     details["rotation"] = safe_number(object->getRotation());
     details["parent"] = std::move(parent);
     details["children"] = std::move(children);
-    details["omitted_child_count"] = objectChildren.size() - childCount;
+    details["omitted_child_count"] = omittedChildCount;
     details["components"] = std::move(components);
     return respond("ok", std::move(details));
 }

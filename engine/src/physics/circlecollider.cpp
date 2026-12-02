@@ -42,12 +42,12 @@ void CircleCollider::setRadius(const float radius)
     notifyShapeChanged();
 }
 
-void CircleCollider::updateCollider()
+void CircleCollider::updateColliderGeometry(const Eigen::Vector2f &position, float cellSize)
 {
-    publishedRadius = getRadius();
-    const Eigen::Vector2f &position = getCachedWorldPosition();
-    setTightBounds(position.x() - publishedRadius, position.x() + publishedRadius, position.y() - publishedRadius,
-                   position.y() + publishedRadius);
+    const float nextRadius = getRadius();
+    publishTightBounds(position.x() - nextRadius, position.x() + nextRadius, position.y() - nextRadius,
+                       position.y() + nextRadius, cellSize);
+    publishedRadius = nextRadius;
 }
 
 float CircleCollider::getRadiusWithoutScale() const

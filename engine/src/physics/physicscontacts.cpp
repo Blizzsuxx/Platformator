@@ -88,8 +88,11 @@ void PhysicsManager::refreshSolverParticipation(ColliderPair *pair, bool live)
     auto *rbA = live ? pair->getObjectA()->getAttachedRigidbody() : nullptr;
     auto *rbB = live ? pair->getObjectB()->getAttachedRigidbody() : nullptr;
     const bool bodiesActive = isActiveSolverBody(rbA) && isActiveSolverBody(rbB);
-    const bool solve = live && bodiesActive && (response == Collision::DYNAMIC || response == Collision::KINEMATIC) &&
-                       (rbA->isMovingBody() || rbB->isMovingBody());
+    const bool solve = bodiesActive &&
+                       (response == Collision::KINEMATIC ||
+                        (response == Collision::DYNAMIC &&
+                         (rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
+                          rbA->isMovingKinematic() || rbB->isMovingKinematic())));
 
     updatePersistentIslandContact(pair, solve, response, bodiesActive ? rbA : nullptr, bodiesActive ? rbB : nullptr);
 }

@@ -87,7 +87,7 @@ class BoxCollider : public Collider
     std::array<Eigen::Vector2f, 4> vertices;
     std::array<Eigen::Vector2f, 2> normals;
 
-    void updateCollider() final;
+    void updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) final;
 };
 
 template <> struct ComponentTypeFor<BoxCollider>

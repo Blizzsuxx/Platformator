@@ -176,9 +176,23 @@ void test_bounded_queues_and_gates()
     InspectionPageGate gate;
     require(gate.try_begin() && gate.in_flight() && !gate.try_begin(),
             "only one inspection page response may be in flight");
-    gate.complete();
+    BoundedQueue inspectionEvents(Direction::Event);
+    auto page = event(1, {{"status", "ok"}});
+    page.type = "object_page";
+    require(inspectionEvents.enqueue(page, true), "the inspection response must queue");
+    gate.mark_response_queued(inspectionEvents.bytes());
+    auto frameReady = event(2, {{"slot", 0}});
+    frameReady.type = "frame_ready";
+    require(inspectionEvents.enqueue(frameReady), "a frame event must queue behind the response");
+    const auto pageBytes = inspectionEvents.front().size();
+    require(inspectionEvents.consume(pageBytes - 1), "the response may be partially written");
+    gate.consume_bytes(pageBytes - 1);
+    require(!gate.try_begin(), "a partial write must retain the inspection response gate");
+    require(inspectionEvents.consume(1) && inspectionEvents.size() == 1,
+            "the frame event stays queued under backpressure");
+    gate.consume_bytes(1);
     require(!gate.in_flight() && gate.try_begin(),
-            "a page completion releases the inspection response gate");
+            "writing the last response byte releases the gate while frames remain queued");
 }
 } // namespace
 

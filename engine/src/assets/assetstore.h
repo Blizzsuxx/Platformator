@@ -31,7 +31,7 @@ class AssetStore
     explicit AssetStore(GameManager &owner);
 
     TextureWrapper *loadTexture(const std::string &filePath, bool required = false);
-    TextureWrapper *findTexture(const std::string &filePath);
+    TextureWrapper *findTexture(const std::string &filePath) const;
     std::uint64_t textureCacheBytes() const noexcept;
     TextureWrapper *reloadTexture(const std::string &filePath, SDL_Surface *preparedSurface);
     void freeTexture(TextureWrapper *textureWrapper);
@@ -42,7 +42,7 @@ class AssetStore
     AnimationClip *loadAnimationClip(const std::string &filePath);
     AnimationClip *loadAnimationClip(const std::string &filePath, platformator::ReferenceResolver &resolver,
                                      bool required);
-    AnimationClip *findAnimationClip(const std::string &filePath);
+    AnimationClip *findAnimationClip(const std::string &filePath) const;
     AnimationClip *reloadAnimationClip(const std::string &filePath, const nlohmann::json &preparedDocument);
     void freeAnimationClip(AnimationClip *animationClip);
 
@@ -60,7 +60,7 @@ class AssetStore
 
         Resource *lookupAlias(const std::string &request) const;
         Resource *lookupCanonical(const std::string &request, const std::string &canonical);
-        Resource *find(const std::string &request);
+        Resource *find(const std::string &request) const;
         Resource *publish(const std::string &request, const std::string &canonical,
                           std::unique_ptr<Resource> resource);
         Resource *replace(const std::string &request, const std::string &canonical,

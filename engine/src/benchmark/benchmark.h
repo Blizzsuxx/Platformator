@@ -63,6 +63,7 @@ class BenchmarkRecorder
     void setCounter(BenchmarkCounterId counter, int64_t value);
     void addCounter(BenchmarkCounterId counter, int64_t delta);
     void updateMetadata(const nlohmann::json &metadata);
+    nlohmann::json manifest() const;
     void writeOutputs(const std::string &path) const;
     void printSummary(FILE *output = stdout) const;
     const std::vector<BenchmarkFrameStats> &samples() const
@@ -80,7 +81,6 @@ class BenchmarkRecorder
 
   private:
     BenchmarkRecorder();
-    nlohmann::json manifest() const;
     std::vector<double> collectScopeMilliseconds(size_t scope) const;
     bool frameActive = false;
     size_t ringCapacity = 4096;
@@ -99,6 +99,10 @@ class BenchmarkScopeTimer
   public:
     explicit BenchmarkScopeTimer(BenchmarkScopeId scope);
     ~BenchmarkScopeTimer();
+    BenchmarkScopeTimer(const BenchmarkScopeTimer &) = delete;
+    BenchmarkScopeTimer &operator=(const BenchmarkScopeTimer &) = delete;
+    BenchmarkScopeTimer(BenchmarkScopeTimer &&) = delete;
+    BenchmarkScopeTimer &operator=(BenchmarkScopeTimer &&) = delete;
 
   private:
     BenchmarkScopeId scope;

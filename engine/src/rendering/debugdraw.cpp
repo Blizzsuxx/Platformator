@@ -322,10 +322,9 @@ void DebugDraw::collectPhysicsDebugObjects()
 
     if (showGridCells)
     {
-        for (const auto &cellEntry : physicsManager->getGrid().getCells())
-        {
-            addGridCellDebugObject(cellEntry.first);
-        }
+        physicsManager->getGrid().getCells().forEach([this](const GridCellKey &key, const GridCell &) {
+            addGridCellDebugObject(key);
+        });
     }
     if (showColliders)
     {

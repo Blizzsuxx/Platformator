@@ -237,9 +237,13 @@ nlohmann::json BenchmarkRecorder::manifest() const
 {
     auto result = metadata;
     result["schema_version"] = schemaVersion;
-    result["requested_measured_steps"] = metadata.at("measured_steps");
+    const auto requestedSteps = metadata.at("measured_steps").get<size_t>();
+    const auto requestedRenders = metadata.at("rendering").get<bool>() ? requestedSteps : 0;
+    result["requested_measured_steps"] = requestedSteps;
     result["measured_steps"] = frames.size();
-    result["complete_capture"] = totalSteps == frames.size() && totalRenders == renders.size();
+    result["complete_capture"] = totalSteps == frames.size() && totalRenders == renders.size() &&
+                                 (requestedSteps == 0 ||
+                                  (totalSteps == requestedSteps && totalRenders == requestedRenders));
     result["total_steps"] = totalSteps;
     result["render_samples"] = renders.size();
     result["total_render_samples"] = totalRenders;

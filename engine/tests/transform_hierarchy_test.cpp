@@ -1,6 +1,7 @@
 #include "test_support.h"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <oneapi/tbb/global_control.h>
 #include <platformator/boxcollider.h>
 #include <platformator/rigidbody.h>
@@ -89,6 +90,38 @@ void immediateHierarchy()
     root->setPosition({55, 4});
     require(leaf->getPosition() == Eigen::Vector2f(50, 10), "Reparented descendants follow their new ancestor");
 }
+
+void validateDescendantPositions()
+{
+    platformator::Runtime runtime(physicsOnly());
+    constexpr float maximum = std::numeric_limits<float>::max();
+    const float halfUlp = std::ldexp(1.0f, 103);
+    auto *root = runtime.createGameObject();
+    auto *child = runtime.createGameObject();
+    root->addChild(child);
+    root->setPosition({-maximum, 0});
+    root->setPosition({maximum, 0});
+    require(child->getX() == maximum, "A finite descendant move across the float range must succeed");
+
+    root->setPosition({maximum - 2 * halfUlp, 0});
+    child->setLocalPosition({halfUlp, 0});
+    const auto priorRoot = root->getPosition();
+    const auto priorChild = child->getPosition();
+    bool rejected = false;
+    try
+    {
+        root->setPosition({maximum, 0});
+    }
+    catch (const std::invalid_argument &)
+    {
+        rejected = true;
+    }
+    require(rejected && root->getPosition() == priorRoot && child->getPosition() == priorChild,
+            "Overflow in a descendant must reject the entire edit before publication");
+    runtime.simulateFrame(dt);
+    require(root->getPosition() == priorRoot && child->getPosition() == priorChild,
+            "Later synchronization must preserve the last valid hierarchy");
+}
 } // namespace
 int main()
 {
@@ -100,6 +133,7 @@ int main()
         integratedHierarchy(1);
         integratedHierarchy(6);
         immediateHierarchy();
+        validateDescendantPositions();
         std::cout << "[PASS] hierarchy transforms\n";
         return 0;
     }

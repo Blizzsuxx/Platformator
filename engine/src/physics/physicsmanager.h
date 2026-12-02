@@ -28,6 +28,7 @@ struct SoftStepParams;
 struct SolverBodyForce;
 struct SolverBodyDelta;
 struct SolverBodyState;
+struct SolverBodyBuffers;
 struct WritableSolverBody;
 struct SolverConstraint;
 struct BodyPrepCache;
@@ -214,7 +215,7 @@ private:
     static bool extractSolverContactPair(ColliderPair *pair, SolverContactPair &out) noexcept
     {
         out.collision = pair->getCollision();
-        if (out.collision == nullptr)
+        if (out.collision == nullptr || out.collision->getContactPoints().count == 0)
         {
             return false;
         }
@@ -291,7 +292,8 @@ private:
     // ------------------------------------------------------------------------
     static size_t evaluateIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
                                       SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
-    static void evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
+    static bool hasWakeMotion(const Rigidbody *body) noexcept;
+    static void evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta,
                                          SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
 
     // ------------------------------------------------------------------------
@@ -299,11 +301,13 @@ private:
     // ------------------------------------------------------------------------
     SoftStepParams makeSoftStepParams(double timeDelta) const noexcept;
     void commitWritableBodies(const std::vector<WritableSolverBody> &writable,
-                              const std::vector<SolverBodyState> &states) noexcept;
+                              const std::vector<SolverBodyState> &states,
+                              const uint8_t *touchedMask = nullptr) noexcept;
     static void integrateSolverVelocities(SolverBodyState *states, const SolverBodyForce *forces,
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState *states, size_t begin, size_t end, float h) noexcept;
-    void populateColoredIslandBodies(const PersistentIsland &island, bool withPrep);
+    uint32_t mapIslandDynamicBody(const PersistentIsland &island, platformator_detail::SolverBodyBuffers &buffers,
+                                  Rigidbody *body, size_t bodyOffset, bool withPrep);
     bool solveColoredIslandWideAVX2(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
     bool solveColoredIslandScalar(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel,
                                   bool hasMovingKinematic);

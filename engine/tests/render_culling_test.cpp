@@ -108,18 +108,6 @@ void requireGoodReadback(const FrameResult &frame, const std::string &name);
 uint64_t hashImage(const std::vector<uint8_t> &pixels);
 std::string formatTrace(const std::vector<SpriteIdentity> &trace);
 
-template <typename Settings> constexpr bool supportsCullingSetting()
-{
-    return requires(Settings &value) { value.enableRenderCulling = true; };
-}
-
-template <typename Settings> bool cullingSetting(const Settings &settings)
-{
-    if constexpr (requires { settings.enableRenderCulling; })
-        return settings.enableRenderCulling;
-    return true; // The pinned pre-feature runtime only has submit-all behavior.
-}
-
 std::pair<int, int> currentOutputSize(RenderCullingFixture &fixture)
 {
     int outputWidth = 0;
@@ -156,11 +144,9 @@ FrameResult captureFrame(RenderCullingFixture &fixture, size_t submissionCapacit
         if (resetWork)
             platformator_test::work = {};
         const bool rendered = simulate
-                                  ? (stepHook
-                                         ? fixture.runtime().simulateAndRenderFrameWithCustomCallback(test_support::dt,
-                                                                                                       stepHook)
-                                         : fixture.runtime().simulateAndRenderFrame(test_support::dt))
-                                  : (platformator_detail::RuntimeAccess::window()->render(), true);
+                                  ? fixture.renderFrame(test_support::dt, stepHook)
+                                  : fixture.renderFrame(test_support::dt, {},
+                                                        [] { platformator_detail::RuntimeAccess::window()->render(); });
         test_support::require(rendered, "Render culling fixture quit before a frame was rendered");
         result.work = platformator_test::work;
     }
@@ -460,8 +446,6 @@ void checkStaticCacheReuse()
         const StaticModeCapture cached = captureStaticMode("cached-linear", true, testCase.count, testCase.layout);
         const StaticModeCapture submitAll = captureStaticMode("cached-linear", false, testCase.count, testCase.layout);
 
-        test_support::require(submitAll.setupWork.renderCullingStateCreations == 0,
-                              std::string(testCase.name) + ": submit-all opt-out must not create cache state");
         test_support::require(defaultRun.setupWork.renderCullingStateCreations == 1 &&
                                   defaultRun.setupWork.renderCullingRecordsAdded == testCase.count,
                               std::string(testCase.name) + ": default mode must own one record per registered sprite");
@@ -1943,9 +1927,8 @@ void checkDefaultCachedLinearAndMixedZCompositingParity()
     const ModeRun submitAll = captureMixedZSequence("cached-linear", false);
 
     test_support::require(defaultMode.setupWork.renderCullingStateCreations == 1 &&
-                              cachedLinear.setupWork.renderCullingStateCreations == 1 &&
-                              submitAll.setupWork.renderCullingStateCreations == 0,
-                          "Unset default mode and explicit cached-linear must create culling state while submit-all does not");
+                              cachedLinear.setupWork.renderCullingStateCreations == 1,
+                          "Renderer-backed runtimes must create culling state");
 
     for (size_t step = 0; step < 8; ++step)
     {
@@ -2075,20 +2058,18 @@ void checkSharedTextureTintingAndOpacityParity()
 void checkPublicOption()
 {
     char program[] = "render-culling-test";
-    char *defaultArgs[] = {program};
-    RuntimeOptions defaults = parseRuntimeOptions(1, defaultArgs, "default.scene");
-    test_support::require(cullingSetting(defaults.windowSettings),
-                          "The default RuntimeOptions mode must enable render culling");
-
     char noCulling[] = "--no-render-culling";
     char *disabledArgs[] = {program, noCulling};
-    RuntimeOptions disabled = parseRuntimeOptions(2, disabledArgs, "default.scene");
-    test_support::require(!cullingSetting(disabled.windowSettings),
-                          "--no-render-culling must select submit-all mode");
-
-    char *repeatedArgs[] = {program, noCulling, noCulling};
-    RuntimeOptions repeated = parseRuntimeOptions(3, repeatedArgs, "default.scene");
-    test_support::require(!cullingSetting(repeated.windowSettings), "Repeated no-value mode must be idempotent");
+    bool rejected = false;
+    try
+    {
+        (void)parseRuntimeOptions(2, disabledArgs, "default.scene");
+    }
+    catch (const std::runtime_error &)
+    {
+        rejected = true;
+    }
+    test_support::require(rejected, "--no-render-culling must be rejected");
 }
 
 void run()
@@ -2139,11 +2120,6 @@ void run()
 
 int main()
 {
-    if constexpr (!supportsCullingSetting<WindowSettings>())
-    {
-        std::cout << "[SKIP] render_culling_test requires a runtime with WindowSettings::enableRenderCulling\n";
-        return 77;
-    }
     try
     {
         checkPublicOption();

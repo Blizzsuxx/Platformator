@@ -139,11 +139,11 @@ bool Audio::replay(AudioWrapper *audioWrapper, Sint64 fadeOutFrames)
         }
         return true;
     }
-    setAudio(audioWrapper);
     if (!stop(0))
     {
         return false;
     }
+    setAudio(audioWrapper);
 
     return play();
 }

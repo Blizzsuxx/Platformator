@@ -3,6 +3,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 #include "benchmark/workprobe.h"
 #include "core/gamemanager.h"
@@ -138,84 +139,46 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
         return this;
     const Eigen::Vector2f nextWorld = parent ? (localPosition + parent->immediateWorldPosition).eval() : localPosition;
     platformator_detail::finite(nextWorld, "position");
-    if (!children.empty())
-    {
-        const Eigen::Vector2f delta = nextWorld - immediateWorldPosition;
-        std::vector<GameObject *> stack(children.begin(), children.end());
-        while (!stack.empty())
+    // Use each parent's prospective position to validate and stage its children before publishing.
+    std::vector<std::pair<GameObject *, Eigen::Vector2f>> descendants;
+    const auto stageChildren = [&](const GameObject &node, const Eigen::Vector2f &world) {
+        for (GameObject *child : node.children)
         {
-            GameObject *node = stack.back();
-            stack.pop_back();
-            platformator_detail::finite((node->immediateWorldPosition + delta).eval(), "position");
-            for (GameObject *child : node->children)
-                stack.push_back(child);
+            const Eigen::Vector2f nextChild = child->position + world;
+            platformator_detail::finite(nextChild, "position");
+            descendants.emplace_back(child, nextChild);
         }
-    }
-    if (getIsRegisteredInGameManager())
+    };
+    stageChildren(*this, nextWorld);
+    for (size_t i = 0; i < descendants.size(); ++i)
     {
-        platformator_detail::RuntimeAccess::gameManager().applyLocalPosition(this, localPosition);
+        const auto [node, world] = descendants[i];
+        stageChildren(*node, world);
     }
-    else
-    {
-        this->position = localPosition;
-        queueTransform();
-    }
+
+    queueTransform();
+    position = localPosition;
+    const bool staged = !getIsRegisteredInGameManager();
+    const auto publish = [staged](GameObject &node, const Eigen::Vector2f &world) {
+        node.immediateWorldPosition = world;
+        if (staged)
+            node.worldPosition = world;
+    };
+    publish(*this, nextWorld);
+    for (const auto &[node, world] : descendants)
+        publish(*node, world);
+    PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1 + descendants.size());
     if (auto *body = getComponent<Rigidbody>())
         body->wakeUp();
 
     return this;
 }
 
-void GameObject::queueTransform(bool refreshImmediate)
+void GameObject::queueTransform()
 {
     if (getIsRegisteredInGameManager())
     {
-        platformator_detail::RuntimeAccess::gameManager().queueTransform(this, refreshImmediate);
-        return;
-    }
-
-    if (refreshImmediate)
-        refreshImmediatePositions();
-    worldPosition = immediateWorldPosition;
-    if (children.empty())
-        return;
-
-    std::vector<GameObject *> stack;
-    stack.reserve(children.size());
-    for (auto it = children.rbegin(); it != children.rend(); ++it)
-        stack.push_back(*it);
-    while (!stack.empty())
-    {
-        GameObject *node = stack.back();
-        stack.pop_back();
-        node->worldPosition = node->immediateWorldPosition;
-        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
-            stack.push_back(*it);
-    }
-}
-
-void GameObject::refreshImmediatePositions()
-{
-    // EFFICIENCY: Every public ancestor edit visits O(subtree) objects. Eager writes keep
-    // immediate reads stable for collision readers; if edit-heavy workloads regress, replace
-    // this walk with main-thread batched subtree publication and an explicit reader boundary.
-    PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
-    immediateWorldPosition = parent ? (position + parent->immediateWorldPosition).eval() : position;
-    if (children.empty())
-        return;
-
-    std::vector<GameObject *> stack;
-    stack.reserve(children.size());
-    for (auto it = children.rbegin(); it != children.rend(); ++it)
-        stack.push_back(*it);
-    while (!stack.empty())
-    {
-        GameObject *node = stack.back();
-        stack.pop_back();
-        PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
-        node->immediateWorldPosition = (node->position + node->parent->immediateWorldPosition).eval();
-        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
-            stack.push_back(*it);
+        platformator_detail::RuntimeAccess::gameManager().queueTransform(this);
     }
 }
 
@@ -400,7 +363,7 @@ void GameObject::addChild(GameObject *child)
     child->parentIndex = children.size() - 1;
     child->parent = this;
     child->position = newLocal;
-    child->queueTransform(false);
+    child->queueTransform();
 }
 
 bool GameObject::removeChild(GameObject *child)
@@ -414,7 +377,7 @@ bool GameObject::removeChild(GameObject *child)
     if (child->getIsRegisteredInGameManager())
         platformator_detail::RuntimeAccess::gameManager().reserveTransformWork(*child);
     child->detachFromParent();
-    child->queueTransform(false);
+    child->queueTransform();
     return true;
 }
 

@@ -10,15 +10,13 @@
 #include <cmath>
 #include <cstdint>
 
-namespace
-{
-bool hasWakeMotion(const Rigidbody *other) noexcept
+bool PhysicsManager::hasWakeMotion(const Rigidbody *other) noexcept
 {
     if (other->getBodyType() == BodyType::KINEMATIC)
     {
-        return !other->getVelocity().isZero(0) || other->getAngularVelocity() != 0.0f;
+        return other->isMovingKinematic();
     }
-    if (other->getBodyType() != BodyType::DYNAMIC || other->getIsSleeping())
+    if (!other->isAwakeDynamic())
     {
         return false;
     }
@@ -27,6 +25,8 @@ bool hasWakeMotion(const Rigidbody *other) noexcept
            other->getTorque() != 0.0f || (other->getGravity() && !other->hasSupportContact());
 }
 
+namespace
+{
 bool hasSleepingBody(const Rigidbody *rbA, const Rigidbody *rbB) noexcept
 {
     return (rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping());
@@ -57,7 +57,7 @@ int32_t PhysicsManager::acquirePersistentIsland()
     island.bodies.clear();
     island.contacts.clear();
     island.colorGraph.reset();
-    island.splitCooldown = 0;
+    island.splitCooldownUntilStep = 0;
     island.maySplit = false;
     island.hasSleepingEndpoint = false;
     return id;
@@ -193,7 +193,7 @@ void PhysicsManager::recyclePersistentIsland(int32_t islandId)
     }
     island.bodies.clear();
     island.contacts.clear();
-    island.splitCooldown = 0;
+    island.splitCooldownUntilStep = 0;
     island.maySplit = false;
     island.hasSleepingEndpoint = false;
     island.id = ColliderPair::INVALID_ISLAND_ID;
@@ -252,7 +252,7 @@ void PhysicsManager::detachBodyFromPersistentIsland(Rigidbody *body)
     }
     else
     {
-        island.splitCooldown = 0;
+        island.splitCooldownUntilStep = 0;
         queuePersistentIslandSplit(island);
     }
 }
@@ -488,7 +488,8 @@ int32_t PhysicsManager::findIslandComponents(PersistentIsland &island)
     {
         if (bodyCount >= 32)
         {
-            island.splitCooldown = static_cast<uint16_t>(std::min<size_t>(24, std::max<size_t>(12, bodyCount / 8)));
+            island.splitCooldownUntilStep =
+                solverStep + std::min<size_t>(24, std::max<size_t>(12, bodyCount / 8));
         }
         return 1;
     }
@@ -512,7 +513,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
     auto &persistentIslands = scratch->persistentIslands;
     auto &splitScratch = scratch->split;
     PersistentIsland &island = persistentIslands[static_cast<size_t>(islandId)];
-    island.splitCooldown = 0;
+    island.splitCooldownUntilStep = 0;
 
     // Separate bodies and contacts across connected components, preserving relative contact order
     // and keeping the highest-contact-count component's existing color graph intact.
@@ -584,8 +585,9 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
     }
 
     PersistentIsland &primaryIsland = persistentIslands[static_cast<size_t>(islandId)];
-    IslandColorGraph *preservedColorGraph = reusedPrimary ? primaryIsland.colorGraph.get() : nullptr;
-    if (!reusedPrimary && primaryIsland.colorGraph)
+    const bool keepColorGraph = reusedPrimary && primaryContactCount >= 128;
+    IslandColorGraph *preservedColorGraph = keepColorGraph ? primaryIsland.colorGraph.get() : nullptr;
+    if (!keepColorGraph && primaryIsland.colorGraph)
     {
         primaryIsland.colorGraph.reset();
         for (ColliderPair *pair : remainingContacts)
@@ -613,7 +615,7 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         const int32_t targetId = componentIslandIds[static_cast<size_t>(comp)];
         body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-        if (!reusedPrimary || comp != primaryComp)
+        if (!keepColorGraph || comp != primaryComp)
         {
             body->solverColorMask = 0;
         }
@@ -709,9 +711,8 @@ void PhysicsManager::splitDirtyIslands()
             island.splitQueued = false;
             continue;
         }
-        if (island.splitCooldown > 0)
+        if (solverStep < island.splitCooldownUntilStep)
         {
-            --island.splitCooldown;
             dirtySplitIslandIds[keepCount++] = islandId;
             continue;
         }

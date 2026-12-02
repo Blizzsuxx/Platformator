@@ -272,7 +272,7 @@ struct PersistentIsland
     std::vector<Rigidbody *> bodies;
     std::vector<ColliderPair *> contacts;
     std::unique_ptr<IslandColorGraph> colorGraph;
-    uint16_t splitCooldown = 0;
+    uint64_t splitCooldownUntilStep = 0;
     bool maySplit = false;
     bool splitQueued = false;
     bool hasSleepingEndpoint = false;
@@ -311,6 +311,7 @@ struct ColoredSolverScratch
         colorWideColdBlocks;
     std::array<std::vector<SolverConstraint>, IslandColorGraph::MAX_PARALLEL_COLORS> colorTailConstraints;
     std::vector<SolverConstraint> overflowConstraints;
+    std::vector<uint8_t> bodyTouched;
 
     void clear() noexcept
     {
@@ -324,6 +325,7 @@ struct ColoredSolverScratch
         for (auto &tails : colorTailConstraints)
             tails.clear();
         overflowConstraints.clear();
+        bodyTouched.clear();
     }
 };
 

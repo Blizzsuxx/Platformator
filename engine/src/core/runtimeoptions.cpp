@@ -1,4 +1,5 @@
 #include "platformator/runtimeoptions.h"
+#include "core/debugoptions.h"
 
 #include <algorithm>
 #include <cctype>
@@ -153,6 +154,10 @@ namespace
         throw std::runtime_error("Unknown debug draw category: " + token);
     }
 
+} // namespace
+
+namespace platformator_detail
+{
     DebugSettings parseDebugDrawSettings(const std::string &value)
     {
         const std::string normalizedValue = normalizeArgumentValue(value);
@@ -197,7 +202,7 @@ namespace
 
         return debugSettings;
     }
-} // namespace
+} // namespace platformator_detail
 
 RuntimeOptions parseRuntimeOptions(int argc, char *args[], const std::string &defaultScenePath)
 {
@@ -244,12 +249,6 @@ RuntimeOptions parseRuntimeOptions(int argc, char *args[], const std::string &de
             continue;
         }
 
-        if (argument == "--no-render-culling")
-        {
-            runtimeOptions.windowSettings.enableRenderCulling = false;
-            continue;
-        }
-
         if (argument == "--window-width")
         {
             runtimeOptions.windowSettings.width =
@@ -285,7 +284,8 @@ RuntimeOptions parseRuntimeOptions(int argc, char *args[], const std::string &de
         if (argument == "--debug-draw")
         {
             const bool startPaused = runtimeOptions.debugSettings.startPaused;
-            runtimeOptions.debugSettings = parseDebugDrawSettings(requireArgumentValue(argc, args, index, argument));
+            runtimeOptions.debugSettings =
+                platformator_detail::parseDebugDrawSettings(requireArgumentValue(argc, args, index, argument));
             runtimeOptions.debugSettings.startPaused = startPaused;
             continue;
         }

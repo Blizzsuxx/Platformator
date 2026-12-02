@@ -2,8 +2,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <iterator>
-#include <type_traits>
 #include <vector>
 
 #include "core/flatmap.h"
@@ -18,68 +16,6 @@ class FlatCellMap
 {
   public:
     using Table = FlatHashMap<GridCellKey, GridCell *, GridCellKey::Hash, std::equal_to<GridCellKey>, 32>;
-
-    template <bool IsConst> struct EntryRef
-    {
-        const GridCellKey &first;
-        std::conditional_t<IsConst, const GridCell &, GridCell &> second;
-    };
-
-    template <bool IsConst> class Iterator
-    {
-      public:
-        using iterator_category = std::forward_iterator_tag;
-        using value_type = EntryRef<IsConst>;
-        using difference_type = std::ptrdiff_t;
-        using pointer = void;
-        using reference = EntryRef<IsConst>;
-
-        Iterator(const Table::Entry *cursor = nullptr, const Table::Entry *end = nullptr) noexcept
-            : cursor(cursor), end(end)
-        {
-            skipEmpty();
-        }
-
-        reference operator*() const noexcept
-        {
-            return {cursor->key, *cursor->value};
-        }
-        Iterator &operator++() noexcept
-        {
-            ++cursor;
-            skipEmpty();
-            return *this;
-        }
-        Iterator operator++(int) noexcept
-        {
-            Iterator copy = *this;
-            ++(*this);
-            return copy;
-        }
-        bool operator==(const Iterator &other) const noexcept
-        {
-            return cursor == other.cursor;
-        }
-        bool operator!=(const Iterator &other) const noexcept
-        {
-            return cursor != other.cursor;
-        }
-
-      private:
-        void skipEmpty() noexcept
-        {
-            while (cursor != end && cursor->value == nullptr)
-            {
-                ++cursor;
-            }
-        }
-
-        const Table::Entry *cursor;
-        const Table::Entry *end;
-    };
-
-    using iterator = Iterator<false>;
-    using const_iterator = Iterator<true>;
 
     FlatCellMap() = default;
     ~FlatCellMap()
@@ -99,25 +35,6 @@ class FlatCellMap
     bool empty() const noexcept
     {
         return table.empty();
-    }
-
-    iterator begin() noexcept
-    {
-        return iterator(table.data(), table.data() + table.slotCount());
-    }
-    iterator end() noexcept
-    {
-        const auto *finish = table.data() + table.slotCount();
-        return iterator(finish, finish);
-    }
-    const_iterator begin() const noexcept
-    {
-        return const_iterator(table.data(), table.data() + table.slotCount());
-    }
-    const_iterator end() const noexcept
-    {
-        const auto *finish = table.data() + table.slotCount();
-        return const_iterator(finish, finish);
     }
 
     template <typename Fn>
@@ -142,9 +59,11 @@ class FlatCellMap
         return table.find(key);
     }
 
-    GridCell &getOrCreate(const GridCellKey &key, Grid *owner)
+    template <typename BeforeCreate>
+    GridCell &getOrCreate(const GridCellKey &key, Grid *owner, BeforeCreate &&beforeCreate)
     {
         return *table.findOrEmplace(key, [&]() {
+            beforeCreate();
             if (!recycledCells.empty())
             {
                 GridCell *cell = recycledCells.back();

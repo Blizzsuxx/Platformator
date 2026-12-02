@@ -175,12 +175,17 @@ EditorSessionService::EditorSessionService(EditorSessionLaunchOptions launch)
         launch.eventWriteHandle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max()) ||
         launch.frameMappingHandle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max()))
         throw std::invalid_argument("editor-session descriptor is outside the native descriptor range");
-    commandRead_ = static_cast<int>(launch.commandReadHandle);
-    eventWrite_ = static_cast<int>(launch.eventWriteHandle);
-    mappingFd_ = static_cast<int>(launch.frameMappingHandle);
-    if (commandRead_ == eventWrite_ || commandRead_ == mappingFd_ || eventWrite_ == mappingFd_)
+    const int commandRead = static_cast<int>(launch.commandReadHandle);
+    const int eventWrite = static_cast<int>(launch.eventWriteHandle);
+    const int mappingFd = static_cast<int>(launch.frameMappingHandle);
+    if (commandRead <= STDERR_FILENO || eventWrite <= STDERR_FILENO || mappingFd <= STDERR_FILENO)
+        throw std::invalid_argument("editor-session descriptors must be above the standard streams");
+    if (commandRead == eventWrite || commandRead == mappingFd || eventWrite == mappingFd)
         throw std::invalid_argument("editor-session descriptors must be distinct");
 
+    commandRead_ = commandRead;
+    eventWrite_ = eventWrite;
+    mappingFd_ = mappingFd;
     std::string error;
     try
     {
@@ -471,7 +476,7 @@ std::optional<bool> EditorSessionService::try_handle_input_request(const editor_
         int modifiers = 0;
         if (!readOptionalInt(message.body, "scancode", 0, scancode) ||
             !readOptionalInt(message.body, "keycode", 0, keycode) ||
-            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode < 0 ||
+            !readOptionalInt(message.body, "modifiers", 0, modifiers) || scancode <= 0 ||
             scancode >= SDL_SCANCODE_COUNT || modifiers < 0 || modifiers > 0xFFFF)
         {
             fail("malformed key input request", runtimeSerial);
@@ -830,10 +835,7 @@ bool EditorSessionService::flush_events()
     {
         const auto bytes = outgoing_.front();
         if (bytes.empty())
-        {
-            inspectionPageGate_.complete();
             return true;
-        }
         const auto result =
             write_without_sigpipe(eventWrite_, bytes.first(std::min(remaining, bytes.size())));
         if (result.status == WriteStatus::WouldBlock ||
@@ -843,17 +845,22 @@ bool EditorSessionService::flush_events()
         {
             if (result.bytes > bytes.size() || !outgoing_.consume(result.bytes))
             {
+                if (callbackAlive_)
+                    *callbackAlive_ = false;
                 failed_ = true;
+                stopRequested_ = true;
                 return false;
             }
+            inspectionPageGate_.consume_bytes(result.bytes);
             remaining -= result.bytes;
             continue;
         }
+        if (callbackAlive_)
+            *callbackAlive_ = false;
         failed_ = true;
+        stopRequested_ = true;
         return false;
     }
-    if (outgoing_.size() == 0)
-        inspectionPageGate_.complete();
     return !failed_;
 #endif
 }

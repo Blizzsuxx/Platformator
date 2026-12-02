@@ -830,6 +830,21 @@ namespace
             static_cast<std::uintptr_t>(commandPipe[0]),
             static_cast<std::uintptr_t>(eventPipe[1]),
             static_cast<std::uintptr_t>(mapping)};
+        auto invalidLaunch = launch;
+        invalidLaunch.frameMappingHandle = STDERR_FILENO;
+        const int stderrFlags = ::fcntl(STDERR_FILENO, F_GETFD);
+        bool rejected = false;
+        try
+        {
+            platformator::EditorSessionService service(invalidLaunch);
+        }
+        catch (const std::invalid_argument &)
+        {
+            rejected = true;
+        }
+        require(rejected && ::fcntl(commandPipe[0], F_GETFD) >= 0 && ::fcntl(eventPipe[1], F_GETFD) >= 0 &&
+                    ::fcntl(STDERR_FILENO, F_GETFD) == stderrFlags,
+                "A standard stream in the launch options must fail before taking ownership of any descriptor");
         {
             platformator::EditorSessionService service(launch);
             require((::fcntl(commandPipe[0], F_GETFD) & FD_CLOEXEC) != 0 &&
@@ -889,7 +904,6 @@ namespace
 
         RuntimeOptions options;
         options.windowSettings.headless = true;
-        options.windowSettings.enableRenderCulling = false;
         platformator::Runtime runtime(options);
         std::string encodeError;
         Message hello;
@@ -1029,7 +1043,6 @@ namespace
                                                     static_cast<std::uintptr_t>(mapping)});
 
         RuntimeOptions options;
-        options.windowSettings.enableRenderCulling = false;
         options.editorSession = EditorSessionLaunchOptions{
             static_cast<std::uintptr_t>(commandPipe[0]),
             static_cast<std::uintptr_t>(eventPipe[1]),
@@ -1215,7 +1228,6 @@ namespace
         platformator::EditorSessionService service(launch);
 
         RuntimeOptions options;
-        options.windowSettings.enableRenderCulling = false;
         options.editorSession = launch;
         platformator::Runtime runtime(options);
         GameObject *root = runtime.createGameObject();
@@ -1410,7 +1422,6 @@ namespace
         platformator::EditorSessionService service(launch);
         RuntimeOptions options;
         options.editorSession = launch;
-        options.windowSettings.enableRenderCulling = false;
         platformator::Runtime runtime(options);
 
         Message hello;
@@ -1682,7 +1693,6 @@ namespace
     {
         RuntimeOptions options;
         options.windowSettings.headless = true;
-        options.windowSettings.enableRenderCulling = false;
         platformator::Runtime runtime(options);
         std::size_t callbacks = 0;
         runtime.run_with_owner_service([&]
@@ -2233,7 +2243,6 @@ namespace
 
             RuntimeOptions options;
             options.windowSettings.headless = true;
-            options.windowSettings.enableRenderCulling = false;
             platformator::Runtime runtime(options);
             auto *target = runtime.createGameObject()->setName("SerialTarget");
             const auto targetHandle = target->getHandle();

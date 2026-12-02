@@ -52,7 +52,6 @@ class SpriteBatcher
             SDL_GetTextureColorModFloat(batchTexture, &texR, &texG, &texB);
             SDL_GetTextureAlphaModFloat(batchTexture, &texA);
             promoteAlphaBlend = platformator_detail::shouldPromoteSpriteAlphaBlend(color, texBlendMode);
-            texSizeValid = false;
             return;
         }
         const bool promoteAlpha = platformator_detail::shouldPromoteSpriteAlphaBlend(color, texBlendMode);
@@ -77,45 +76,31 @@ class SpriteBatcher
             {
                 return false;
             }
-            float w = 0.0f;
-            float h = 0.0f;
-            float invW = 0.0f;
-            float invH = 0.0f;
-            if (texture == batchTexture && texSizeValid)
+            if (texture != sizedTexture)
             {
-                w = texW;
-                h = texH;
-                invW = invTexW;
-                invH = invTexH;
-            }
-            else
-            {
-                if (!SDL_GetTextureSize(texture, &w, &h) || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f ||
-                    h <= 0.0f)
+                float width = 0.0f;
+                float height = 0.0f;
+                if (!SDL_GetTextureSize(texture, &width, &height) || !std::isfinite(width) || !std::isfinite(height) ||
+                    width <= 0.0f || height <= 0.0f)
                 {
                     return false;
                 }
-                invW = 1.0f / w;
-                invH = 1.0f / h;
-                if (texture == batchTexture)
-                {
-                    texW = w;
-                    texH = h;
-                    invTexW = invW;
-                    invTexH = invH;
-                    texSizeValid = true;
-                }
+                sizedTexture = texture;
+                texW = width;
+                texH = height;
+                invTexW = 1.0f / width;
+                invTexH = 1.0f / height;
             }
-            const SDL_FRect bounds{0, 0, w, h};
+            const SDL_FRect bounds{0, 0, texW, texH};
             SDL_FRect clipped{};
             if (!SDL_GetRectIntersectionFloat(src, &bounds, &clipped))
             {
                 return false;
             }
-            u0 = clipped.x * invW;
-            v0 = clipped.y * invH;
-            u1 = (clipped.x + clipped.w) * invW;
-            v1 = (clipped.y + clipped.h) * invH;
+            u0 = clipped.x * invTexW;
+            v0 = clipped.y * invTexH;
+            u1 = (clipped.x + clipped.w) * invTexW;
+            v1 = (clipped.y + clipped.h) * invTexH;
         }
         if ((flip & SDL_FLIP_HORIZONTAL) != 0)
         {
@@ -251,7 +236,7 @@ class SpriteBatcher
     float texH = 0.0f;
     float invTexW = 0.0f;
     float invTexH = 0.0f;
-    bool texSizeValid = false;
+    SDL_Texture *sizedTexture = nullptr;
 };
 } // namespace
 
@@ -259,16 +244,13 @@ class SpriteBatcher
 // Visible Selection Culling
 // ============================================================================
 
-void SpriteRenderer::initialize(bool enableCachedCulling)
+void SpriteRenderer::initialize()
 {
-    spriteDrawOrder.emplace();
+    spriteDrawOrder.emplace(SpriteDrawOrder{});
     publishOrderCapacityObservation();
-    if (enableCachedCulling)
-    {
-        renderCullingState = std::make_unique<RenderCullingState>();
-        renderCullingState->publishCapacityObservation();
-        PLATFORMATOR_RENDER_CULLING_ADD(renderCullingStateCreations, 1);
-    }
+    renderCullingState = std::make_unique<RenderCullingState>();
+    renderCullingState->publishCapacityObservation();
+    PLATFORMATOR_RENDER_CULLING_ADD(renderCullingStateCreations, 1);
 }
 
 void SpriteRenderer::shutdown() noexcept
@@ -507,7 +489,7 @@ void SpriteRenderer::publishOrderCapacityObservation() const noexcept
 void SpriteRenderer::add(Sprite *spriteComponent)
 {
     if (spriteComponent == nullptr || spriteComponent->getIsRegisteredInWindow() ||
-        !spriteComponent->getGameObject()->getActive())
+        spriteComponent->getGameObject() == nullptr || !spriteComponent->getGameObject()->getActive())
     {
         return;
     }

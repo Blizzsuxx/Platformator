@@ -65,7 +65,6 @@ Eigen::Vector2f runHeadlessCullingIsolation(bool callRenderedPath)
 {
     headlessEnvironment();
     RuntimeOptions options = physicsOnly();
-    options.windowSettings.enableRenderCulling = true;
     platformator::Runtime runtime(options);
     GameObject *object = runtime.createGameObject();
     for (int step = 1; step <= 8; ++step)

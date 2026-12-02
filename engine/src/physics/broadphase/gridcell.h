@@ -8,6 +8,8 @@ class Grid;
 
 class GridCell
 {
+    friend class Grid;
+
   public:
     GridCell(GridCellKey key, Grid *owner);
     ~GridCell();
@@ -28,21 +30,6 @@ class GridCell
     bool isQueuedForOperations() const noexcept { return queuedForOperations; }
     void markQueuedForOperations() noexcept { queuedForOperations = true; }
 
-    void queueRemoveCollider(Collider *collider)
-    {
-        if (collider != nullptr)
-            collidersToRemove.push_back(collider);
-    }
-    void queueAddCollider(Collider *collider)
-    {
-        if (collider != nullptr)
-            collidersToAdd.push_back(collider);
-    }
-    void queueSyncCollider(Collider *collider)
-    {
-        if (collider != nullptr)
-            collidersToSync.push_back(collider);
-    }
     void flushPendingOperations();
 
   private:

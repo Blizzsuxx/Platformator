@@ -15,20 +15,8 @@
 // Transform Synchronization
 // ============================================================================
 
-void GameManager::applyLocalPosition(GameObject *object, const Eigen::Vector2f &localPosition)
+void GameManager::queueTransform(GameObject *object)
 {
-    // Queue transform work before publishing localPosition so an allocation failure leaves state untouched.
-    membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
-    object->position = localPosition;
-    object->refreshImmediatePositions();
-}
-
-void GameManager::queueTransform(GameObject *object, bool refreshImmediate)
-{
-    if (refreshImmediate)
-    {
-        object->refreshImmediatePositions();
-    }
     membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
 }
 
@@ -46,18 +34,19 @@ void GameManager::cancelTransform(GameObject *object)
 void GameManager::synchronizeSubtree(GameObject *object)
 {
     const auto synchronizeNode = [this](GameObject *node) {
-        const auto previous = node->worldPosition;
-        node->worldPosition = node->parent ? (node->parent->worldPosition + node->position).eval() : node->position;
-        node->immediateWorldPosition = node->worldPosition;
-        if (previous != node->worldPosition)
+        const Eigen::Vector2f nextPosition = node->parent ? (node->parent->worldPosition + node->position).eval()
+                                                          : node->position;
+        if (node->worldPosition != nextPosition)
         {
-            publishRenderGeometryChange(node);
+            node->updateCollider();
             if (auto *body = node->getComponent<Rigidbody>())
             {
                 body->wakeUp();
             }
-            node->updateCollider();
+            node->worldPosition = nextPosition;
+            publishRenderGeometryChange(node);
         }
+        node->immediateWorldPosition = nextPosition;
         PLATFORMATOR_WORK_ADD(transformVisits, 1);
     };
 
@@ -455,7 +444,16 @@ void GameManager::commitLocalMutations()
 {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
-    reconcilePending(error);
+    try
+    {
+        reconcilePending(error);
+    }
+    catch (...)
+    {
+        if (error)
+            std::rethrow_exception(error);
+        throw;
+    }
     drainRetirements(error);
     if (error)
     {

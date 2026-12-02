@@ -106,7 +106,7 @@ void captureIntoFrame(RenderCullingFixture &fixture, CapturedFrame &frame)
     {
         platformator_test::ScopedRenderObservation scope(observation);
         platformator_test::work = {};
-        const bool ok = fixture.runtime().simulateAndRenderFrame(test_support::dt);
+        const bool ok = fixture.renderFrame(test_support::dt);
         test_support::require(ok, "Sprite ordering fixture quit unexpectedly during frame capture");
         frame.work = platformator_test::work;
     }
@@ -661,7 +661,6 @@ void checkWorkOnlyScalingContracts()
         options.windowSettings.width = kOutputWidth;
         options.windowSettings.height = kOutputHeight;
         options.windowSettings.headless = true;
-        options.windowSettings.enableRenderCulling = true;
         platformator_test::work = {};
         platformator::Runtime runtime(options);
         runtime.createMainCameraIfNoMainCameraExists();

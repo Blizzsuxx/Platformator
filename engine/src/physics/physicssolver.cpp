@@ -51,12 +51,33 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
     return params;
 }
 
+uint32_t PhysicsManager::mapIslandDynamicBody(const PersistentIsland &island,
+                                             platformator_detail::SolverBodyBuffers &buffers, Rigidbody *body,
+                                             size_t bodyOffset, bool withPrep)
+{
+    auto *slot = findIslandBodySlot(body, island.id, island.bodies.size(), buffers.localIndices.data() + bodyOffset);
+    if (slot == nullptr)
+    {
+        return UNMAPPED_SOLVER_BODY;
+    }
+    if (*slot == UNMAPPED_SOLVER_BODY)
+    {
+        *slot = buffers.appendDynamic(body, gravityVector, withPrep);
+    }
+    return *slot;
+}
+
 void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> &writable,
-                                          const std::vector<SolverBodyState> &states) noexcept
+                                          const std::vector<SolverBodyState> &states,
+                                          const uint8_t *touchedMask) noexcept
 {
     auto &solverBodyDeltas = scratch->solverBodyDeltas;
     for (const WritableSolverBody &entry : writable)
     {
+        if (touchedMask != nullptr && touchedMask[entry.localIndex] == 0)
+        {
+            continue;
+        }
         const SolverBodyState &state = states[entry.localIndex];
         entry.body->velocity = Eigen::Vector2f(state.vx, state.vy);
         entry.body->angularVelocity = state.w;
@@ -398,8 +419,8 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
             refObj->position -= perBodyCorrection * normal;
             incObj->position += perBodyCorrection * normal;
             auto &gm = platformator_detail::RuntimeAccess::gameManager();
-            gm.queueTransform(refObj, false);
-            gm.queueTransform(incObj, false);
+            gm.queueTransform(refObj);
+            gm.queueTransform(incObj);
         }
         return;
     }
@@ -427,6 +448,6 @@ void PhysicsManager::resolveKinematicBodyAgainstNormal(Rigidbody *rigidBody, con
     {
         GameObject *gameObject = rigidBody->getGameObject();
         gameObject->position -= correctionDistance * approachNormal;
-        platformator_detail::RuntimeAccess::gameManager().queueTransform(gameObject, false);
+        platformator_detail::RuntimeAccess::gameManager().queueTransform(gameObject);
     }
 }

@@ -19,6 +19,7 @@
 #include "benchmark/benchmark.h"
 #include "benchmarkbuildconfig.h"
 #include "core/constants.h"
+#include "core/debugoptions.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "platformator/rigidbody.h"
@@ -104,11 +105,6 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
         if (argument == "--validate-invariants")
         {
             options.validateInvariants = true;
-            continue;
-        }
-        if (argument == "--no-render-culling")
-        {
-            options.runtimeOptions.windowSettings.enableRenderCulling = false;
             continue;
         }
         if (argument == "--render-profile")
@@ -266,11 +262,8 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
 
         if (argument == "--debug-draw")
         {
-            std::string categories = requireArgumentValue(argc, args, index, argument);
-            char arg0[] = "platformator_benchmark_runner";
-            char arg1[] = "--debug-draw";
-            char *debugArgs[] = {arg0, arg1, categories.data()};
-            options.runtimeOptions.debugSettings = parseRuntimeOptions(3, debugArgs, "").debugSettings;
+            options.runtimeOptions.debugSettings =
+                platformator_detail::parseDebugDrawSettings(requireArgumentValue(argc, args, index, argument));
             continue;
         }
 
@@ -353,17 +346,14 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char *args[])
 nlohmann::json renderCullingMetadata(const BenchmarkRunnerOptions &options, const SDLWindow *window,
                                      const SDLWindow::RenderFallbackCounts &observedFallbacks)
 {
-    const bool cullingEnabled = options.runtimeOptions.windowSettings.enableRenderCulling;
     const bool headless = window != nullptr ? window->isHeadless() : options.runtimeOptions.windowSettings.headless;
     const bool rendering = options.renderFrames && !headless;
-    const char *effectivePolicy =
-        !rendering ? "headless-no-rendering" : (cullingEnabled ? "cached-linear" : "submit-all");
-    return {{"requested_mode", cullingEnabled ? "cached-linear" : "disabled"},
-            {"requested_enabled", cullingEnabled},
+    return {{"requested_mode", "cached-linear"},
+            {"requested_enabled", true},
             {"headless", !rendering},
-            {"disabled", !cullingEnabled},
-            {"effective_policy", effectivePolicy},
-            {"effective_enabled", rendering && cullingEnabled},
+            {"disabled", false},
+            {"effective_policy", rendering ? "cached-linear" : "headless-no-rendering"},
+            {"effective_enabled", rendering},
             {"observed_mapping_fallbacks", observedFallbacks.mappingFallbacks},
             {"observed_numeric_fallbacks", observedFallbacks.numericFallbacks},
             {"observed_frame_fallbacks",
@@ -405,6 +395,8 @@ nlohmann::json validatePhysicalState(const platformator::Runtime &runtime, const
         for (const auto *pair : physics->getContactPairs())
         {
             const auto *collision = pair->getCollision();
+            if (collision == nullptr)
+                throw std::runtime_error("Active contact pair missing collision manifold");
             const auto *a = collision->getReferenceObject(), *b = collision->getIncidentObject();
             const auto *bodyA = a->getGameObject()->getComponent<Rigidbody>();
             const auto *bodyB = b->getGameObject()->getComponent<Rigidbody>();
@@ -570,7 +562,7 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
             runtime.simulateFrameWithCustomCallback(options.timeDelta, callback);
         else
             runtime.simulateFrame(options.timeDelta);
-        if (options.validateInvariants)
+        if (options.validateInvariants && running)
             validatePhysicalState(runtime, options, scenario.expectedPopulation);
         if (paceFrames && running)
             std::this_thread::sleep_until(frameStart + frameInterval);
@@ -594,13 +586,14 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
     const std::string_view buildSanitizer = PLATFORMATOR_BENCH_SANITIZER;
     const bool cleanBuildForTiming = !PLATFORMATOR_ENABLE_WORK_PROBES && !PLATFORMATOR_ENABLE_DEBUG_LOGGING &&
                                      !PLATFORMATOR_ENABLE_DEBUG_DRAW &&
-                                     (buildSanitizer.empty() || buildSanitizer == "none") && buildConfig != "Debug";
+                                     (buildSanitizer.empty() || buildSanitizer == "none") && buildConfig == "Release";
     const bool timingEligible = !options.validateInvariants && !paceFrames && cleanBuildForTiming;
     auto &recorder = platformator_detail::BenchmarkRecorder::getInstance();
     recorder.configure(options.measureFrameCount,
                        {{"scenario", scenarioName(options.scenario)},
                         {"seed", options.seed},
-                        {"workers", tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism)},
+                        {"workers", options.workers},
+                        {"effective_workers", PhysicsManager::parallelPhysicsWorkerCount()},
                         {"dt", options.timeDelta},
                         {"warmup_steps", warmup},
                         {"measured_steps", options.measureFrameCount},
@@ -629,11 +622,13 @@ void runBenchmark(const BenchmarkRunnerOptions &options)
         throw std::runtime_error("Render benchmark did not complete the requested number of frames");
     if (renderScenario && (observedFallbacks.mappingFallbacks || observedFallbacks.numericFallbacks))
         throw std::runtime_error("Render benchmark unexpectedly fell back from cached culling");
-    const auto final = validatePhysicalState(runtime, options, scenario.expectedPopulation, options.validateInvariants);
+    const bool finalContactsReady = warmup > 0 || !recorder.samples().empty();
+    const auto final =
+        validatePhysicalState(runtime, options, scenario.expectedPopulation, options.validateInvariants, finalContactsReady);
     for (const auto &sample : recorder.samples())
         if (options.scenario != BenchmarkScenario::None &&
             sample.counters[static_cast<size_t>(platformator_detail::BenchmarkCounterId::ObjectCount)] !=
-                scenario.expectedPopulation)
+                static_cast<int64_t>(scenario.expectedPopulation))
             throw std::runtime_error("Measured step population does not match the scenario");
     if (options.scenario == BenchmarkScenario::NarrowPhase && !recorder.samples().empty() &&
         recorder.samples()
@@ -659,8 +654,7 @@ void printUsage(FILE *output)
         "[--contact-pair-count N] [--scripted-endpoints 0|1|2] [--narrow-count N] [--ideal-count N] [--steady-count N] "
         "[--add-count N] [--remove-count N] [--churn-count N] [--csv-output|--csv path] [--repetitions N] "
         "[--run-index N] [--workers N] [--seed N] [--validate-invariants] [--asset-root path] "
-        "[--render|--render-uncapped] "
-        "[--no-render-culling] [--debug-draw <categories>]\n"
+        "[--render|--render-uncapped] [--debug-draw <categories>]\n"
         "--render caps visible playback at %d FPS. --render-uncapped runs it at full speed.\n"
         "Render scenario: [--sprite-count N] [--render-profile "
         "all_visible|half_visible|ten_percent_visible|none_visible|moving_camera|moving_sprites|moving_both]\n",

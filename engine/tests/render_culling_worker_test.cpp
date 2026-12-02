@@ -178,7 +178,7 @@ Result runWorkerFrame(size_t workers, bool enableCulling)
     {
         platformator_test::ScopedRenderObservation scope(observation);
         platformator_test::work = {};
-        test_support::require(fixture.runtime().simulateAndRenderFrame(test_support::dt),
+        test_support::require(fixture.renderFrame(test_support::dt),
                               "Worker physics frame did not render");
         result.work = platformator_test::work;
     }

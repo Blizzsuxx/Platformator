@@ -274,7 +274,6 @@ void testColorEditsDoNotInvalidateCullingOrOrder()
     options.windowSettings.width = 320;
     options.windowSettings.height = 240;
     options.windowSettings.headless = false;
-    options.windowSettings.enableRenderCulling = true;
 
     platformator::Runtime runtime(options);
     GameObject *camObj = runtime.createGameObject()->setName("Camera");
@@ -387,13 +386,12 @@ void testAllRenderPathsSharedTextureTinting()
     ScopedTempDir tmp("platformator_sprite_tinting_paths");
     writeSolidBmp(tmp.dir / "assets" / "textures" / "white.bmp", 255, 255, 255);
 
-    auto runSharedCheck = [&](bool enableCulling, bool triggerScaleFallback) {
+    auto runSharedCheck = [&](bool triggerScaleFallback) {
         RuntimeOptions options;
         options.assetRoot = (tmp.dir / "assets").string();
         options.windowSettings.width = 320;
         options.windowSettings.height = 240;
         options.windowSettings.headless = false;
-        options.windowSettings.enableRenderCulling = enableCulling;
 
         platformator::Runtime runtime(options);
         GameObject *camObj = runtime.createGameObject()->setName("Camera");
@@ -458,8 +456,8 @@ void testAllRenderPathsSharedTextureTinting()
         SDL_DestroyTexture(target);
     };
 
-    runSharedCheck(false, false);
-    runSharedCheck(true, true);
+    runSharedCheck(false);
+    runSharedCheck(true);
 }
 
 void testClearColorOverride()
@@ -489,7 +487,6 @@ void testClearColorOverride()
         opts.windowSettings.height = 120;
         opts.windowSettings.headless = false;
         opts.windowSettings.clearColor = SDL_Color{18, 34, 56, 255};
-        opts.windowSettings.enableRenderCulling = true;
         platformator::Runtime runtime(opts);
 
         const SDL_Color startClear = runtime.getClearColor();
@@ -520,7 +517,6 @@ void testClearColorOverride()
         texOpts.windowSettings.height = 120;
         texOpts.windowSettings.headless = false;
         texOpts.windowSettings.clearColor = SDL_Color{18, 34, 56, 255};
-        texOpts.windowSettings.enableRenderCulling = true;
         platformator::Runtime camRuntime(texOpts);
 
         GameObject *camObj = camRuntime.createGameObject()->setName("Camera");

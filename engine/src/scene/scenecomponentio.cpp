@@ -162,17 +162,21 @@ void to_json(nlohmann::json &j, const AnimationClip &clip)
 void deserialize(const nlohmann::json &j, AnimationClip &clip, platformator::ReferenceResolver &resolver)
 {
     validate_clip_timing(j);
-    clip.frames.clear();
-    clip.frames.reserve(j.at("frames").size());
+    std::vector<AnimationFrame> parsedFrames;
+    parsedFrames.reserve(j.at("frames").size());
     for (const auto &frameJson : j.at("frames"))
     {
-        clip.frames.emplace_back();
-        deserializeValidatedFrame(frameJson, clip.frames.back(), resolver);
+        parsedFrames.emplace_back();
+        deserializeValidatedFrame(frameJson, parsedFrames.back(), resolver);
     }
-    j.at("loop").get_to(clip.loop);
+    bool loop = false;
+    j.at("loop").get_to(loop);
 
     std::string filePath;
     j.at("filePath").get_to(filePath);
+
+    clip.frames = std::move(parsedFrames);
+    clip.loop = loop;
     clip.setFilePath(filePath);
 }
 

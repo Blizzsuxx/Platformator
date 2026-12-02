@@ -604,6 +604,92 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot)
 #endif
 }
 
+void checkDetachedIslandBodyIntegration(size_t workers, bool colored)
+{
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    const int chainLength = colored ? 262 : 33;
+    const int chainCount = colored ? 1 : 9;
+    GameObject *detached = nullptr;
+    GameObject *extraContact = nullptr;
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (int chain = 0; chain < chainCount; ++chain)
+        {
+            const float y = 20.0f * chain;
+            for (int i = 0; i < chainLength; ++i)
+            {
+                auto *object = runtime.createGameObject()->setPosition({2.0f * i, y})
+                                   ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(DYNAMIC, false);
+                if (chain == 0 && i == chainLength - 1)
+                {
+                    detached = object;
+                }
+            }
+        }
+        extraContact = runtime.createGameObject()->setPosition({-2.0f, 0.0f})
+                           ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(STATIC, false);
+    });
+    runtime.simulateFrame(dt);
+    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
+    const auto chainContacts = static_cast<size_t>(chainCount * (chainLength - 1));
+    require(physics->getContactPairs().size() == chainContacts + 1, "All chain contacts must be established");
+    runtime.destroyGameObject(extraContact);
+    // Removing a contact without disconnecting the first chain starts its split cooldown.
+    runtime.simulateFrame(dt);
+    require(physics->getContactPairs().size() == chainContacts, "The chains must remain connected");
+
+    auto *body = detached->getComponent<Rigidbody>();
+    auto *freeBody = runtime.createGameObject()->setPosition({0.0f, -600.0f})
+                         ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(DYNAMIC, false);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        detached->setPosition({0.0f, -300.0f});
+        body->setVelocity(Eigen::Vector2f::Zero())->setForce({120.0f, 0.0f})->setTorque(120.0f);
+        freeBody->getComponent<Rigidbody>()->setForce({120.0f, 0.0f})->setTorque(120.0f);
+    });
+    require(physics->getContactPairs().size() == chainContacts - 1, "The last contact must be removed");
+    require(std::abs(body->getVelocity().x() - 1.0f) < 1e-6f &&
+                std::abs(detached->getX() - freeBody->getX()) < 1e-6f &&
+                std::abs(detached->getRotation() - freeBody->getRotation()) < 1e-6f,
+            "A detached body awaiting an island split must integrate like a free body");
+}
+
+void checkSleepAndWakeUseTheSameDisturbanceRule()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *candidate = runtime.createGameObject()->addComponent<CircleCollider>(1)
+                          ->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+    auto *neighbor = runtime.createGameObject()->setPosition({2, 0})->addComponent<CircleCollider>(1)
+                         ->addComponent<Rigidbody>(DYNAMIC, true)->getComponent<Rigidbody>();
+    candidate->setFriction(0);
+    neighbor->setFriction(0);
+    for (int i = 0; i < 100; ++i)
+    {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            neighbor->getGameObject()->setPosition({2, 0});
+            neighbor->setVelocity(Eigen::Vector2f::Zero());
+        });
+        require(!candidate->getIsSleeping(), "An unsupported neighbor must prevent repeated sleep and wake cycles");
+    }
+}
+
+void checkStationaryKinematicContact()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *body = runtime.createGameObject()->addComponent<CircleCollider>(1)
+                     ->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+    auto *platform = runtime.createGameObject()->setPosition({0, 2})->addComponent<CircleCollider>(1)
+                         ->addComponent<Rigidbody>(KINEMATIC, false)->getComponent<Rigidbody>();
+    body->setIsSleeping(true);
+    runtime.simulateFrame(dt);
+    const auto &contacts = platformator_detail::RuntimeAccess::physicsManager()->getContactPairs();
+    require(contacts.size() == 1 && !contacts.front()->isInSolver() && body->getIsSleeping(),
+            "A stationary kinematic may stay in contact without keeping its sleeping neighbor in the solver");
+    platform->setVelocity({0, -0.01f});
+    runtime.simulateFrame(dt);
+    require(!body->getIsSleeping() && contacts.size() == 1 && contacts.front()->isInSolver(),
+            "Restarting the kinematic must restore solver participation and wake its neighbor");
+}
+
 void gridSizingSampleBound()
 {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -978,6 +1064,8 @@ int main()
             sleepTransitionsAndGroups(workers);
             cancellationPreservesMotionAndPendingContacts(workers);
             cancellationPreservesDeferredGridFlush(workers);
+            checkDetachedIslandBodyIntegration(workers, false);
+            checkDetachedIslandBodyIntegration(workers, true);
         }
         const auto serial = solveAgainstSharedKinematicFloor(1);
         require(serial == solveAgainstSharedKinematicFloor(6),
@@ -999,6 +1087,8 @@ int main()
                 "Dense and sparse job setup preserve serial outputs across registered slot changes");
         checkSolverDeltasAfterContactLoss(false);
         checkSolverDeltasAfterContactLoss(true);
+        checkSleepAndWakeUseTheSameDisturbanceRule();
+        checkStationaryKinematicContact();
         gridSizingSampleBound();
         gridSizingRetriesAfterCooldown();
         require(staticFloorBecomesDynamicInColoredIsland(1) == staticFloorBecomesDynamicInColoredIsland(6),

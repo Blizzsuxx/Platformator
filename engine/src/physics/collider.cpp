@@ -73,14 +73,10 @@ void Collider::setOffset(const Eigen::Vector2f &offset)
         return;
     this->offset = offset;
 
-    if (getGameObject() != nullptr)
-    {
-        invalidateFatBounds();
-        scheduleSync();
-    }
+    notifyShapeChanged(false);
 }
 
-void Collider::notifyShapeChanged()
+void Collider::notifyShapeChanged(bool refreshInertia)
 {
     if (getGameObject() == nullptr)
     {
@@ -89,7 +85,9 @@ void Collider::notifyShapeChanged()
 
     if (attachedRigidbody != nullptr)
     {
-        attachedRigidbody->refreshMomentOfInertiaCache();
+        if (refreshInertia)
+            attachedRigidbody->refreshMomentOfInertiaCache();
+        attachedRigidbody->wakeUp();
     }
 
     invalidateFatBounds();
@@ -120,7 +118,12 @@ void Collider::setIsTrigger(const bool isTrigger)
 void Collider::scheduleSync()
 {
     PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
-    dirty |= Geometry;
+    markDirty(Geometry);
+}
+
+void Collider::markDirty(Dirty change)
+{
+    dirty |= change;
     if (getIsRegisteredInPhysicsManager())
         platformator_detail::RuntimeAccess::physicsManager()->queueColliderSync(this);
 }
@@ -149,28 +152,32 @@ void Collider::prepareSyncFromCache(float cellSize)
     {
         throw std::out_of_range("Collider world position must be finite");
     }
+    updateColliderGeometry(nextCachedPos, cellSize);
     cachedWorldPosition = nextCachedPos;
-    updateCollider();
     if (++stateVersion == UINT32_MAX)
     {
         ++stateVersion;
     }
+}
 
-    if (fatBoundsValid && getIsRegisteredInGrid() && tightMinX >= fatMinX && tightMaxX <= fatMaxX &&
-        tightMinY >= fatMinY && tightMaxY <= fatMaxY)
+void Collider::publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize)
+{
+    if (fatBoundsValid && getIsRegisteredInGrid() && minX >= fatMinX && maxX <= fatMaxX &&
+        minY >= fatMinY && maxY <= fatMaxY)
     {
-        broadPhaseSyncNeeded = false;
+        // The cached fat bounds may still be waiting for a previously interrupted grid flush.
+        setTightBounds(minX, maxX, minY, maxY);
         return;
     }
 
-    float newMinX = tightMinX;
-    float newMaxX = tightMaxX;
-    float newMinY = tightMinY;
-    float newMaxY = tightMaxY;
+    float newMinX = minX;
+    float newMaxX = maxX;
+    float newMinY = minY;
+    float newMaxY = maxY;
     if (const auto *rb = attachedRigidbody; rb != nullptr && rb->getBodyType() != BodyType::STATIC)
     {
-        const float minExtent = std::min(tightMaxX - tightMinX, tightMaxY - tightMinY);
-        const float maxExtent = std::max(tightMaxX - tightMinX, tightMaxY - tightMinY);
+        const float minExtent = std::min(maxX - minX, maxY - minY);
+        const float maxExtent = std::max(maxX - minX, maxY - minY);
         const float margin = std::clamp(minExtent * 0.125f, 0.1f, FAT_AABB_MARGIN);
         newMinX -= margin;
         newMaxX += margin;
@@ -193,6 +200,7 @@ void Collider::prepareSyncFromCache(float cellSize)
     }
 
     const GridCellRange nextRange = computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
+    setTightBounds(minX, maxX, minY, maxY);
     fatMinX = newMinX;
     fatMaxX = newMaxX;
     fatMinY = newMinY;
@@ -233,9 +241,7 @@ void Collider::setCollisionGroup(const uint64_t collisionGroup)
     if (this->collisionGroup == collisionGroup)
         return;
     this->collisionGroup = collisionGroup;
-    dirty |= Filter;
-    if (getIsRegisteredInPhysicsManager())
-        platformator_detail::RuntimeAccess::physicsManager()->queueColliderSync(this);
+    markDirty(Filter);
 }
 
 void Collider::setCollisionMask(const uint64_t collisionMask)
@@ -243,9 +249,7 @@ void Collider::setCollisionMask(const uint64_t collisionMask)
     if (this->collisionMask == collisionMask)
         return;
     this->collisionMask = collisionMask;
-    dirty |= Filter;
-    if (getIsRegisteredInPhysicsManager())
-        platformator_detail::RuntimeAccess::physicsManager()->queueColliderSync(this);
+    markDirty(Filter);
 }
 
 void Collider::calculateGridCellRange(float cellSize)
@@ -255,7 +259,5 @@ void Collider::calculateGridCellRange(float cellSize)
 
 void Collider::invalidateResponse()
 {
-    dirty |= Response;
-    if (getIsRegisteredInPhysicsManager())
-        platformator_detail::RuntimeAccess::physicsManager()->queueColliderSync(this);
+    markDirty(Response);
 }

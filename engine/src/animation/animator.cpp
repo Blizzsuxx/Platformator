@@ -27,6 +27,7 @@ Component *Animator::clone() const
         cloned->setCurrentClip(currentAnimationClip.get());
     cloned->setCurrentFrameIndex(currentFrameIndex);
     cloned->setPlaybackSpeed(playbackSpeed);
+    cloned->finished = finished;
     if (playing && currentAnimationClip)
         cloned->resume();
     return cloned.release();
@@ -100,7 +101,19 @@ void Animator::pause()
 void Animator::resume()
 {
     const AnimationClip *clip = getCurrentClip();
-    playing = clip != nullptr && !clip->getFrames().empty();
+    if (clip == nullptr || clip->getFrames().empty())
+    {
+        playing = false;
+        return;
+    }
+    if (!clip->getLoop() && finished)
+    {
+        currentFrameIndex = 0;
+        accumulatedTime = 0.0;
+        finished = false;
+        applyCurrentFrame();
+    }
+    playing = true;
 }
 
 void Animator::setPlaybackSpeed(float playbackSpeed)
@@ -257,10 +270,6 @@ void Animator::setCurrentClip(const AnimationClip *clip)
     else
     {
         playing = false;
-        if (clip != nullptr)
-        {
-            applyCurrentFrame();
-        }
     }
 }
 

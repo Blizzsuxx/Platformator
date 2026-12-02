@@ -155,30 +155,13 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
 
     buf.reset(totalLaneBodies, totalLaneBodies, true);
 
-    // Pre-populate dynamic body slots once per island to eliminate per-contact GameObject pointer chasing.
-    for (size_t lane = 0; lane < groupSize; ++lane)
-    {
-        const PersistentIsland &island = persistentIslands[static_cast<size_t>(islandIds[lane])];
-        const size_t bodyBase = laneBodyOffset[lane];
-        for (size_t bi = 0; bi < island.bodies.size(); ++bi)
-        {
-            Rigidbody *rb = island.bodies[bi];
-            if (!rb->isAwakeDynamic())
-            {
-                continue;
-            }
-            buf.localIndices[bodyBase + bi] = buf.appendDynamic(rb, gravityVector, true);
-        }
-    }
-
     bool allIndexed = true;
     const auto mapBody = [&](const PersistentIsland &island, size_t bodyBase, Rigidbody *rb) -> uint32_t {
         if (!rb->isAwakeDynamic())
         {
             return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, true) : STATIC_SOLVER_BODY_SLOT;
         }
-        const uint32_t mapped =
-            lookupIslandBodySlot(rb, island.id, island.bodies.size(), buf.localIndices.data() + bodyBase);
+        const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, bodyBase, true);
         if (mapped == UNMAPPED_SOLVER_BODY)
         {
             allIndexed = false;
@@ -236,7 +219,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
                     platformator_detail::prefetchColliderPair(contacts[cursor + 4]);
                 }
                 ColliderPair *pair = contacts[cursor++];
-                if (extractSolverContactPair(pair, contact) && contact.collision->getContactPoints().count > 0)
+                if (extractSolverContactPair(pair, contact))
                 {
                     found = true;
                     break;

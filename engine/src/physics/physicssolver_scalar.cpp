@@ -49,13 +49,9 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
         {
             return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, false) : STATIC_SOLVER_BODY_SLOT;
         }
-        if (uint32_t *mapped = findIslandBodySlot(rb, island.id, buf.localIndices.size(), buf.localIndices.data()))
+        if (const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, 0, false); mapped != UNMAPPED_SOLVER_BODY)
         {
-            if (*mapped == UNMAPPED_SOLVER_BODY)
-            {
-                *mapped = buf.appendDynamic(rb, gravityVector, false);
-            }
-            return *mapped;
+            return mapped;
         }
         for (const WritableSolverBody &entry : buf.writable)
         {

@@ -177,10 +177,6 @@ class Rigidbody : public Component
     {
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
-    bool isMovingBody() const noexcept
-    {
-        return bodyType != BodyType::STATIC && !sleeping;
-    }
     void initialize();
     uint8_t integrateLocal(double timeDelta);
     uint8_t integrateDelta(float dx, float dy, float dAngle);

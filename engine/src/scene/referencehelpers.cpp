@@ -16,7 +16,7 @@ SceneReferenceScope::SceneReferenceScope(const std::vector<GameObject *> &roots)
     {
         if (!root)
             throw std::invalid_argument("Cannot save a null scene root");
-        add(*root);
+        add(*root, 0);
     }
     savingObjects = &objects;
 }
@@ -24,8 +24,9 @@ SceneReferenceScope::~SceneReferenceScope()
 {
     savingObjects = previous;
 }
-void SceneReferenceScope::add(const GameObject &object)
+void SceneReferenceScope::add(const GameObject &object, size_t depth)
 {
+    validateSceneDepth(depth);
     auto &runtime = platformator::Runtime::current();
     if (runtime.resolveHandle(object.getHandle(), ObjectKind::GameObject) != &object || !objects.insert(&object).second)
         throw std::runtime_error("Saved graph contains an unpublished, foreign, or duplicate object");
@@ -36,7 +37,7 @@ void SceneReferenceScope::add(const GameObject &object)
     {
         if (!child)
             throw std::invalid_argument("Cannot save a null child object");
-        add(*child);
+        add(*child, depth + 1);
     }
 }
 void validateSceneReference(const BaseObject *object)

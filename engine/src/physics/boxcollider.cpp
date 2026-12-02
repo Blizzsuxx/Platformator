@@ -77,31 +77,32 @@ void BoxCollider::setHeight(const float height)
     notifyShapeChanged();
 }
 
-void BoxCollider::updateCollider()
+void BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
 {
     const GameObject *object = getGameObject();
     const Eigen::Vector2f &scale = object->getScale();
-    publishedHalfWidth = width * scale.x() * 0.5f;
-    publishedHalfHeight = height * scale.y() * 0.5f;
+    const float halfWidth = width * scale.x() * 0.5f;
+    const float halfHeight = height * scale.y() * 0.5f;
 
     const float c = object->getCosRotation();
     const float s = object->getSinRotation();
+    const float hxX = c * halfWidth;
+    const float hxY = s * halfWidth;
+    const float hyX = -s * halfHeight;
+    const float hyY = c * halfHeight;
+
+    const float extentX = std::abs(hxX) + std::abs(hyX);
+    const float extentY = std::abs(hxY) + std::abs(hyY);
+    publishTightBounds(center.x() - extentX, center.x() + extentX, center.y() - extentY, center.y() + extentY,
+                       cellSize);
+
+    publishedHalfWidth = halfWidth;
+    publishedHalfHeight = halfHeight;
     normals[0] = Eigen::Vector2f(c, s);
     normals[1] = Eigen::Vector2f(-s, c);
-
-    const Eigen::Vector2f &center = getCachedWorldPosition();
-    const float hxX = c * publishedHalfWidth;
-    const float hxY = s * publishedHalfWidth;
-    const float hyX = -s * publishedHalfHeight;
-    const float hyY = c * publishedHalfHeight;
-
     // top left, top right, bottom right, bottom left
     vertices[0] = Eigen::Vector2f(center.x() - hxX - hyX, center.y() - hxY - hyY);
     vertices[1] = Eigen::Vector2f(center.x() + hxX - hyX, center.y() + hxY - hyY);
     vertices[2] = Eigen::Vector2f(center.x() + hxX + hyX, center.y() + hxY + hyY);
     vertices[3] = Eigen::Vector2f(center.x() - hxX + hyX, center.y() - hxY + hyY);
-
-    const float extentX = std::abs(hxX) + std::abs(hyX);
-    const float extentY = std::abs(hxY) + std::abs(hyY);
-    setTightBounds(center.x() - extentX, center.x() + extentX, center.y() - extentY, center.y() + extentY);
 }

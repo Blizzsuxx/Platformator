@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/parallel_sort.h>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
@@ -473,15 +472,7 @@ void Grid::applyCollectedPairDeltas()
             return a.colliderA < b.colliderA;
         return a.colliderB < b.colliderB;
     };
-    if (scratch.pairDeltas.size() >= PAIR_DELTA_PARALLEL_SORT_THRESHOLD &&
-        PhysicsManager::hasParallelPhysicsWorkers())
-    {
-        tbb::parallel_sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
-    }
-    else
-    {
-        std::sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
-    }
+    std::sort(scratch.pairDeltas.begin(), scratch.pairDeltas.end(), deltaLess);
 
     for (size_t i = 0; i < scratch.pairDeltas.size();)
     {

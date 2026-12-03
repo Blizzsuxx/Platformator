@@ -30,14 +30,14 @@ void AABB::add(Collider *element)
 
 void AABB::addBinding(ColliderBinding &binding)
 {
-    const Collider *collider = binding.collider;
+    const Collider *collider = binding.getCollider();
     intervalListX.add(binding.xBinding, collider->getFatMinX(), collider->getFatMaxX());
     intervalListY.add(binding.yBinding, collider->getFatMinY(), collider->getFatMaxY());
 }
 
 void AABB::addBatch(const std::vector<Collider *> &colliders)
 {
-    if (colliders.size() < 32)
+    if (colliders.size() < 32 || !getIsEmpty())
     {
         for (Collider *collider : colliders)
         {
@@ -46,7 +46,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
         return;
     }
 
-    const bool wasEmpty = getIsEmpty();
     std::vector<ColliderBinding *> added;
     added.reserve(colliders.size());
     for (Collider *collider : colliders)
@@ -58,34 +57,26 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
     if (added.empty())
         return;
 
-    if (wasEmpty)
+    std::vector<platformator_detail::ProjectionEndpoint> endpoints;
+    endpoints.reserve(added.size() * 2);
+    for (ColliderBinding *binding : added)
     {
-        std::vector<platformator_detail::ProjectionEndpoint> endpoints;
-        endpoints.reserve(added.size() * 2);
-        for (ColliderBinding *binding : added)
-        {
-            endpoints.push_back({&binding->xBinding.minProxy, binding->collider->getFatMinX(), false});
-            endpoints.push_back({&binding->xBinding.maxProxy, binding->collider->getFatMaxX(), true});
-        }
-        std::sort(endpoints.begin(), endpoints.end());
-        intervalListX.addBulkEmpty(endpoints);
+        const Collider *collider = binding->getCollider();
+        endpoints.push_back({&binding->xBinding.minProxy, collider->getFatMinX(), false});
+        endpoints.push_back({&binding->xBinding.maxProxy, collider->getFatMaxX(), true});
+    }
+    std::sort(endpoints.begin(), endpoints.end());
+    intervalListX.addBulkEmpty(endpoints);
 
-        endpoints.clear();
-        for (ColliderBinding *binding : added)
-        {
-            endpoints.push_back({&binding->yBinding.minProxy, binding->collider->getFatMinY(), false});
-            endpoints.push_back({&binding->yBinding.maxProxy, binding->collider->getFatMaxY(), true});
-        }
-        std::sort(endpoints.begin(), endpoints.end());
-        intervalListY.addBulkEmpty(endpoints);
-    }
-    else
+    endpoints.clear();
+    for (ColliderBinding *binding : added)
     {
-        for (ColliderBinding *binding : added)
-        {
-            addBinding(*binding);
-        }
+        const Collider *collider = binding->getCollider();
+        endpoints.push_back({&binding->yBinding.minProxy, collider->getFatMinY(), false});
+        endpoints.push_back({&binding->yBinding.maxProxy, collider->getFatMaxY(), true});
     }
+    std::sort(endpoints.begin(), endpoints.end());
+    intervalListY.addBulkEmpty(endpoints);
 }
 
 void AABB::beginDeltaBatch()
@@ -113,76 +104,54 @@ void AABB::remove(Collider *element)
         return;
     }
 
-    remove(binding);
+    removeBinding(*binding);
 }
 
-void AABB::remove(ColliderBinding *binding)
+void AABB::removeBinding(ColliderBinding &binding)
 {
-    if (binding == nullptr)
-    {
-        return;
-    }
-
-    intervalListX.remove(binding->xBinding);
-    intervalListY.remove(binding->yBinding);
-    bindingMap.erase(binding->collider);
-    bindingPool.destroy(binding);
-}
-
-void AABB::clearAllMatchedBindings(std::vector<ColliderBinding *> &matched)
-{
-    for (const PairKey &pair : pairsWithBothAxisOverlapping)
-    {
-        recordDelta(pair.a, pair.b, -1);
-    }
-    pairsWithBothAxisOverlapping.clear();
-    intervalListX.resetToEmpty();
-    intervalListY.resetToEmpty();
-    bindingMap.clear();
-    for (ColliderBinding *binding : matched)
-    {
-        bindingPool.destroy(binding);
-    }
-    matched.clear();
+    intervalListX.remove(binding.xBinding);
+    intervalListY.remove(binding.yBinding);
+    bindingMap.erase(binding.getCollider());
+    bindingPool.destroy(&binding);
 }
 
 void AABB::removeBatch(const std::vector<Collider *> &colliders)
 {
-    if (colliders.empty())
+    const size_t bindingCount = bindingMap.size();
+    if (bindingCount >= 16 && colliders.size() >= bindingCount)
     {
-        return;
-    }
-    if (colliders.size() < 16 || (colliders.size() < 64 && colliders.size() < bindingMap.size()))
-    {
+        // A full reset requires a match for every binding, even if the batch has duplicates.
+        FlatPointerSet<ColliderBinding> matched;
+        matched.reserve(bindingCount);
         for (Collider *collider : colliders)
         {
-            remove(collider);
+            if (ColliderBinding *binding = getBinding(collider))
+            {
+                matched.insert(binding);
+            }
         }
-        return;
+
+        if (matched.size() == bindingCount)
+        {
+            for (const PairKey &pair : pairsWithBothAxisOverlapping)
+            {
+                recordDelta(pair.a, pair.b, -1);
+            }
+            pairsWithBothAxisOverlapping.clear();
+            intervalListX.resetToEmpty();
+            intervalListY.resetToEmpty();
+            bindingMap.clear();
+            for (ColliderBinding *binding : matched)
+            {
+                bindingPool.destroy(binding);
+            }
+            return;
+        }
     }
 
-    std::vector<ColliderBinding *> toRemove;
-    toRemove.reserve(std::min(colliders.size(), bindingMap.size()));
     for (Collider *collider : colliders)
     {
-        if (ColliderBinding *binding = bindingMap.find(collider); binding != nullptr && !binding->pendingRemoval)
-        {
-            binding->pendingRemoval = true;
-            toRemove.push_back(binding);
-        }
-    }
-    if (toRemove.empty())
-    {
-        return;
-    }
-    if (bindingMap.size() >= 16 && toRemove.size() == bindingMap.size())
-    {
-        clearAllMatchedBindings(toRemove);
-        return;
-    }
-    for (ColliderBinding *binding : toRemove)
-    {
-        remove(binding);
+        remove(collider);
     }
 }
 
@@ -194,14 +163,14 @@ void AABB::repair(Collider *element)
         return;
     }
 
-    repair(binding);
+    repairBinding(*binding);
 }
 
-void AABB::repair(ColliderBinding *binding)
+void AABB::repairBinding(ColliderBinding &binding)
 {
-    const Collider *collider = binding->collider;
-    intervalListX.repair(binding->xBinding, collider->getFatMinX(), collider->getFatMaxX());
-    intervalListY.repair(binding->yBinding, collider->getFatMinY(), collider->getFatMaxY());
+    const Collider *collider = binding.getCollider();
+    intervalListX.repair(binding.xBinding, collider->getFatMinX(), collider->getFatMaxX());
+    intervalListY.repair(binding.yBinding, collider->getFatMinY(), collider->getFatMaxY());
 }
 
 AABB::ColliderBinding *AABB::getBinding(Collider *element)
@@ -244,10 +213,4 @@ void AABB::axisOverlapEnd(Collider *colliderA, Collider *colliderB)
     }
 
     recordDelta(colliderA, colliderB, -1);
-}
-
-bool AABB::getIsEmpty() const
-{
-    // checking just one is enough because if one is empty, the other one has to be empty as well
-    return intervalListX.getIsEmpty();
 }

@@ -19,14 +19,17 @@ class AABB
   public:
     struct ColliderBinding
     {
-        Collider *collider;
         platformator_detail::ProjectionAxisBinding xBinding;
         platformator_detail::ProjectionAxisBinding yBinding;
-        bool pendingRemoval = false;
 
         explicit ColliderBinding(Collider *collider) noexcept
-            : collider(collider), xBinding(collider), yBinding(collider)
+            : xBinding(collider), yBinding(collider)
         {
+        }
+
+        Collider *getCollider() const noexcept
+        {
+            return xBinding.minProxy.getCollider();
         }
     };
 
@@ -40,10 +43,8 @@ class AABB
     void add(Collider *element);
     void addBatch(const std::vector<Collider *> &colliders);
     void remove(Collider *element);
-    void remove(ColliderBinding *binding);
     void removeBatch(const std::vector<Collider *> &colliders);
     void repair(Collider *element);
-    void repair(ColliderBinding *binding);
     ColliderBinding *getBinding(Collider *element);
     SegmentedIntervalList *getIntervalListX();
     template <typename Fn> void forEachRegisteredCollider(Fn &&fn) const
@@ -66,13 +67,17 @@ class AABB
     {
         activeDeltaSink = nullptr;
     }
-    bool getIsEmpty() const;
+    bool getIsEmpty() const noexcept
+    {
+        return bindingMap.empty();
+    }
 
   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
     void addBinding(ColliderBinding &binding);
-    void clearAllMatchedBindings(std::vector<ColliderBinding *> &matched);
+    void removeBinding(ColliderBinding &binding);
+    void repairBinding(ColliderBinding &binding);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
     void axisOverlapBegin(Collider *colliderA, Collider *colliderB);
     void axisOverlapEnd(Collider *colliderA, Collider *colliderB);

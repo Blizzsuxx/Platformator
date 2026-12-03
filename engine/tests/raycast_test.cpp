@@ -679,37 +679,39 @@ void testPublishedGeometryPublicationOrdering()
 
 void testEqualFloatDistanceRoundingTieOrderIndependence()
 {
-    // Both circles yield double intersection t = 10.0 + ~1e-7 which rounds down to float 10.0f.
-    // Verify raycast picks the lower-ID collider consistently in both visit orders, matching raycastAll()[0],
-    // while maxDistance = 9.99999f still excludes hits beyond the caller bound.
+    // Both intersections are about 10.0 + 1e-7 and round down to float 10.0f.
+    // The circle farther left has a larger y offset, so broadphase visit order
+    // can vary while both hits still round to the same distance.
     auto verifyOrder = [](bool reverseVisitOrder) {
         platformator::Runtime runtime(physicsOnly());
+        const Eigen::Vector2f center{15.0f, 1e-3f};
+        const Eigen::Vector2f leftCenter{std::nextafter(15.0f, 0.0f), 3.25e-3f};
         GameObject *objLow = runtime.createGameObject()->setName("TieRoundLow");
-        objLow->setPosition({15.0f, 1e-3f});
+        objLow->setPosition(reverseVisitOrder ? center : leftCenter);
         objLow->addComponent<CircleCollider>(5.0f);
         Collider *colLow = objLow->getComponent<Collider>();
 
         GameObject *objHigh = runtime.createGameObject()->setName("TieRoundHigh");
-        objHigh->setPosition({15.0f, 1e-3f});
+        objHigh->setPosition(reverseVisitOrder ? leftCenter : center);
         objHigh->addComponent<CircleCollider>(5.0f);
         Collider *colHigh = objHigh->getComponent<Collider>();
         require(colLow->getId() < colHigh->getId(), "Expected ascending collider IDs");
 
         runtime.simulateFrame(dt);
-        if (reverseVisitOrder)
-        {
-            // Evict objLow from (0,0) and reinsert so colHigh precedes colLow in SegmentedIntervalList.
-            objLow->setPosition({500.0f, 0.0f});
-            runtime.simulateFrame(dt);
-            objLow->setPosition({15.0f, 1e-3f});
-            runtime.simulateFrame(dt);
-        }
+        const auto &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        const GridCell *cell = grid.getCells().find({0, 0});
+        require(cell != nullptr, "Expected the raycast tie fixture in the origin cell");
+        std::vector<Collider *> visited;
+        cell->getAABB()->forEachOverlappingAABB(0.0f, 50.0f, 0.0f, 0.0f,
+                                              [&](Collider *c, float, float, float, float) { visited.push_back(c); });
+        const std::vector<Collider *> expected{reverseVisitOrder ? colHigh : colLow,
+                                               reverseVisitOrder ? colLow : colHigh};
+        require(visited == expected, "The raycast tie fixture must exercise the requested broadphase visit order");
 
         const auto closest = runtime.raycast({0.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
         const auto all = runtime.raycastAll({0.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
         require(all.size() == 2 && closest.has_value(), "Expected both equal-float-distance circles to hit");
-        require(nearFloat(closest->distance, 10.0f) && nearFloat(all[0].distance, 10.0f) &&
-                    nearFloat(all[1].distance, 10.0f),
+        require(closest->distance == 10.0f && all[0].distance == 10.0f && all[1].distance == 10.0f,
                 "Double intersection slightly above 10.0f must round to 10.0f");
         require(closest->collider == colLow && all[0].collider == colLow,
                 "Equal-float-distance hit rounding down must select lower collider ID in both visit orders");

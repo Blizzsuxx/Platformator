@@ -691,6 +691,60 @@ void testLocalSortArrayFullChunkPolarity()
     check(left, removals, MAX_CHUNK_SIZE);
 }
 
+void testSegmentedIntervalListEndpointTieOrdering()
+{
+    Runtime &runtime = Runtime::current();
+    SceneScope sceneScope(runtime);
+    std::vector<Collider *> colliders;
+    for (int index = 0; index < 32; ++index)
+    {
+        auto *object = createStaticBox(runtime, "Tied X endpoint", 100.0f, 100.0f * index, 20.0f, 20.0f);
+        sceneScope.add(object);
+        auto *collider = object->getComponent<Collider>();
+        collider->prepareSync();
+        colliders.push_back(collider);
+    }
+    std::sort(colliders.begin(), colliders.end(), [](const Collider *a, const Collider *b) {
+        return a->getHandle().slot < b->getHandle().slot;
+    });
+    const std::vector<Collider *> reversed(colliders.rbegin(), colliders.rend());
+
+    for (bool bulk : {false, true})
+    {
+        Grid grid;
+        AABB aabb(&grid);
+        if (bulk)
+            aabb.addBatch(reversed);
+        else
+            for (Collider *collider : colliders)
+                aabb.add(collider);
+        auto *intervals = aabb.getIntervalListX();
+        require(intervals->getChunkCount() > 1, "Tied endpoints must span multiple chunks.");
+
+        const auto checkOrder = [&] {
+            std::vector<Collider *> visited;
+            intervals->forEachOverlappingInterval(90.0f, 110.0f, [&](Collider *c) { visited.push_back(c); });
+            require(visited == colliders, "Coincident minima must be ordered by handle slot.");
+        };
+        const auto moveOutAndBack = [&](Collider *collider, float outsideX) {
+            auto *object = collider->getGameObject();
+            auto position = object->getPosition();
+            for (float x : {outsideX, 100.0f})
+            {
+                position.x() = x;
+                object->setPosition(position);
+                syncColliderInLocalAabb(grid, aabb, collider);
+            }
+            checkOrder();
+        };
+        checkOrder();
+        moveOutAndBack(colliders.back(), 25.0f);
+        moveOutAndBack(colliders.front(), 175.0f);
+        aabb.removeBatch(colliders);
+        grid.flushDeferredPairDeltas();
+    }
+}
+
 void testSegmentedIntervalListFastMotionCheckpoints()
 {
     Runtime &gameManager = Runtime::current();
@@ -2275,6 +2329,7 @@ int main()
         {"grid_rejects_out_of_range_collider_positions", testGridRejectsOutOfRangeColliderPositions},
         {"segmented_interval_list_fast_motion_checkpoints", testSegmentedIntervalListFastMotionCheckpoints},
         {"local_sort_array_full_chunk_polarity", testLocalSortArrayFullChunkPolarity},
+        {"segmented_interval_list_endpoint_tie_ordering", testSegmentedIntervalListEndpointTieOrdering},
         {"parallel_broad_and_narrow_phase_stress", testParallelBroadAndNarrowPhaseStress},
         {"segmented_interval_fast_motion_across_chunks", testSegmentedIntervalListFastMotionAcrossChunks},
         {"segmented_interval_merges_underfull_chunks", testSegmentedIntervalListMergesUnderfullChunks},

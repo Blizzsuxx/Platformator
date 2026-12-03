@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 
 #include "core/flathash.h"
 #include "platformator/collider.h"
@@ -10,16 +11,6 @@ class LocalSortArray;
 
 namespace platformator_detail
 {
-inline bool isProjectionKeyLess(float posA, bool maxA, float posB, bool maxB) noexcept
-{
-    return posA < posB || (posA == posB && !maxA && maxB);
-}
-
-inline bool isProjectionKeyGreater(float posA, bool maxA, float posB, bool maxB) noexcept
-{
-    return posA > posB || (posA == posB && maxA && !maxB);
-}
-
 struct CanonicalColliderPairKey
 {
     Collider *a = nullptr;
@@ -95,6 +86,28 @@ struct ProjectionEndpoint
     ProjectionProxy *proxy;
     float position;
     bool maximum;
+
+    bool operator<(const ProjectionEndpoint &other) const noexcept
+    {
+        if (position != other.position)
+        {
+            return position < other.position;
+        }
+        if (maximum != other.maximum)
+        {
+            return !maximum;
+        }
+
+        const Collider *collider = proxy->getCollider();
+        const Collider *otherCollider = other.proxy->getCollider();
+        const uint32_t slot = collider->getHandle().slot;
+        const uint32_t otherSlot = otherCollider->getHandle().slot;
+        if (slot != otherSlot)
+        {
+            return slot < otherSlot;
+        }
+        return std::less<const Collider *>{}(collider, otherCollider);
+    }
 };
 
 struct ProjectionAxisBinding

@@ -50,7 +50,7 @@ size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint)
         return SIZE_MAX;
     }
 
-    const size_t index = binarySearch(endpoint.position, endpoint.maximum);
+    const size_t index = binarySearch(endpoint);
     for (size_t i = size; i > index; i--)
     {
         writeSlot(i, endpoints[i - 1]);
@@ -80,7 +80,7 @@ platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
     return removed;
 }
 
-size_t LocalSortArray::binarySearch(float pos, bool maxFlag) const noexcept
+size_t LocalSortArray::binarySearch(const platformator_detail::ProjectionEndpoint &endpoint) const noexcept
 {
     size_t low = 0;
     size_t high = size;
@@ -88,8 +88,7 @@ size_t LocalSortArray::binarySearch(float pos, bool maxFlag) const noexcept
     while (low < high)
     {
         const size_t mid = low + ((high - low) >> 1);
-        const auto &endpoint = endpoints[mid];
-        if (platformator_detail::isProjectionKeyLess(endpoint.position, endpoint.maximum, pos, maxFlag))
+        if (endpoints[mid] < endpoint)
         {
             low = mid + 1;
         }

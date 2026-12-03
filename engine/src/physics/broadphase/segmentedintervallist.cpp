@@ -5,8 +5,6 @@
 
 #include "physics/broadphase/aabb.h"
 
-using platformator_detail::isProjectionKeyGreater;
-using platformator_detail::isProjectionKeyLess;
 using platformator_detail::ProjectionAxisBinding;
 using platformator_detail::ProjectionEndpoint;
 using platformator_detail::ProjectionProxy;
@@ -185,7 +183,8 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy &proxy, float pos,
                                              bool moveRight) {
   LocalSortArray *chunk = proxy.getChunk();
   size_t arrayIndex = proxy.getChunkIndex();
-  const bool maxFlag = chunk->getEndpoint(arrayIndex).maximum;
+  const ProjectionEndpoint moved{&proxy, pos,
+                                 chunk->getEndpoint(arrayIndex).maximum};
   chunk->setPosition(arrayIndex, pos);
 
   if (!moveRight) {
@@ -202,7 +201,7 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy &proxy, float pos,
       }
 
       const auto &prev = prevChunk->getEndpoint(prevIndex);
-      if (!isProjectionKeyGreater(prev.position, prev.maximum, pos, maxFlag)) {
+      if (!(moved < prev)) {
         break;
       }
 
@@ -225,7 +224,7 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy &proxy, float pos,
     }
 
     const auto &next = nextChunk->getEndpoint(nextIndex);
-    if (!isProjectionKeyGreater(pos, maxFlag, next.position, next.maximum)) {
+    if (!(next < moved)) {
       break;
     }
 
@@ -235,8 +234,8 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy &proxy, float pos,
   }
 }
 
-size_t SegmentedIntervalList::binarySearch(float pos,
-                                           bool maxFlag) const noexcept {
+size_t SegmentedIntervalList::binarySearch(
+    const ProjectionEndpoint &endpoint) const noexcept {
   if (chunks.size() <= 1) {
     return 0;
   }
@@ -247,7 +246,7 @@ size_t SegmentedIntervalList::binarySearch(float pos,
   while (low < high) {
     const size_t mid = low + ((high - low) >> 1);
     const auto &last = chunks[mid]->getLastEndpoint();
-    if (isProjectionKeyLess(last.position, last.maximum, pos, maxFlag)) {
+    if (last < endpoint) {
       low = mid + 1;
     } else {
       high = mid;
@@ -258,7 +257,7 @@ size_t SegmentedIntervalList::binarySearch(float pos,
 }
 
 void SegmentedIntervalList::add(ProjectionEndpoint endpoint) {
-  size_t chunkIndex = binarySearch(endpoint.position, endpoint.maximum);
+  size_t chunkIndex = binarySearch(endpoint);
   if (chunks[chunkIndex]->add(endpoint) == SIZE_MAX) {
     auto newChunk = std::make_unique<LocalSortArray>(this);
     newChunk->initFromSplit(chunks[chunkIndex].get());
@@ -269,8 +268,7 @@ void SegmentedIntervalList::add(ProjectionEndpoint endpoint) {
     }
 
     const auto &last = chunks[chunkIndex]->getLastEndpoint();
-    if (isProjectionKeyGreater(endpoint.position, endpoint.maximum,
-                               last.position, last.maximum)) {
+    if (last < endpoint) {
       chunkIndex++;
     }
 

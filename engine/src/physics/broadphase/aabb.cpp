@@ -3,31 +3,6 @@
 
 #include <algorithm>
 
-namespace
-{
-bool endpointSortLess(const platformator_detail::ProjectionEndpoint &a,
-                      const platformator_detail::ProjectionEndpoint &b) noexcept
-{
-    if (a.position != b.position)
-    {
-        return a.position < b.position;
-    }
-    if (a.maximum != b.maximum)
-    {
-        return !a.maximum;
-    }
-    const Collider *colA = a.proxy->getCollider();
-    const Collider *colB = b.proxy->getCollider();
-    const uint32_t slotA = colA->getHandle().slot;
-    const uint32_t slotB = colB->getHandle().slot;
-    if (slotA != slotB)
-    {
-        return slotA < slotB;
-    }
-    return colA < colB;
-}
-} // namespace
-
 AABB::AABB(Grid *owner)
     : bindingPool(), bindingMap(), intervalListX(this, true), intervalListY(this, false),
       pairsWithBothAxisOverlapping(), owner(owner)
@@ -92,7 +67,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
             endpoints.push_back({&binding->xBinding.minProxy, binding->collider->getFatMinX(), false});
             endpoints.push_back({&binding->xBinding.maxProxy, binding->collider->getFatMaxX(), true});
         }
-        std::sort(endpoints.begin(), endpoints.end(), endpointSortLess);
+        std::sort(endpoints.begin(), endpoints.end());
         intervalListX.addBulkEmpty(endpoints);
 
         endpoints.clear();
@@ -101,7 +76,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
             endpoints.push_back({&binding->yBinding.minProxy, binding->collider->getFatMinY(), false});
             endpoints.push_back({&binding->yBinding.maxProxy, binding->collider->getFatMaxY(), true});
         }
-        std::sort(endpoints.begin(), endpoints.end(), endpointSortLess);
+        std::sort(endpoints.begin(), endpoints.end());
         intervalListY.addBulkEmpty(endpoints);
     }
     else

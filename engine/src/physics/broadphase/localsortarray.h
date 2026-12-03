@@ -72,7 +72,8 @@ private:
     }
   }
 
-  size_t binarySearch(float pos, bool maxFlag) const noexcept;
+  size_t binarySearch(
+      const platformator_detail::ProjectionEndpoint &endpoint) const noexcept;
 
   alignas(64) platformator_detail::ProjectionEndpoint endpoints[MAX_CHUNK_SIZE];
   size_t size;

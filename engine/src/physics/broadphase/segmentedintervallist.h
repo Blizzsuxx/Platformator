@@ -90,7 +90,8 @@ private:
   void processProjectionCollisions(
       const platformator_detail::ProjectionAxisBinding &binding, EmitFn &&emit);
 
-  size_t binarySearch(float pos, bool maxFlag) const noexcept;
+  size_t binarySearch(
+      const platformator_detail::ProjectionEndpoint &endpoint) const noexcept;
 
   void add(platformator_detail::ProjectionEndpoint endpoint);
   void removeEndpoint(platformator_detail::ProjectionProxy &proxy);

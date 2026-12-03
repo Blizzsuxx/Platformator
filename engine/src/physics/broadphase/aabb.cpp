@@ -148,8 +148,8 @@ void AABB::remove(ColliderBinding *binding)
         return;
     }
 
-    intervalListX.remove(&binding->xBinding);
-    intervalListY.remove(&binding->yBinding);
+    intervalListX.remove(binding->xBinding);
+    intervalListY.remove(binding->yBinding);
     bindingMap.erase(binding->collider);
     bindingPool.destroy(binding);
 }

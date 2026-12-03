@@ -658,7 +658,7 @@ void testLocalSortArrayFullChunkPolarity()
     for (size_t index = endpoints.size(); index > 0; --index)
     {
         const size_t endpoint = index - 1;
-        left.add({&endpoints[endpoint], static_cast<float>(endpoint / 2), static_cast<uint8_t>(endpoint % 2)});
+        left.add({&endpoints[endpoint], static_cast<float>(endpoint / 2), (endpoint % 2) != 0});
     }
 
     const auto check = [&](LocalSortArray &chunk, size_t start, size_t end) {
@@ -667,8 +667,9 @@ void testLocalSortArrayFullChunkPolarity()
         {
             auto &endpoint = endpoints[index];
             const size_t slot = index - start;
-            require(chunk.get(slot) == &endpoint && chunk.getPosition(slot) == static_cast<float>(index / 2) &&
-                        chunk.getIsMaxima(slot) == (index % 2 != 0) && endpoint.getChunkIndex() == slot &&
+            const auto &stored = chunk.getEndpoint(slot);
+            require(stored.proxy == &endpoint && stored.position == static_cast<float>(index / 2) &&
+                        stored.maximum == (index % 2 != 0) && endpoint.getChunkIndex() == slot &&
                         endpoint.getChunk() == &chunk,
                     "Endpoint key, polarity and chunk membership must stay in sync");
         }
@@ -686,39 +687,133 @@ void testLocalSortArrayFullChunkPolarity()
     constexpr size_t removals = MAX_CHUNK_SIZE - CHUNK_MERGE_THRESHOLD;
     for (size_t i = 0; i < removals; ++i)
         left.remove(0);
-    require(left.tryMergeWithRightChunk() == &right, "Underfull endpoint chunks must merge");
+    require(left.tryMergeWith(right), "Underfull endpoint chunks must merge");
     check(left, removals, MAX_CHUNK_SIZE);
 }
 
-void testCheckpointFastMotionCancellation()
+void testSegmentedIntervalListFastMotionCheckpoints()
 {
     Runtime &gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *box = createStaticBox(gameManager, "Checkpoint Box", 120.0f, 120.0f, 40.0f, 40.0f);
-    sceneScope.add(box);
+    Grid grid;
+    AABB aabb(&grid);
 
-    Collider *collider = box->getComponent<Collider>();
-    require(collider != nullptr, "Checkpoint regression lost the collider.");
+    constexpr size_t kAnchorCount = 64;
+    constexpr float kSpacing = 100.0f;
+    std::vector<Collider *> anchors;
+    anchors.reserve(kAnchorCount);
+    for (size_t i = 0; i < kAnchorCount; ++i)
+    {
+        const float x = 100.0f + static_cast<float>(i) * kSpacing;
+        GameObject *obj = createStaticBox(gameManager, "Anchor", x, 120.0f, 20.0f, 20.0f);
+        sceneScope.add(obj);
+        Collider *c = obj->getComponent<Collider>();
+        require(c != nullptr, "Fast-motion test lost anchor collider.");
+        anchors.push_back(c);
+        addColliderToLocalAabb(grid, aabb, c);
+    }
 
-    LocalSortArray chunk(static_cast<SegmentedIntervalList *>(nullptr));
+    // Long-spanning collider kept in every intermediate chunk's checkpoints.
+    GameObject *spannerObj = createStaticBox(gameManager, "Spanner", 3250.0f, 300.0f, 6200.0f, 20.0f);
+    sceneScope.add(spannerObj);
+    Collider *spanner = spannerObj->getComponent<Collider>();
+    require(spanner != nullptr, "Fast-motion test lost spanner collider.");
+    addColliderToLocalAabb(grid, aabb, spanner);
 
-    chunk.removeCheckpoint(collider);
-    require(!chunk.getCheckpoints()->contains(collider),
-            "Checkpoint regression unexpectedly created a checkpoint during the pending-remove phase.");
+    GameObject *moverObj = createStaticBox(gameManager, "Mover", 100.0f, 120.0f, 20.0f, 20.0f);
+    sceneScope.add(moverObj);
+    auto *mover = moverObj->getComponent<BoxCollider>();
+    require(mover != nullptr, "Fast-motion test lost mover collider.");
+    addColliderToLocalAabb(grid, aabb, mover);
 
-    chunk.addCheckpoint(collider);
-    require(!chunk.getCheckpoints()->contains(collider),
-            "Checkpoint regression failed to cancel a pending fast-motion remove-then-add sequence.");
+    require(aabb.getIntervalListX()->getChunkCount() >= 4,
+            "Fast-motion test requires at least 4 chunks in intervalListX.");
 
-    chunk.addCheckpoint(collider);
-    require(
-        chunk.getCheckpoints()->contains(collider),
-        "Checkpoint regression failed to add a real checkpoint after the fast-motion cancellation state was cleared.");
+    const auto &moverProjection = aabb.getBinding(mover)->xBinding;
+    const LocalSortArray *middleChunk = aabb.getBinding(anchors[24])->xBinding.minProxy.getChunk();
+    const auto verifyMiddleCheckpoint = [&](bool expectMover) {
+        const auto &checkpoints = *middleChunk->getCheckpoints();
+        require(checkpoints.contains(mover) == expectMover, "Middle checkpoint has incorrect membership for the mover.");
+        require(checkpoints.contains(spanner), "Middle checkpoint lost the spanning collider.");
+    };
 
-    chunk.removeCheckpoint(collider);
-    require(!chunk.getCheckpoints()->contains(collider),
-            "Checkpoint regression failed to remove an existing checkpoint cleanly.");
+    const auto verifyMoverPair = [&](size_t expectedIndex) {
+        require(grid.getCandidatePairCount() == 1,
+                "Fast-motion repair left stale or missing broadphase pair.");
+        require(grid.containsCandidatePair(mover, anchors[expectedIndex]),
+                "Fast-motion repair paired the mover with the wrong anchor.");
+    };
+
+    const auto queryContains = [&](float minX, float maxX, float minY, float maxY, Collider *target) {
+        bool found = false;
+        aabb.forEachOverlappingAABB(minX, maxX, minY, maxY, [&](Collider *c, float, float, float, float) {
+            if (c == target)
+                found = true;
+        });
+        return found;
+    };
+
+    verifyMoverPair(0);
+    verifyMiddleCheckpoint(false);
+
+    // 1. Fast jump right across multiple chunk boundaries in one repair.
+    moverObj->setPosition(Eigen::Vector2f{100.0f + 60.0f * kSpacing, 120.0f});
+    syncColliderInLocalAabb(grid, aabb, mover);
+    verifyMoverPair(60);
+    require(!queryContains(90.0f, 110.0f, 110.0f, 130.0f, mover),
+            "Old chunk query must not return mover after fast jump right.");
+    require(queryContains(6090.0f, 6110.0f, 110.0f, 130.0f, mover),
+            "Destination chunk query must return mover after fast jump right.");
+    require(queryContains(2500.0f, 2520.0f, 290.0f, 310.0f, spanner),
+            "Intermediate chunk checkpoints must remain intact after fast jump right.");
+    verifyMiddleCheckpoint(false);
+
+    // 2. Fast jump left across multiple chunk boundaries in one repair.
+    moverObj->setPosition(Eigen::Vector2f{100.0f + 2.0f * kSpacing, 120.0f});
+    syncColliderInLocalAabb(grid, aabb, mover);
+    verifyMoverPair(2);
+    require(!queryContains(6090.0f, 6110.0f, 110.0f, 130.0f, mover),
+            "Old chunk query must not return mover after fast jump left.");
+    require(queryContains(290.0f, 310.0f, 110.0f, 130.0f, mover),
+            "Destination chunk query must return mover after fast jump left.");
+    require(queryContains(2500.0f, 2520.0f, 290.0f, 310.0f, spanner),
+            "Intermediate chunk checkpoints must remain intact after fast jump left.");
+    verifyMiddleCheckpoint(false);
+
+    // 3. Expand and shrink in place so both endpoints cross chunk boundaries in opposite directions.
+    constexpr size_t middleAnchorIndex = 29;
+    moverObj->setPosition(Eigen::Vector2f{100.0f + static_cast<float>(middleAnchorIndex) * kSpacing, 120.0f});
+    syncColliderInLocalAabb(grid, aabb, mover);
+    verifyMoverPair(middleAnchorIndex);
+    const float narrowMin = mover->getFatMinX();
+    const float narrowMax = mover->getFatMaxX();
+    const LocalSortArray *narrowMinChunk = moverProjection.minProxy.getChunk();
+    const LocalSortArray *narrowMaxChunk = moverProjection.maxProxy.getChunk();
+
+    moverObj->setScale(Eigen::Vector2f{200.0f, 1.0f});
+    syncColliderInLocalAabb(grid, aabb, mover);
+    require(mover->getFatMinX() < narrowMin && mover->getFatMaxX() > narrowMax &&
+                moverProjection.minProxy.getChunk() != narrowMinChunk &&
+                moverProjection.maxProxy.getChunk() != narrowMaxChunk,
+            "Expansion must move the left endpoint left and the right endpoint right across chunk boundaries.");
+    verifyMiddleCheckpoint(true);
+    require(queryContains(2500.0f, 2520.0f, 110.0f, 130.0f, mover),
+            "Expanded mover must be found via intermediate chunk checkpoints.");
+
+    moverObj->setScale(Eigen::Vector2f{1.0f, 1.0f});
+    syncColliderInLocalAabb(grid, aabb, mover);
+    require(mover->getFatMinX() == narrowMin && mover->getFatMaxX() == narrowMax &&
+                moverProjection.minProxy.getChunk() == narrowMinChunk &&
+                moverProjection.maxProxy.getChunk() == narrowMaxChunk,
+            "Shrinking in place must restore the mover's narrow endpoints and chunks.");
+    verifyMiddleCheckpoint(false);
+    verifyMoverPair(middleAnchorIndex);
+
+    removeColliderFromLocalAabb(grid, aabb, mover);
+    removeColliderFromLocalAabb(grid, aabb, spanner);
+    for (Collider *c : anchors)
+        removeColliderFromLocalAabb(grid, aabb, c);
 }
 
 void testParallelBroadAndNarrowPhaseStress()
@@ -2178,7 +2273,7 @@ int main()
         {"sleeping_wide_pile_stays_asleep", testSleepingWidePileStaysAsleep},
         {"broad_phase_pair_tracking", testBroadPhasePairTracking},
         {"grid_rejects_out_of_range_collider_positions", testGridRejectsOutOfRangeColliderPositions},
-        {"checkpoint_fast_motion_cancellation", testCheckpointFastMotionCancellation},
+        {"segmented_interval_list_fast_motion_checkpoints", testSegmentedIntervalListFastMotionCheckpoints},
         {"local_sort_array_full_chunk_polarity", testLocalSortArrayFullChunkPolarity},
         {"parallel_broad_and_narrow_phase_stress", testParallelBroadAndNarrowPhaseStress},
         {"segmented_interval_fast_motion_across_chunks", testSegmentedIntervalListFastMotionAcrossChunks},

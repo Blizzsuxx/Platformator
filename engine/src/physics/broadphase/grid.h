@@ -55,6 +55,10 @@ class Grid
         return cellSize;
     }
     bool containsCellPair(Collider *colliderA, Collider *colliderB) const;
+    bool containsCandidatePair(Collider *colliderA, Collider *colliderB) const noexcept
+    {
+        return candidateCollisions.find(colliderA, colliderB) != nullptr;
+    }
     size_t getCandidatePairCount() const;
 
     void clearPendingNarrowPhasePairs();

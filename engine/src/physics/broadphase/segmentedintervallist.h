@@ -84,10 +84,8 @@ private:
   static constexpr size_t BULK_CHUNK_FILL = 24;
 
   template <typename EmitFn>
-  void
-  processProjectionCollisions(LocalSortArray *lowerChunk, size_t lowerIndex,
-                              LocalSortArray *upperChunk, size_t upperIndex,
-                              Collider *collider, EmitFn &&emit);
+  void processProjectionCollisions(
+      const platformator_detail::ProjectionAxisBinding &binding, EmitFn &&emit);
 
   size_t binarySearch(float pos, bool maxFlag) const noexcept;
 

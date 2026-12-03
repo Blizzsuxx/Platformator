@@ -1,5 +1,6 @@
 #include "physics/broadphase/segmentedintervallist.h"
 
+#include <algorithm>
 #include <cassert>
 
 #include "physics/broadphase/aabb.h"
@@ -26,9 +27,7 @@ void SegmentedIntervalList::add(ProjectionAxisBinding &binding, float min,
   }
 
   LocalSortArray *lowerChunk = binding.minProxy.getChunk();
-  const size_t lowerIndex = binding.minProxy.getChunkIndex();
   LocalSortArray *upperChunk = binding.maxProxy.getChunk();
-  const size_t upperIndex = binding.maxProxy.getChunkIndex();
   assert(lowerChunk != nullptr && upperChunk != nullptr);
 
   Collider *collider = binding.minProxy.getCollider();
@@ -37,9 +36,9 @@ void SegmentedIntervalList::add(ProjectionAxisBinding &binding, float min,
     chunks[c]->addCheckpoint(collider);
   }
 
-  processProjectionCollisions(
-      lowerChunk, lowerIndex, upperChunk, upperIndex, collider,
-      [this](Collider *a, Collider *b) { owner->axisOverlapBegin(a, b); });
+  processProjectionCollisions(binding, [this](Collider *a, Collider *b) {
+    owner->axisOverlapBegin(a, b);
+  });
 }
 
 void SegmentedIntervalList::addBulkEmpty(
@@ -113,16 +112,15 @@ void SegmentedIntervalList::remove(ProjectionAxisBinding &binding) {
   LocalSortArray *lowerChunk = binding.minProxy.getChunk();
   const size_t lowerIndex = binding.minProxy.getChunkIndex();
   LocalSortArray *upperChunk = binding.maxProxy.getChunk();
-  const size_t upperIndex = binding.maxProxy.getChunkIndex();
   if (lowerChunk == nullptr || upperChunk == nullptr) {
     return;
   }
 
   Collider *collider = binding.minProxy.getCollider();
   if (!owner->pairsWithBothAxisOverlapping.empty()) {
-    processProjectionCollisions(
-        lowerChunk, lowerIndex, upperChunk, upperIndex, collider,
-        [this](Collider *a, Collider *b) { owner->axisOverlapEnd(a, b); });
+    processProjectionCollisions(binding, [this](Collider *a, Collider *b) {
+      owner->axisOverlapEnd(a, b);
+    });
   }
 
   for (size_t c = lowerChunk->chunkListIndex; c < upperChunk->chunkListIndex;
@@ -346,88 +344,75 @@ void SegmentedIntervalList::swap(LocalSortArray *leftChunk, size_t leftIndex,
 
 template <typename EmitFn>
 void SegmentedIntervalList::processProjectionCollisions(
-    LocalSortArray *lowerChunk, size_t lowerIndex, LocalSortArray *upperChunk,
-    size_t upperIndex, Collider *collider, EmitFn &&emit) {
-  const size_t lowerSz = lowerChunk->getSize();
+    const ProjectionAxisBinding &binding, EmitFn &&emit) {
 
-  if (lowerChunk == upperChunk) {
-    for (size_t i = lowerIndex + 1; i < upperIndex; i++) {
-      const auto &endpoint = lowerChunk->getEndpoint(i);
-      if (endpoint.maximum) {
-        emit(collider, endpoint.proxy->getCollider());
-      }
-    }
+  const LocalSortArray &lowerChunk = *binding.minProxy.getChunk();
+  const LocalSortArray &upperChunk = *binding.maxProxy.getChunk();
+  const size_t lowerIndex = binding.minProxy.getChunkIndex();
+  const size_t upperIndex = binding.maxProxy.getChunkIndex();
+  Collider *collider = binding.minProxy.getCollider();
+  const bool sameChunk = &lowerChunk == &upperChunk;
 
-    Collider *openMinimaAfterUpper[MAX_CHUNK_SIZE];
-    size_t openCount = 0;
-
-    auto eraseOpenMinima = [&](Collider *target) {
-      for (size_t k = 0; k < openCount; ++k) {
-        if (openMinimaAfterUpper[k] == target) {
-          openMinimaAfterUpper[k] = openMinimaAfterUpper[--openCount];
-          return true;
-        }
-      }
-      return false;
-    };
-
-    for (size_t i = upperIndex + 1; i < lowerSz; ++i) {
-      const auto &endpoint = upperChunk->getEndpoint(i);
-      Collider *other = endpoint.proxy->getCollider();
-      if (!endpoint.maximum) {
-        openMinimaAfterUpper[openCount++] = other;
-      } else if (!eraseOpenMinima(other)) {
-        emit(collider, other);
-      }
-    }
-
-    for (Collider *checkpoint : lowerChunk->checkpoints) {
-      if (checkpoint == collider) {
-        continue;
-      }
-      bool seenAfterUpper = false;
-      for (size_t k = 0; k < openCount; ++k) {
-        if (openMinimaAfterUpper[k] == checkpoint) {
-          seenAfterUpper = true;
-          break;
-        }
-      }
-      if (!seenAfterUpper) {
+  // A target that continues into a later chunk overlaps every other interval
+  // crossing the starting chunk's right boundary.
+  if (!sameChunk) {
+    for (Collider *checkpoint : lowerChunk.checkpoints) {
+      if (checkpoint != collider) {
         emit(collider, checkpoint);
       }
     }
-    return;
   }
 
-  for (Collider *checkpoint : lowerChunk->checkpoints) {
-    if (checkpoint != collider) {
-      emit(collider, checkpoint);
-    }
-  }
-
-  for (size_t i = lowerIndex + 1; i < lowerSz; ++i) {
-    const auto &endpoint = lowerChunk->getEndpoint(i);
+  // Report intervals that end inside the target in the starting chunk.
+  const size_t firstChunkEnd = sameChunk ? upperIndex : lowerChunk.getSize();
+  for (size_t i = lowerIndex + 1; i < firstChunkEnd; ++i) {
+    const auto &endpoint = lowerChunk.getEndpoint(i);
     if (endpoint.maximum) {
       emit(collider, endpoint.proxy->getCollider());
     }
   }
 
-  for (size_t c = lowerChunk->chunkListIndex + 1;
-       c < upperChunk->chunkListIndex; ++c) {
-    const LocalSortArray *currentChunk = chunks[c].get();
-    const size_t chunkSz = currentChunk->getSize();
-    for (size_t i = 0; i < chunkSz; ++i) {
-      const auto &endpoint = currentChunk->getEndpoint(i);
-      if (!endpoint.maximum) {
-        emit(collider, endpoint.proxy->getCollider());
+  if (!sameChunk) {
+    // In later chunks, scan minima up to the target's maximum endpoint.
+    const size_t lastChunkIndex = upperChunk.chunkListIndex;
+    for (size_t c = lowerChunk.chunkListIndex + 1; c <= lastChunkIndex; ++c) {
+      const LocalSortArray &chunk = *chunks[c];
+      const size_t end = c == lastChunkIndex ? upperIndex : chunk.getSize();
+      for (size_t i = 0; i < end; ++i) {
+        const auto &endpoint = chunk.getEndpoint(i);
+        if (!endpoint.maximum) {
+          emit(collider, endpoint.proxy->getCollider());
+        }
       }
+    }
+    return;
+  }
+
+  // Filter out intervals that start after the target's maximum.
+  Collider *openMinimaAfterUpper[MAX_CHUNK_SIZE];
+  size_t openCount = 0;
+  const auto findOpenMinimum = [&](Collider *other) -> Collider ** {
+    auto *end = openMinimaAfterUpper + openCount;
+    auto *minimum = std::find(openMinimaAfterUpper, end, other);
+    return minimum == end ? nullptr : minimum;
+  };
+
+  const size_t chunkSize = upperChunk.getSize();
+  for (size_t i = upperIndex + 1; i < chunkSize; ++i) {
+    const auto &endpoint = upperChunk.getEndpoint(i);
+    Collider *other = endpoint.proxy->getCollider();
+    if (!endpoint.maximum) {
+      openMinimaAfterUpper[openCount++] = other;
+    } else if (auto *minimum = findOpenMinimum(other)) {
+      *minimum = openMinimaAfterUpper[--openCount];
+    } else {
+      emit(collider, other);
     }
   }
 
-  for (size_t i = 0; i < upperIndex; ++i) {
-    const auto &endpoint = upperChunk->getEndpoint(i);
-    if (!endpoint.maximum) {
-      emit(collider, endpoint.proxy->getCollider());
+  for (Collider *checkpoint : upperChunk.checkpoints) {
+    if (checkpoint != collider && findOpenMinimum(checkpoint) == nullptr) {
+      emit(collider, checkpoint);
     }
   }
 }

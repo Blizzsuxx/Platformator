@@ -6,6 +6,7 @@
 #include "physics/broadphase/aabb.h"
 
 using platformator_detail::ProjectionAxisBinding;
+using platformator_detail::ProjectionEndpoint;
 using platformator_detail::ProjectionProxy;
 using platformator_detail::isProjectionKeyGreater;
 using platformator_detail::isProjectionKeyLess;
@@ -17,13 +18,13 @@ SegmentedIntervalList::SegmentedIntervalList(AABB *owner, bool isPrimary)
     chunks.front()->chunkListIndex = 0;
 }
 
-void SegmentedIntervalList::add(ProjectionAxisBinding *binding)
+void SegmentedIntervalList::add(ProjectionAxisBinding &binding, float min, float max)
 {
-    ProjectionProxy *lowerProxy = &binding->minProxy;
-    ProjectionProxy *upperProxy = &binding->maxProxy;
+    ProjectionProxy *lowerProxy = &binding.minProxy;
+    ProjectionProxy *upperProxy = &binding.maxProxy;
 
-    add(lowerProxy);
-    add(upperProxy);
+    add({lowerProxy, min, false});
+    add({upperProxy, max, true});
 
     if (!isPrimary)
     {
@@ -53,15 +54,15 @@ void SegmentedIntervalList::add(ProjectionAxisBinding *binding)
                                 [this](Collider *a, Collider *b) { owner->axisOverlapBegin(a, b); });
 }
 
-void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionProxy *> &sortedProxies)
+void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionEndpoint> &sortedEndpoints)
 {
     assert(getIsEmpty());
-    if (sortedProxies.empty())
+    if (sortedEndpoints.empty())
     {
         return;
     }
 
-    const size_t total = sortedProxies.size();
+    const size_t total = sortedEndpoints.size();
     const size_t chunkCount = (total + BULK_CHUNK_FILL - 1) / BULK_CHUNK_FILL;
     chunks.reserve(chunkCount);
 
@@ -87,7 +88,7 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionProxy *> &s
         const size_t end = std::min(total, cursor + BULK_CHUNK_FILL);
         for (; cursor < end; ++cursor)
         {
-            chunk->appendSorted(sortedProxies[cursor]);
+            chunk->appendSorted(sortedEndpoints[cursor]);
         }
     }
 
@@ -211,32 +212,32 @@ void SegmentedIntervalList::eraseChunkFromList(LocalSortArray *target)
     }
 }
 
-void SegmentedIntervalList::repairProjection(ProjectionProxy *projection)
+void SegmentedIntervalList::repair(ProjectionAxisBinding &binding, float newMin, float newMax)
 {
-    if (projection == nullptr)
+    const auto [minChunk, minIndex] = find(&binding.minProxy);
+    const auto [maxChunk, maxIndex] = find(&binding.maxProxy);
+    if (minChunk == nullptr || maxChunk == nullptr)
     {
-        PLATFORMATOR_LOG("Error: trying to repair a null projection\n");
         return;
     }
 
-    LocalSortArray *chunk = projection->getChunk();
-    if (chunk == nullptr)
-    {
-        PLATFORMATOR_LOG("Error: trying to repair a projection that is not in any chunk, projection: %p\n", projection);
-        return;
-    }
+    const float oldMin = minChunk->getPosition(minIndex);
+    const float oldMax = maxChunk->getPosition(maxIndex);
 
-    const size_t index = projection->getChunkIndex();
-    if (index >= chunk->getSize() || chunk->get(index) != projection)
+    // Move the leading endpoint first so fast motion never inverts [min, max] mid-repair.
+    if (newMax > oldMax)
     {
-        PLATFORMATOR_LOG("Error: trying to repair a projection that is in the chunk but has an invalid index, "
-                         "projection: %p, chunk: %p, index: %zu\n",
-                         projection, chunk, index);
-        return;
+        repairProjection(&binding.maxProxy, newMax);
+        if (newMin != oldMin)
+            repairProjection(&binding.minProxy, newMin);
     }
-
-    chunk->setPosition(index, projection->getCachedProjectedPosition());
-    repairProjectionFromIndexInternal(projection, chunk, index);
+    else
+    {
+        if (newMin != oldMin)
+            repairProjection(&binding.minProxy, newMin);
+        if (newMax != oldMax)
+            repairProjection(&binding.maxProxy, newMax);
+    }
 }
 
 std::pair<LocalSortArray *, size_t> SegmentedIntervalList::getPreviousIndex(LocalSortArray *chunk, size_t index) const
@@ -283,11 +284,12 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::getNextIndex(LocalSor
     return {nullptr, SIZE_MAX};
 }
 
-void SegmentedIntervalList::repairProjectionFromIndexInternal(ProjectionProxy *projection, LocalSortArray *chunk,
-                                                              size_t arrayIndex)
+void SegmentedIntervalList::repairProjection(ProjectionProxy *projection, float pos)
 {
-    const float pos = projection->getCachedProjectedPosition();
-    const bool maxFlag = projection->getIsMaxima();
+    LocalSortArray *chunk = projection->getChunk();
+    size_t arrayIndex = projection->getChunkIndex();
+    const bool maxFlag = chunk->getIsMaxima(arrayIndex);
+    chunk->setPosition(arrayIndex, pos);
     bool movedLeft = false;
 
     while (true)
@@ -336,7 +338,7 @@ void SegmentedIntervalList::repairProjectionFromIndexInternal(ProjectionProxy *p
     }
 }
 
-size_t SegmentedIntervalList::binarySearch(ProjectionProxy *element) const noexcept
+size_t SegmentedIntervalList::binarySearch(float pos, bool maxFlag) const noexcept
 {
     if (chunks.size() <= 1)
     {
@@ -345,8 +347,6 @@ size_t SegmentedIntervalList::binarySearch(ProjectionProxy *element) const noexc
 
     size_t low = 0;
     size_t high = chunks.size();
-    const float pos = element->getCachedProjectedPosition();
-    const bool maxFlag = element->getIsMaxima();
 
     while (low < high)
     {
@@ -364,14 +364,10 @@ size_t SegmentedIntervalList::binarySearch(ProjectionProxy *element) const noexc
     return low < chunks.size() ? low : chunks.size() - 1;
 }
 
-void SegmentedIntervalList::add(ProjectionProxy *element)
+void SegmentedIntervalList::add(ProjectionEndpoint endpoint)
 {
-    add(element, binarySearch(element));
-}
-
-void SegmentedIntervalList::add(ProjectionProxy *element, size_t chunkIndex)
-{
-    if (chunks[chunkIndex]->add(element) == SIZE_MAX)
+    size_t chunkIndex = binarySearch(endpoint.position, endpoint.maximum);
+    if (chunks[chunkIndex]->add(endpoint) == SIZE_MAX)
     {
         auto newChunk = std::make_unique<LocalSortArray>(this);
         newChunk->initFromSplit(chunks[chunkIndex].get());
@@ -381,13 +377,13 @@ void SegmentedIntervalList::add(ProjectionProxy *element, size_t chunkIndex)
             chunks[i]->chunkListIndex = i;
         }
 
-        if (isProjectionKeyGreater(element->getCachedProjectedPosition(), element->getIsMaxima(),
+        if (isProjectionKeyGreater(endpoint.position, endpoint.maximum,
                                    chunks[chunkIndex]->getMaxPosition(), chunks[chunkIndex]->getMaxIsMaxima()))
         {
             chunkIndex++;
         }
 
-        chunks[chunkIndex]->add(element);
+        chunks[chunkIndex]->add(endpoint);
     }
 }
 

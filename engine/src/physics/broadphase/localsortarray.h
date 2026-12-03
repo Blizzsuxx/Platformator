@@ -16,7 +16,7 @@ class LocalSortArray
     LocalSortArray(const LocalSortArray &) = delete;
     LocalSortArray &operator=(const LocalSortArray &) = delete;
 
-    size_t add(platformator_detail::ProjectionProxy *element);
+    size_t add(platformator_detail::ProjectionEndpoint endpoint);
     platformator_detail::ProjectionProxy *remove(size_t index);
 
     platformator_detail::ProjectionProxy *get(size_t index)
@@ -29,7 +29,7 @@ class LocalSortArray
     }
     bool getIsMaxima(size_t index) const noexcept
     {
-        return isMaxima[index] != 0;
+        return isMaxima[index];
     }
     float getMinPosition() const noexcept
     {
@@ -41,15 +41,15 @@ class LocalSortArray
     }
     bool getMaxIsMaxima() const noexcept
     {
-        return isMaxima[size - 1] != 0;
+        return isMaxima[size - 1];
     }
     void setPosition(size_t index, float pos) noexcept
     {
         positions[index] = pos;
     }
-    void appendSorted(platformator_detail::ProjectionProxy *proxy) noexcept
+    void appendSorted(platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
-        placeEndpoint(size++, {proxy, proxy->getCachedProjectedPosition(), proxy->getIsMaxima()});
+        placeEndpoint(size++, endpoint);
     }
     size_t getSize() const
     {
@@ -104,36 +104,31 @@ class LocalSortArray
     LocalSortArray *tryMergeWithRightChunk();
 
   private:
-    struct Slot
-    {
-        platformator_detail::ProjectionProxy *proxy;
-        float position;
-        uint8_t maximum;
-    };
-
-    Slot readSlot(size_t index) const noexcept
+    platformator_detail::ProjectionEndpoint readSlot(size_t index) const noexcept
     {
         return {array[index], positions[index], isMaxima[index]};
     }
-    Slot readSlot(size_t index, platformator_detail::ProjectionProxy *proxy) const noexcept
+    platformator_detail::ProjectionEndpoint readSlot(size_t index,
+                                                     platformator_detail::ProjectionProxy *proxy) const noexcept
     {
         assert(array[index] == proxy);
         return {proxy, positions[index], isMaxima[index]};
     }
-    void writeSlot(size_t index, Slot slot) noexcept
+    void writeSlot(size_t index, platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
-        array[index] = slot.proxy;
-        positions[index] = slot.position;
-        isMaxima[index] = slot.maximum;
-        slot.proxy->setChunkIndex(index);
+        array[index] = endpoint.proxy;
+        positions[index] = endpoint.position;
+        isMaxima[index] = endpoint.maximum;
+        endpoint.proxy->setChunkIndex(index);
     }
-    void placeEndpoint(size_t index, Slot slot) noexcept
+    void placeEndpoint(size_t index, platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
-        writeSlot(index, slot);
-        slot.proxy->setChunkLocation(this, index);
+        writeSlot(index, endpoint);
+        endpoint.proxy->setChunkLocation(this, index);
     }
     void copyEndpointsFrom(const LocalSortArray &source, size_t sourceStart, size_t count, size_t destination) noexcept;
-    void swapSlots(size_t index, Slot left, LocalSortArray &other, size_t otherIndex, Slot right) noexcept
+    void swapSlots(size_t index, platformator_detail::ProjectionEndpoint left, LocalSortArray &other,
+                   size_t otherIndex, platformator_detail::ProjectionEndpoint right) noexcept
     {
         if (this == &other)
         {
@@ -150,10 +145,10 @@ class LocalSortArray
     size_t logInvalidFind();
     size_t binarySearch(float pos, bool maxFlag) const noexcept;
 
-    // Cache-line-aligned SoA keys eliminate pointer chasing during binary search and interval repair.
+    // Store the sort keys contiguously for binary search and interval repair.
     static_assert(MAX_CHUNK_SIZE <= platformator_detail::ProjectionProxy::INVALID_CHUNK_INDEX);
     alignas(64) float positions[MAX_CHUNK_SIZE];
-    uint8_t isMaxima[MAX_CHUNK_SIZE];
+    bool isMaxima[MAX_CHUNK_SIZE];
     platformator_detail::ProjectionProxy *array[MAX_CHUNK_SIZE];
     size_t size;
     size_t chunkListIndex = SIZE_MAX;
@@ -162,7 +157,7 @@ class LocalSortArray
     // (minima within this chunk or left, maxima in a chunk to the right).
     FlatPointerSet<Collider> checkpoints;
     // Defensive cancellation set for standalone LocalSortArray callers/tests where a remove can
-    // precede its matching add across a chunk boundary (AABB::repairAxis avoids this by moving the
+    // precede its matching add across a chunk boundary (SegmentedIntervalList::repair moves the
     // leading endpoint first).
     FlatPointerSet<Collider> pendingCheckpointRemovals;
 

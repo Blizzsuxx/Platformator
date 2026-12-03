@@ -654,12 +654,12 @@ void testLocalSortArrayFullChunkPolarity()
     std::vector<platformator_detail::ProjectionProxy> endpoints;
     endpoints.reserve(MAX_CHUNK_SIZE);
     for (size_t index = 0; index < MAX_CHUNK_SIZE; ++index)
+        endpoints.emplace_back(&collider);
+    for (size_t index = endpoints.size(); index > 0; --index)
     {
-        auto &endpoint = endpoints.emplace_back(&collider, index % 2 != 0, false);
-        endpoint.setCachedProjectedPosition(static_cast<float>(index / 2));
+        const size_t endpoint = index - 1;
+        left.add({&endpoints[endpoint], static_cast<float>(endpoint / 2), static_cast<uint8_t>(endpoint % 2)});
     }
-    for (auto it = endpoints.rbegin(); it != endpoints.rend(); ++it)
-        left.add(&*it);
 
     const auto check = [&](LocalSortArray &chunk, size_t start, size_t end) {
         require(chunk.getSize() == end - start, "Unexpected endpoint chunk size");
@@ -667,8 +667,8 @@ void testLocalSortArrayFullChunkPolarity()
         {
             auto &endpoint = endpoints[index];
             const size_t slot = index - start;
-            require(chunk.get(slot) == &endpoint && chunk.getPosition(slot) == endpoint.getCachedProjectedPosition() &&
-                        chunk.getIsMaxima(slot) == endpoint.getIsMaxima() && endpoint.getChunkIndex() == slot &&
+            require(chunk.get(slot) == &endpoint && chunk.getPosition(slot) == static_cast<float>(index / 2) &&
+                        chunk.getIsMaxima(slot) == (index % 2 != 0) && endpoint.getChunkIndex() == slot &&
                         endpoint.getChunk() == &chunk,
                     "Endpoint key, polarity and chunk membership must stay in sync");
         }
@@ -676,7 +676,7 @@ void testLocalSortArrayFullChunkPolarity()
     check(left, 0, MAX_CHUNK_SIZE);
     require(left.remove(0) == &endpoints[0], "Removing the first slot must return its endpoint");
     check(left, 1, MAX_CHUNK_SIZE);
-    left.add(&endpoints[0]);
+    left.add({&endpoints[0], 0.0f, false});
     check(left, 0, MAX_CHUNK_SIZE);
 
     LocalSortArray right(&owner);

@@ -5,20 +5,19 @@
 
 namespace
 {
-bool proxySortLess(platformator_detail::ProjectionProxy *a, platformator_detail::ProjectionProxy *b) noexcept
+bool endpointSortLess(const platformator_detail::ProjectionEndpoint &a,
+                      const platformator_detail::ProjectionEndpoint &b) noexcept
 {
-    const float posA = a->getCachedProjectedPosition();
-    const float posB = b->getCachedProjectedPosition();
-    if (posA != posB)
+    if (a.position != b.position)
     {
-        return posA < posB;
+        return a.position < b.position;
     }
-    if (a->getIsMaxima() != b->getIsMaxima())
+    if (a.maximum != b.maximum)
     {
-        return !a->getIsMaxima();
+        return !a.maximum;
     }
-    const Collider *colA = a->getCollider();
-    const Collider *colB = b->getCollider();
+    const Collider *colA = a.proxy->getCollider();
+    const Collider *colB = b.proxy->getCollider();
     const uint32_t slotA = colA->getHandle().slot;
     const uint32_t slotB = colB->getHandle().slot;
     if (slotA != slotB)
@@ -51,8 +50,14 @@ void AABB::add(Collider *element)
     {
         return;
     }
-    intervalListX.add(&binding->xBinding);
-    intervalListY.add(&binding->yBinding);
+    addBinding(*binding);
+}
+
+void AABB::addBinding(ColliderBinding &binding)
+{
+    const Collider *collider = binding.collider;
+    intervalListX.add(binding.xBinding, collider->getFatMinX(), collider->getFatMaxX());
+    intervalListY.add(binding.yBinding, collider->getFatMinY(), collider->getFatMaxY());
 }
 
 void AABB::addBatch(const std::vector<Collider *> &colliders)
@@ -80,29 +85,30 @@ void AABB::addBatch(const std::vector<Collider *> &colliders)
 
     if (wasEmpty)
     {
-        std::vector<platformator_detail::ProjectionProxy *> xProxies;
-        std::vector<platformator_detail::ProjectionProxy *> yProxies;
-        xProxies.reserve(added.size() * 2);
-        yProxies.reserve(added.size() * 2);
+        std::vector<platformator_detail::ProjectionEndpoint> endpoints;
+        endpoints.reserve(added.size() * 2);
         for (ColliderBinding *binding : added)
         {
-            xProxies.push_back(&binding->xBinding.minProxy);
-            xProxies.push_back(&binding->xBinding.maxProxy);
-            yProxies.push_back(&binding->yBinding.minProxy);
-            yProxies.push_back(&binding->yBinding.maxProxy);
+            endpoints.push_back({&binding->xBinding.minProxy, binding->collider->getFatMinX(), false});
+            endpoints.push_back({&binding->xBinding.maxProxy, binding->collider->getFatMaxX(), true});
         }
+        std::sort(endpoints.begin(), endpoints.end(), endpointSortLess);
+        intervalListX.addBulkEmpty(endpoints);
 
-        std::sort(xProxies.begin(), xProxies.end(), proxySortLess);
-        intervalListX.addBulkEmpty(xProxies);
-        std::sort(yProxies.begin(), yProxies.end(), proxySortLess);
-        intervalListY.addBulkEmpty(yProxies);
+        endpoints.clear();
+        for (ColliderBinding *binding : added)
+        {
+            endpoints.push_back({&binding->yBinding.minProxy, binding->collider->getFatMinY(), false});
+            endpoints.push_back({&binding->yBinding.maxProxy, binding->collider->getFatMaxY(), true});
+        }
+        std::sort(endpoints.begin(), endpoints.end(), endpointSortLess);
+        intervalListY.addBulkEmpty(endpoints);
     }
     else
     {
         for (ColliderBinding *binding : added)
         {
-            intervalListX.add(&binding->xBinding);
-            intervalListY.add(&binding->yBinding);
+            addBinding(*binding);
         }
     }
 }
@@ -216,44 +222,11 @@ void AABB::repair(Collider *element)
     repair(binding);
 }
 
-void AABB::repairAxis(SegmentedIntervalList &list, platformator_detail::ProjectionAxisBinding &axisBinding)
-{
-    const float oldMin = axisBinding.minProxy.getCachedProjectedPosition();
-    const float newMin = axisBinding.minProxy.getProjectedPosition();
-    const float oldMax = axisBinding.maxProxy.getCachedProjectedPosition();
-    const float newMax = axisBinding.maxProxy.getProjectedPosition();
-    const bool minChanged = newMin != oldMin;
-    const bool maxChanged = newMax != oldMax;
-    if (!minChanged && !maxChanged)
-    {
-        return;
-    }
-
-    const auto move = [&](platformator_detail::ProjectionProxy &proxy, float position) {
-        proxy.setCachedProjectedPosition(position);
-        list.repairProjection(&proxy);
-    };
-
-    // Move the leading endpoint first so fast motion never inverts [min, max] mid-repair.
-    if (newMax > oldMax)
-    {
-        move(axisBinding.maxProxy, newMax);
-        if (minChanged)
-            move(axisBinding.minProxy, newMin);
-    }
-    else
-    {
-        if (minChanged)
-            move(axisBinding.minProxy, newMin);
-        if (maxChanged)
-            move(axisBinding.maxProxy, newMax);
-    }
-}
-
 void AABB::repair(ColliderBinding *binding)
 {
-    repairAxis(intervalListX, binding->xBinding);
-    repairAxis(intervalListY, binding->yBinding);
+    const Collider *collider = binding->collider;
+    intervalListX.repair(binding->xBinding, collider->getFatMinX(), collider->getFatMaxX());
+    intervalListY.repair(binding->yBinding, collider->getFatMinY(), collider->getFatMaxY());
 }
 
 AABB::ColliderBinding *AABB::getBinding(Collider *element)

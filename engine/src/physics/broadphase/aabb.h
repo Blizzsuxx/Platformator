@@ -25,7 +25,7 @@ class AABB
         bool pendingRemoval = false;
 
         explicit ColliderBinding(Collider *collider) noexcept
-            : collider(collider), xBinding(collider, false), yBinding(collider, true)
+            : collider(collider), xBinding(collider), yBinding(collider)
         {
         }
     };
@@ -71,7 +71,7 @@ class AABB
   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
-    void repairAxis(SegmentedIntervalList &list, platformator_detail::ProjectionAxisBinding &axisBinding);
+    void addBinding(ColliderBinding &binding);
     void clearAllMatchedBindings(std::vector<ColliderBinding *> &matched);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
     void axisOverlapBegin(Collider *colliderA, Collider *colliderB);

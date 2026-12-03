@@ -21,7 +21,7 @@ void LocalSortArray::initFromSplit(LocalSortArray *other)
     {
         checkpoints = other->checkpoints;
         // Walking backwards can insert at most one checkpoint per maximum endpoint.
-        const auto maxima = std::count(other->isMaxima + splitIndex, other->isMaxima + oldSize, 1);
+        const auto maxima = std::count(other->isMaxima + splitIndex, other->isMaxima + oldSize, true);
         other->checkpoints.reserve(other->checkpoints.size() + static_cast<size_t>(maxima));
     }
 
@@ -77,21 +77,19 @@ void LocalSortArray::initFromSplit(LocalSortArray *other)
     }
 }
 
-size_t LocalSortArray::add(platformator_detail::ProjectionProxy *element)
+size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint)
 {
     if (size == MAX_CHUNK_SIZE)
     {
         return SIZE_MAX;
     }
 
-    const float pos = element->getCachedProjectedPosition();
-    const bool maxFlag = element->getIsMaxima();
-    const size_t index = binarySearch(pos, maxFlag);
+    const size_t index = binarySearch(endpoint.position, endpoint.maximum);
     for (size_t i = size; i > index; i--)
     {
         writeSlot(i, readSlot(i - 1));
     }
-    placeEndpoint(index, {element, pos, maxFlag});
+    placeEndpoint(index, endpoint);
     size++;
 
     return index;
@@ -142,7 +140,7 @@ size_t LocalSortArray::binarySearch(float pos, bool maxFlag) const noexcept
     while (low < high)
     {
         const size_t mid = low + ((high - low) >> 1);
-        if (platformator_detail::isProjectionKeyLess(positions[mid], isMaxima[mid] != 0, pos, maxFlag))
+        if (platformator_detail::isProjectionKeyLess(positions[mid], isMaxima[mid], pos, maxFlag))
         {
             low = mid + 1;
         }

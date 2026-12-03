@@ -17,10 +17,10 @@ class SegmentedIntervalList
 
     void clear();
     void resetToEmpty();
-    void add(platformator_detail::ProjectionAxisBinding *binding);
-    void addBulkEmpty(const std::vector<platformator_detail::ProjectionProxy *> &sortedProxies);
+    void add(platformator_detail::ProjectionAxisBinding &binding, float min, float max);
+    void addBulkEmpty(const std::vector<platformator_detail::ProjectionEndpoint> &sortedEndpoints);
     void remove(platformator_detail::ProjectionAxisBinding *binding);
-    void repairProjection(platformator_detail::ProjectionProxy *projection);
+    void repair(platformator_detail::ProjectionAxisBinding &binding, float newMin, float newMax);
 
     bool getIsPrimary() const
     {
@@ -101,18 +101,16 @@ class SegmentedIntervalList
                                      platformator_detail::ProjectionProxy *upperProjection, size_t upperIndexInsideChunk,
                                      EmitFn &&emit);
 
-    size_t binarySearch(platformator_detail::ProjectionProxy *element) const noexcept;
+    size_t binarySearch(float pos, bool maxFlag) const noexcept;
     std::pair<LocalSortArray *, size_t> find(platformator_detail::ProjectionProxy *element);
 
-    void add(platformator_detail::ProjectionProxy *element);
-    void add(platformator_detail::ProjectionProxy *element, size_t chunkIndex);
+    void add(platformator_detail::ProjectionEndpoint endpoint);
     void remove(platformator_detail::ProjectionProxy *element);
     void remove(LocalSortArray *array, size_t index);
     std::pair<LocalSortArray *, size_t> getPreviousIndex(LocalSortArray *chunk, size_t index) const;
     std::pair<LocalSortArray *, size_t> getNextIndex(LocalSortArray *chunk, size_t index) const;
 
-    void repairProjectionFromIndexInternal(platformator_detail::ProjectionProxy *projection, LocalSortArray *chunk,
-                                           size_t arrayIndex);
+    void repairProjection(platformator_detail::ProjectionProxy *projection, float position);
     void swap(LocalSortArray *leftChunk, platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
               LocalSortArray *rightChunk, platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
 

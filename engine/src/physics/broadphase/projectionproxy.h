@@ -55,9 +55,7 @@ class ProjectionProxy
   public:
     static constexpr uint8_t INVALID_CHUNK_INDEX = 0xFFu;
 
-    ProjectionProxy(Collider *collider, bool isMaxima, bool isYAxis) noexcept
-        : collider(collider), chunk(nullptr), cachedProjectedPosition(readCurrentPosition(collider, isMaxima, isYAxis)),
-          chunkIndex(INVALID_CHUNK_INDEX), isMaxima(isMaxima), isYAxis(isYAxis)
+    explicit ProjectionProxy(Collider *collider) noexcept : collider(collider)
     {
     }
 
@@ -70,28 +68,10 @@ class ProjectionProxy
         return chunkIndex == INVALID_CHUNK_INDEX ? SIZE_MAX : static_cast<size_t>(chunkIndex);
     }
 
-    void setCachedProjectedPosition(float position) noexcept
-    {
-        cachedProjectedPosition = position;
-    }
-
     Collider *getCollider() const noexcept
     {
         return collider;
     }
-    float getProjectedPosition() const noexcept
-    {
-        return readCurrentPosition(collider, isMaxima, isYAxis);
-    }
-    bool getIsMaxima() const noexcept
-    {
-        return isMaxima;
-    }
-    float getCachedProjectedPosition() const noexcept
-    {
-        return cachedProjectedPosition;
-    }
-
   private:
     friend class ::LocalSortArray;
 
@@ -105,21 +85,16 @@ class ProjectionProxy
         chunkIndex = static_cast<uint8_t>(index);
     }
 
-    static float readCurrentPosition(const Collider *collider, bool maxima, bool yAxis) noexcept
-    {
-        if (yAxis)
-        {
-            return maxima ? collider->getFatMaxY() : collider->getFatMinY();
-        }
-        return maxima ? collider->getFatMaxX() : collider->getFatMinX();
-    }
-
     Collider *collider;
-    LocalSortArray *chunk;
-    float cachedProjectedPosition;
-    uint8_t chunkIndex;
-    bool isMaxima;
-    bool isYAxis;
+    LocalSortArray *chunk = nullptr;
+    uint8_t chunkIndex = INVALID_CHUNK_INDEX;
+};
+
+struct ProjectionEndpoint
+{
+    ProjectionProxy *proxy;
+    float position;
+    bool maximum;
 };
 
 struct ProjectionAxisBinding
@@ -127,8 +102,7 @@ struct ProjectionAxisBinding
     ProjectionProxy minProxy;
     ProjectionProxy maxProxy;
 
-    ProjectionAxisBinding(Collider *collider, bool isYAxis) noexcept
-        : minProxy(collider, false, isYAxis), maxProxy(collider, true, isYAxis)
+    explicit ProjectionAxisBinding(Collider *collider) noexcept : minProxy(collider), maxProxy(collider)
     {
     }
 };

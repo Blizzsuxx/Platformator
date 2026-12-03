@@ -103,12 +103,12 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<ProjectionEndpoint> &
 
     for (const auto &chunk : chunks)
     {
-        ProjectionProxy **arr = chunk->getArray();
         const size_t sz = chunk->getSize();
         for (size_t i = 0; i < sz; ++i)
         {
-            Collider *collider = arr[i]->getCollider();
-            if (!chunk->getIsMaxima(i))
+            const auto &endpoint = chunk->getEndpoint(i);
+            Collider *collider = endpoint.proxy->getCollider();
+            if (!endpoint.maximum)
             {
                 for (Collider *other : active)
                 {
@@ -303,7 +303,7 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy *projection, float 
         if (isProjectionKeyGreater(previousChunk->getPosition(previousIndex), previousChunk->getIsMaxima(previousIndex),
                                    pos, maxFlag))
         {
-            swap(previousChunk, previousChunk->get(previousIndex), previousIndex, chunk, projection, arrayIndex);
+            swap(previousChunk, previousIndex, chunk, arrayIndex);
             chunk = previousChunk;
             arrayIndex = previousIndex;
             movedLeft = true;
@@ -328,7 +328,7 @@ void SegmentedIntervalList::repairProjection(ProjectionProxy *projection, float 
 
         if (isProjectionKeyGreater(pos, maxFlag, nextChunk->getPosition(nextIndex), nextChunk->getIsMaxima(nextIndex)))
         {
-            swap(chunk, projection, arrayIndex, nextChunk, nextChunk->get(nextIndex), nextIndex);
+            swap(chunk, arrayIndex, nextChunk, nextIndex);
             chunk = nextChunk;
             arrayIndex = nextIndex;
             continue;
@@ -456,18 +456,18 @@ std::pair<LocalSortArray *, size_t> SegmentedIntervalList::find(ProjectionProxy 
     return {nullptr, SIZE_MAX};
 }
 
-void SegmentedIntervalList::swap(LocalSortArray *leftChunk, ProjectionProxy *leftProxy, size_t leftProxyIndex,
-                                 LocalSortArray *rightChunk, ProjectionProxy *rightProxy, size_t rightProxyIndex)
+void SegmentedIntervalList::swap(LocalSortArray *leftChunk, size_t leftIndex, LocalSortArray *rightChunk,
+                                size_t rightIndex)
 {
-    const auto left = leftChunk->readSlot(leftProxyIndex, leftProxy);
-    const auto right = rightChunk->readSlot(rightProxyIndex, rightProxy);
-    leftChunk->swapSlots(leftProxyIndex, left, *rightChunk, rightProxyIndex, right);
+    const auto left = leftChunk->getEndpoint(leftIndex);
+    const auto right = rightChunk->getEndpoint(rightIndex);
+    leftChunk->swapSlots(leftIndex, left, *rightChunk, rightIndex, right);
 
     const bool changesOverlap = left.maximum != right.maximum;
     const bool updateCheckpoints = leftChunk != rightChunk && isPrimary;
     const bool needsColliders = changesOverlap || updateCheckpoints;
-    Collider *colliderA = needsColliders ? leftProxy->getCollider() : nullptr;
-    Collider *colliderB = needsColliders ? rightProxy->getCollider() : nullptr;
+    Collider *colliderA = needsColliders ? left.proxy->getCollider() : nullptr;
+    Collider *colliderB = needsColliders ? right.proxy->getCollider() : nullptr;
 
     if (updateCheckpoints)
     {
@@ -499,16 +499,16 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
     LocalSortArray *lowerChunk = lowerProjection->getChunk();
     LocalSortArray *upperChunk = upperProjection->getChunk();
     Collider *collider = lowerProjection->getCollider();
-    ProjectionProxy **lowerArr = lowerChunk->getArray();
     const size_t lowerSz = lowerChunk->getSize();
 
     if (lowerChunk == upperChunk)
     {
         for (size_t i = lowerIndexInsideChunk + 1; i < upperIndexInsideChunk; ++i)
         {
-            if (lowerChunk->getIsMaxima(i))
+            const auto &endpoint = lowerChunk->getEndpoint(i);
+            if (endpoint.maximum)
             {
-                emit(collider, lowerArr[i]->getCollider());
+                emit(collider, endpoint.proxy->getCollider());
             }
         }
 
@@ -529,8 +529,9 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
 
         for (size_t i = upperIndexInsideChunk + 1; i < lowerSz; ++i)
         {
-            Collider *other = lowerArr[i]->getCollider();
-            if (!lowerChunk->getIsMaxima(i))
+            const auto &endpoint = lowerChunk->getEndpoint(i);
+            Collider *other = endpoint.proxy->getCollider();
+            if (!endpoint.maximum)
             {
                 openMinimaAfterUpper[openCount++] = other;
             }
@@ -579,32 +580,33 @@ void SegmentedIntervalList::processProjectionCollisions(ProjectionProxy *lowerPr
 
     for (size_t i = lowerIndexInsideChunk + 1; i < lowerSz; ++i)
     {
-        if (lowerChunk->getIsMaxima(i))
+        const auto &endpoint = lowerChunk->getEndpoint(i);
+        if (endpoint.maximum)
         {
-            emit(collider, lowerArr[i]->getCollider());
+            emit(collider, endpoint.proxy->getCollider());
         }
     }
 
     for (LocalSortArray *currentChunk = lowerChunk->getRightChunk();
          currentChunk != nullptr && currentChunk != upperChunk; currentChunk = currentChunk->getRightChunk())
     {
-        ProjectionProxy **chunkArr = currentChunk->getArray();
         const size_t chunkSz = currentChunk->getSize();
         for (size_t i = 0; i < chunkSz; ++i)
         {
-            if (!currentChunk->getIsMaxima(i))
+            const auto &endpoint = currentChunk->getEndpoint(i);
+            if (!endpoint.maximum)
             {
-                emit(collider, chunkArr[i]->getCollider());
+                emit(collider, endpoint.proxy->getCollider());
             }
         }
     }
 
-    ProjectionProxy **upperArr = upperChunk->getArray();
     for (size_t i = 0; i < upperIndexInsideChunk; ++i)
     {
-        if (!upperChunk->getIsMaxima(i))
+        const auto &endpoint = upperChunk->getEndpoint(i);
+        if (!endpoint.maximum)
         {
-            emit(collider, upperArr[i]->getCollider());
+            emit(collider, endpoint.proxy->getCollider());
         }
     }
 }

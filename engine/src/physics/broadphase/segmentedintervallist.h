@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -76,15 +77,15 @@ class SegmentedIntervalList
              chunk != nullptr && chunk->getSize() > 0 && chunk->getMinPosition() <= maxCoord;
              chunk = chunk->getRightChunk())
         {
-            platformator_detail::ProjectionProxy **arr = chunk->getArray();
             const size_t sz = chunk->getSize();
             for (size_t i = 0; i < sz; ++i)
             {
-                if (chunk->getPosition(i) > maxCoord)
+                const auto &endpoint = chunk->getEndpoint(i);
+                if (endpoint.position > maxCoord)
                     return;
-                if (!chunk->getIsMaxima(i))
+                if (!endpoint.maximum)
                 {
-                    if (Collider *collider = arr[i]->getCollider())
+                    if (Collider *collider = endpoint.proxy->getCollider())
                         visitor(collider);
                 }
             }
@@ -111,8 +112,7 @@ class SegmentedIntervalList
     std::pair<LocalSortArray *, size_t> getNextIndex(LocalSortArray *chunk, size_t index) const;
 
     void repairProjection(platformator_detail::ProjectionProxy *projection, float position);
-    void swap(LocalSortArray *leftChunk, platformator_detail::ProjectionProxy *leftProxy, size_t leftProxyIndex,
-              LocalSortArray *rightChunk, platformator_detail::ProjectionProxy *rightProxy, size_t rightProxyIndex);
+    void swap(LocalSortArray *leftChunk, size_t leftIndex, LocalSortArray *rightChunk, size_t rightIndex);
 
     void eraseChunkFromList(LocalSortArray *target);
 

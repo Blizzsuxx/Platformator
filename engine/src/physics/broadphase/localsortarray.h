@@ -1,8 +1,5 @@
 #pragma once
 
-#include <cassert>
-#include <cstdint>
-
 #include "core/constants.h"
 #include "core/flatset.h"
 #include "physics/broadphase/projectionproxy.h"
@@ -21,31 +18,35 @@ class LocalSortArray
 
     platformator_detail::ProjectionProxy *get(size_t index)
     {
-        return array[index];
+        return endpoints[index].proxy;
+    }
+    const platformator_detail::ProjectionEndpoint &getEndpoint(size_t index) const noexcept
+    {
+        return endpoints[index];
     }
     float getPosition(size_t index) const noexcept
     {
-        return positions[index];
+        return endpoints[index].position;
     }
     bool getIsMaxima(size_t index) const noexcept
     {
-        return isMaxima[index];
+        return endpoints[index].maximum;
     }
     float getMinPosition() const noexcept
     {
-        return positions[0];
+        return endpoints[0].position;
     }
     float getMaxPosition() const noexcept
     {
-        return positions[size - 1];
+        return endpoints[size - 1].position;
     }
     bool getMaxIsMaxima() const noexcept
     {
-        return isMaxima[size - 1];
+        return endpoints[size - 1].maximum;
     }
     void setPosition(size_t index, float pos) noexcept
     {
-        positions[index] = pos;
+        endpoints[index].position = pos;
     }
     void appendSorted(platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
@@ -54,10 +55,6 @@ class LocalSortArray
     size_t getSize() const
     {
         return size;
-    }
-    platformator_detail::ProjectionProxy **getArray()
-    {
-        return array;
     }
     void clear()
     {
@@ -75,7 +72,7 @@ class LocalSortArray
     size_t find(platformator_detail::ProjectionProxy *element)
     {
         const size_t cachedIndex = element->getChunkIndex();
-        if (cachedIndex < size && array[cachedIndex] == element)
+        if (cachedIndex < size && endpoints[cachedIndex].proxy == element)
         {
             return cachedIndex;
         }
@@ -104,26 +101,14 @@ class LocalSortArray
     LocalSortArray *tryMergeWithRightChunk();
 
   private:
-    platformator_detail::ProjectionEndpoint readSlot(size_t index) const noexcept
-    {
-        return {array[index], positions[index], isMaxima[index]};
-    }
-    platformator_detail::ProjectionEndpoint readSlot(size_t index,
-                                                     platformator_detail::ProjectionProxy *proxy) const noexcept
-    {
-        assert(array[index] == proxy);
-        return {proxy, positions[index], isMaxima[index]};
-    }
     void writeSlot(size_t index, platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
-        array[index] = endpoint.proxy;
-        positions[index] = endpoint.position;
-        isMaxima[index] = endpoint.maximum;
+        endpoints[index] = endpoint;
         endpoint.proxy->setChunkIndex(index);
     }
     void placeEndpoint(size_t index, platformator_detail::ProjectionEndpoint endpoint) noexcept
     {
-        writeSlot(index, endpoint);
+        endpoints[index] = endpoint;
         endpoint.proxy->setChunkLocation(this, index);
     }
     void copyEndpointsFrom(const LocalSortArray &source, size_t sourceStart, size_t count, size_t destination) noexcept;
@@ -145,11 +130,7 @@ class LocalSortArray
     size_t logInvalidFind();
     size_t binarySearch(float pos, bool maxFlag) const noexcept;
 
-    // Store the sort keys contiguously for binary search and interval repair.
-    static_assert(MAX_CHUNK_SIZE <= platformator_detail::ProjectionProxy::INVALID_CHUNK_INDEX);
-    alignas(64) float positions[MAX_CHUNK_SIZE];
-    bool isMaxima[MAX_CHUNK_SIZE];
-    platformator_detail::ProjectionProxy *array[MAX_CHUNK_SIZE];
+    alignas(64) platformator_detail::ProjectionEndpoint endpoints[MAX_CHUNK_SIZE];
     size_t size;
     size_t chunkListIndex = SIZE_MAX;
 

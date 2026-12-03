@@ -21,10 +21,6 @@ public:
     return endpoints[index];
   }
   const platformator_detail::ProjectionEndpoint &
-  getFirstEndpoint() const noexcept {
-    return endpoints[0];
-  }
-  const platformator_detail::ProjectionEndpoint &
   getLastEndpoint() const noexcept {
     return endpoints[size - 1];
   }

@@ -14,8 +14,6 @@ public:
   SegmentedIntervalList(const SegmentedIntervalList &) = delete;
   SegmentedIntervalList &operator=(const SegmentedIntervalList &) = delete;
 
-  void clear();
-  void resetToEmpty();
   void add(platformator_detail::ProjectionAxisBinding &binding, float min,
            float max);
   void addBulkEmpty(const std::vector<platformator_detail::ProjectionEndpoint>
@@ -30,10 +28,9 @@ public:
   }
   size_t getChunkCount() const { return chunks.size(); }
 
-  // Primary-axis candidate superset query: relies on
-  // leftChunk->getCheckpoints() (maintained only when isPrimary == true) and
-  // may visit non-overlapping intervals in startChunk; callers must re-test
-  // exact AABB overlap.
+  // The checkpoint of the chunk preceding the scan supplies intervals that
+  // started earlier. The visitor receives primary-axis candidates, which the
+  // caller must check for exact AABB overlap.
   template <typename Visitor>
   void forEachOverlappingInterval(float minCoord, float maxCoord,
                                   Visitor &&visitor) const {
@@ -80,6 +77,12 @@ public:
 
 private:
   friend class AABB;
+
+  void clearForTeardown() noexcept;
+
+  // Retains an empty chunk for reuse. AABB must discard the old bindings,
+  // whose proxies still reference their previous locations.
+  void resetToEmpty();
 
   static constexpr size_t BULK_CHUNK_FILL = 24;
 

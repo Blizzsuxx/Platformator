@@ -132,7 +132,7 @@ void SegmentedIntervalList::remove(ProjectionAxisBinding &binding) {
   removeEndpoint(binding.maxProxy);
 }
 
-void SegmentedIntervalList::clear() { chunks.clear(); }
+void SegmentedIntervalList::clearForTeardown() noexcept { chunks.clear(); }
 
 void SegmentedIntervalList::resetToEmpty() {
   if (chunks.empty()) {

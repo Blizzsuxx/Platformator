@@ -36,8 +36,8 @@ AABB::AABB(Grid *owner)
 
 AABB::~AABB()
 {
-    intervalListX.clear();
-    intervalListY.clear();
+    intervalListX.clearForTeardown();
+    intervalListY.clearForTeardown();
     bindingMap.forEach([this](Collider *, ColliderBinding *binding) { bindingPool.destroy(binding); });
     bindingMap.clearAndRelease();
     bindingPool.clear();

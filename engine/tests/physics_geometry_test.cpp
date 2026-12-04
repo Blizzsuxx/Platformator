@@ -195,6 +195,24 @@ void unchangedProperties()
     require(circle->getIsQueuedForSync(), "A changed finite circle offset queues geometry");
 }
 
+void retiredBodyDoesNotChangeReplacementBounds()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(DYNAMIC, false);
+    auto *box = object->getComponent<BoxCollider>();
+    auto *original = object->getComponent<Rigidbody>();
+    runtime.simulateFrame(dt);
+
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        object->addComponent<Rigidbody>(DYNAMIC, false);
+        original->setBodyType(STATIC);
+        box->setWidth(24);
+    });
+
+    require(box->hasNonStaticRigidbody() && box->getFatMaxX() > box->getTightMaxX(),
+            "Changing a retired body type must preserve the dynamic replacement's broadphase margin");
+}
+
 void largeCoordinateBoxClipping()
 {
     platformator::Runtime runtime(physicsOnly());
@@ -287,6 +305,7 @@ int main()
         exactCornerToCornerContact();
         parameters();
         unchangedProperties();
+        retiredBodyDoesNotChangeReplacementBounds();
         largeCoordinateBoxClipping();
         changedShapeWakesBody(true);
         changedShapeWakesBody(false);

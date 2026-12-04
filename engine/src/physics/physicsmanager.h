@@ -85,12 +85,7 @@ public:
         return contactPairs;
     }
 
-    void addRigidBodyComponent(Rigidbody *rigidBodyComponent);
-    void addColliderComponent(Collider *colliderComponent);
     void queueColliderSync(Collider *colliderComponent);
-
-    void removeRigidBodyComponent(Rigidbody *rigidBodyComponent);
-    void removeColliderComponent(Collider *colliderComponent);
 
     void addPendingPhysicsEvent(const PhysicsEvent &event);
     const std::vector<PhysicsEvent> &getPendingPhysicsEvents() const;
@@ -167,6 +162,10 @@ private:
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     bool benchmarkSleepingDisabled = false;
 #endif
+    void addRigidBodyComponent(Rigidbody *rigidBodyComponent);
+    void addColliderComponent(Collider *colliderComponent);
+    void removeRigidBodyComponent(Rigidbody *rigidBodyComponent);
+    void removeColliderComponent(Collider *colliderComponent);
     void flushPendingColliderOperations();
     void queueColliderResponse(Collider *collider);
     void flushColliderResponses();

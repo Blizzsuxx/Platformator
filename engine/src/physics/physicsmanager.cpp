@@ -227,8 +227,7 @@ const std::vector<Collider *> &PhysicsManager::getColliders() const
 
 void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 {
-    if (rigidBodyComponent == nullptr || rigidBodyComponent->getIsRegisteredInPhysicsManager() ||
-        !rigidBodyComponent->getGameObject()->getActive())
+    if (rigidBodyComponent == nullptr || rigidBodyComponent->getIsRegisteredInPhysicsManager())
     {
         return;
     }
@@ -245,8 +244,7 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 
 void PhysicsManager::addColliderComponent(Collider *colliderComponent)
 {
-    if (colliderComponent == nullptr || colliderComponent->getIsRegisteredInPhysicsManager() ||
-        !colliderComponent->getGameObject()->getActive())
+    if (colliderComponent == nullptr || colliderComponent->getIsRegisteredInPhysicsManager())
     {
         return;
     }

@@ -522,9 +522,6 @@ void GameManager::setComponentSystemsRegistration(Component *component, bool reg
         }
         break;
     }
-    case ComponentType::COLLIDER:
-    case ComponentType::RIGID_BODY:
-        break;
     case ComponentType::SPRITE:
         if (registered)
             window->addSpriteComponent(static_cast<Sprite *>(component));

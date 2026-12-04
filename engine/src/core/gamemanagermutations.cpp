@@ -163,16 +163,18 @@ bool GameManager::reconcilePhysicsRegistration(Component *component, bool regist
             physicsManager->removeColliderComponent(static_cast<Collider *>(component));
         // Collision dispatch can use the new binding. The receiving script keeps its own eligibility.
         component->callbackEligible = registered;
-        return true;
+        break;
     case RIGID_BODY:
         if (registered)
             physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
         else
             physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
-        return true;
+        break;
     default:
         return false;
     }
+    component->systemsRegistered = registered;
+    return true;
 }
 
 void GameManager::reconcilePhysicsBeforeStep()

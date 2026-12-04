@@ -131,11 +131,6 @@ class Collider : public Component
     void scheduleSync();
     void invalidateResponse();
 
-    bool getIsQueuedForRemove() const
-    {
-        return gridQueueIndex != INVALID_INDEX && !getIsRegisteredInPhysicsManager();
-    }
-
     void prepareSync();
     uint64_t getStateVersion() const
     {
@@ -159,11 +154,6 @@ class Collider : public Component
     bool getIsRegisteredInPhysicsManager() const
     {
         return physicsManagerIndex != INVALID_INDEX;
-    }
-    bool getIsOwnerActive() const noexcept
-    {
-        const auto *owner = getGameObject();
-        return owner != nullptr && owner->getActive();
     }
     bool hasNonStaticRigidbody() const noexcept
     {

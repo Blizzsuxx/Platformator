@@ -173,7 +173,7 @@ void Collider::publishTightBounds(float minX, float maxX, float minY, float maxY
     float newMaxX = maxX;
     float newMinY = minY;
     float newMaxY = maxY;
-    if (const auto *rb = attachedRigidbody; rb != nullptr && rb->getBodyType() != BodyType::STATIC)
+    if (const auto *rb = attachedRigidbody; rb != nullptr && hasNonStaticRigidbody())
     {
         const float minExtent = std::min(maxX - minX, maxY - minY);
         const float maxExtent = std::max(maxX - minX, maxY - minY);

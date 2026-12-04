@@ -261,7 +261,7 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
     initialize();
     if (auto *object = getGameObject())
     {
-        if (auto *collider = object->getComponent<Collider>())
+        if (auto *collider = object->getComponent<Collider>(); collider && collider->getAttachedRigidbody() == this)
         {
             const bool isStatic = bodyType == BodyType::STATIC;
             collider->setHasNonStaticRigidbody(!isStatic);

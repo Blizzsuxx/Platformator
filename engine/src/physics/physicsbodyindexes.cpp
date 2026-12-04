@@ -19,8 +19,7 @@ void PhysicsManager::cancelBodyParticipationChange(Rigidbody *body)
 void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
 {
     // Derive memberships from current physical state after queued changes coalesce.
-    const bool live =
-        body->getIsRegisteredInPhysicsManager() && !body->isRetired() && body->getGameObject()->getActive();
+    const bool live = body->getIsRegisteredInPhysicsManager();
 
     const bool awake = live && body->isAwakeDynamic();
     membership(awakeDynamicBodies, body, &Rigidbody::awakeDynamicIndex, awake);

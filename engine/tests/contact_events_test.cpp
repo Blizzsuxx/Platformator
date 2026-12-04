@@ -219,6 +219,21 @@ void retirementDuringEnter()
     require(first.enters == 1 && second.enters == 0 && first.exits == 1,
             "Retirement suppresses later Enter while cleanup Exit retains readable endpoints");
 }
+
+void colliderReplacementBeforePhysics()
+{
+    Counts first, second;
+    platformator::Runtime runtime(physicsOnly());
+    auto *a = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
+    auto *b = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
+    attach(a, first);
+    attach(b, second);
+    runtime.simulateFrame(dt);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { a->addComponent<CircleCollider>(10); });
+    require(first.enters == 2 && first.exits == 0 && second.enters == 2 && second.exits == 1,
+            "Replacement starts its contact in the same step and only the survivor receives the retired collider's Exit");
+}
+
 void eligibilityAtDelivery()
 {
     Counts first, second;
@@ -304,9 +319,14 @@ void cleanupCallbackGeometryWriteSettledImmediately()
     require(counts.enters == 1 && !runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
             "Setup must establish initial contact before cleanup mutation");
 
-    // Queue transform write on c inside cleanup onCollisionExit (dispatched inside reconcilePending):
+    struct RetireOnUpdate : test_support::Behavior
+    {
+        void update(double) override { getGameObject()->destroy(); }
+    };
+    // Retire after physics to exercise transform writes during the cleanup exit drain.
     listener->exitAction = [&] { c->setPosition({200.0f, 0.0f}); };
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) { a->destroy(); }); // step 2
+    a->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(new RetireOnUpdate);
+    runtime.simulateFrame(dt);
     require(counts.exits == 1 && runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
             "Transform write queued by cleanup collision exit must settle before the step returns");
 }
@@ -327,6 +347,7 @@ int main(int argc, char **argv)
             quiet();
             lateScript();
             retirementDuringEnter();
+            colliderReplacementBeforePhysics();
             eligibilityAtDelivery();
             cleanupFailure();
             mutationAndFailure();

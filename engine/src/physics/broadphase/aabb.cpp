@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cassert>
+#ifndef NDEBUG
+#include <unordered_set>
+#endif
 
 AABB::AABB(Grid *owner)
     : bindingPool(), bindingMap(), intervalListX(this, true),
@@ -110,6 +113,16 @@ void AABB::removeBinding(ColliderBinding &binding) {
 void AABB::removeBatch(const std::vector<Collider *> &colliders) {
   const size_t bindingCount = bindingMap.size();
   if (bindingCount >= 16 && colliders.size() == bindingCount) {
+
+#ifndef NDEBUG
+    std::unordered_set<Collider *> uniqueColliders;
+    uniqueColliders.reserve(bindingCount);
+    for (auto *collider : colliders) {
+      assert(getBinding(collider) != nullptr);
+      assert(uniqueColliders.insert(collider).second);
+    }
+#endif
+
     for (const PairKey &pair : pairsWithBothAxisOverlapping) {
       recordDelta(pair.a, pair.b, -1);
     }

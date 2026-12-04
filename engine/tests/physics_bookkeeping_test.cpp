@@ -498,7 +498,20 @@ void cancellationPreservesDeferredGridFlush(size_t workers)
     constexpr size_t deferredPairCount = 600; // Two collider operations per pair exceed the parallel queue threshold.
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    simulateWithCancelledCaller(runtime, [&] { addCancellationTriggerPairs(runtime, deferredPairCount); });
+    struct AddPairsOnUpdate : test_support::Behavior
+    {
+        void update(double) override
+        {
+            if (added)
+                return;
+            added = true;
+            addCancellationTriggerPairs(getRuntime(), deferredPairCount);
+        }
+        bool added = false;
+    };
+    runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        new AddPairsOnUpdate);
+    simulateWithCancelledCaller(runtime);
     const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
     require(physics.getGrid().getPendingNarrowPhasePairs()->size() == deferredPairCount,
             "The cancelled caller's cleanup still publishes all deferred collider pairs");

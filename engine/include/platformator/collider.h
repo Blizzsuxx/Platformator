@@ -25,7 +25,6 @@ enum ColliderFlags : uint8_t
 {
     IS_TRIGGER = 1 << 0,
     IS_REGISTERED_IN_GRID = 1 << 1,
-    IS_OWNER_ACTIVE = 1 << 2,
     HAS_NONSTATIC_RIGIDBODY = 1 << 3
 };
 
@@ -127,14 +126,14 @@ class Collider : public Component
 
     bool getIsQueuedForSync() const
     {
-        return gridQueueIndex != INVALID_INDEX && desiredInGrid && dirty;
+        return getIsRegisteredInPhysicsManager() && (responseQueued || (gridQueueIndex != INVALID_INDEX && dirty));
     }
     void scheduleSync();
     void invalidateResponse();
 
     bool getIsQueuedForRemove() const
     {
-        return gridQueueIndex != INVALID_INDEX && !desiredInGrid;
+        return gridQueueIndex != INVALID_INDEX && !getIsRegisteredInPhysicsManager();
     }
 
     void prepareSync();
@@ -163,7 +162,8 @@ class Collider : public Component
     }
     bool getIsOwnerActive() const noexcept
     {
-        return (flags & IS_OWNER_ACTIVE) != 0;
+        const auto *owner = getGameObject();
+        return owner != nullptr && owner->getActive();
     }
     bool hasNonStaticRigidbody() const noexcept
     {
@@ -195,7 +195,7 @@ class Collider : public Component
     ColliderType colliderType;
     ColliderFlags flags;
     uint8_t dirty = Geometry;
-    bool desiredInGrid = false;
+    bool responseQueued = false;
     bool fatBoundsValid = false;
     bool broadPhaseSyncNeeded = true;
     uint8_t cachedCellCount = 0;
@@ -247,8 +247,7 @@ class Collider : public Component
     enum Dirty : uint8_t
     {
         Geometry = 1,
-        Filter = 2,
-        Response = 4
+        Filter = 2
     };
 
     void markDirty(Dirty change);
@@ -256,10 +255,6 @@ class Collider : public Component
     {
         flags = static_cast<ColliderFlags>(isRegisteredInGrid ? (flags | IS_REGISTERED_IN_GRID)
                                                               : (flags & ~IS_REGISTERED_IN_GRID));
-    }
-    void setOwnerActive(bool ownerActive) noexcept
-    {
-        flags = static_cast<ColliderFlags>(ownerActive ? (flags | IS_OWNER_ACTIVE) : (flags & ~IS_OWNER_ACTIVE));
     }
     void setHasNonStaticRigidbody(bool hasNonStatic) noexcept
     {

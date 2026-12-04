@@ -9,8 +9,8 @@ bool isLiveContact(const ColliderPair *pair) noexcept
 {
     const Collider *a = pair->getObjectA();
     const Collider *b = pair->getObjectB();
-    return pair->getCollision() != nullptr && !a->isRetired() && !b->isRetired() && a->getIsOwnerActive() &&
-           b->getIsOwnerActive();
+    return pair->getCollision() != nullptr && a->getIsRegisteredInPhysicsManager() &&
+           b->getIsRegisteredInPhysicsManager();
 }
 } // namespace
 
@@ -123,6 +123,26 @@ void PhysicsManager::refreshResponse(Collider *collider)
             refreshContactParticipation(pair);
         }
     }
+}
+
+void PhysicsManager::queueColliderResponse(Collider *collider)
+{
+    if (!collider->responseQueued)
+    {
+        pendingColliderResponses.push_back(collider);
+        collider->responseQueued = true;
+    }
+}
+
+void PhysicsManager::flushColliderResponses()
+{
+    for (auto *collider : pendingColliderResponses)
+    {
+        if (collider->getIsRegisteredInPhysicsManager())
+            refreshResponse(collider);
+        collider->responseQueued = false;
+    }
+    pendingColliderResponses.clear();
 }
 
 void PhysicsManager::removePair(ColliderPair *pair)

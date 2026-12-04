@@ -48,7 +48,6 @@ Collider::Collider(GameObject *gameObject, ComponentType type, ColliderType coll
       flags(static_cast<ColliderFlags>(0)), collisionGroup(1), collisionMask(1), offset(Eigen::Vector2f::Zero()),
       physicsManagerIndex(INVALID_INDEX), gridCellRange(), gridCellRangeCache()
 {
-    setOwnerActive(gameObject != nullptr && gameObject->getActive());
     setHasNonStaticRigidbody(attachedRigidbody != nullptr && attachedRigidbody->getBodyType() != BodyType::STATIC);
 }
 
@@ -259,5 +258,6 @@ void Collider::calculateGridCellRange(float cellSize)
 
 void Collider::invalidateResponse()
 {
-    markDirty(Response);
+    if (getIsRegisteredInPhysicsManager())
+        platformator_detail::RuntimeAccess::physicsManager()->queueColliderResponse(this);
 }

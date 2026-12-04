@@ -288,6 +288,7 @@ void PhysicsManager::flushPendingColliderOperations()
     {
         PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
         grid.flushPendingCellUpdates();
+        flushColliderResponses();
     }
     flushSupportDeltas();
 }
@@ -322,12 +323,10 @@ void PhysicsManager::clearAll()
     for (Collider *collider : colliderComponents)
     {
         collider->physicsManagerIndex = Collider::INVALID_INDEX;
-        collider->setIsRegisteredInGrid(false);
-        collider->desiredInGrid = false;
-        collider->gridQueueIndex = Collider::INVALID_INDEX;
-        collider->cachedCellCount = 0;
-        collider->invalidateFatBounds();
-        collider->adjacentPairs.clear();
+    }
+    for (Collider *collider : pendingColliderResponses)
+    {
+        collider->responseQueued = false;
     }
 
     registeredBodies.clear();
@@ -336,6 +335,7 @@ void PhysicsManager::clearAll()
     sleepCandidates.clear();
     pendingBodyChanges.clear();
     colliderComponents.clear();
+    pendingColliderResponses.clear();
     contactPairs.clear();
     supportDeltaBodies.clear();
     pendingPhysicsEvents.clear();

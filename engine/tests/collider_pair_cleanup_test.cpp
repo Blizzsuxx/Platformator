@@ -311,7 +311,7 @@ void runGridBatchRemoval()
             "The cell must accept insertions after the full removal.");
 }
 
-void runDeferredColliderActivation()
+void runColliderParticipationBoundary()
 {
     Runtime runtime(test_support::physicsOnly());
     auto *target = createStaticBox(runtime, "Target", 100, 100, 20, 20)->addComponent<ScriptComponent>();
@@ -334,27 +334,23 @@ void runDeferredColliderActivation()
         observed = true;
         for (auto *collider : {moverCollider, leavingCollider})
         {
-            require(collider->getIsRegisteredInGrid(), "Removal must still be deferred during Update.");
-            collider->getGridCellRange().forEachCell([&](const GridCellKey &key) {
-                const auto *cell = grid.getCells().find(key);
-                bool hasBinding = false;
-                if (cell)
-                    cell->getAABB()->forEachRegisteredCollider([&](Collider *bound) { hasBinding |= bound == collider; });
-                require(hasBinding, "A collider's published cells must contain its bindings before removal.");
-            });
+            require(!collider->getIsRegisteredInPhysicsManager() && !collider->getIsRegisteredInGrid(),
+                    "Pre-physics deactivation must remove both registrations before Update.");
         }
-        require(physics.getContactPairs().empty(), "An inactive collider must not form a contact.");
+        require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == 0 && physics.getContactPairs().empty(),
+                "Deactivated movers must leave no bindings or contact candidates.");
         mover->setActive(true);
     };
     runtime.simulateFrameWithCustomCallback(kTimeStep, [&](double) {
         mover->setPosition({100, 100});
-        leaving->setPosition({1300, 100});
+        leavingCollider->setOffset({1e14f, 0});
         mover->setActive(false);
-        leaving->setActive(false);
+        leaving->removeComponent(COLLIDER);
     });
 
-    require(observed && !leavingCollider->getIsRegisteredInGrid() && grid.getCells().size() == 1,
-            "Deferred removal must reclaim the departing collider's last cell.");
+    require(observed && moverCollider->getIsRegisteredInGrid() && leaving->getComponent<Collider>() == nullptr &&
+                grid.getCells().size() == 1,
+            "Reactivation during Update must be applied at mutation commit.");
     runtime.simulateFrame(kTimeStep);
     require(physics.getContactPairs().size() == 1 && grid.containsCellPair(targetCollider, moverCollider),
             "Reactivation in the same frame must pick up the overlap on the next physics step.");
@@ -415,7 +411,7 @@ int main()
         runNonPrimaryRemovalCoverageScenario();
         runDirectAabbDeltaFlush();
         runGridBatchRemoval();
-        runDeferredColliderActivation();
+        runColliderParticipationBoundary();
         for (size_t workers : {size_t(1), size_t(6)})
         {
             tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);

@@ -216,6 +216,7 @@ class GameManager
     void clearAllSceneObjects(std::exception_ptr &error);
     void commitSceneTransition(SceneRequest selected);
     void reconcilePending(std::exception_ptr &error);
+    void reconcilePhysicsBeforeStep();
     void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
     bool hasRetiredScripts(const std::vector<GameObject *> *extraObjects = nullptr) const;
     void deliverRetirementDestructionCallbacks(std::exception_ptr &error,
@@ -231,6 +232,7 @@ class GameManager
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
     void setComponentSystemsRegistration(Component *component, bool registered);
+    bool reconcilePhysicsRegistration(Component *component, bool registered);
 
     // Transform synchronization
     void queueTransform(GameObject *object);

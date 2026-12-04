@@ -64,10 +64,6 @@ class Grid
     void clearPendingNarrowPhasePairs();
     const std::vector<ColliderPair *> *getPendingNarrowPhasePairs() const noexcept { return &pendingNarrowPhasePairs; }
 
-    void queueSyncCollider(Collider *collider);
-    void queueRemoveCollider(Collider *collider);
-    void queueAddCollider(Collider *collider);
-
     void flushDeferredPairDeltas();
     void flushPendingCellUpdates();
     bool hasPendingOperations() const noexcept
@@ -87,10 +83,13 @@ class Grid
     }
 
   private:
+    void queueSyncCollider(Collider *collider);
+    void queueRemoveCollider(Collider *collider);
+    void queueAddCollider(Collider *collider);
+
     struct FlushScratch
     {
         std::vector<PairDelta> pairDeltas;
-        std::vector<Collider *> responseDirtyColliders;
         std::vector<std::vector<Collider *>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair *>> pairQueueChunks;
         std::vector<std::pair<size_t, size_t>> pairQueueRanges;
@@ -99,7 +98,6 @@ class Grid
         void clear() noexcept
         {
             pairDeltas.clear();
-            responseDirtyColliders.clear();
             for (auto &chunk : structuralWorkChunks)
                 chunk.clear();
             for (auto &chunk : pairQueueChunks)

@@ -171,6 +171,44 @@ void scriptsPreserveSleepingSupport()
             "Losing final support wakes the replacement body");
 }
 
+void prePhysicsDeactivationRemovesSupport()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+        DYNAMIC, true);
+    auto *floor = runtime.createGameObject()
+                      ->setPosition({0, 19})
+                      ->addComponent<BoxCollider>(40, 20)
+                      ->addComponent<Rigidbody>(STATIC, false);
+    struct ObserveSupportLoss : Events
+    {
+        Rigidbody *body = nullptr;
+
+        void update(double) override
+        {
+            if (body)
+            {
+                require(exit == 1 && body->getSupportContactCount() == 0 && !body->getIsSleeping(),
+                        "Disabling a stationary floor before physics must end contact and wake its sleeper before Update");
+                body = nullptr;
+            }
+        }
+    };
+    auto *observer = new ObserveSupportLoss;
+    object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(observer);
+    auto *body = object->getComponent<Rigidbody>();
+    runtime.simulateFrame(dt);
+    body->setIsSleeping(true);
+    runtime.simulateFrame(dt);
+    require(body->getIsSleeping() && body->getSupportContactCount() == 1,
+            "Fixture must start with a sleeping body and one support.");
+
+    observer->body = body;
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { floor->setActive(false); });
+    require(observer->body == nullptr && observer->exit == 1,
+            "The observer must see the transition during the disabled floor's first physics step.");
+}
+
 void netSupportTransfer(size_t workers)
 {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
@@ -289,6 +327,7 @@ int main()
         }
         stationary();
         scriptsPreserveSleepingSupport();
+        prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
         for (size_t workers : {size_t(1), size_t(6)})
         {

@@ -128,15 +128,18 @@ void GameManager::synchronizeTransforms()
 // Mutation Reconciliation, Retirement & Scene Transitions
 // ============================================================================
 
+namespace
+{
+bool wantsSystemRegistration(const Component &component)
+{
+    const auto *owner = component.getGameObject();
+    return !component.isRetired() && owner->getActive() && !owner->isRetired();
+}
+}
+
 void GameManager::queueReconciliation(Component *component)
 {
     component->callbackEligible = false;
-    // Notify PhysicsManager immediately so bodies retired or deactivated during
-    // StepHook/FixedUpdate are ejected by reconcileChangedBodies() before stepDynamics().
-    if (component->getType() == RIGID_BODY && static_cast<Rigidbody *>(component)->getIsRegisteredInPhysicsManager())
-    {
-        physicsManager->queueBodyParticipationChange(static_cast<Rigidbody *>(component));
-    }
     if (component->reconcileQueued)
     {
         return;
@@ -147,6 +150,43 @@ void GameManager::queueReconciliation(Component *component)
     {
         cancelScriptStart(static_cast<ScriptComponent *>(component));
     }
+}
+
+bool GameManager::reconcilePhysicsRegistration(Component *component, bool registered)
+{
+    switch (component->getType())
+    {
+    case COLLIDER:
+        if (registered)
+            physicsManager->addColliderComponent(static_cast<Collider *>(component));
+        else
+            physicsManager->removeColliderComponent(static_cast<Collider *>(component));
+        // Collision dispatch can use the new binding. The receiving script keeps its own eligibility.
+        component->callbackEligible = registered;
+        return true;
+    case RIGID_BODY:
+        if (registered)
+            physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
+        else
+            physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
+        return true;
+    default:
+        return false;
+    }
+}
+
+void GameManager::reconcilePhysicsBeforeStep()
+{
+    const auto reconcile = [this](const auto &pending) {
+        for (auto *component : pending)
+        {
+            if (component->getType() == COLLIDER || component->getType() == RIGID_BODY)
+                reconcilePhysicsRegistration(component, wantsSystemRegistration(*component));
+        }
+    };
+    // Keep these entries queued for the other systems and end-of-frame retirement.
+    reconcile(reconciliationDrain);
+    reconcile(reconciliations);
 }
 
 void GameManager::retireComponent(Component *component)
@@ -214,16 +254,18 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                 {
                     auto *component = *current;
                     PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                    const auto *owner = component->getGameObject();
-                    const bool desired = !component->isRetired() && owner->getActive() && !owner->isRetired();
-                    if (desired != component->systemsRegistered)
+                    const bool desired = wantsSystemRegistration(*component);
+                    if (!reconcilePhysicsRegistration(component, desired))
                     {
-                        setComponentSystemsRegistration(component, desired);
-                        component->systemsRegistered = desired;
-                    }
-                    else if (desired && component->getType() == ComponentType::SCRIPT)
-                    {
-                        queueScriptStart(static_cast<ScriptComponent *>(component));
+                        if (desired != component->systemsRegistered)
+                        {
+                            setComponentSystemsRegistration(component, desired);
+                            component->systemsRegistered = desired;
+                        }
+                        else if (desired && component->getType() == ComponentType::SCRIPT)
+                        {
+                            queueScriptStart(static_cast<ScriptComponent *>(component));
+                        }
                     }
                     component->callbackEligible = desired;
                     component->reconcileQueued = false;

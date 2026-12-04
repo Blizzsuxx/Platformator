@@ -327,6 +327,7 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
         stage(Phase::Physics, [&] {
             PLATFORMATOR_BENCH_SCOPE(Physics);
             platformator_detail::runPhysicsWork([&] {
+                reconcilePhysicsBeforeStep();
                 synchronizeTransforms();
                 physicsManager->checkForCollisions();
                 physicsManager->reconcileChangedBodies();
@@ -522,16 +523,7 @@ void GameManager::setComponentSystemsRegistration(Component *component, bool reg
         break;
     }
     case ComponentType::COLLIDER:
-        if (registered)
-            physicsManager->addColliderComponent(static_cast<Collider *>(component));
-        else
-            physicsManager->removeColliderComponent(static_cast<Collider *>(component));
-        break;
     case ComponentType::RIGID_BODY:
-        if (registered)
-            physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
-        else
-            physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
         break;
     case ComponentType::SPRITE:
         if (registered)

@@ -94,15 +94,6 @@ GameObject *GameObject::setActive(const bool active)
         return this;
     auto *manager = getIsRegisteredInGameManager() ? &platformator_detail::RuntimeAccess::gameManager() : nullptr;
     this->active = active;
-    if (auto *collider = static_cast<Collider *>(components[ComponentType::COLLIDER]))
-    {
-        collider->setOwnerActive(active);
-        if (active && collider->getIsRegisteredInPhysicsManager())
-        {
-            // A same-frame reactivation can retain its registration after narrow phase skipped it.
-            collider->scheduleSync();
-        }
-    }
     if (manager)
     {
         for (auto *component : components)
@@ -276,7 +267,6 @@ void GameObject::attachComponent(Component *component)
         if (auto *collider = getComponent<Collider>())
         {
             collider->attachedRigidbody = rigidbodyComponent;
-            collider->setOwnerActive(active);
             collider->setHasNonStaticRigidbody(rigidbodyComponent != nullptr &&
                                                rigidbodyComponent->getBodyType() != BodyType::STATIC);
         }

@@ -71,7 +71,7 @@ float Grid::selectQuantizedCellSize(const std::vector<Collider *> &colliders)
         // Spread the samples across the entire collection, including both ends.
         const size_t i = sample * stride + sample * remainder / intervals;
         const Collider *c = colliders[i];
-        if (c == nullptr || (!c->desiredInGrid && !c->getIsRegisteredInGrid()))
+        if (c == nullptr || (!c->getIsRegisteredInPhysicsManager() && !c->getIsRegisteredInGrid()))
         {
             continue;
         }
@@ -584,12 +584,12 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
         {
             Collider *collider = pendingColliderOperations[i];
             const bool registered = collider->getIsRegisteredInGrid();
-            if (collider->desiredInGrid && (!registered || (collider->dirty & Collider::Geometry)))
+            if (collider->getIsRegisteredInPhysicsManager() && (!registered || (collider->dirty & Collider::Geometry)))
             {
                 collider->prepareSyncFromCache(cellSize);
             }
-            if (!collider->desiredInGrid || !registered || collider->broadPhaseSyncNeeded ||
-                (collider->dirty & (Collider::Filter | Collider::Response)) != 0)
+            if (!collider->getIsRegisteredInPhysicsManager() || !registered || collider->broadPhaseSyncNeeded ||
+                (collider->dirty & Collider::Filter) != 0)
             {
                 structuralOut.push_back(collider);
             }
@@ -618,7 +618,7 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
             {
                 forEachIndexParallelOrSerial(opCount, GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD, [&](size_t i) {
                     Collider *collider = pendingColliderOperations[i];
-                    if (collider->desiredInGrid)
+                    if (collider->getIsRegisteredInPhysicsManager())
                     {
                         collider->calculateGridCellRange(desiredCellSize);
                     }
@@ -629,7 +629,7 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
             {
                 forEachIndexParallelOrSerial(opCount, GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD, [&](size_t i) {
                     Collider *collider = pendingColliderOperations[i];
-                    if (collider->desiredInGrid)
+                    if (collider->getIsRegisteredInPhysicsManager())
                     {
                         collider->calculateGridCellRange(previousCellSize);
                     }
@@ -642,12 +642,11 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
 
 void Grid::applyStructuralColliderOps(size_t prepChunkCount)
 {
-    scratch.responseDirtyColliders.clear();
     for (size_t c = 0; c < prepChunkCount; ++c)
     {
         for (Collider *collider : scratch.structuralWorkChunks[c])
         {
-            if (!collider->desiredInGrid)
+            if (!collider->getIsRegisteredInPhysicsManager())
             {
                 if (collider->getIsRegisteredInGrid())
                     removeColliderInternal(collider);
@@ -657,8 +656,6 @@ void Grid::applyStructuralColliderOps(size_t prepChunkCount)
                 addColliderInternal(collider);
             else if (collider->broadPhaseSyncNeeded || (collider->dirty & Collider::Filter))
                 syncColliderInternal(collider);
-            if (owner && (collider->dirty & Collider::Response))
-                scratch.responseDirtyColliders.push_back(collider);
         }
     }
 }
@@ -706,7 +703,7 @@ void Grid::queueNarrowPhasePairsSerial()
     for (size_t i = 0; i < opCount; ++i)
     {
         Collider *collider = pendingColliderOperations[i];
-        if (collider->desiredInGrid)
+        if (collider->getIsRegisteredInPhysicsManager())
         {
             queuePairsForCollider(collider);
         }
@@ -744,7 +741,7 @@ void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs
         for (size_t idx = 0; idx < opCount; ++idx)
         {
             Collider *collider = pendingColliderOperations[idx];
-            if (collider->desiredInGrid)
+            if (collider->getIsRegisteredInPhysicsManager())
             {
                 chunkWeight += collider->adjacentPairs.size();
             }
@@ -778,7 +775,7 @@ void Grid::collectNarrowPhasePairs()
         for (size_t idx = start; idx < end; ++idx)
         {
             Collider *collider = pendingColliderOperations[idx];
-            if (!collider->desiredInGrid || collider->adjacentPairs.empty())
+            if (!collider->getIsRegisteredInPhysicsManager() || collider->adjacentPairs.empty())
             {
                 continue;
             }
@@ -796,7 +793,7 @@ void Grid::collectNarrowPhasePairs()
                     continue;
                 }
                 const Collider *other = pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-                if ((!other->desiredInGrid || static_cast<size_t>(other->gridQueueIndex) > idx) &&
+                if ((!other->getIsRegisteredInPhysicsManager() || static_cast<size_t>(other->gridQueueIndex) > idx) &&
                     (pair->getCollision() != nullptr || other->overlapsTightBounds(cMinX, cMaxX, cMinY, cMaxY)))
                 {
                     local.push_back(pair);
@@ -863,15 +860,6 @@ void Grid::flushPendingWork()
     }
     reclaimEmptyCellsAndMaybeResize();
 
-    if (owner && !scratch.responseDirtyColliders.empty())
-    {
-        for (auto *collider : scratch.responseDirtyColliders)
-        {
-            owner->refreshResponse(collider);
-        }
-        scratch.responseDirtyColliders.clear();
-    }
-
     queuePendingNarrowPhasePairs(opCount, hasWorkers);
     pendingColliderOperations.clear();
 }
@@ -892,7 +880,7 @@ void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers)
     size_t totalAdjacentPairs = 0;
     for (auto *collider : pendingColliderOperations)
     {
-        if (collider->desiredInGrid)
+        if (collider->getIsRegisteredInPhysicsManager())
         {
             totalAdjacentPairs += collider->adjacentPairs.size();
         }
@@ -909,7 +897,6 @@ void Grid::clearAll()
     const auto resetCollider = [](Collider *collider) {
         collider->setIsRegisteredInGrid(false);
         collider->invalidateFatBounds();
-        collider->desiredInGrid = false;
         collider->dirty = 0;
         collider->cachedCellCount = 0;
     };
@@ -957,7 +944,6 @@ void Grid::queueForOperations(GridCell *cell)
 void Grid::queueAddCollider(Collider *collider)
 {
     queueCollider(collider);
-    collider->desiredInGrid = true;
     collider->dirty |= Collider::Geometry;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
@@ -965,7 +951,6 @@ void Grid::queueAddCollider(Collider *collider)
 void Grid::queueRemoveCollider(Collider *collider)
 {
     queueCollider(collider);
-    collider->desiredInGrid = false;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
 }
 

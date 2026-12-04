@@ -62,6 +62,7 @@ class PhysicsManager
 {
     friend class GameManager;
     friend class Grid;
+    friend class Collider;
     friend class Rigidbody;
 
 public:
@@ -167,9 +168,11 @@ private:
     bool benchmarkSleepingDisabled = false;
 #endif
     void flushPendingColliderOperations();
+    void queueColliderResponse(Collider *collider);
+    void flushColliderResponses();
     bool hasPendingColliderOperations() const noexcept
     {
-        return grid.hasPendingOperations() || !supportDeltaBodies.empty();
+        return grid.hasPendingOperations() || !pendingColliderResponses.empty() || !supportDeltaBodies.empty();
     }
     void clearAll();
     void detachRetiredBody(Rigidbody *body);
@@ -223,18 +226,12 @@ private:
         {
             return false;
         }
-        const Collider *a = pair->getObjectA();
-        const Collider *b = pair->getObjectB();
-        if (a->isRetired() || b->isRetired() || !a->getIsOwnerActive() || !b->getIsOwnerActive())
-        {
-            return false;
-        }
         const auto [rbA, rbB] = pairRigidbodies(pair);
         if (!isActiveSolverBody(rbA) || !isActiveSolverBody(rbB))
         {
             return false;
         }
-        const bool refIsA = out.collision->getReferenceObject() == a;
+        const bool refIsA = out.collision->getReferenceObject() == pair->getObjectA();
         out.refBody = refIsA ? rbA : rbB;
         out.incBody = refIsA ? rbB : rbA;
         return true;
@@ -352,6 +349,7 @@ private:
     std::vector<Rigidbody *> sleepCandidates;
     std::vector<Rigidbody *> pendingBodyChanges;
     std::vector<Collider *> colliderComponents;
+    std::vector<Collider *> pendingColliderResponses;
     std::vector<ColliderPair *> contactPairs;
     std::vector<Rigidbody *> supportDeltaBodies;
     std::vector<PhysicsEvent> pendingPhysicsEvents;

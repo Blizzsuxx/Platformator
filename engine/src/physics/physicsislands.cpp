@@ -789,10 +789,6 @@ void PhysicsManager::wakePersistentIslandEndpoints()
                 continue;
             }
             const Collider *otherCollider = pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-            if (otherCollider == nullptr || otherCollider->isRetired() || !otherCollider->getIsOwnerActive())
-            {
-                continue;
-            }
             enqueueWake(otherCollider->getAttachedRigidbody());
         }
     }

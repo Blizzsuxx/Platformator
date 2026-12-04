@@ -201,11 +201,16 @@ int main()
         survivor->getComponent<ScriptComponent>()->addBehavior(new ExitRequest(a.string(), exits));
         auto *victim = runtime.createGameObject()->setName("victim")->addComponent<BoxCollider>(20, 20);
         runtime.simulateFrame(dt);
+        struct RetireOnUpdate : test_support::Behavior
+        {
+            void update(double) override { getGameObject()->destroy(); }
+        };
+        // Retire after physics so the Exit runs inside the failed scene commit's cleanup.
+        victim->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(new RetireOnUpdate);
         failed = false;
         try
         {
             runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-                victim->destroy();
                 runtime.requestLoadScene("missing-while-retiring.scene");
             });
         }

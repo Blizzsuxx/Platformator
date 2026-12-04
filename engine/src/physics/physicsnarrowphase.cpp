@@ -27,6 +27,7 @@ void PhysicsManager::broadPhase()
     PLATFORMATOR_BENCH_SCOPE(BroadPhase);
 
     grid.flushPendingCellUpdates();
+    flushColliderResponses();
 
     PLATFORMATOR_BENCH_SET_COUNTER(OccupiedCellCount, grid.getCells().size());
     PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());
@@ -201,13 +202,6 @@ void PhysicsManager::processNarrowPhasePair(ColliderPair *pair)
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     pair->resultTestedGeometry = false;
 #endif
-    const Collider *colA = pair->getObjectA();
-    const Collider *colB = pair->getObjectB();
-    if (colA->isRetired() || colB->isRetired() || !colA->getIsOwnerActive() || !colB->getIsOwnerActive())
-    {
-        pair->clearCollisionNoEvent();
-        return;
-    }
     if (pair->shouldUpdate())
     {
 #if PLATFORMATOR_ENABLE_WORK_PROBES

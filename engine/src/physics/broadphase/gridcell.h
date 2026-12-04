@@ -9,6 +9,7 @@ class Grid;
 class GridCell
 {
     friend class Grid;
+    friend class FlatCellMap;
 
   public:
     GridCell(GridCellKey key, Grid *owner);
@@ -21,19 +22,11 @@ class GridCell
     AABB *getAABB() noexcept { return &aabb; }
     const AABB *getAABB() const noexcept { return &aabb; }
     const GridCellKey &getCellKey() const noexcept { return key; }
-    void resetKey(GridCellKey newKey) noexcept { key = newKey; }
-
-    bool isQueuedForEmpty() const noexcept { return queuedForEmpty; }
-    void markQueuedForEmpty() noexcept { queuedForEmpty = true; }
-    void clearQueuedForEmpty() noexcept { queuedForEmpty = false; }
-
-    bool isQueuedForOperations() const noexcept { return queuedForOperations; }
-    void markQueuedForOperations() noexcept { queuedForOperations = true; }
-
-    void flushPendingOperations();
 
   private:
-    void clearQueuedForOperations() noexcept { queuedForOperations = false; }
+    void resetKey(GridCellKey newKey) noexcept { key = newKey; }
+    void flushPendingOperations();
+
     AABB aabb;
     GridCellKey key;
     bool queuedForEmpty;

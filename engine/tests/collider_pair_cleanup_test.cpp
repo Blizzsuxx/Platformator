@@ -231,7 +231,7 @@ void runNonPrimaryRemovalCoverageScenario()
             "Coverage removal scenario left a stale same-cell pair witness for the removed victim.");
 }
 
-void runBatchRemovalWithDuplicates()
+void runDirectAabbDeltaFlush()
 {
     Runtime runtime(test_support::physicsOnly());
     Grid grid;
@@ -250,31 +250,52 @@ void runBatchRemovalWithDuplicates()
     repeated.insert(repeated.end(), colliders.begin(), colliders.end());
     aabb.add(colliders.front());
     aabb.addBatch(repeated);
-    grid.flushDeferredPairDeltas();
+    require(grid.hasPendingOperations(), "Direct AABB additions must schedule a Grid flush.");
+    grid.flushPendingCellUpdates();
     require(grid.getCandidatePairCount() == pairCount, "Duplicate additions must create each pair once.");
 
-    BoxCollider unregistered;
-    std::vector<Collider *> partial(colliders.begin(), colliders.end() - 1);
-    partial.push_back(colliders.front());
-    partial.push_back(&unregistered);
-    aabb.removeBatch(partial);
-    grid.flushDeferredPairDeltas();
-    require(!aabb.getIsEmpty() && aabb.getBinding(colliders.back()) != nullptr && grid.getCandidatePairCount() == 0,
-            "Duplicate and unregistered removals must leave the unlisted collider in the cell.");
+    for (Collider *collider : colliders)
+        aabb.remove(collider);
+    require(grid.hasPendingOperations(), "Direct AABB removals must schedule a Grid flush.");
+    grid.flushPendingCellUpdates();
+    require(!grid.hasPendingOperations() && aabb.getIsEmpty() && grid.getCandidatePairCount() == 0,
+            "Direct removals must clear all pairs on the next Grid flush.");
+}
 
-    aabb.addBatch(repeated);
-    grid.flushDeferredPairDeltas();
-    require(grid.getCandidatePairCount() == pairCount, "Reinsertion after partial removal must restore all pairs.");
-    aabb.removeBatch(repeated);
-    grid.flushDeferredPairDeltas();
-    require(aabb.getIsEmpty() && aabb.getIntervalListX()->getChunkCount() == 1 && grid.getCandidatePairCount() == 0,
-            "A full batch with duplicates must clear the pairs and leave a reusable cell.");
+void runGridBatchRemoval()
+{
+    Runtime runtime(test_support::physicsOnly());
+    constexpr size_t colliderCount = 16;
+    constexpr size_t pairCount = colliderCount * (colliderCount - 1) / 2;
+    std::vector<GameObject *> objects;
+    for (size_t i = 0; i < colliderCount; ++i)
+        objects.push_back(createStaticBox(runtime, "Batch collider", 100, 100, 20, 20));
+    runtime.simulateFrame(kTimeStep);
 
-    aabb.addBatch(repeated);
-    grid.flushDeferredPairDeltas();
-    require(grid.getCandidatePairCount() == pairCount, "Bulk insertion must work after a full removal.");
-    aabb.removeBatch(colliders);
-    grid.flushDeferredPairDeltas();
+    const Grid &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == pairCount,
+            "All batch colliders must start in one cell.");
+
+    const auto setActive = [&](size_t count, bool active) {
+        runtime.simulateFrameWithCustomCallback(kTimeStep, [&](double) {
+            for (size_t i = 0; i < count; ++i)
+                objects[i]->setActive(active);
+        });
+    };
+    setActive(colliderCount - 1, false);
+    require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == 0 &&
+                objects.back()->getComponent<BoxCollider>()->getIsRegisteredInGrid(),
+            "A partial removal must preserve the remaining collider and its cell.");
+
+    setActive(colliderCount - 1, true);
+    require(grid.getCandidatePairCount() == pairCount, "Reinsertion must restore all pairs.");
+    setActive(colliderCount, false);
+    require(grid.getCells().empty() && grid.getCandidatePairCount() == 0,
+            "A full batch must clear the cell and all its pairs.");
+
+    setActive(colliderCount, true);
+    require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == pairCount,
+            "The cell must accept insertions after the full removal.");
 }
 
 void runMultiWitnessTransitions()
@@ -330,7 +351,8 @@ int main()
     {
         runDestroyedVictimCleanupScenario();
         runNonPrimaryRemovalCoverageScenario();
-        runBatchRemovalWithDuplicates();
+        runDirectAabbDeltaFlush();
+        runGridBatchRemoval();
         for (size_t workers : {size_t(1), size_t(6)})
         {
             tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);

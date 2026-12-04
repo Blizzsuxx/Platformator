@@ -49,7 +49,7 @@ class Grid
     explicit Grid(PhysicsManager *owner = nullptr);
     ~Grid() = default;
 
-    const CellMap &getCells() const;
+    const CellMap &getCells() const noexcept { return cells; }
     float getCellSize() const noexcept
     {
         return cellSize;
@@ -59,10 +59,10 @@ class Grid
     {
         return candidateCollisions.find(colliderA, colliderB) != nullptr;
     }
-    size_t getCandidatePairCount() const;
+    size_t getCandidatePairCount() const noexcept { return candidateCollisions.size(); }
 
     void clearPendingNarrowPhasePairs();
-    const std::vector<ColliderPair *> *getPendingNarrowPhasePairs() const;
+    const std::vector<ColliderPair *> *getPendingNarrowPhasePairs() const noexcept { return &pendingNarrowPhasePairs; }
 
     void queueSyncCollider(Collider *collider);
     void queueRemoveCollider(Collider *collider);
@@ -73,7 +73,7 @@ class Grid
     bool hasPendingOperations() const noexcept
     {
         return !pendingColliderOperations.empty() || !cellsWithOperations.empty() ||
-               !potentiallyEmptyCells.empty() || hasPendingPairDeltas();
+               !potentiallyEmptyCells.empty() || pairDeltasPending;
     }
     void clearAll();
 
@@ -141,7 +141,7 @@ class Grid
             return;
         }
         range.forEachCell([&](const GridCellKey &key) {
-            if (GridCell *cell = findCell(key))
+            if (GridCell *cell = cells.find(key))
             {
                 fn(*cell);
             }
@@ -160,14 +160,12 @@ class Grid
     void queuePairsForCollider(Collider *collider);
     const std::vector<ColliderPair *> *getTouchingPairs(Collider *collider) const;
     void recordPairDelta(Collider *colliderA, Collider *colliderB, int delta);
-    bool hasPendingPairDeltas() const noexcept;
     void applyCollectedPairDeltas();
     void applyPairWitnessDelta(Collider *colliderA, Collider *colliderB, int delta);
     void registerCandidatePair(ColliderPair *pair);
     void unregisterCandidatePair(ColliderPair *pair);
 
     // Cell lookup & internal queues
-    GridCell *findCell(const GridCellKey &key);
     GridCell &getOrCreateCell(const GridCellKey &key);
     void queueForEmptyCheck(GridCell *cell);
     void queueForOperations(GridCell *cell);
@@ -190,5 +188,6 @@ class Grid
     uint32_t resizeCooldown = 0;
     mutable GridCellRange activeCellBounds{};
     mutable bool activeCellBoundsDirty = false;
+    // Only the serial path sets this flag. Cell workers write to their local sinks.
     bool pairDeltasPending = false;
 };

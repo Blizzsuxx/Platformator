@@ -43,7 +43,6 @@ class AABB
     void add(Collider *element);
     void addBatch(const std::vector<Collider *> &colliders);
     void remove(Collider *element);
-    void removeBatch(const std::vector<Collider *> &colliders);
     void repair(Collider *element);
     ColliderBinding *getBinding(Collider *element);
     SegmentedIntervalList *getIntervalListX();
@@ -75,6 +74,8 @@ class AABB
   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
+    // Grid queues each collider at most once per cell per flush.
+    void removeBatch(const std::vector<Collider *> &colliders);
     void addBinding(ColliderBinding &binding);
     void removeBinding(ColliderBinding &binding);
     void repairBinding(ColliderBinding &binding);
@@ -92,5 +93,6 @@ class AABB
     std::vector<PairDelta> *activeDeltaSink = nullptr;
 
     friend class Grid;
+    friend class GridCell;
     friend class SegmentedIntervalList;
 };

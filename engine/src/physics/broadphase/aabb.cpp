@@ -120,18 +120,10 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
     const size_t bindingCount = bindingMap.size();
     if (bindingCount >= 16 && colliders.size() >= bindingCount)
     {
-        // A full reset requires a match for every binding, even if the batch has duplicates.
-        FlatPointerSet<ColliderBinding> matched;
-        matched.reserve(bindingCount);
-        for (Collider *collider : colliders)
-        {
-            if (ColliderBinding *binding = getBinding(collider))
-            {
-                matched.insert(binding);
-            }
-        }
-
-        if (matched.size() == bindingCount)
+        const auto matchedCount = std::count_if(colliders.begin(), colliders.end(), [this](Collider *collider) {
+            return getBinding(collider) != nullptr;
+        });
+        if (static_cast<size_t>(matchedCount) == bindingCount)
         {
             for (const PairKey &pair : pairsWithBothAxisOverlapping)
             {
@@ -140,11 +132,8 @@ void AABB::removeBatch(const std::vector<Collider *> &colliders)
             pairsWithBothAxisOverlapping.clear();
             intervalListX.resetToEmpty();
             intervalListY.resetToEmpty();
+            bindingMap.forEach([this](Collider *, ColliderBinding *binding) { bindingPool.destroy(binding); });
             bindingMap.clear();
-            for (ColliderBinding *binding : matched)
-            {
-                bindingPool.destroy(binding);
-            }
             return;
         }
     }

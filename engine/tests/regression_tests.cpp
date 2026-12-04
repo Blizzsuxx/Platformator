@@ -740,7 +740,8 @@ void testSegmentedIntervalListEndpointTieOrdering()
         checkOrder();
         moveOutAndBack(colliders.back(), 25.0f);
         moveOutAndBack(colliders.front(), 175.0f);
-        aabb.removeBatch(colliders);
+        for (Collider *collider : colliders)
+            aabb.remove(collider);
         grid.flushDeferredPairDeltas();
     }
 }

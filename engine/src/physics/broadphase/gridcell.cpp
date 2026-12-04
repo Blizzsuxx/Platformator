@@ -6,13 +6,6 @@ GridCell::GridCell(GridCellKey key, Grid *owner)
 
 GridCell::~GridCell() = default;
 
-namespace {
-inline bool isColliderInactiveForCell(const Collider &collider) noexcept {
-  return collider.getIsQueuedForRemove() || collider.isRetired() ||
-         !collider.getIsOwnerActive();
-}
-} // namespace
-
 void GridCell::flushPendingOperations() {
   aabb.beginDeltaBatch();
   struct EndDeltaBatch {
@@ -25,26 +18,13 @@ void GridCell::flushPendingOperations() {
     collidersToRemove.clear();
   }
 
-  if (!collidersToSync.empty()) {
-    for (Collider *collider : collidersToSync) {
-      if (isColliderInactiveForCell(*collider)) {
-        continue;
-      }
-
-      aabb.repair(collider);
-    }
-    collidersToSync.clear();
+  // Bindings follow Grid membership until deferred removal.
+  for (Collider *collider : collidersToSync) {
+    aabb.repair(collider);
   }
+  collidersToSync.clear();
 
   if (!collidersToAdd.empty()) {
-    std::erase_if(collidersToAdd, [this](const Collider *collider) {
-      if (isColliderInactiveForCell(*collider) ||
-          !collider->getIsRegisteredInGrid())
-        return true;
-      const auto &range = collider->getGridCellRange();
-      return key.x < range.minX || key.x > range.maxX || key.y < range.minY ||
-             key.y > range.maxY;
-    });
     aabb.addBatch(collidersToAdd);
     collidersToAdd.clear();
   }

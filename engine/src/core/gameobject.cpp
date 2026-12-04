@@ -97,6 +97,11 @@ GameObject *GameObject::setActive(const bool active)
     if (auto *collider = static_cast<Collider *>(components[ComponentType::COLLIDER]))
     {
         collider->setOwnerActive(active);
+        if (active && collider->getIsRegisteredInPhysicsManager())
+        {
+            // A same-frame reactivation can retain its registration after narrow phase skipped it.
+            collider->scheduleSync();
+        }
     }
     if (manager)
     {

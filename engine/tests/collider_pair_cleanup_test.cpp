@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <oneapi/tbb/global_control.h>
 #include <stdexcept>
@@ -117,6 +118,18 @@ class CollisionCounterBehavior : public TestBehavior
 
     size_t enterCount;
     size_t exitCount;
+};
+
+class UpdateActionBehavior : public TestBehavior
+{
+  public:
+    std::function<void()> action;
+
+    void update(double) override
+    {
+        if (action)
+            action();
+    }
 };
 
 GameObject *createStaticBox(Runtime &runtime, const std::string &name, float x, float y, float width, float height)
@@ -298,6 +311,55 @@ void runGridBatchRemoval()
             "The cell must accept insertions after the full removal.");
 }
 
+void runDeferredColliderActivation()
+{
+    Runtime runtime(test_support::physicsOnly());
+    auto *target = createStaticBox(runtime, "Target", 100, 100, 20, 20)->addComponent<ScriptComponent>();
+    auto *mover = createStaticBox(runtime, "Mover", 500, 100, 20, 20);
+    auto *leaving = createStaticBox(runtime, "Leaving", 900, 100, 20, 20);
+    auto *targetCollider = target->getComponent<BoxCollider>();
+    auto *moverCollider = mover->getComponent<BoxCollider>();
+    auto *leavingCollider = leaving->getComponent<BoxCollider>();
+    targetCollider->setIsTrigger(true);
+    auto *observer = new UpdateActionBehavior;
+    target->getComponent<ScriptComponent>()->addBehavior(observer);
+    const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto &grid = physics.getGrid();
+    runtime.simulateFrame(kTimeStep);
+
+    bool observed = false;
+    observer->action = [&] {
+        if (observed)
+            return;
+        observed = true;
+        for (auto *collider : {moverCollider, leavingCollider})
+        {
+            require(collider->getIsRegisteredInGrid(), "Removal must still be deferred during Update.");
+            collider->getGridCellRange().forEachCell([&](const GridCellKey &key) {
+                const auto *cell = grid.getCells().find(key);
+                bool hasBinding = false;
+                if (cell)
+                    cell->getAABB()->forEachRegisteredCollider([&](Collider *bound) { hasBinding |= bound == collider; });
+                require(hasBinding, "A collider's published cells must contain its bindings before removal.");
+            });
+        }
+        require(physics.getContactPairs().empty(), "An inactive collider must not form a contact.");
+        mover->setActive(true);
+    };
+    runtime.simulateFrameWithCustomCallback(kTimeStep, [&](double) {
+        mover->setPosition({100, 100});
+        leaving->setPosition({1300, 100});
+        mover->setActive(false);
+        leaving->setActive(false);
+    });
+
+    require(observed && !leavingCollider->getIsRegisteredInGrid() && grid.getCells().size() == 1,
+            "Deferred removal must reclaim the departing collider's last cell.");
+    runtime.simulateFrame(kTimeStep);
+    require(physics.getContactPairs().size() == 1 && grid.containsCellPair(targetCollider, moverCollider),
+            "Reactivation in the same frame must pick up the overlap on the next physics step.");
+}
+
 void runMultiWitnessTransitions()
 {
     Runtime runtime;
@@ -353,6 +415,7 @@ int main()
         runNonPrimaryRemovalCoverageScenario();
         runDirectAabbDeltaFlush();
         runGridBatchRemoval();
+        runDeferredColliderActivation();
         for (size_t workers : {size_t(1), size_t(6)})
         {
             tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);

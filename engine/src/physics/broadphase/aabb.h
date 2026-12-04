@@ -74,7 +74,7 @@ class AABB
   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
-    // Grid queues each collider at most once per cell per flush.
+    // Grid queues only existing bindings for removal, at most once per collider.
     void removeBatch(const std::vector<Collider *> &colliders);
     void addBinding(ColliderBinding &binding);
     void removeBinding(ColliderBinding &binding);

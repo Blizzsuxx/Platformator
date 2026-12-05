@@ -53,6 +53,8 @@ Headless scenes must use physics-compatible resources; texture/audio asset loadi
 
 Game pause (F5 with debug drawing enabled, or the editor's Pause control) freezes game audio along with simulation. Playback positions and fades resume from where they stopped; sounds requested while paused wait for resume. Single-stepping keeps audio suspended. Individually paused sounds retain their state, and editor asset previews remain independent.
 
+Call `platformator::Runtime::current().requestScreenshot("frame.png")` from game code to save the next rendered frame. For captures without a display, set `windowSettings.hidden = true` and use `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software`. When stepping the runtime yourself, use `simulateAndRenderFrame()` to produce the frame.
+
 ## Embed or install
 
 ```cmake

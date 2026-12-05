@@ -101,6 +101,9 @@ class Runtime
     SDL_MouseButtonFlags getMouseState(float *x = nullptr, float *y = nullptr) const;
     SDL_Window *getWindowHandle() const;
     SDL_Renderer *getRenderer() const;
+    // On the runtime owner thread, queue a PNG of the next rendered frame.
+    // Returns false if the request cannot be queued. Save failures are logged by SDL.
+    bool requestScreenshot(std::string path);
     SDL_Color getClearColor() const;
     void setClearColor(const SDL_Color &color);
     void setClearColor(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a = 255);

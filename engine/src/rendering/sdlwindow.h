@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <string>
 
 #include "platformator/camera.h"
 #include "platformator/debugsettings.h"
@@ -73,6 +74,7 @@ class SDLWindow
         return editorMouseButtons;
     }
     void render();
+    bool requestScreenshot(std::string path);
     bool isRunning() const;
 
     void setMainCamera(Camera *mainCamera);
@@ -141,6 +143,7 @@ class SDLWindow
     bool editorSessionControlsEnabled = false;
     SDL_InitFlags initializedSubsystems = 0;
     std::function<void(SDL_Renderer *, int, int)> editorSessionFrameCapture;
+    std::string screenshotPath;
     platformator_detail::SpriteRenderer spriteRenderer;
 
     bool init();

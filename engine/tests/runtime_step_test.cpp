@@ -5,9 +5,11 @@
 #include "scene/scenecomponentio.h"
 #include "test_support.h"
 #include <SDL3/SDL_events.h>
+#include <SDL3_image/SDL_image.h>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <platformator/animator.h>
 #include <platformator/camera.h>
 #include <platformator/sprite.h>
@@ -144,6 +146,35 @@ void renderedCullingWithoutDebugDraw()
     require(runtime.simulateAndRenderFrame(dt), "Debug-tools-off runtime must render its visible fixture");
     requireVisibleCullingWork("debug-tools-off rendering");
 }
+
+void captureNextRenderedFrame()
+{
+    RuntimeOptions options;
+    options.windowSettings.hidden = true;
+    platformator::Runtime runtime(options);
+    addVisibleRenderFixture(runtime);
+
+    const char *path = "runtime-step-screenshot.png";
+    std::filesystem::remove(path);
+    require(runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) {
+                require(runtime.requestScreenshot(path), "A simulation callback can request a screenshot");
+            }),
+            "Hidden runtime must render a frame under the SDL dummy drivers");
+
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(IMG_Load(path), SDL_DestroySurface);
+    std::filesystem::remove(path);
+    require(image && image->w == options.windowSettings.width && image->h == options.windowSettings.height,
+            "Screenshot must decode at the window resolution");
+    const auto spriteCenter = runtime.getMainCamera()->worldToScreenPoint({80.0f, 70.0f}, image->w, image->h);
+    Uint8 r = 0, g = 0, b = 0;
+    require(SDL_ReadSurfacePixel(image.get(), static_cast<int>(spriteCenter.x()), static_cast<int>(spriteCenter.y()),
+                                 &r, &g, &b, nullptr) && r == 0 && g == 0 && b == 0,
+            "Screenshot must contain the rendered sprite");
+    require(SDL_ReadSurfacePixel(image.get(), 200, 200, &r, &g, &b, nullptr) && r == 255 && g == 255 && b == 255,
+            "Screenshot must contain the window background");
+    require(runtime.simulateAndRenderFrame(dt) && !std::filesystem::exists(path),
+            "A screenshot request must be consumed after one frame");
+}
 } // namespace
 
 int main()
@@ -183,6 +214,7 @@ int main()
 #else
         renderedCullingWithoutDebugDraw();
 #endif
+        captureNextRenderedFrame();
 
         std::string trace;
         {
@@ -256,6 +288,7 @@ int main()
 
         {
             platformator::Runtime stepRuntime(physicsOnly());
+            require(!stepRuntime.requestScreenshot("physics-only.png"), "Screenshots require a renderer");
             std::string interactiveOrder;
             auto *hostObj = stepRuntime.createGameObject();
             hostObj->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(

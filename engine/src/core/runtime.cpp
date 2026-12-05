@@ -2,6 +2,8 @@
 
 #include <memory>
 #include <stdexcept>
+#include <thread>
+#include <utility>
 
 #include "core/constants.h"
 #include "core/gamemanager.h"
@@ -295,6 +297,13 @@ SDL_Window *Runtime::getWindowHandle() const
 SDL_Renderer *Runtime::getRenderer() const
 {
     return gameManager->getWindow()->getRenderer();
+}
+
+bool Runtime::requestScreenshot(std::string path)
+{
+    if (std::this_thread::get_id() != gameManager->mainThread)
+        return SDL_SetError("Screenshot requests require the runtime owner thread");
+    return gameManager->getWindow()->requestScreenshot(std::move(path));
 }
 
 SDL_Color Runtime::getClearColor() const

@@ -1,6 +1,8 @@
 #include "rendering/sdlwindow.h"
 #include "audio/audiomanager.h"
 
+#include <SDL3_image/SDL_image.h>
+
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -292,7 +294,28 @@ void SDLWindow::render()
     PLATFORMATOR_RENDER_BEFORE_PRESENT(renderer, renderWidth, renderHeight);
     if (editorSessionFrameCapture)
         editorSessionFrameCapture(renderer, renderWidth, renderHeight);
+    if (!screenshotPath.empty())
+    {
+        const std::string path = std::exchange(screenshotPath, {});
+        SDL_Surface *image = SDL_RenderReadPixels(renderer, nullptr);
+        if (image == nullptr || !IMG_SavePNG(image, path.c_str()))
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Cannot save screenshot to '%s': %s", path.c_str(), SDL_GetError());
+        SDL_DestroySurface(image);
+    }
     SDL_RenderPresent(renderer);
+}
+
+bool SDLWindow::requestScreenshot(std::string path)
+{
+    if (renderer == nullptr || quit)
+        return SDL_SetError("Screenshots require a running renderer");
+    if (path.empty())
+        return SDL_SetError("Screenshot path cannot be empty");
+    if (!screenshotPath.empty())
+        return SDL_SetError("A screenshot is already queued for the next frame");
+
+    screenshotPath = std::move(path);
+    return true;
 }
 
 void SDLWindow::clearDebugObjects()

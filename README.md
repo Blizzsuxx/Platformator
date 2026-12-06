@@ -51,6 +51,8 @@ Build structure and standalone component commands are documented in [BUILD_LAYOU
 
 Headless scenes must use physics-compatible resources; texture/audio asset loading requires the corresponding desktop backend. Tests own their fixture assets under `engine/tests/fixtures/assets`; nonempty asset requests must resolve successfully and do not automatically fall back. Examples build as standalone projects; see [Mario](examples/mario/CMakeLists.txt) (e.g. `cmake -S examples/mario -B build/mario && cmake --build build/mario`). Desktop options include `--window-width`, `--window-height`, `--fullscreen`, `--maximized`, `--keep-aspect-ratio`, `--debug-draw` and `--start-paused`.
 
+In **Swarm Relay**, collect charge, dash through drones, and power five relays as the swarm grows from 128 to 640 moving colliders. [Build and play Swarm Relay](examples/swarm_relay/README.md)
+
 Game pause (F5 with debug drawing enabled, or the editor's Pause control) freezes game audio along with simulation. Playback positions and fades resume from where they stopped; sounds requested while paused wait for resume. Single-stepping keeps audio suspended. Individually paused sounds retain their state, and editor asset previews remain independent.
 
 Call `platformator::Runtime::current().requestScreenshot("frame.png")` from game code to save the next rendered frame. For captures without a display, set `windowSettings.hidden = true` and use `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software`. When stepping the runtime yourself, use `simulateAndRenderFrame()` to produce the frame.

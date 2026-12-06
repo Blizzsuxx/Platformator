@@ -1,3 +1,6 @@
+#include "benchmark/workprobe.h"
+#include "core/runtimeaccess.h"
+#include "physics/physicsmanager.h"
 #include "test_support.h"
 
 #include <atomic>
@@ -134,6 +137,41 @@ void test_trigger_filtering()
     require(sensorEvents->enters.load() == 0,
             "Disabled collider mask pair must filter trigger collisions as well");
 }
+
+void test_filter_only_change_skips_surviving_narrowphase()
+{
+    platformator::Runtime runtime(physicsOnly());
+    constexpr uint64_t kLayer0 = uint64_t{1} << 0;
+    constexpr uint64_t kLayer1 = uint64_t{1} << 1;
+
+    auto *a = runtime.createGameObject()->setPosition({0.0f, 0.0f})->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto *b = runtime.createGameObject()->setPosition({0.5f, 0.0f})->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto *colA = a->getComponent<BoxCollider>();
+    auto *colB = b->getComponent<BoxCollider>();
+    colA->setIsTrigger(true);
+    colB->setIsTrigger(true);
+    colA->setCollisionGroup(kLayer0);
+    colA->setCollisionMask(kLayer0);
+    colB->setCollisionGroup(kLayer0);
+    colB->setCollisionMask(kLayer0);
+
+    runtime.simulateFrame(dt);
+    require(platformator_detail::RuntimeAccess::physicsManager()->getContactPairs().size() == 1,
+            "Initial overlapping trigger pair must be established");
+
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work.geometryPairs = 0;
+#endif
+    // Widen A's mask so the existing (A, B) pair survives with unchanged geometry.
+    colA->setCollisionMask(kLayer0 | kLayer1);
+    runtime.simulateFrame(dt);
+    require(platformator_detail::RuntimeAccess::physicsManager()->getContactPairs().size() == 1,
+            "Surviving trigger pair must remain active after a non-breaking mask update");
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    require(platformator_test::work.geometryPairs == 0,
+            "Filter-only change on a surviving pair must not re-test narrowphase geometry");
+#endif
+}
 } // namespace
 
 int main()
@@ -142,6 +180,7 @@ int main()
     test_collider_mask_solid_filtering(1);
     test_collider_mask_solid_filtering(4);
     test_trigger_filtering();
+    test_filter_only_change_skips_surviving_narrowphase();
     std::cout << "physics_layer_test passed\n";
     return 0;
 }

@@ -345,6 +345,16 @@ void checkStationaryVisibilityReuse()
                               cached.imageHash == selected.imageHash,
                           "An unchanged viewport must reuse its visible selection");
 
+    auto *nonSprite = fixture.runtime().createGameObject()->setPosition({10.0f, 10.0f});
+    captureFixtureFrame(fixture);
+    captureFixtureFrame(fixture);
+    nonSprite->setPosition({120.0f, 90.0f});
+    const auto nonSpriteMoved = captureFixtureFrame(fixture);
+    test_support::require(nonSpriteMoved.work.renderVisibilityChecks == 0 &&
+                              nonSpriteMoved.submissions == selected.submissions &&
+                              nonSpriteMoved.imageHash == selected.imageHash,
+                          "Moving a sprite-less GameObject must preserve cached sprite visibility");
+
     fixture.record(1).sprite->setWidth(200.0f);
     const auto resized = captureFixtureFrame(fixture);
     test_support::require(resized.work.renderVisibilityChecks == 2 && resized.submissions.size() == 2,

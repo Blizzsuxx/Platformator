@@ -280,10 +280,35 @@ void impulseWakeUsesVelocityDelta()
     auto *body = object->getComponent<Rigidbody>();
     body->setMass(1000.0f);
     body->setIsSleeping(true);
-    body->addImpulse({1.0f, 0.0f}); // deltaV = 0.001 < WAKE_LINEAR_EPSILON (0.005)
-    require(body->getIsSleeping(), "A heavy sleeping body must not wake on a sub-threshold velocity change");
-    body->addImpulse({10.0f, 0.0f}); // total v = 0.011 > WAKE_LINEAR_EPSILON
+    body->addImpulse({1.0f, 0.0f}); // deltaV = 0.001 <= WAKE_LINEAR_EPSILON
+    require(body->getIsSleeping() && body->getVelocity().isZero(0),
+            "A heavy sleeping body must stay asleep with zero velocity on a sub-threshold impulse");
+    body->addImpulse({10.0f, 0.0f}); // deltaV = 0.01 > WAKE_LINEAR_EPSILON
     require(!body->getIsSleeping(), "An impulse producing above-threshold velocity must wake a sleeping body");
+}
+
+void rigidbodyAttachRemoveUpdatesFatBounds()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20.0f, 20.0f);
+    auto *box = object->getComponent<BoxCollider>();
+    runtime.simulateFrame(dt);
+    require(!box->hasNonStaticRigidbody() && box->getFatMinX() == box->getTightMinX() &&
+                box->getFatMaxX() == box->getTightMaxX(),
+            "A collider without a rigidbody must publish tight broadphase bounds");
+
+    object->addComponent<Rigidbody>(DYNAMIC, false);
+    object->getComponent<Rigidbody>()->setVelocity({200.0f, 0.0f});
+    runtime.simulateFrame(dt);
+    require(box->hasNonStaticRigidbody() && box->getFatMaxX() > box->getTightMaxX() &&
+                box->getFatMinX() < box->getTightMinX(),
+            "Attaching a dynamic rigidbody must expand broadphase fat bounds");
+
+    object->removeComponent(RIGID_BODY);
+    require(!box->hasNonStaticRigidbody() && box->getFatMinX() == box->getTightMinX() &&
+                box->getFatMaxX() == box->getTightMaxX() && box->getFatMinY() == box->getTightMinY() &&
+                box->getFatMaxY() == box->getTightMaxY(),
+            "Removing a dynamic rigidbody must shrink broadphase bounds back to tight bounds");
 }
 } // namespace
 int main()
@@ -310,6 +335,7 @@ int main()
         changedShapeWakesBody(true);
         changedShapeWakesBody(false);
         impulseWakeUsesVelocityDelta();
+        rigidbodyAttachRemoveUpdatesFatBounds();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
     }

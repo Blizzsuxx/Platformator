@@ -595,14 +595,21 @@ void testGridAabbChunksMultiCellAndLongEmptyRay()
 void testDeduplicationAfterMultiCellCacheFills()
 {
     platformator::Runtime runtime(physicsOnly());
-    constexpr int count = 70;
+    constexpr int count = 80;
     for (int index = 0; index < count; ++index)
     {
         runtime.createGameObject()->setPosition({5000.f * index, 0.f})->addComponent<BoxCollider>(2000.f, 4.f);
     }
     runtime.simulateFrame(dt);
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work.raycastCandidateVisits = 0;
+#endif
     const auto hits = runtime.raycastAll({-1500.f, 0.f}, {1.f, 0.f}, 5000.f * count);
-    require(hits.size() == count, "Multi-cell colliders beyond the 64-entry cache must still appear once");
+    require(hits.size() == count, "Multi-cell colliders beyond the inline cache must still appear once");
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    require(platformator_test::work.raycastCandidateVisits == static_cast<uint64_t>(count),
+            "Spilled multi-cell dedup set must test each multi-cell collider only once");
+#endif
     for (int index = 0; index < count; ++index)
         require(nearFloat(hits[index].distance, 500.f + 5000.f * index), "Hits must be in distance order");
 }
@@ -958,7 +965,6 @@ void testRaycastAfterGridPreparationFailure(size_t workers)
     const auto *invalidCollider = invalid->getComponent<BoxCollider>();
     const auto oldCenter = invalidCollider->getCachedWorldPosition();
     const auto oldVertex = invalidCollider->getVertices().front();
-    const auto oldVersion = invalidCollider->getStateVersion();
     const float oldMinX = invalidCollider->getTightMinX();
     bool rejected = false;
     try
@@ -979,8 +985,8 @@ void testRaycastAfterGridPreparationFailure(size_t workers)
     }
     require(rejected, "The out-of-range collider must interrupt grid preparation");
     require(invalidCollider->getCachedWorldPosition() == oldCenter && invalidCollider->getVertices().front() == oldVertex &&
-                invalidCollider->getTightMinX() == oldMinX && invalidCollider->getStateVersion() == oldVersion,
-            "A rejected range must preserve the last valid collider geometry and version");
+                invalidCollider->getTightMinX() == oldMinX,
+            "A rejected range must preserve the last valid collider geometry");
     invalid->setPosition({-30.0f, 0.0f});
     runtime.simulateFrame(dt);
 
@@ -1006,6 +1012,73 @@ void testLargeCoordinateParallelAndSparseRaycast()
     const auto sparseHit = runtime.raycast({-50.0f, 0.0f}, {1.0f, 0.0f}, 2.0e8f);
     require(sparseHit && sparseHit->gameObject == distant && nearFloat(sparseHit->distance, 45.0f),
             "Long raycast across a sparse grid must hit the nearest collider cleanly");
+}
+
+void testUpdateRaycastObservesPostStepPhysicsMovement()
+{
+    struct UpdateObserver final : test_support::Behavior
+    {
+        GameObject *target = nullptr;
+        bool observedPostStepHit = false;
+        bool observedNoStaleHit = false;
+
+        void update(double) override
+        {
+            if (target == nullptr)
+                return;
+            // Target starts at x=40 with vx=1200, dt=1/120 -> moves to x=50 (box width=10 -> [45, 55]).
+            require(nearFloat(target->getX(), 50.0f, 1e-3f), "Target transform must reflect stepDynamics() movement");
+            const auto postHit = getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
+            observedPostStepHit =
+                postHit.has_value() && postHit->gameObject == target && nearFloat(postHit->distance, 25.0f, 1e-2f);
+            observedNoStaleHit = !getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 20.0f).has_value();
+            target = nullptr;
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    GameObject *mover = runtime.createGameObject()
+                            ->setName("PostStepMover")
+                            ->setPosition({40.0f, 0.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>(KINEMATIC, false);
+    mover->getComponent<Rigidbody>()->setVelocity({1200.0f, 0.0f});
+
+    auto *observer = new UpdateObserver();
+    observer->target = mover;
+    runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(observer);
+
+    runtime.simulateFrame(dt);
+    require(observer->observedPostStepHit && observer->observedNoStaleHit,
+            "Update raycast must observe post-step collider geometry without stale pre-step hits");
+}
+
+void testLargeWorldInitialCellSizeSelection()
+{
+    platformator::Runtime runtime(physicsOnly());
+    // Coordinate 1e12 overflows int32 cell indices at the default 200.0f cell size,
+    // but fits cleanly once initial adaptive sizing selects 800.0f before range computation.
+    constexpr float baseX = 1.0e12f;
+    GameObject *target = nullptr;
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (int i = 0; i < 40; ++i)
+        {
+            auto *object = runtime.createGameObject()
+                               ->setPosition({baseX - static_cast<float>(i) * 1000.0f, 0.0f})
+                               ->addComponent<BoxCollider>(100.0f, 100.0f);
+            if (i == 0)
+            {
+                target = object;
+            }
+        }
+    });
+
+    const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getGridCellSize() == 800.0f,
+            "Initial adaptive sizing must select 800.0f cell size before computing cell ranges");
+    const auto hit = runtime.raycast({baseX + 200.0f, 0.0f}, {-1.0f, 0.0f}, 300.0f);
+    require(hit && hit->gameObject == target,
+            "Large-coordinate world must be queryable after initial 800.0f cell-size selection");
 }
 } // namespace
 
@@ -1034,6 +1107,8 @@ int main()
         testRaycastAfterGridPreparationFailure(1);
         testRaycastAfterGridPreparationFailure(6);
         testLargeCoordinateParallelAndSparseRaycast();
+        testUpdateRaycastObservesPostStepPhysicsMovement();
+        testLargeWorldInitialCellSizeSelection();
         std::cout << "[PASS] raycast tests\n";
         return 0;
     }

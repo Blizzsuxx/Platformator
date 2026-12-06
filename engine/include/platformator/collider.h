@@ -25,7 +25,10 @@ enum ColliderFlags : uint8_t
 {
     IS_TRIGGER = 1 << 0,
     IS_REGISTERED_IN_GRID = 1 << 1,
-    HAS_NONSTATIC_RIGIDBODY = 1 << 3
+    HAS_NONSTATIC_RIGIDBODY = 1 << 2,
+    FAT_BOUNDS_VALID = 1 << 3,
+    BROADPHASE_SYNC_NEEDED = 1 << 4,
+    RESPONSE_QUEUED = 1 << 5
 };
 
 class Collider : public Component
@@ -126,26 +129,18 @@ class Collider : public Component
 
     bool getIsQueuedForSync() const
     {
-        return getIsRegisteredInPhysicsManager() && (responseQueued || (gridQueueIndex != INVALID_INDEX && dirty));
+        return getIsRegisteredInPhysicsManager() && (isResponseQueued() || (gridQueueIndex != INVALID_INDEX && dirty));
     }
     void scheduleSync();
     void invalidateResponse();
 
     void prepareSync();
-    uint64_t getStateVersion() const
-    {
-        return stateVersion;
-    }
 
     const GridCellRange &getGridCellRange() const
     {
         return gridCellRange;
     }
-    void calculateGridCellRange(float cellSize);
-    const GridCellRange &getGridCellRangeCache() const
-    {
-        return gridCellRangeCache;
-    }
+    GridCellRange computeCellRange(float cellSize) const;
 
     bool getIsRegisteredInGrid() const
     {
@@ -168,7 +163,7 @@ class Collider : public Component
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
 
     // Fills bytes 60..63 after Component so CL 1 starts aligned on cachedWorldPosition.
-    uint32_t stateVersion;
+    uint32_t physicsManagerIndex = INVALID_INDEX;
 
     // Cache Line 1 (bytes 64..127): all hot broadphase & narrow-phase bounds/state.
     Eigen::Vector2f cachedWorldPosition = Eigen::Vector2f::Zero();
@@ -185,21 +180,16 @@ class Collider : public Component
     ColliderType colliderType;
     ColliderFlags flags;
     uint8_t dirty = Geometry;
-    bool responseQueued = false;
-    bool fatBoundsValid = false;
-    bool broadPhaseSyncNeeded = true;
     uint8_t cachedCellCount = 0;
+    Eigen::Vector2f offset;
 
-    // Cache Line 2+ (bytes 128+): adjacency, cell cache, and cold filter/grid/offset metadata.
+    // Cache Line 2+ (bytes 128+): adjacency, cell cache, and cold filter/grid metadata.
     std::vector<ColliderPair *> adjacentPairs;
     static constexpr uint8_t MAX_CACHED_GRID_CELLS = 4;
     GridCell *cachedCells[MAX_CACHED_GRID_CELLS] = {};
     uint64_t collisionGroup;
     uint64_t collisionMask;
-    Eigen::Vector2f offset;
-    uint32_t physicsManagerIndex;
     GridCellRange gridCellRange;
-    GridCellRange gridCellRangeCache;
 
     void setTightBounds(float minX, float maxX, float minY, float maxY) noexcept
     {
@@ -211,8 +201,8 @@ class Collider : public Component
 
     void invalidateFatBounds() noexcept
     {
-        fatBoundsValid = false;
-        broadPhaseSyncNeeded = true;
+        setFlag(FAT_BOUNDS_VALID, false);
+        setFlag(BROADPHASE_SYNC_NEEDED, true);
     }
 
     void copyColliderSettingsTo(Collider &dst) const
@@ -224,14 +214,10 @@ class Collider : public Component
     }
 
     void notifyShapeChanged(bool refreshInertia = true);
-    void publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize);
+    GridCellRange publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize);
 
-    void updateGridCellRange()
-    {
-        gridCellRange = gridCellRangeCache;
-    }
-
-    virtual void updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) = 0;
+    virtual GridCellRange updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) = 0;
+    virtual float computeTightExtent() const noexcept = 0;
 
   private:
     enum Dirty : uint8_t
@@ -241,19 +227,29 @@ class Collider : public Component
     };
 
     void markDirty(Dirty change);
+    void updateAttachedRigidbody(Rigidbody *rb);
+    void setFlag(ColliderFlags bit, bool enabled) noexcept
+    {
+        flags = static_cast<ColliderFlags>(enabled ? (flags | bit) : (flags & ~bit));
+    }
+    bool hasFlag(ColliderFlags bit) const noexcept
+    {
+        return (flags & bit) != 0;
+    }
+    bool isFatBoundsValid() const noexcept { return hasFlag(FAT_BOUNDS_VALID); }
+    bool isBroadPhaseSyncNeeded() const noexcept { return hasFlag(BROADPHASE_SYNC_NEEDED); }
+    bool isResponseQueued() const noexcept { return hasFlag(RESPONSE_QUEUED); }
     void setIsRegisteredInGrid(bool isRegisteredInGrid) noexcept
     {
-        flags = static_cast<ColliderFlags>(isRegisteredInGrid ? (flags | IS_REGISTERED_IN_GRID)
-                                                              : (flags & ~IS_REGISTERED_IN_GRID));
+        setFlag(IS_REGISTERED_IN_GRID, isRegisteredInGrid);
     }
     void setHasNonStaticRigidbody(bool hasNonStatic) noexcept
     {
-        flags = static_cast<ColliderFlags>(hasNonStatic ? (flags | HAS_NONSTATIC_RIGIDBODY)
-                                                        : (flags & ~HAS_NONSTATIC_RIGIDBODY));
+        setFlag(HAS_NONSTATIC_RIGIDBODY, hasNonStatic);
     }
 
-    void prepareSyncFromCache();
-    void prepareSyncFromCache(float cellSize);
+    GridCellRange prepareSyncFromCache();
+    GridCellRange prepareSyncFromCache(float cellSize);
 };
 
 template <> struct ComponentTypeFor<Collider>

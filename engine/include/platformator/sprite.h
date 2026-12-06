@@ -61,6 +61,8 @@ public:
     size_t getWindowIndex() const;
 
 private:
+    static constexpr uint32_t INVALID_WINDOW_INDEX = UINT32_MAX;
+
     void invalidateVisibility() const noexcept;
     TextureRegion region;
     SDL_FlipMode flip;
@@ -68,7 +70,7 @@ private:
     float height;
     std::int32_t zOrder = 0;
     SDL_Color color{255, 255, 255, 255};
-    size_t windowIndex = SIZE_MAX;
+    uint32_t windowIndex = INVALID_WINDOW_INDEX;
 };
 
 template <>

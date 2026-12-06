@@ -328,11 +328,20 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
             PLATFORMATOR_BENCH_SCOPE(Physics);
             platformator_detail::runPhysicsWork([&] {
                 reconcilePhysicsBeforeStep();
+                if (!dirtyTransforms.empty())
+                {
+                    synchronizeTransforms();
+                }
+                if (physicsManager->hasPendingColliderOperations() ||
+                    !physicsManager->getGrid().getPendingNarrowPhasePairs()->empty())
+                {
+                    physicsManager->checkForCollisions();
+                    physicsManager->advanceEventStage();
+                }
+                physicsManager->advanceBodies(timeDelta);
                 synchronizeTransforms();
                 physicsManager->checkForCollisions();
-                physicsManager->reconcileChangedBodies();
-                physicsManager->stepDynamics(timeDelta);
-                synchronizeTransforms();
+                physicsManager->finishStep(timeDelta);
             });
         });
         stage(Phase::CollisionDispatch, [&] { physicsManager->handlePendingPhysicsEvents(timeDelta); });

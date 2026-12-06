@@ -57,6 +57,11 @@ struct GridCellRange
         return minX > INT_MIN && maxX < INT_MAX && minY > INT_MIN && maxY < INT_MAX && minX <= maxX && minY <= maxY;
     }
 
+    bool contains(const GridCellKey &key) const noexcept
+    {
+        return key.x >= minX && key.x <= maxX && key.y >= minY && key.y <= maxY;
+    }
+
     bool operator==(const GridCellRange &other) const
     {
         return minX == other.minX && maxX == other.maxX && minY == other.minY && maxY == other.maxY;
@@ -99,9 +104,8 @@ struct GridCellRange
     }
 
     template <typename Fn>
-    void forEachDifference(const GridCellRange &other, Fn &&fn) const
+    void forEachOutside(const GridCellRange &overlap, Fn &&fn) const
     {
-        const GridCellRange overlap = intersection(other);
         if (!overlap.getIsValid())
         {
             forEachCell(std::forward<Fn>(fn));
@@ -120,6 +124,12 @@ struct GridCellRange
         emitBand(overlap.maxX + 1, maxX, minY, maxY);
         emitBand(overlap.minX, overlap.maxX, minY, overlap.minY - 1);
         emitBand(overlap.minX, overlap.maxX, overlap.maxY + 1, maxY);
+    }
+
+    template <typename Fn>
+    void forEachDifference(const GridCellRange &other, Fn &&fn) const
+    {
+        forEachOutside(intersection(other), std::forward<Fn>(fn));
     }
 
     template <typename Fn>

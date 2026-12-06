@@ -13,12 +13,16 @@ public:
     ~TextureWrapper() override;
 
     SDL_Texture *getTexture() const;
+    float getWidth() const noexcept { return width; }
+    float getHeight() const noexcept { return height; }
 
 protected:
     void freeFromRuntime() override;
 
 private:
     SDL_Texture *texture;
+    float width = 0.0f;
+    float height = 0.0f;
 };
 
 struct TextureRegion

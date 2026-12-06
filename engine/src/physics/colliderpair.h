@@ -29,17 +29,6 @@ class ColliderPair
         return hasCollision ? &collisionStorage : nullptr;
     }
     Collision *getOrCreateCollisionNoEvent();
-
-    void updateCachedCollisionVersions() noexcept
-    {
-        objectAStateVersion = static_cast<uint32_t>(objectA->getStateVersion());
-        objectBStateVersion = static_cast<uint32_t>(objectB->getStateVersion());
-    }
-    bool shouldUpdate() const noexcept
-    {
-        return static_cast<uint32_t>(objectA->getStateVersion()) != objectAStateVersion ||
-               static_cast<uint32_t>(objectB->getStateVersion()) != objectBStateVersion;
-    }
     void clearCollisionNoEvent() noexcept;
 
     bool getIsQueuedForNarrowPhase() const noexcept
@@ -114,8 +103,6 @@ class ColliderPair
     // Cached endpoints for island contacts (eliminates BoxCollider dereferences during solver packing).
     Rigidbody *cachedRbA = nullptr;
     Rigidbody *cachedRbB = nullptr;
-    uint32_t objectAStateVersion;
-    uint32_t objectBStateVersion;
     uint32_t narrowPhaseQueueIndex;
     uint32_t contactIndex = INVALID_INDEX;
     int32_t solverIslandId = INVALID_ISLAND_ID;
@@ -123,10 +110,6 @@ class ColliderPair
     uint32_t solverIslandContactIndex = INVALID_INDEX;
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
-    bool resultHadContact = false;
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-    bool resultTestedGeometry = false;
-#endif
 
     // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).
     Collision collisionStorage;

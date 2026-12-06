@@ -32,7 +32,8 @@ Sprite::Sprite(GameObject *gameObject, TextureWrapper *textureWrapper, SDL_FlipM
 {
     if (textureWrapper != nullptr && width == 0 && height == 0)
     {
-        SDL_GetTextureSize(textureWrapper->getTexture(), &this->width, &this->height);
+        this->width = textureWrapper->getWidth();
+        this->height = textureWrapper->getHeight();
     }
     setTextureWrapper(textureWrapper);
 }
@@ -196,10 +197,10 @@ void Sprite::invalidateVisibility() const noexcept
 
 bool Sprite::getIsRegisteredInWindow() const
 {
-    return windowIndex != SIZE_MAX;
+    return windowIndex != INVALID_WINDOW_INDEX;
 }
 
 size_t Sprite::getWindowIndex() const
 {
-    return windowIndex;
+    return windowIndex == INVALID_WINDOW_INDEX ? SIZE_MAX : static_cast<size_t>(windowIndex);
 }

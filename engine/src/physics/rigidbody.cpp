@@ -19,10 +19,9 @@ Rigidbody::Rigidbody(GameObject *gameObject) : Rigidbody(gameObject, BodyType::D
 
 Rigidbody::Rigidbody(GameObject *gameObject, BodyType bodyType, bool gravity)
     : Component(gameObject, ComponentType::RIGID_BODY), velocity(0.0f, 0.0f), angularVelocity(0.0f),
-      inverseMass(1.0f), inverseMomentOfInertia(1.0f), friction(1.0f), restitution(0.0f),
-      physicsManagerIndex(INVALID_INDEX), bodyType(bodyType), gravity(gravity), sleeping(false),
-      sleepTimer(0.0), force(0.0f, 0.0f), torque(0.0f), mass(1.0f),
-      momentOfInertia(1.0f), supportContactCount(0)
+      inverseMass(1.0f), inverseMomentOfInertia(1.0f), friction(1.0f), restitution(0.0f), bodyType(bodyType),
+      gravity(gravity), sleeping(false), force(0.0f, 0.0f), torque(0.0f), supportContactCount(0), sleepTimer(0.0),
+      mass(1.0f), momentOfInertia(1.0f), physicsManagerIndex(INVALID_INDEX)
 {
     initialize();
 }
@@ -30,6 +29,8 @@ Rigidbody::Rigidbody(GameObject *gameObject, BodyType bodyType, bool gravity)
 Rigidbody::~Rigidbody()
 {
 }
+
+static_assert(sizeof(Rigidbody) <= 160, "Rigidbody layout regressed past compact CL1/CL2 packing");
 
 Component *Rigidbody::clone() const
 {
@@ -118,14 +119,17 @@ Rigidbody *Rigidbody::refreshMomentOfInertiaCache()
 Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 {
     platformator_detail::finite(velocity, "body.velocity");
-    if (getIsSleeping() && velocity.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
-    {
-        wakeUp();
-    }
-
     if (bodyType == BodyType::STATIC)
     {
         return this;
+    }
+    if (getIsSleeping())
+    {
+        if (velocity.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
+        {
+            return this;
+        }
+        wakeUp();
     }
 
     if (this->velocity == velocity)
@@ -141,8 +145,12 @@ Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (getIsSleeping() && force.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
+    if (getIsSleeping())
     {
+        if (force.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
+        {
+            return this;
+        }
         wakeUp();
     }
 
@@ -153,11 +161,16 @@ Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 Rigidbody *Rigidbody::addForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    this->force += force;
-    if (getIsSleeping() && this->force.squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED)
+    if (getIsSleeping())
     {
+        if (force.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
+        {
+            return this;
+        }
         wakeUp();
     }
+
+    this->force += force;
     return this;
 }
 
@@ -179,14 +192,17 @@ Rigidbody *Rigidbody::setMass(const float mass)
 Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 {
     platformator_detail::finite(angularVelocity, "body.angularVelocity");
-    if (getIsSleeping() && std::abs(angularVelocity) > WAKE_ANGULAR_EPSILON)
-    {
-        wakeUp();
-    }
-
     if (bodyType == BodyType::STATIC)
     {
         return this;
+    }
+    if (getIsSleeping())
+    {
+        if (std::abs(angularVelocity) <= WAKE_ANGULAR_EPSILON)
+        {
+            return this;
+        }
+        wakeUp();
     }
 
     if (this->angularVelocity == angularVelocity)
@@ -202,8 +218,12 @@ Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 Rigidbody *Rigidbody::setTorque(const float torque)
 {
     platformator_detail::finite(torque, "body.torque");
-    if (getIsSleeping() && std::abs(torque) > WAKE_ANGULAR_EPSILON)
+    if (getIsSleeping())
     {
+        if (std::abs(torque) <= WAKE_ANGULAR_EPSILON)
+        {
+            return this;
+        }
         wakeUp();
     }
 
@@ -246,7 +266,6 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
         platformator_detail::positive(mass, "dynamic mass");
     }
     const bool wasNonDynamic = this->bodyType != BodyType::DYNAMIC;
-    const bool wasStatic = this->bodyType == BodyType::STATIC;
     this->bodyType = bodyType;
     queueParticipationChange();
     if (bodyType != BodyType::DYNAMIC)
@@ -263,14 +282,7 @@ Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
     {
         if (auto *collider = object->getComponent<Collider>(); collider && collider->getAttachedRigidbody() == this)
         {
-            const bool isStatic = bodyType == BodyType::STATIC;
-            collider->setHasNonStaticRigidbody(!isStatic);
-            if (wasStatic != isStatic)
-            {
-                collider->invalidateFatBounds();
-                collider->scheduleSync();
-            }
-            collider->invalidateResponse();
+            collider->updateAttachedRigidbody(this);
         }
     }
     return this;

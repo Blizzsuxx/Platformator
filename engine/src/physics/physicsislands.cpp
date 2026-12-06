@@ -90,13 +90,14 @@ void PhysicsManager::insertContactIntoColorGraph(IslandColorGraph &graph, Collid
     const bool dynA = rbA != nullptr && rbA->getBodyType() == BodyType::DYNAMIC;
     const bool dynB = rbB != nullptr && rbB->getBodyType() == BodyType::DYNAMIC;
     const uint32_t usedMask = (dynA ? rbA->solverColorMask : 0u) | (dynB ? rbB->solverColorMask : 0u);
+    static_assert(IslandColorGraph::MAX_PARALLEL_COLORS <= 16, "solverColorMask uses uint16_t");
     constexpr uint32_t allColorsMask = (1u << IslandColorGraph::MAX_PARALLEL_COLORS) - 1u;
     const uint32_t freeMask = (~usedMask) & allColorsMask;
     uint8_t color = IslandColorGraph::OVERFLOW_COLOR;
     if (freeMask != 0u)
     {
         color = static_cast<uint8_t>(std::countr_zero(freeMask));
-        const uint32_t bit = 1u << color;
+        const uint16_t bit = static_cast<uint16_t>(1u << color);
         if (dynA)
         {
             rbA->solverColorMask |= bit;
@@ -125,7 +126,7 @@ void PhysicsManager::removeContactFromColorGraph(IslandColorGraph &graph, int32_
     pair->clearColorState();
     if (color < IslandColorGraph::MAX_PARALLEL_COLORS)
     {
-        const uint32_t clearMask = ~(1u << color);
+        const uint16_t clearMask = static_cast<uint16_t>(~(1u << color));
         const auto [rbA, rbB] = pairRigidbodies(pair);
         if ((coloredMask & 1u) != 0 && rbA != nullptr && rbA->solverIslandId == islandId)
         {
@@ -724,7 +725,8 @@ void PhysicsManager::splitDirtyIslands()
 void PhysicsManager::wakePersistentIslandEndpoints()
 {
     auto &persistentIslands = scratch->persistentIslands;
-    std::vector<Rigidbody *> wakeQueue;
+    auto &wakeQueue = scratch->wakeQueue;
+    wakeQueue.clear();
     const auto enqueueWake = [&](Rigidbody *body) {
         if (body != nullptr && body->getBodyType() == BodyType::DYNAMIC && body->getIsSleeping())
         {

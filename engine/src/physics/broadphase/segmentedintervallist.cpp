@@ -11,7 +11,7 @@ using platformator_detail::ProjectionProxy;
 
 SegmentedIntervalList::SegmentedIntervalList(AABB *owner, bool isPrimary)
     : chunks(), owner(owner), isPrimary(isPrimary) {
-  chunks.push_back(std::make_unique<LocalSortArray>(this));
+  chunks.push_back(std::make_unique<LocalSortArray>());
   chunks.front()->chunkListIndex = 0;
 }
 
@@ -51,13 +51,13 @@ void SegmentedIntervalList::addBulkEmpty(
   chunks.reserve(chunkCount);
 
   for (size_t i = 1; i < chunkCount; ++i) {
-    chunks.push_back(std::make_unique<LocalSortArray>(this));
+    chunks.push_back(std::make_unique<LocalSortArray>());
   }
 
   size_t cursor = 0;
   for (size_t c = 0; c < chunkCount; ++c) {
     LocalSortArray *chunk = chunks[c].get();
-    chunk->chunkListIndex = c;
+    chunk->chunkListIndex = static_cast<uint32_t>(c);
     const size_t end = std::min(total, cursor + BULK_CHUNK_FILL);
     for (; cursor < end; ++cursor) {
       chunk->appendSorted(sortedEndpoints[cursor]);
@@ -134,7 +134,7 @@ void SegmentedIntervalList::clearForTeardown() noexcept { chunks.clear(); }
 
 void SegmentedIntervalList::resetToEmpty() {
   if (chunks.empty()) {
-    chunks.push_back(std::make_unique<LocalSortArray>(this));
+    chunks.push_back(std::make_unique<LocalSortArray>());
     chunks.front()->chunkListIndex = 0;
     return;
   }
@@ -147,7 +147,7 @@ void SegmentedIntervalList::eraseChunkAt(size_t chunkIndex) {
   assert(chunkIndex < chunks.size());
   chunks.erase(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex));
   for (size_t i = chunkIndex; i < chunks.size(); ++i) {
-    chunks[i]->chunkListIndex = i;
+    chunks[i]->chunkListIndex = static_cast<uint32_t>(i);
   }
 }
 
@@ -259,12 +259,12 @@ size_t SegmentedIntervalList::binarySearch(
 void SegmentedIntervalList::add(ProjectionEndpoint endpoint) {
   size_t chunkIndex = binarySearch(endpoint);
   if (chunks[chunkIndex]->add(endpoint) == SIZE_MAX) {
-    auto newChunk = std::make_unique<LocalSortArray>(this);
-    newChunk->initFromSplit(chunks[chunkIndex].get());
+    auto newChunk = std::make_unique<LocalSortArray>();
+    newChunk->initFromSplit(chunks[chunkIndex].get(), isPrimary);
     chunks.insert(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex + 1),
                   std::move(newChunk));
     for (size_t i = chunkIndex + 1; i < chunks.size(); ++i) {
-      chunks[i]->chunkListIndex = i;
+      chunks[i]->chunkListIndex = static_cast<uint32_t>(i);
     }
 
     const auto &last = chunks[chunkIndex]->getLastEndpoint();
@@ -296,13 +296,13 @@ void SegmentedIntervalList::removeAt(LocalSortArray *chunk, size_t index) {
     return;
   }
 
-  if (chunkIndex > 0 && chunks[chunkIndex - 1]->tryMergeWith(*chunk)) {
+  if (chunkIndex > 0 && chunks[chunkIndex - 1]->tryMergeWith(*chunk, isPrimary)) {
     eraseChunkAt(chunkIndex);
     --chunkIndex;
     chunk = chunks[chunkIndex].get();
   }
   if (chunkIndex + 1 < chunks.size() &&
-      chunk->tryMergeWith(*chunks[chunkIndex + 1])) {
+      chunk->tryMergeWith(*chunks[chunkIndex + 1], isPrimary)) {
     eraseChunkAt(chunkIndex + 1);
   }
 }

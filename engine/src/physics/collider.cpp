@@ -43,18 +43,17 @@ Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen
 } // namespace
 
 Collider::Collider(GameObject *gameObject, ComponentType type, ColliderType colliderType)
-    : Component(gameObject, type), stateVersion(0),
+    : Component(gameObject, type), physicsManagerIndex(INVALID_INDEX),
       attachedRigidbody(gameObject ? gameObject->getComponent<Rigidbody>() : nullptr), colliderType(colliderType),
-      flags(static_cast<ColliderFlags>(0)), collisionGroup(1), collisionMask(1), offset(Eigen::Vector2f::Zero()),
-      physicsManagerIndex(INVALID_INDEX), gridCellRange(), gridCellRangeCache()
+      flags(BROADPHASE_SYNC_NEEDED), offset(Eigen::Vector2f::Zero()), collisionGroup(1), collisionMask(1),
+      gridCellRange()
 {
     setHasNonStaticRigidbody(attachedRigidbody != nullptr && attachedRigidbody->getBodyType() != BodyType::STATIC);
 }
 
 Collider::Collider(ComponentType type, ColliderType colliderType)
-    : Component(type), stateVersion(0), colliderType(colliderType), flags(static_cast<ColliderFlags>(0)),
-      collisionGroup(1), collisionMask(1), offset(Eigen::Vector2f::Zero()), physicsManagerIndex(INVALID_INDEX),
-      gridCellRange(), gridCellRangeCache()
+    : Component(type), physicsManagerIndex(INVALID_INDEX), colliderType(colliderType), flags(BROADPHASE_SYNC_NEEDED),
+      offset(Eigen::Vector2f::Zero()), collisionGroup(1), collisionMask(1), gridCellRange()
 {
 }
 
@@ -130,43 +129,40 @@ void Collider::markDirty(Dirty change)
 void Collider::prepareSync()
 {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
-    prepareSyncFromCache();
+    (void)prepareSyncFromCache();
 }
 
-void Collider::prepareSyncFromCache()
+GridCellRange Collider::prepareSyncFromCache()
 {
     const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    prepareSyncFromCache(physics ? physics->getGridCellSize() : GRID_CELL_SIZE);
+    return prepareSyncFromCache(physics ? physics->getGridCellSize() : GRID_CELL_SIZE);
 }
 
-void Collider::prepareSyncFromCache(float cellSize)
+GridCellRange Collider::prepareSyncFromCache(float cellSize)
 {
     const auto *object = getGameObject();
     if (object == nullptr)
     {
-        return;
+        return gridCellRange;
     }
     const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition, offset);
     if (!nextCachedPos.allFinite())
     {
         throw std::out_of_range("Collider world position must be finite");
     }
-    updateColliderGeometry(nextCachedPos, cellSize);
+    const GridCellRange nextRange = updateColliderGeometry(nextCachedPos, cellSize);
     cachedWorldPosition = nextCachedPos;
-    if (++stateVersion == UINT32_MAX)
-    {
-        ++stateVersion;
-    }
+    return nextRange;
 }
 
-void Collider::publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize)
+GridCellRange Collider::publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize)
 {
-    if (fatBoundsValid && getIsRegisteredInGrid() && minX >= fatMinX && maxX <= fatMaxX &&
+    if (isFatBoundsValid() && getIsRegisteredInGrid() && minX >= fatMinX && maxX <= fatMaxX &&
         minY >= fatMinY && maxY <= fatMaxY)
     {
         // The cached fat bounds may still be waiting for a previously interrupted grid flush.
         setTightBounds(minX, maxX, minY, maxY);
-        return;
+        return isBroadPhaseSyncNeeded() ? computeCellRange(cellSize) : gridCellRange;
     }
 
     float newMinX = minX;
@@ -204,9 +200,9 @@ void Collider::publishTightBounds(float minX, float maxX, float minY, float maxY
     fatMaxX = newMaxX;
     fatMinY = newMinY;
     fatMaxY = newMaxY;
-    fatBoundsValid = true;
-    broadPhaseSyncNeeded = true;
-    gridCellRangeCache = nextRange;
+    setFlag(FAT_BOUNDS_VALID, true);
+    setFlag(BROADPHASE_SYNC_NEEDED, true);
+    return nextRange;
 }
 
 void Collider::triggerCollisionEnter(const Collision *collision, Collider *other, double timeDelta) const
@@ -251,9 +247,9 @@ void Collider::setCollisionMask(const uint64_t collisionMask)
     markDirty(Filter);
 }
 
-void Collider::calculateGridCellRange(float cellSize)
+GridCellRange Collider::computeCellRange(float cellSize) const
 {
-    gridCellRangeCache = computeGridCellRange(fatMinX, fatMaxX, fatMinY, fatMaxY, cellSize);
+    return computeGridCellRange(fatMinX, fatMaxX, fatMinY, fatMaxY, cellSize);
 }
 
 void Collider::invalidateResponse()
@@ -261,3 +257,19 @@ void Collider::invalidateResponse()
     if (getIsRegisteredInPhysicsManager())
         platformator_detail::RuntimeAccess::physicsManager()->queueColliderResponse(this);
 }
+
+void Collider::updateAttachedRigidbody(Rigidbody *rb)
+{
+    const bool wasNonStatic = hasNonStaticRigidbody();
+    const bool nextNonStatic = rb != nullptr && rb->getBodyType() != BodyType::STATIC;
+    attachedRigidbody = rb;
+    setHasNonStaticRigidbody(nextNonStatic);
+    if (wasNonStatic != nextNonStatic)
+    {
+        invalidateFatBounds();
+        scheduleSync();
+    }
+    invalidateResponse();
+}
+
+static_assert(sizeof(Collider) <= 216, "Collider layout regressed past compact CL1/CL2 packing");

@@ -54,8 +54,7 @@ public:
 
     if (low > 0) {
       for (Collider *collider : *chunks[low - 1]->getCheckpoints()) {
-        if (collider != nullptr)
-          visitor(collider);
+        visitor(collider);
       }
     }
 
@@ -68,8 +67,7 @@ public:
         if (endpoint.position > maxCoord)
           return;
         if (!endpoint.maximum) {
-          if (Collider *collider = endpoint.proxy->getCollider())
-            visitor(collider);
+          visitor(endpoint.proxy->getCollider());
         }
       }
     }

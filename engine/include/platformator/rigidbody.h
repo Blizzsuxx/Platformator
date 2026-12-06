@@ -9,7 +9,7 @@
 
 #include "platformator/gameobject.h"
 
-enum BodyType
+enum BodyType : uint8_t
 {
     DYNAMIC,
     STATIC,
@@ -137,10 +137,17 @@ class Rigidbody : public Component
     static constexpr uint8_t INTEGRATE_TRANSLATED = 1 << 0;
     static constexpr uint8_t INTEGRATE_ROTATED = 1 << 1;
 
+    enum class ActiveList : uint8_t
+    {
+        NONE = 0,
+        AWAKE_DYNAMIC = 1,
+        MOVING_KINEMATIC = 2
+    };
+
     // Fills bytes 60..63 after Component so CL 1 starts aligned on velocity.
     int32_t solverIslandId = -1;
 
-    // Cache Line 1 (bytes 64..127): all hot solver, island, and participation state.
+    // Cache Line 1 (bytes 64..127): all hot solver, island, integration, and sleep-check state.
     Eigen::Vector2f velocity;
     float angularVelocity;
     float inverseMass;
@@ -148,25 +155,30 @@ class Rigidbody : public Component
     float friction;
     float restitution;
     uint32_t solverIslandBodyIndex = INVALID_INDEX;
-    uint32_t awakeDynamicIndex = INVALID_INDEX;
-    uint32_t solverColorMask = 0;
-    uint32_t physicsManagerIndex = INVALID_INDEX;
+    uint32_t activeBodyIndex = INVALID_INDEX;
+    uint32_t sleepCandidateIndex = INVALID_INDEX;
+    uint16_t solverColorMask = 0;
     BodyType bodyType;
+    ActiveList activeBodyList = ActiveList::NONE;
     bool gravity;
     bool sleeping;
-    uint32_t movingKinematicIndex = INVALID_INDEX;
-    uint32_t sleepCandidateIndex = INVALID_INDEX;
-    uint32_t participationQueueIndex = INVALID_INDEX;
-
-    // Cache Line 2 (bytes 128..167): cold force/mass/sleep/support bookkeeping.
-    double sleepTimer;
     Eigen::Vector2f force;
     float torque;
+    uint32_t supportContactCount;
+
+    // Cache Line 2 (bytes 128..159): cold mass, sleep timer, registration, and support-delta bookkeeping.
+    double sleepTimer;
     float mass;
     float momentOfInertia;
-    uint32_t supportContactCount;
+    uint32_t physicsManagerIndex = INVALID_INDEX;
+    uint32_t participationQueueIndex = INVALID_INDEX;
     int32_t supportDelta = 0;
     uint32_t supportDeltaIndex = INVALID_INDEX;
+
+    bool isInAwakeDynamicList() const noexcept
+    {
+        return activeBodyList == ActiveList::AWAKE_DYNAMIC;
+    }
 
     bool isAwakeDynamic() const noexcept
     {

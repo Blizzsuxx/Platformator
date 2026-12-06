@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -649,45 +650,43 @@ void testGridRejectsOutOfRangeColliderPositions()
 void testLocalSortArrayFullChunkPolarity()
 {
     BoxCollider collider;
-    SegmentedIntervalList owner(nullptr, false);
-    LocalSortArray left(&owner);
-    std::vector<platformator_detail::ProjectionProxy> endpoints;
-    endpoints.reserve(MAX_CHUNK_SIZE);
+    LocalSortArray left;
+    std::deque<AABB::ColliderBinding> bindings;
     for (size_t index = 0; index < MAX_CHUNK_SIZE; ++index)
-        endpoints.emplace_back(&collider);
-    for (size_t index = endpoints.size(); index > 0; --index)
+        bindings.emplace_back(&collider);
+    for (size_t index = bindings.size(); index > 0; --index)
     {
         const size_t endpoint = index - 1;
-        left.add({&endpoints[endpoint], static_cast<float>(endpoint / 2), (endpoint % 2) != 0});
+        left.add({&bindings[endpoint].xBinding.minProxy, static_cast<float>(endpoint / 2), (endpoint % 2) != 0});
     }
 
     const auto check = [&](LocalSortArray &chunk, size_t start, size_t end) {
         require(chunk.getSize() == end - start, "Unexpected endpoint chunk size");
         for (size_t index = start; index < end; ++index)
         {
-            auto &endpoint = endpoints[index];
+            auto &endpoint = bindings[index].xBinding.minProxy;
             const size_t slot = index - start;
             const auto &stored = chunk.getEndpoint(slot);
             require(stored.proxy == &endpoint && stored.position == static_cast<float>(index / 2) &&
                         stored.maximum == (index % 2 != 0) && endpoint.getChunkIndex() == slot &&
-                        endpoint.getChunk() == &chunk,
+                        endpoint.getChunk() == &chunk && endpoint.getCollider() == &collider,
                     "Endpoint key, polarity and chunk membership must stay in sync");
         }
     };
     check(left, 0, MAX_CHUNK_SIZE);
-    require(left.remove(0) == &endpoints[0], "Removing the first slot must return its endpoint");
+    require(left.remove(0) == &bindings[0].xBinding.minProxy, "Removing the first slot must return its endpoint");
     check(left, 1, MAX_CHUNK_SIZE);
-    left.add({&endpoints[0], 0.0f, false});
+    left.add({&bindings[0].xBinding.minProxy, 0.0f, false});
     check(left, 0, MAX_CHUNK_SIZE);
 
-    LocalSortArray right(&owner);
-    right.initFromSplit(&left);
+    LocalSortArray right;
+    right.initFromSplit(&left, false);
     check(left, 0, MAX_CHUNK_SIZE / 2);
     check(right, MAX_CHUNK_SIZE / 2, MAX_CHUNK_SIZE);
     constexpr size_t removals = MAX_CHUNK_SIZE - CHUNK_MERGE_THRESHOLD;
     for (size_t i = 0; i < removals; ++i)
         left.remove(0);
-    require(left.tryMergeWith(right), "Underfull endpoint chunks must merge");
+    require(left.tryMergeWith(right, false), "Underfull endpoint chunks must merge");
     check(left, removals, MAX_CHUNK_SIZE);
 }
 

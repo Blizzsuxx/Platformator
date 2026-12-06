@@ -32,7 +32,7 @@ class SpriteRenderer
   private:
     struct SpriteDrawEntry
     {
-        size_t rank = 0;
+        Sprite *sprite = nullptr;
         std::int32_t zOrder = 0;
         uint64_t registrationSequence = 0;
     };
@@ -42,7 +42,7 @@ class SpriteRenderer
         std::vector<uint64_t> sequenceBySlot;
         std::vector<SpriteDrawEntry> entries;
         uint64_t nextSequence = 1;
-        bool orderDirty = true;
+        bool orderDirty = false;
 
         void invalidateForPopulationChange() noexcept
         {
@@ -52,7 +52,8 @@ class SpriteRenderer
 
         void releaseStorage() noexcept
         {
-            invalidateForPopulationChange();
+            entries.clear();
+            orderDirty = false;
             std::vector<uint64_t>().swap(sequenceBySlot);
             std::vector<SpriteDrawEntry>().swap(entries);
             nextSequence = 1;

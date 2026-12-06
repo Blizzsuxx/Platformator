@@ -340,19 +340,20 @@ struct IslandScheduleScratch
     }
 };
 
+struct NarrowPhaseTransition
+{
+    ColliderPair *pair;
+    bool hadContact;
+};
+
 struct NarrowPhaseScratch
 {
-    std::vector<std::vector<ColliderPair *>> transitionChunks;
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-    std::vector<uint64_t> geometryCounts;
-#endif
+    std::vector<std::vector<NarrowPhaseTransition>> transitionChunks;
+
     void clear() noexcept
     {
         for (auto &chunk : transitionChunks)
             chunk.clear();
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-        geometryCounts.clear();
-#endif
     }
 };
 
@@ -366,6 +367,14 @@ struct MoveCommitScratch
         bodyChanges.clear();
         fastColliders.clear();
     }
+};
+
+struct EventSortKey
+{
+    uint32_t slotA = 0;
+    uint32_t slotB = 0;
+    uint32_t index = 0;
+    uint16_t stageFamily = 0;
 };
 
 struct PhysicsScratch
@@ -382,6 +391,8 @@ struct PhysicsScratch
     SleepScratch serialSleep;
     tbb::enumerable_thread_specific<SleepScratch> parallelSleep;
     std::vector<Rigidbody *> bodiesToSleep;
+    std::vector<Rigidbody *> wakeQueue;
+    std::vector<EventSortKey> eventSortKeys;
 
     void clear() noexcept
     {
@@ -399,6 +410,8 @@ struct PhysicsScratch
         for (auto &local : parallelSleep)
             local.clear();
         bodiesToSleep.clear();
+        wakeQueue.clear();
+        eventSortKeys.clear();
     }
 };
 

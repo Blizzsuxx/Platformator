@@ -39,7 +39,8 @@ void AABB::addBinding(ColliderBinding &binding) {
                     collider->getFatMaxY());
 }
 
-void AABB::addBatch(const std::vector<Collider *> &colliders) {
+void AABB::addBatch(const std::vector<Collider *> &colliders,
+                    BatchScratch *scratch) {
   if (colliders.size() < 32 || !getIsEmpty()) {
     for (Collider *collider : colliders) {
       add(collider);
@@ -47,8 +48,15 @@ void AABB::addBatch(const std::vector<Collider *> &colliders) {
     return;
   }
 
-  std::vector<ColliderBinding *> added;
-  added.reserve(colliders.size());
+  BatchScratch localScratch;
+  BatchScratch &work = scratch != nullptr ? *scratch : localScratch;
+  auto &added = work.added;
+  auto &batchEndpoints = work.batchEndpoints;
+  auto &endpoints = work.endpoints;
+
+  added.clear();
+  if (added.capacity() < colliders.size())
+    added.reserve(colliders.size());
   for (Collider *collider : colliders) {
     auto *binding = bindingMap.emplaceIfAbsent(
         collider, [&]() { return bindingPool.create(collider); });
@@ -58,28 +66,36 @@ void AABB::addBatch(const std::vector<Collider *> &colliders) {
   if (added.empty())
     return;
 
-  std::vector<platformator_detail::ProjectionEndpoint> endpoints;
-  endpoints.reserve(added.size() * 2);
-  for (ColliderBinding *binding : added) {
-    const Collider *collider = binding->getCollider();
-    endpoints.push_back(
-        {&binding->xBinding.minProxy, collider->getFatMinX(), false});
-    endpoints.push_back(
-        {&binding->xBinding.maxProxy, collider->getFatMaxX(), true});
-  }
-  std::sort(endpoints.begin(), endpoints.end());
-  intervalListX.addBulkEmpty(endpoints);
+  const auto sortAndLoad = [&](SegmentedIntervalList &list, bool isX) {
+    const size_t endpointCount = added.size() * 2;
+    batchEndpoints.clear();
+    if (batchEndpoints.capacity() < endpointCount)
+      batchEndpoints.reserve(endpointCount);
+    for (ColliderBinding *binding : added) {
+      const Collider *collider = binding->getCollider();
+      const uint32_t slot = collider->getHandle().slot;
+      auto &axis = isX ? binding->xBinding : binding->yBinding;
+      const float minCoord =
+          isX ? collider->getFatMinX() : collider->getFatMinY();
+      const float maxCoord =
+          isX ? collider->getFatMaxX() : collider->getFatMaxY();
+      batchEndpoints.push_back(
+          {{&axis.minProxy, minCoord, false}, slot, collider});
+      batchEndpoints.push_back(
+          {{&axis.maxProxy, maxCoord, true}, slot, collider});
+    }
+    std::sort(batchEndpoints.begin(), batchEndpoints.end());
+    endpoints.clear();
+    if (endpoints.capacity() < endpointCount)
+      endpoints.reserve(endpointCount);
+    for (const BatchScratch::Endpoint &entry : batchEndpoints) {
+      endpoints.push_back(entry.endpoint);
+    }
+    list.addBulkEmpty(endpoints);
+  };
 
-  endpoints.clear();
-  for (ColliderBinding *binding : added) {
-    const Collider *collider = binding->getCollider();
-    endpoints.push_back(
-        {&binding->yBinding.minProxy, collider->getFatMinY(), false});
-    endpoints.push_back(
-        {&binding->yBinding.maxProxy, collider->getFatMaxY(), true});
-  }
-  std::sort(endpoints.begin(), endpoints.end());
-  intervalListY.addBulkEmpty(endpoints);
+  sortAndLoad(intervalListX, true);
+  sortAndLoad(intervalListY, false);
 }
 
 void AABB::beginDeltaBatch() {

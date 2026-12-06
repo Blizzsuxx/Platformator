@@ -98,15 +98,19 @@ void Camera::renderWithView(Sprite *sprite, SDL_Renderer *renderer,
                                              sprite->getColor());
 }
 
+SDL_FRect Camera::prepareSpriteDestination(Sprite *sprite, const platformator_detail::SpriteRenderView &view) const
+{
+    const float renderW = sprite->getWidth();
+    const float renderH = sprite->getHeight();
+    const auto &spritePosition = getPublishedSpritePosition(sprite);
+    return platformator_detail::makeSpriteRenderDestination(
+        spritePosition.x(), spritePosition.y(), renderW, renderH, view);
+}
+
 void Camera::prepareSpriteGeometry(Sprite *sprite, const platformator_detail::SpriteRenderView &view,
                                   SDL_FRect &renderQuad, float &angleDegrees) const
 {
-    float renderW = sprite->getWidth();
-    float renderH = sprite->getHeight();
-
-    const auto &spritePosition = getPublishedSpritePosition(sprite);
-    renderQuad = platformator_detail::makeSpriteRenderDestination(
-        spritePosition.x(), spritePosition.y(), renderW, renderH, view);
+    renderQuad = prepareSpriteDestination(sprite, view);
     angleDegrees = sprite->getGameObject()->getRotationInDegrees();
 }
 

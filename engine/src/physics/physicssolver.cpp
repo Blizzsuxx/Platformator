@@ -81,10 +81,9 @@ void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> 
         const SolverBodyState &state = states[entry.localIndex];
         entry.body->velocity = Eigen::Vector2f(state.vx, state.vy);
         entry.body->angularVelocity = state.w;
-        const uint32_t awakeIndex = entry.body->awakeDynamicIndex;
-        if (awakeIndex != Rigidbody::INVALID_INDEX)
+        if (entry.body->isInAwakeDynamicList())
         {
-            solverBodyDeltas[awakeIndex] = SolverBodyDelta{state.dpX, state.dpY, state.dAngle, solverStep};
+            solverBodyDeltas[entry.body->activeBodyIndex] = SolverBodyDelta{state.dpX, state.dpY, state.dAngle, solverStep};
         }
     }
 }
@@ -134,11 +133,16 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState *states, size_t be
 // Dynamics Entry Points
 // ============================================================================
 
-void PhysicsManager::stepDynamics(double timeDelta)
+void PhysicsManager::advanceBodies(double timeDelta)
 {
     solveDynamics(timeDelta);
     commitMovedBodies(timeDelta);
+}
+
+void PhysicsManager::finishStep(double timeDelta)
+{
     updateSleepingStates(timeDelta);
+    emitNarrowPhaseDebugDraw();
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
@@ -194,6 +198,21 @@ void PhysicsManager::buildIslandWorkUnits()
         return;
     }
 
+    const bool useAVX2 = platformator_solver_simd::cpuSupportsAVX2();
+    if (!useAVX2 || n < 4)
+    {
+        workUnits.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const int32_t islandId = activeIslandIds[i];
+            bucketed[i] = islandId;
+            const size_t c = persistentIslands[static_cast<size_t>(islandId)].contacts.size();
+            workUnits.push_back(
+                platformator_detail::IslandWorkUnit{static_cast<uint32_t>(i), 1, static_cast<uint32_t>(c)});
+        }
+        return;
+    }
+
     // O(N) stable counting sort by contact count (clamped to 128) so 8-wide SIMD island groups
     // have nearly identical lengths while preserving exact deterministic order within each bucket.
     constexpr size_t MAX_BUCKET = 128;
@@ -216,13 +235,12 @@ void PhysicsManager::buildIslandWorkUnits()
         bucketed[offsets[c]++] = islandId;
     }
 
-    const bool useAVX2 = platformator_solver_simd::cpuSupportsAVX2();
     workUnits.reserve(n);
     size_t idx = 0;
     while (idx < n)
     {
         const size_t remaining = n - idx;
-        if (useAVX2 && remaining >= 4)
+        if (remaining >= 4)
         {
             const size_t groupSize = std::min<size_t>(8, remaining);
             size_t minCount = SIZE_MAX;
@@ -326,6 +344,15 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams &params)
 
 void PhysicsManager::solveConstraintsSerial(const SoftStepParams &params)
 {
+    if (!platformator_solver_simd::cpuSupportsAVX2() || activeIslandIds.size() < 4)
+    {
+        const auto &persistentIslands = scratch->persistentIslands;
+        for (int32_t islandId : activeIslandIds)
+        {
+            solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params, scratch->serialSolver);
+        }
+        return;
+    }
     buildIslandWorkUnits();
     executeIslandWorkUnits(0, scratch->schedule.islandWorkUnits.size(), params, scratch->serialSolver);
 }
@@ -411,8 +438,7 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
         if (perBodyCorrection > 0.0f)
         {
             GameObject *gameObject = rigidBody->getGameObject();
-            gameObject->position -= perBodyCorrection * approachNormal;
-            platformator_detail::RuntimeAccess::gameManager().queueTransform(gameObject);
+            gameObject->applyLocalPosition(gameObject->position - perBodyCorrection * approachNormal);
         }
     };
     if (referenceIsKinematic && incidentIsKinematic)
@@ -430,11 +456,8 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
         {
             GameObject *refObj = refBody->getGameObject();
             GameObject *incObj = incBody->getGameObject();
-            refObj->position -= perBodyCorrection * normal;
-            incObj->position += perBodyCorrection * normal;
-            auto &gm = platformator_detail::RuntimeAccess::gameManager();
-            gm.queueTransform(refObj);
-            gm.queueTransform(incObj);
+            refObj->applyLocalPosition(refObj->position - perBodyCorrection * normal);
+            incObj->applyLocalPosition(incObj->position + perBodyCorrection * normal);
         }
         return;
     }

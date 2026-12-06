@@ -3,12 +3,15 @@
 #include "core/constants.h"
 #include "core/flatset.h"
 #include "physics/broadphase/projectionproxy.h"
+#include <cstdint>
 
 class SegmentedIntervalList;
 
 class LocalSortArray {
 public:
-  explicit LocalSortArray(SegmentedIntervalList *owner);
+  static constexpr uint32_t INVALID_CHUNK_LIST_INDEX = UINT32_MAX;
+
+  LocalSortArray() noexcept = default;
   ~LocalSortArray() = default;
   LocalSortArray(const LocalSortArray &) = delete;
   LocalSortArray &operator=(const LocalSortArray &) = delete;
@@ -31,19 +34,19 @@ public:
     placeEndpoint(size++, endpoint);
   }
   size_t getSize() const noexcept { return size; }
-  void clear() {
+  void clear() noexcept {
     size = 0;
     checkpoints.clear();
   }
   void addCheckpoint(Collider *collider) { checkpoints.insert(collider); }
   void removeCheckpoint(Collider *collider) { checkpoints.erase(collider); }
-  FlatPointerSet<Collider> *getCheckpoints() { return &checkpoints; }
-  const FlatPointerSet<Collider> *getCheckpoints() const {
+  FlatPointerSet<Collider> *getCheckpoints() noexcept { return &checkpoints; }
+  const FlatPointerSet<Collider> *getCheckpoints() const noexcept {
     return &checkpoints;
   }
 
-  void initFromSplit(LocalSortArray *other);
-  bool tryMergeWith(LocalSortArray &right);
+  void initFromSplit(LocalSortArray *other, bool isPrimary);
+  bool tryMergeWith(LocalSortArray &right, bool isPrimary);
 
 private:
   void writeSlot(size_t index,
@@ -75,16 +78,12 @@ private:
   size_t binarySearch(
       const platformator_detail::ProjectionEndpoint &endpoint) const noexcept;
 
-  alignas(64) platformator_detail::ProjectionEndpoint endpoints[MAX_CHUNK_SIZE];
-  size_t size;
-  size_t chunkListIndex = SIZE_MAX;
-
-  // Colliders whose interval crosses the boundary between this chunk and the
-  // next chunk (minima within this chunk or left, maxima in a chunk to the
-  // right).
+  alignas(64) platformator_detail::ProjectionEndpoint endpoints[MAX_CHUNK_SIZE]{};
+  // Fits in the trailing 64-byte alignment padding of endpoints[] alongside
+  // chunkListIndex/size. Unused (zero heap allocation) on non-primary axes.
   FlatPointerSet<Collider> checkpoints;
-
-  SegmentedIntervalList *owner;
+  uint32_t chunkListIndex = INVALID_CHUNK_LIST_INDEX;
+  uint8_t size = 0;
 
   friend class SegmentedIntervalList;
 };

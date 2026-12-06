@@ -33,11 +33,12 @@ void PhysicsManager::broadPhase()
     PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());
 }
 
-bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair *pair, bool noPendingBodyChanges) const noexcept
+bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair *pair, bool hadContact,
+                                                bool noPendingBodyChanges) const noexcept
 {
     const auto *collision = pair->getCollision();
     const bool hasContact = collision != nullptr;
-    if (pair->resultHadContact != hasContact)
+    if (hadContact != hasContact)
     {
         return true;
     }
@@ -71,11 +72,11 @@ bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair *pair, bool n
     return true;
 }
 
-void PhysicsManager::applyNarrowPhaseTransition(ColliderPair *pair)
+void PhysicsManager::applyNarrowPhaseTransition(ColliderPair *pair, bool hadContact)
 {
     auto *collision = pair->getCollision();
     const bool hasContact = collision != nullptr;
-    if (pair->resultHadContact != hasContact)
+    if (hadContact != hasContact)
     {
         const auto type = hasContact ? PhysicsEvent::COLLISION_ENTER : PhysicsEvent::COLLISION_EXIT;
         addPendingPhysicsEvent(makePhysicsEvent(type, pair, collision));
@@ -114,32 +115,23 @@ void PhysicsManager::narrowPhase()
     const auto &pendingPairs = *grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();
     const bool noPendingBodyChanges = pendingBodyChanges.empty();
-    const auto processRange = [&](size_t start, size_t end, auto &&onTransition) -> uint64_t {
-        uint64_t tested = 0;
+    const auto processRange = [&](size_t start, size_t end, auto &&onTransition) {
         for (size_t i = start; i < end; ++i)
         {
             ColliderPair *pair = pendingPairs[i];
-            processNarrowPhasePair(pair);
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-            if (pair->resultTestedGeometry)
+            const bool hadContact = processNarrowPhasePair(pair);
+            if (needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges))
             {
-                ++tested;
-            }
-#endif
-            if (needsNarrowPhaseTransition(pair, noPendingBodyChanges))
-            {
-                onTransition(pair);
+                onTransition(pair, hadContact);
             }
         }
-        return tested;
     };
 
     if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers())
     {
-        const uint64_t tested = processRange(0, pairCount, [&](ColliderPair *pair) { applyNarrowPhaseTransition(pair); });
-        (void)tested;
-        PLATFORMATOR_WORK_ADD(geometryPairs, tested);
-        PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
+        processRange(0, pairCount, [&](ColliderPair *pair, bool hadContact) {
+            applyNarrowPhaseTransition(pair, hadContact);
+        });
     }
     else
     {
@@ -149,42 +141,28 @@ void PhysicsManager::narrowPhase()
         {
             narrowScratch.transitionChunks.resize(chunkCount);
         }
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-        narrowScratch.geometryCounts.assign(chunkCount, 0);
-#endif
         platformator_detail::parallelForIndexIsolated(size_t(0), chunkCount, [&](size_t chunkIdx) {
             auto &transitions = narrowScratch.transitionChunks[chunkIdx];
             transitions.clear();
             const auto [start, end] = platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
-            const uint64_t tested =
-                processRange(start, end, [&](ColliderPair *pair) { transitions.push_back(pair); });
-            (void)tested;
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-            narrowScratch.geometryCounts[chunkIdx] = tested;
-#endif
+            processRange(start, end, [&](ColliderPair *pair, bool hadContact) {
+                transitions.push_back(platformator_detail::NarrowPhaseTransition{pair, hadContact});
+            });
         });
 
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-        uint64_t totalTested = 0;
         for (size_t c = 0; c < chunkCount; ++c)
         {
-            totalTested += narrowScratch.geometryCounts[c];
-        }
-        PLATFORMATOR_WORK_ADD(geometryPairs, totalTested);
-        PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
-#endif
-
-        for (size_t c = 0; c < chunkCount; ++c)
-        {
-            for (ColliderPair *pair : narrowScratch.transitionChunks[c])
+            for (const auto &entry : narrowScratch.transitionChunks[c])
             {
-                applyNarrowPhaseTransition(pair);
+                applyNarrowPhaseTransition(entry.pair, entry.hadContact);
             }
         }
     }
 
+    PLATFORMATOR_WORK_ADD(geometryPairs, pairCount);
+    PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
+
     flushSupportDeltas();
-    emitNarrowPhaseDebugDraw();
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     PLATFORMATOR_BENCH_SET_COUNTER(PendingNarrowPhasePairCount, pairCount);
@@ -194,19 +172,11 @@ void PhysicsManager::narrowPhase()
     grid.clearPendingNarrowPhasePairs();
 }
 
-void PhysicsManager::processNarrowPhasePair(ColliderPair *pair)
+bool PhysicsManager::processNarrowPhasePair(ColliderPair *pair)
 {
     // Structural queue mutation/erasure cannot overlap this distinct-pair worker batch.
     pair->setNarrowPhaseQueueIndex(SIZE_MAX);
-    pair->resultHadContact = pair->getCollision() != nullptr;
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-    pair->resultTestedGeometry = false;
-#endif
-    if (pair->shouldUpdate())
-    {
-#if PLATFORMATOR_ENABLE_WORK_PROBES
-        pair->resultTestedGeometry = true;
-#endif
-        physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
-    }
+    const bool hadContact = pair->getCollision() != nullptr;
+    physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
+    return hadContact;
 }

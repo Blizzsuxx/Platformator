@@ -2,9 +2,25 @@
 
 #include "physics/broadphase/aabb.h"
 #include "platformator/gridtypes.h"
+#include <cassert>
+#include <cstdint>
 #include <vector>
 
 class Grid;
+
+struct GridCellPendingOps
+{
+    std::vector<Collider *> collidersToAdd;
+    std::vector<Collider *> collidersToRemove;
+    std::vector<Collider *> collidersToSync;
+
+    void clear() noexcept
+    {
+        collidersToAdd.clear();
+        collidersToRemove.clear();
+        collidersToSync.clear();
+    }
+};
 
 class GridCell
 {
@@ -12,6 +28,8 @@ class GridCell
     friend class FlatCellMap;
 
   public:
+    static constexpr uint32_t INVALID_OP_INDEX = UINT32_MAX;
+
     GridCell(GridCellKey key, Grid *owner);
     ~GridCell();
     GridCell(const GridCell &) = delete;
@@ -24,15 +42,15 @@ class GridCell
     const GridCellKey &getCellKey() const noexcept { return key; }
 
   private:
-    void resetKey(GridCellKey newKey) noexcept { key = newKey; }
-    void flushPendingOperations();
+    void resetKey(GridCellKey newKey) noexcept
+    {
+        assert(pendingOpIndex == INVALID_OP_INDEX && !queuedForEmpty);
+        key = newKey;
+    }
+    void flushPendingOperations(GridCellPendingOps &ops, AABB::BatchScratch &batchScratch);
 
     AABB aabb;
     GridCellKey key;
+    uint32_t pendingOpIndex;
     bool queuedForEmpty;
-    bool queuedForOperations;
-
-    std::vector<Collider *> collidersToAdd;
-    std::vector<Collider *> collidersToRemove;
-    std::vector<Collider *> collidersToSync;
 };

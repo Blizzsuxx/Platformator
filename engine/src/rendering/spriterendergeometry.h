@@ -139,7 +139,8 @@ inline bool computeRotationSinCos(float angleDegrees, float &sine, float &cosine
     return std::isfinite(sine) && std::isfinite(cosine);
 }
 
-inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, SpriteRenderBounds &bounds)
+inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotated, float sine, float cosine,
+                                       SpriteRenderBounds &bounds) noexcept
 {
     const float right = destination.x + destination.w;
     const float bottom = destination.y + destination.h;
@@ -158,13 +159,11 @@ inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, S
     maximumMagnitude = absoluteMaximum(maximumMagnitude, right);
     maximumMagnitude = absoluteMaximum(maximumMagnitude, bottom);
 
-    if (angleDegrees != 0.0f)
+    if (rotated)
     {
-        float sine = 0.0f;
-        float cosine = 1.0f;
         const float centerX = destination.x + destination.w * 0.5f;
         const float centerY = destination.y + destination.h * 0.5f;
-        if (!computeRotationSinCos(angleDegrees, sine, cosine) || !std::isfinite(centerX) || !std::isfinite(centerY))
+        if (!std::isfinite(sine) || !std::isfinite(cosine) || !std::isfinite(centerX) || !std::isfinite(centerY))
             return false;
 
         const float cornerX[4] = {destination.x, right, destination.x, right};
@@ -216,13 +215,24 @@ inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, S
     return std::isfinite(bounds.minX) && std::isfinite(bounds.minY) && std::isfinite(bounds.maxX) &&
            std::isfinite(bounds.maxY);
 }
+
+inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, SpriteRenderBounds &bounds)
+{
+    if (angleDegrees == 0.0f)
+        return makePaddedBoundsFromSinCos(destination, false, 0.0f, 1.0f, bounds);
+    float sine = 0.0f;
+    float cosine = 1.0f;
+    if (!computeRotationSinCos(angleDegrees, sine, cosine))
+        return false;
+    return makePaddedBoundsFromSinCos(destination, true, sine, cosine, bounds);
+}
 } // namespace sprite_render_geometry_detail
 
 // Bounds and classification consume the already prepared destination
 // rectangle. Invalid or uncertain inputs return Unclassifiable and stay in the
 // selection for geometry validation at submission time.
-inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &destination, float angleDegrees,
-                                                            const SpriteRenderView &view,
+inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &destination, bool rotated, float sine,
+                                                            float cosine, const SpriteRenderView &view,
                                                             SpriteRenderBounds *paddedBounds = nullptr) noexcept
 {
     if (!view.cullingEligible || view.outputWidth <= 0 || view.outputHeight <= 0 ||
@@ -230,11 +240,12 @@ inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &desti
         !sprite_render_geometry_detail::finitePositive(view.scaleX) ||
         !sprite_render_geometry_detail::finitePositive(view.scaleY) || !std::isfinite(destination.x) ||
         !std::isfinite(destination.y) || !sprite_render_geometry_detail::finitePositive(destination.w) ||
-        !sprite_render_geometry_detail::finitePositive(destination.h) || !std::isfinite(angleDegrees))
+        !sprite_render_geometry_detail::finitePositive(destination.h) || !std::isfinite(sine) ||
+        !std::isfinite(cosine))
         return SpriteRenderClassification::Unclassifiable;
 
     SpriteRenderBounds bounds;
-    if (!sprite_render_geometry_detail::makePaddedBounds(destination, angleDegrees, bounds))
+    if (!sprite_render_geometry_detail::makePaddedBoundsFromSinCos(destination, rotated, sine, cosine, bounds))
         return SpriteRenderClassification::Unclassifiable;
     if (paddedBounds != nullptr)
         *paddedBounds = bounds;
@@ -243,5 +254,20 @@ inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &desti
         bounds.minY > view.outputHeight)
         return SpriteRenderClassification::Reject;
     return SpriteRenderClassification::Retain;
+}
+
+inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &destination, float angleDegrees,
+                                                            const SpriteRenderView &view,
+                                                            SpriteRenderBounds *paddedBounds = nullptr) noexcept
+{
+    if (!std::isfinite(angleDegrees))
+        return SpriteRenderClassification::Unclassifiable;
+    if (angleDegrees == 0.0f)
+        return classifySpriteForRender(destination, false, 0.0f, 1.0f, view, paddedBounds);
+    float sine = 0.0f;
+    float cosine = 1.0f;
+    if (!sprite_render_geometry_detail::computeRotationSinCos(angleDegrees, sine, cosine))
+        return SpriteRenderClassification::Unclassifiable;
+    return classifySpriteForRender(destination, true, sine, cosine, view, paddedBounds);
 }
 } // namespace platformator_detail

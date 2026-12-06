@@ -22,8 +22,30 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
     const bool live = body->getIsRegisteredInPhysicsManager();
 
     const bool awake = live && body->isAwakeDynamic();
-    membership(awakeDynamicBodies, body, &Rigidbody::awakeDynamicIndex, awake);
-    membership(movingKinematicBodies, body, &Rigidbody::movingKinematicIndex, live && body->isMovingKinematic());
+    const bool movingKinematic = live && body->isMovingKinematic();
+    const Rigidbody::ActiveList desiredList =
+        awake ? Rigidbody::ActiveList::AWAKE_DYNAMIC
+              : (movingKinematic ? Rigidbody::ActiveList::MOVING_KINEMATIC : Rigidbody::ActiveList::NONE);
+    if (body->activeBodyList != desiredList)
+    {
+        if (body->activeBodyList == Rigidbody::ActiveList::AWAKE_DYNAMIC)
+        {
+            membership(awakeDynamicBodies, body, &Rigidbody::activeBodyIndex, false);
+        }
+        else if (body->activeBodyList == Rigidbody::ActiveList::MOVING_KINEMATIC)
+        {
+            membership(movingKinematicBodies, body, &Rigidbody::activeBodyIndex, false);
+        }
+        body->activeBodyList = desiredList;
+        if (desiredList == Rigidbody::ActiveList::AWAKE_DYNAMIC)
+        {
+            membership(awakeDynamicBodies, body, &Rigidbody::activeBodyIndex, true);
+        }
+        else if (desiredList == Rigidbody::ActiveList::MOVING_KINEMATIC)
+        {
+            membership(movingKinematicBodies, body, &Rigidbody::activeBodyIndex, true);
+        }
+    }
     membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
                awake && (body->hasSupportContact() || !body->getGravity()));
 

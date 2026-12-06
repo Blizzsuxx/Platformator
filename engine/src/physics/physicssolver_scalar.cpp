@@ -1,6 +1,7 @@
 #include "physics/physicsmanager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -42,25 +43,16 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
     {
         local.reserve(island.contacts.size());
     }
-    buf.reset(0, island.bodies.size(), false);
+    buf.reset(island.bodies.size(), island.bodies.size(), false);
 
     const auto mapBody = [&](Rigidbody *rb) -> uint32_t {
         if (!rb->isAwakeDynamic())
         {
             return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, false) : STATIC_SOLVER_BODY_SLOT;
         }
-        if (const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, 0, false); mapped != UNMAPPED_SOLVER_BODY)
-        {
-            return mapped;
-        }
-        for (const WritableSolverBody &entry : buf.writable)
-        {
-            if (entry.body == rb)
-            {
-                return entry.localIndex;
-            }
-        }
-        return buf.appendDynamic(rb, gravityVector, false);
+        const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, 0, false);
+        assert(mapped != UNMAPPED_SOLVER_BODY);
+        return mapped;
     };
 
     bool anyRestitution = false;

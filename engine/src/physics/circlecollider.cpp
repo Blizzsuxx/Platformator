@@ -40,15 +40,22 @@ void CircleCollider::setRadius(const float radius)
     notifyShapeChanged();
 }
 
-void CircleCollider::updateColliderGeometry(const Eigen::Vector2f &position, float cellSize)
+GridCellRange CircleCollider::updateColliderGeometry(const Eigen::Vector2f &position, float cellSize)
 {
     const float nextRadius = getRadius();
-    publishTightBounds(position.x() - nextRadius, position.x() + nextRadius, position.y() - nextRadius,
-                       position.y() + nextRadius, cellSize);
+    const GridCellRange nextRange = publishTightBounds(position.x() - nextRadius, position.x() + nextRadius,
+                                                       position.y() - nextRadius, position.y() + nextRadius, cellSize);
     publishedRadius = nextRadius;
+    return nextRange;
 }
 
 float CircleCollider::getRadiusWithoutScale() const
 {
     return radius;
+}
+
+float CircleCollider::computeTightExtent() const noexcept
+{
+    const GameObject *object = getGameObject();
+    return object ? 2.0f * getRadius() : 0.0f;
 }

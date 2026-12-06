@@ -8,6 +8,7 @@
 #include "core/runtimeaccess.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
+#include "platformator/scriptcomponent.h"
 #include "platformator/sprite.h"
 
 #include <oneapi/tbb/blocked_range.h>
@@ -117,7 +118,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         uint8_t changes = 0;
         if (isDynamic)
         {
-            const uint32_t awakeIndex = body->awakeDynamicIndex;
+            const uint32_t awakeIndex = body->activeBodyIndex;
             if (hasSolverDeltas && awakeIndex < solverBodyDeltas.size() &&
                 solverBodyDeltas[awakeIndex].step == solverStep)
             {
@@ -304,8 +305,8 @@ void PhysicsManager::clearAll()
     for (Rigidbody *body : registeredBodies)
     {
         body->physicsManagerIndex = Rigidbody::INVALID_INDEX;
-        body->awakeDynamicIndex = Rigidbody::INVALID_INDEX;
-        body->movingKinematicIndex = Rigidbody::INVALID_INDEX;
+        body->activeBodyIndex = Rigidbody::INVALID_INDEX;
+        body->activeBodyList = Rigidbody::ActiveList::NONE;
         body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;
         resetSupportAndIsland(body);
@@ -324,7 +325,7 @@ void PhysicsManager::clearAll()
     }
     for (Collider *collider : pendingColliderResponses)
     {
-        collider->responseQueued = false;
+        collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
     }
 
     registeredBodies.clear();
@@ -337,6 +338,7 @@ void PhysicsManager::clearAll()
     contactPairs.clear();
     supportDeltaBodies.clear();
     pendingPhysicsEvents.clear();
+    currentEventStage = 0;
 
     freeIslandIds.clear();
     activeIslandIds.clear();
@@ -355,6 +357,7 @@ void PhysicsManager::clearAll()
 void PhysicsManager::addPendingPhysicsEvent(const PhysicsEvent &event)
 {
     pendingPhysicsEvents.push_back(event);
+    pendingPhysicsEvents.back().stage = currentEventStage;
     PLATFORMATOR_WORK_ADD(contactEventRecords, 1);
     if (event.type == PhysicsEvent::COLLISION_ENTER)
     {
@@ -374,28 +377,84 @@ const std::vector<PhysicsEvent> &PhysicsManager::getPendingPhysicsEvents() const
 void PhysicsManager::clearPendingPhysicsEvents()
 {
     pendingPhysicsEvents.clear();
+    currentEventStage = 0;
 }
 
 void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
 {
-    const auto key = [](const PhysicsEvent &event)
+    if (pendingPhysicsEvents.empty())
     {
-        const int family = event.type == PhysicsEvent::COLLISION_EXIT ? 0 : 1;
-        return std::tuple{family, event.colliderA->getHandle(), event.colliderB->getHandle()};
+        currentEventStage = 0;
+        return;
+    }
+
+    const auto hasEligibleListener = [](const Collider *collider) noexcept {
+        if (!collider->getIsCallbackEligible())
+        {
+            return false;
+        }
+        const auto *script = collider->getGameObject()->getComponent<ScriptComponent>();
+        return script != nullptr && script->getIsCallbackEligible();
     };
-    std::sort(pendingPhysicsEvents.begin(), pendingPhysicsEvents.end(),
-              [&](const auto &a, const auto &b) { return key(a) < key(b); });
+
+    auto &sortKeys = scratch->eventSortKeys;
+    sortKeys.clear();
+    const size_t eventCount = pendingPhysicsEvents.size();
+    for (size_t i = 0; i < eventCount; ++i)
+    {
+        const PhysicsEvent &event = pendingPhysicsEvents[i];
+        if (!hasEligibleListener(event.colliderA) && !hasEligibleListener(event.colliderB))
+        {
+            continue;
+        }
+        const uint16_t family = event.type == PhysicsEvent::COLLISION_EXIT ? uint16_t{0} : uint16_t{1};
+        sortKeys.push_back(platformator_detail::EventSortKey{
+            event.colliderA->getHandle().slot,
+            event.colliderB->getHandle().slot,
+            static_cast<uint32_t>(i),
+            static_cast<uint16_t>((static_cast<uint16_t>(event.stage) << 1u) | family),
+        });
+    }
+
+    if (sortKeys.empty())
+    {
+        clearPendingPhysicsEvents();
+        return;
+    }
+
+    if (sortKeys.size() > 1)
+    {
+        std::sort(sortKeys.begin(), sortKeys.end(),
+                  [&](const platformator_detail::EventSortKey &a, const platformator_detail::EventSortKey &b) {
+                      if (a.stageFamily != b.stageFamily)
+                      {
+                          return a.stageFamily < b.stageFamily;
+                      }
+                      if (a.slotA != b.slotA)
+                      {
+                          return a.slotA < b.slotA;
+                      }
+                      if (a.slotB != b.slotB)
+                      {
+                          return a.slotB < b.slotB;
+                      }
+                      const PhysicsEvent &evA = pendingPhysicsEvents[a.index];
+                      const PhysicsEvent &evB = pendingPhysicsEvents[b.index];
+                      return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle()} <
+                             std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle()};
+                  });
+    }
 
     std::exception_ptr error;
-    for (const PhysicsEvent &event : pendingPhysicsEvents)
+    for (const auto &entry : sortKeys)
     {
-        auto deliver = [&](Collider *receiver, Collider *other)
-        {
+        const PhysicsEvent &event = pendingPhysicsEvents[entry.index];
+        auto deliver = [&](Collider *receiver, Collider *other) {
             try
             {
                 if (event.type == PhysicsEvent::COLLISION_ENTER)
                 {
-                    receiver->triggerCollisionEnter(event.collision, other, timeDelta);
+                    receiver->triggerCollisionEnter(event.collision ? &*event.collision : nullptr, other, timeDelta);
                 }
                 else
                 {
@@ -413,6 +472,7 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
         deliver(event.colliderA, event.colliderB);
         deliver(event.colliderB, event.colliderA);
     }
+    sortKeys.clear();
     clearPendingPhysicsEvents();
     if (error)
     {
@@ -433,5 +493,6 @@ const Eigen::Vector2f &PhysicsManager::getGravityVectorNormalized() const
 PhysicsEvent PhysicsManager::makePhysicsEvent(PhysicsEvent::EventType type, const ColliderPair *pair,
                                               Collision *collision) noexcept
 {
-    return PhysicsEvent{type, collision, pair->getObjectA(), pair->getObjectB()};
+    return PhysicsEvent{type, 0, pair->getObjectA(), pair->getObjectB(),
+                        collision ? std::optional<Collision>(*collision) : std::nullopt};
 }

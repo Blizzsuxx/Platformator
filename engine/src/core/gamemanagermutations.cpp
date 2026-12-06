@@ -36,6 +36,7 @@ void GameManager::synchronizeSubtree(GameObject *object)
             {
                 body->wakeUp();
             }
+            invalidateSpriteVisibility(*node);
             node->worldPosition = nextPosition;
         }
         node->immediateWorldPosition = nextPosition;
@@ -83,8 +84,6 @@ void GameManager::synchronizeTransforms()
         return;
     }
 
-    // A dirty root can move every sprite in its subtree. Invalidate once for the whole batch.
-    window->invalidateSpriteVisibility();
     const uint64_t cleanStamp = ++transformStamp;
     auto hasDirtyAncestor = [cleanStamp](GameObject *object) -> bool {
         GameObject *ancestor = object->parent;
@@ -154,26 +153,34 @@ void GameManager::queueReconciliation(Component *component)
 
 bool GameManager::reconcilePhysicsRegistration(Component *component, bool registered)
 {
-    switch (component->getType())
+    const ComponentType type = component->getType();
+    if (type != COLLIDER && type != RIGID_BODY)
     {
-    case COLLIDER:
-        if (registered)
-            physicsManager->addColliderComponent(static_cast<Collider *>(component));
-        else
-            physicsManager->removeColliderComponent(static_cast<Collider *>(component));
-        // Collision dispatch can use the new binding. The receiving script keeps its own eligibility.
-        component->callbackEligible = registered;
-        break;
-    case RIGID_BODY:
-        if (registered)
-            physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
-        else
-            physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
-        break;
-    default:
         return false;
     }
-    component->systemsRegistered = registered;
+    if (registered != component->systemsRegistered)
+    {
+        if (type == COLLIDER)
+        {
+            if (registered)
+                physicsManager->addColliderComponent(static_cast<Collider *>(component));
+            else
+                physicsManager->removeColliderComponent(static_cast<Collider *>(component));
+        }
+        else
+        {
+            if (registered)
+                physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
+            else
+                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
+        }
+        component->systemsRegistered = registered;
+    }
+    if (type == COLLIDER)
+    {
+        // Collision dispatch can use the new binding. The receiving script keeps its own eligibility.
+        component->callbackEligible = registered;
+    }
     return true;
 }
 
@@ -303,6 +310,10 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                     error = std::current_exception();
                 }
             }
+        }
+        else
+        {
+            physicsManager->clearPendingPhysicsEvents();
         }
     } while (!reconciliations.empty() || !dirtyTransforms.empty() || physicsManager->hasPendingColliderOperations());
 }

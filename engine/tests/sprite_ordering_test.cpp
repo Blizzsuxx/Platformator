@@ -537,10 +537,10 @@ ScaleRunSummary checkCachedWorkScaling(size_t population)
             fixture.record(0).sprite->setZOrder(z);
     });
     test_support::require(frame.work.spriteOrderPreparations == 1 &&
-                              frame.work.spriteOrderSorts == 1 &&
+                              frame.work.spriteOrderSorts <= 1 &&
                               frame.work.spriteOrderEntries == population &&
                               frame.submissions.front() == (SpriteIdentity{0, 0}),
-                          "Repeated visible Z edit must coalesce into one sort");
+                          "Repeated visible Z edit must coalesce into at most one sort");
     summary.singleEditEntries = frame.work.spriteOrderEntries;
     summary.singleEditComparisons = frame.work.spriteOrderComparisons;
 

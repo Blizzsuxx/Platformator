@@ -6,7 +6,7 @@
 BoxCollider::BoxCollider(GameObject *gameObject, const float width, const float height)
     : Collider(gameObject, ComponentType::COLLIDER, ColliderType::BoxCollider), width(width), height(height),
       publishedHalfWidth(width * 0.5f), publishedHalfHeight(height * 0.5f), vertices(),
-      normals{Eigen::Vector2f::UnitX(), Eigen::Vector2f::UnitY()}
+      xAxis(Eigen::Vector2f::UnitX())
 {
     platformator_detail::positive(width, "box.width");
     platformator_detail::positive(height, "box.height");
@@ -15,7 +15,7 @@ BoxCollider::BoxCollider(GameObject *gameObject, const float width, const float 
 BoxCollider::BoxCollider()
     : Collider(ComponentType::COLLIDER, ColliderType::BoxCollider), width(1.0f), height(1.0f),
       publishedHalfWidth(0.5f), publishedHalfHeight(0.5f), vertices(),
-      normals{Eigen::Vector2f::UnitX(), Eigen::Vector2f::UnitY()}
+      xAxis(Eigen::Vector2f::UnitX())
 {
 }
 
@@ -75,7 +75,7 @@ void BoxCollider::setHeight(const float height)
     notifyShapeChanged();
 }
 
-void BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
+GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
 {
     const GameObject *object = getGameObject();
     const Eigen::Vector2f &scale = object->getScale();
@@ -91,16 +91,33 @@ void BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float ce
 
     const float extentX = std::abs(hxX) + std::abs(hyX);
     const float extentY = std::abs(hxY) + std::abs(hyY);
-    publishTightBounds(center.x() - extentX, center.x() + extentX, center.y() - extentY, center.y() + extentY,
-                       cellSize);
+    const GridCellRange nextRange = publishTightBounds(center.x() - extentX, center.x() + extentX,
+                                                       center.y() - extentY, center.y() + extentY, cellSize);
 
     publishedHalfWidth = halfWidth;
     publishedHalfHeight = halfHeight;
-    normals[0] = Eigen::Vector2f(c, s);
-    normals[1] = Eigen::Vector2f(-s, c);
+    xAxis = Eigen::Vector2f(c, s);
     // top left, top right, bottom right, bottom left
     vertices[0] = Eigen::Vector2f(center.x() - hxX - hyX, center.y() - hxY - hyY);
     vertices[1] = Eigen::Vector2f(center.x() + hxX - hyX, center.y() + hxY - hyY);
     vertices[2] = Eigen::Vector2f(center.x() + hxX + hyX, center.y() + hxY + hyY);
     vertices[3] = Eigen::Vector2f(center.x() - hxX + hyX, center.y() - hxY + hyY);
+    return nextRange;
+}
+
+float BoxCollider::computeTightExtent() const noexcept
+{
+    const GameObject *object = getGameObject();
+    if (object == nullptr)
+    {
+        return 0.0f;
+    }
+    const Eigen::Vector2f &scale = object->getScale();
+    const float halfWidth = width * scale.x() * 0.5f;
+    const float halfHeight = height * scale.y() * 0.5f;
+    const float c = object->getCosRotation();
+    const float s = object->getSinRotation();
+    const float extentX = std::abs(c * halfWidth) + std::abs(-s * halfHeight);
+    const float extentY = std::abs(s * halfWidth) + std::abs(c * halfHeight);
+    return 2.0f * std::max(extentX, extentY);
 }

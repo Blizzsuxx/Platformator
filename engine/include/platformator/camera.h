@@ -53,6 +53,7 @@ private:
     void renderWithView(Sprite *sprite, SDL_Renderer *renderer,
                         const platformator_detail::SpriteRenderView &view) const;
     const Eigen::Vector2f &getPublishedSpritePosition(Sprite *sprite) const;
+    SDL_FRect prepareSpriteDestination(Sprite *sprite, const platformator_detail::SpriteRenderView &view) const;
     void prepareSpriteGeometry(Sprite *sprite, const platformator_detail::SpriteRenderView &view,
                                SDL_FRect &destination, float &angleDegrees) const;
 

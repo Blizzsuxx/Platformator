@@ -67,7 +67,7 @@ void PhysicsManager::flushSupportDeltas()
         body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
         if (lostLast && !body->isRetired())
             body->wakeUp();
-        if (changedSupport && body->awakeDynamicIndex != Rigidbody::INVALID_INDEX)
+        if (changedSupport && body->isInAwakeDynamicList())
             membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
                        body->hasSupportContact() || !body->getGravity());
     }
@@ -84,17 +84,44 @@ void PhysicsManager::refreshContactParticipation(ColliderPair *pair)
 
 void PhysicsManager::refreshSolverParticipation(ColliderPair *pair, bool live)
 {
-    const auto response = live ? pair->getCollision()->getResolutionType() : Collision::NONE_COLLISIONS;
-    auto *rbA = live ? pair->getObjectA()->getAttachedRigidbody() : nullptr;
-    auto *rbB = live ? pair->getObjectB()->getAttachedRigidbody() : nullptr;
-    const bool bodiesActive = isActiveSolverBody(rbA) && isActiveSolverBody(rbB);
-    const bool solve = bodiesActive &&
-                       (response == Collision::KINEMATIC ||
-                        (response == Collision::DYNAMIC &&
-                         (rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
-                          rbA->isMovingKinematic() || rbB->isMovingKinematic())));
+    Collision::CollisionType response = Collision::NONE_COLLISIONS;
+    Rigidbody *rbA = nullptr;
+    Rigidbody *rbB = nullptr;
+    bool solve = false;
 
-    updatePersistentIslandContact(pair, solve, response, bodiesActive ? rbA : nullptr, bodiesActive ? rbB : nullptr);
+    if (live)
+    {
+        const Collider *a = pair->getObjectA();
+        const Collider *b = pair->getObjectB();
+        if (!a->getIsTrigger() && !b->getIsTrigger())
+        {
+            rbA = a->getAttachedRigidbody();
+            rbB = b->getAttachedRigidbody();
+            if (isActiveSolverBody(rbA) && isActiveSolverBody(rbB))
+            {
+                const BodyType typeA = rbA->getBodyType();
+                const BodyType typeB = rbB->getBodyType();
+                if (typeA == BodyType::DYNAMIC || typeB == BodyType::DYNAMIC)
+                {
+                    response = Collision::DYNAMIC;
+                    solve = rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
+                            rbA->isMovingKinematic() || rbB->isMovingKinematic();
+                }
+                else if (typeA == BodyType::KINEMATIC || typeB == BodyType::KINEMATIC)
+                {
+                    response = Collision::KINEMATIC;
+                    solve = true;
+                }
+            }
+            else
+            {
+                rbA = nullptr;
+                rbB = nullptr;
+            }
+        }
+    }
+
+    updatePersistentIslandContact(pair, solve, response, rbA, rbB);
 }
 
 void PhysicsManager::refreshSolverPairs(Collider *collider)
@@ -127,10 +154,10 @@ void PhysicsManager::refreshResponse(Collider *collider)
 
 void PhysicsManager::queueColliderResponse(Collider *collider)
 {
-    if (!collider->responseQueued)
+    if (!collider->isResponseQueued())
     {
         pendingColliderResponses.push_back(collider);
-        collider->responseQueued = true;
+        collider->setFlag(ColliderFlags::RESPONSE_QUEUED, true);
     }
 }
 
@@ -140,7 +167,7 @@ void PhysicsManager::flushColliderResponses()
     {
         if (collider->getIsRegisteredInPhysicsManager())
             refreshResponse(collider);
-        collider->responseQueued = false;
+        collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
     }
     pendingColliderResponses.clear();
 }

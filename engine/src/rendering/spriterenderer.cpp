@@ -61,8 +61,8 @@ class SpriteBatcher
         }
     }
 
-    bool resolveUVs(SDL_Texture *texture, const SDL_FRect *src, SDL_FlipMode flip, float &u0, float &v0, float &u1,
-                    float &v1)
+    bool resolveUVs(const TextureWrapper *textureWrapper, const SDL_FRect *src, SDL_FlipMode flip, float &u0,
+                    float &v0, float &u1, float &v1)
     {
         u0 = 0.0f;
         v0 = 0.0f;
@@ -75,16 +75,15 @@ class SpriteBatcher
             {
                 return false;
             }
-            if (texture != sizedTexture)
+            if (textureWrapper != sizedWrapper)
             {
-                float width = 0.0f;
-                float height = 0.0f;
-                if (!SDL_GetTextureSize(texture, &width, &height) || !std::isfinite(width) || !std::isfinite(height) ||
-                    width <= 0.0f || height <= 0.0f)
+                const float width = textureWrapper ? textureWrapper->getWidth() : 0.0f;
+                const float height = textureWrapper ? textureWrapper->getHeight() : 0.0f;
+                if (width <= 0.0f || height <= 0.0f)
                 {
                     return false;
                 }
-                sizedTexture = texture;
+                sizedWrapper = textureWrapper;
                 texW = width;
                 texH = height;
                 invTexW = 1.0f / width;
@@ -235,7 +234,7 @@ class SpriteBatcher
     float texH = 0.0f;
     float invTexW = 0.0f;
     float invTexH = 0.0f;
-    SDL_Texture *sizedTexture = nullptr;
+    const TextureWrapper *sizedWrapper = nullptr;
 };
 } // namespace
 
@@ -245,6 +244,7 @@ class SpriteBatcher
 
 void SpriteRenderer::initialize()
 {
+    assert(spriteComponents.empty());
     spriteDrawOrder.emplace(SpriteDrawOrder{});
     publishOrderCapacityObservation();
 }
@@ -295,13 +295,25 @@ void SpriteRenderer::prepareDrawOrder()
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderPreparations, 1);
     order.entries.clear();
     const size_t population = spriteComponents.size();
+    bool sorted = true;
     for (size_t rank = 0; rank < population; ++rank)
     {
-        order.entries.push_back({rank, spriteComponents[rank]->getZOrder(), order.sequenceBySlot[rank]});
+        Sprite *sprite = spriteComponents[rank];
+        const SpriteDrawEntry entry{sprite, sprite->getZOrder(), order.sequenceBySlot[rank]};
+        if (sorted && !order.entries.empty())
+        {
+            const SpriteDrawEntry &prev = order.entries.back();
+            if (entry.zOrder < prev.zOrder ||
+                (entry.zOrder == prev.zOrder && entry.registrationSequence < prev.registrationSequence))
+            {
+                sorted = false;
+            }
+        }
+        order.entries.push_back(entry);
     }
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderEntries, order.entries.size());
 
-    if (order.entries.size() > 1)
+    if (!sorted && order.entries.size() > 1)
     {
         PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderSorts, 1);
         std::sort(order.entries.begin(), order.entries.end(), spriteDrawEntryLess<SpriteDrawEntry>);
@@ -347,20 +359,29 @@ void SpriteRenderer::add(Sprite *spriteComponent)
     spriteComponents.push_back(spriteComponent);
     if (spriteDrawOrder)
     {
+        auto &order = *spriteDrawOrder;
         const size_t capacity = spriteComponents.capacity();
-        if (spriteDrawOrder->sequenceBySlot.capacity() < capacity)
-            spriteDrawOrder->sequenceBySlot.reserve(capacity);
-        if (spriteDrawOrder->entries.capacity() < capacity)
-            spriteDrawOrder->entries.reserve(capacity);
-        spriteDrawOrder->sequenceBySlot.push_back(spriteDrawOrder->nextSequence++);
-        spriteDrawOrder->invalidateForPopulationChange();
-    }
-    if (visibleSprites.capacity() < spriteComponents.capacity())
-    {
-        visibleSprites.reserve(spriteComponents.capacity());
+        if (order.sequenceBySlot.capacity() < capacity)
+            order.sequenceBySlot.reserve(capacity);
+        if (order.entries.capacity() < capacity)
+            order.entries.reserve(capacity);
+        if (visibleSprites.capacity() < capacity)
+            visibleSprites.reserve(capacity);
+
+        const uint64_t seq = order.nextSequence++;
+        order.sequenceBySlot.push_back(seq);
+        const std::int32_t zOrder = spriteComponent->getZOrder();
+        if (!order.orderDirty && (order.entries.empty() || zOrder >= order.entries.back().zOrder))
+        {
+            order.entries.push_back({spriteComponent, zOrder, seq});
+        }
+        else
+        {
+            order.invalidateForPopulationChange();
+        }
     }
     invalidateVisibility();
-    spriteComponent->windowIndex = newIndex;
+    spriteComponent->windowIndex = static_cast<uint32_t>(newIndex);
     publishOrderCapacityObservation();
 }
 
@@ -382,7 +403,7 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
     {
         Sprite *movedSprite = spriteComponents[lastIndex];
         spriteComponents[removeIndex] = movedSprite;
-        movedSprite->windowIndex = removeIndex;
+        movedSprite->windowIndex = static_cast<uint32_t>(removeIndex);
         if (spriteDrawOrder)
             spriteDrawOrder->sequenceBySlot[removeIndex] = spriteDrawOrder->sequenceBySlot[lastIndex];
     }
@@ -391,7 +412,7 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
         spriteDrawOrder->sequenceBySlot.pop_back();
 
     spriteComponents.pop_back();
-    spriteComponent->windowIndex = SIZE_MAX;
+    spriteComponent->windowIndex = Sprite::INVALID_WINDOW_INDEX;
     invalidateVisibility();
     publishOrderCapacityObservation();
 }
@@ -430,32 +451,33 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
         const GameObject *object = sprite->getGameObject();
         assert(object->getActive());
 
-        SDL_Texture *texture = sprite->getTexture();
+        const TextureWrapper *textureWrapper = sprite->getTextureWrapper();
+        SDL_Texture *texture = textureWrapper ? textureWrapper->getTexture() : nullptr;
         if (texture == nullptr)
         {
             PLATFORMATOR_RENDER_SUBMISSION(sprite);
             return true;
         }
 
-        SDL_FRect dst{};
-        float angleDegrees = 0.0f;
-        camera.prepareSpriteGeometry(sprite, view, dst, angleDegrees);
+        const SDL_FRect dst = camera.prepareSpriteDestination(sprite, view);
+        const float sinRot = object->getSinRotation();
+        const float cosRot = object->getCosRotation();
         if (checkVisibility)
         {
             PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-            if (platformator_detail::classifySpriteForRender(dst, angleDegrees, view) ==
+            if (platformator_detail::classifySpriteForRender(dst, object->getRotation() != 0.0f, sinRot, cosRot, view) ==
                 platformator_detail::SpriteRenderClassification::Reject)
                 return false;
         }
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
 
-        if (!platformator_detail::isSafeSpriteRenderDestination(dst) || !std::isfinite(object->getCosRotation()) ||
-            !std::isfinite(object->getSinRotation()))
+        if (!platformator_detail::isSafeSpriteRenderDestination(dst) || !std::isfinite(cosRot) ||
+            !std::isfinite(sinRot))
             return true;
 
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
-        if (!batcher.resolveUVs(texture, sprite->getSourceRect(), sprite->getFlip(), u0, v0, u1, v1))
+        if (!batcher.resolveUVs(textureWrapper, sprite->getSourceRect(), sprite->getFlip(), u0, v0, u1, v1))
             return true;
 
         const SDL_Color color = sprite->getColor();
@@ -475,10 +497,9 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwar
     {
         for (const auto &entry : spriteDrawOrder->entries)
         {
-            Sprite *sprite = spriteComponents[entry.rank];
-            if (submit(sprite, view.cullingEligible) && recordVisibility)
+            if (submit(entry.sprite, view.cullingEligible) && recordVisibility)
             {
-                visibleSprites.push_back(sprite);
+                visibleSprites.push_back(entry.sprite);
             }
         }
     }
@@ -490,7 +511,7 @@ void SpriteRenderer::clear() noexcept
 {
     for (Sprite *sprite : spriteComponents)
     {
-        sprite->windowIndex = SIZE_MAX;
+        sprite->windowIndex = Sprite::INVALID_WINDOW_INDEX;
     }
     spriteComponents.clear();
     invalidateVisibility();

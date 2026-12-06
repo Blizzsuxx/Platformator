@@ -28,7 +28,8 @@ class CircleCollider : public Collider
     float radius;
     float publishedRadius;
 
-    void updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) final;
+    GridCellRange updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) final;
+    float computeTightExtent() const noexcept final;
 };
 
 template <> struct ComponentTypeFor<CircleCollider>

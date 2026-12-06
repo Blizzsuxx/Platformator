@@ -59,11 +59,9 @@ class FlatCellMap
         return table.find(key);
     }
 
-    template <typename BeforeCreate>
-    GridCell &getOrCreate(const GridCellKey &key, Grid *owner, BeforeCreate &&beforeCreate)
+    GridCell &getOrCreate(const GridCellKey &key, Grid *owner)
     {
         return *table.findOrEmplace(key, [&]() {
-            beforeCreate();
             if (!recycledCells.empty())
             {
                 GridCell *cell = recycledCells.back();

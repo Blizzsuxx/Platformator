@@ -251,9 +251,11 @@ void sameValuesAndWakeThresholds(size_t workers)
     body->setVelocity({0, 0})->setAngularVelocity(0)->setForce({0, 0})->setTorque(0);
     require(body->getIsSleeping(), "Zero motion and force assignments do not cross wake thresholds");
 
-    body->setVelocity({0.0001f, 0})->setForce({0.0001f, 0});
+    body->setVelocity({0.0001f, 0})->setForce({0.0001f, 0})->addForce({0.0001f, 0});
     body->setAngularVelocity(0.00001f)->setTorque(0.00001f);
-    require(body->getIsSleeping(), "Sub-threshold motion, force and torque assignments preserve sleep");
+    require(body->getIsSleeping() && body->getVelocity().isZero(0) && body->getForce().isZero(0) &&
+                body->getAngularVelocity() == 0.0f && body->getTorque() == 0.0f,
+            "Sub-threshold motion, force and torque assignments preserve sleep without storing dormant motion");
     body->setVelocity({1, 0});
     require(!body->getIsSleeping(), "Above-threshold velocity wakes a sleeping body");
     body->setIsSleeping(true)->setForce({1, 0});
@@ -670,9 +672,9 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool colored)
 void checkSleepAndWakeUseTheSameDisturbanceRule()
 {
     platformator::Runtime runtime(physicsOnly());
-    auto *candidate = runtime.createGameObject()->addComponent<CircleCollider>(1)
+    auto *candidate = runtime.createGameObject()->addComponent<BoxCollider>(2, 2)
                           ->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
-    auto *neighbor = runtime.createGameObject()->setPosition({2, 0})->addComponent<CircleCollider>(1)
+    auto *neighbor = runtime.createGameObject()->setPosition({2, 0})->addComponent<BoxCollider>(2, 2)
                          ->addComponent<Rigidbody>(DYNAMIC, true)->getComponent<Rigidbody>();
     candidate->setFriction(0);
     neighbor->setFriction(0);

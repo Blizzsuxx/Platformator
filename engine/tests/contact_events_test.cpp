@@ -62,9 +62,9 @@ std::vector<std::string> collect(PhysicsManager *physics)
     {
         require(event.colliderA->getHandle() < event.colliderB->getHandle(), "Canonical endpoints include generations");
         if (event.type == PhysicsEvent::COLLISION_ENTER)
-            require(event.collision != nullptr, "Confirmed Enter has contact payload");
+            require(event.collision.has_value(), "Confirmed Enter has contact payload");
         if (event.type == PhysicsEvent::COLLISION_EXIT)
-            require(event.collision == nullptr, "Exit does not retain contact memory");
+            require(!event.collision.has_value(), "Exit does not retain contact memory");
         result.push_back(std::to_string(int(event.type)) + ":" + event.colliderA->getGameObject()->getName() + "/" +
                          event.colliderB->getGameObject()->getName());
     }
@@ -330,6 +330,49 @@ void cleanupCallbackGeometryWriteSettledImmediately()
     require(counts.exits == 1 && runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
             "Transform write queued by cleanup collision exit must settle before the step returns");
 }
+
+void postStepSeparationExitBeforeUpdateWithStepDt()
+{
+    struct Probe : test_support::Behavior
+    {
+        int enters = 0;
+        int exits = 0;
+        bool sawExitBeforeUpdate = false;
+        double exitDt = -1.0;
+
+        void onCollisionEnter(const Collision *, Collider *, double) override { ++enters; }
+        void onCollisionExit(Collider *, double timeDelta) override
+        {
+            ++exits;
+            exitDt = timeDelta;
+        }
+        void update(double) override
+        {
+            if (exits == 1)
+                sawExitBeforeUpdate = true;
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto *sensor = runtime.createGameObject()->setPosition({0.0f, 0.0f})->addComponent<BoxCollider>(10.0f, 10.0f);
+    sensor->getComponent<BoxCollider>()->setIsTrigger(true);
+    auto *probe = new Probe();
+    sensor->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(probe);
+
+    auto *mover = runtime.createGameObject()
+                      ->setPosition({0.0f, 0.0f})
+                      ->addComponent<BoxCollider>(10.0f, 10.0f)
+                      ->addComponent<Rigidbody>(KINEMATIC, false);
+    // Establish initial contact on step 1.
+    runtime.simulateFrame(dt);
+    require(probe->enters == 1 && probe->exits == 0, "Setup must establish initial trigger overlap");
+
+    // Move fast enough during stepDynamics() to leave the fat AABB in a single step.
+    mover->getComponent<Rigidbody>()->setVelocity({20000.0f, 0.0f});
+    runtime.simulateFrame(dt);
+    require(probe->exits == 1 && probe->sawExitBeforeUpdate && std::abs(probe->exitDt - dt) < 1e-12,
+            "Post-step witness-loss exit must fire before Update with the simulation step dt");
+}
 } // namespace
 int main(int argc, char **argv)
 {
@@ -352,6 +395,7 @@ int main(int argc, char **argv)
             cleanupFailure();
             mutationAndFailure();
             cleanupCallbackGeometryWriteSettledImmediately();
+            postStepSeparationExitBeforeUpdateWithStepDt();
         }
         std::cout << "[PASS] contact transitions, recipients, silence, script lifecycle\n";
         return 0;

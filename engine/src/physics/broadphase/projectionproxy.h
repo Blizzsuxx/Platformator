@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 
 #include "core/flathash.h"
@@ -46,9 +47,14 @@ class ProjectionProxy
   public:
     static constexpr uint8_t INVALID_CHUNK_INDEX = 0xFFu;
 
-    explicit ProjectionProxy(Collider *collider) noexcept : collider(collider)
+    constexpr explicit ProjectionProxy(uint8_t byteOffsetToCollider) noexcept
+        : chunk(nullptr), chunkIndex(INVALID_CHUNK_INDEX), byteOffsetToCollider(byteOffsetToCollider)
     {
     }
+    ProjectionProxy(const ProjectionProxy &) = delete;
+    ProjectionProxy &operator=(const ProjectionProxy &) = delete;
+    ProjectionProxy(ProjectionProxy &&) = delete;
+    ProjectionProxy &operator=(ProjectionProxy &&) = delete;
 
     LocalSortArray *getChunk() const noexcept
     {
@@ -61,6 +67,8 @@ class ProjectionProxy
 
     Collider *getCollider() const noexcept
     {
+        Collider *collider = nullptr;
+        std::memcpy(&collider, reinterpret_cast<const std::byte *>(this) - byteOffsetToCollider, sizeof(collider));
         return collider;
     }
   private:
@@ -76,9 +84,9 @@ class ProjectionProxy
         chunkIndex = static_cast<uint8_t>(index);
     }
 
-    Collider *collider;
     LocalSortArray *chunk = nullptr;
     uint8_t chunkIndex = INVALID_CHUNK_INDEX;
+    uint8_t byteOffsetToCollider = 0;
 };
 
 struct ProjectionEndpoint
@@ -115,8 +123,15 @@ struct ProjectionAxisBinding
     ProjectionProxy minProxy;
     ProjectionProxy maxProxy;
 
-    explicit ProjectionAxisBinding(Collider *collider) noexcept : minProxy(collider), maxProxy(collider)
+    constexpr ProjectionAxisBinding(uint8_t minOffset, uint8_t maxOffset) noexcept
+        : minProxy(minOffset), maxProxy(maxOffset)
     {
     }
+    ProjectionAxisBinding(const ProjectionAxisBinding &) = delete;
+    ProjectionAxisBinding &operator=(const ProjectionAxisBinding &) = delete;
+    ProjectionAxisBinding(ProjectionAxisBinding &&) = delete;
+    ProjectionAxisBinding &operator=(ProjectionAxisBinding &&) = delete;
 };
+static_assert(sizeof(ProjectionProxy) == 16, "ProjectionProxy must stay 16 bytes");
+static_assert(sizeof(ProjectionAxisBinding) == 32, "ProjectionAxisBinding must stay 32 bytes");
 } // namespace platformator_detail

@@ -2,25 +2,17 @@
 
 #include <algorithm>
 
-#include "physics/broadphase/segmentedintervallist.h"
-
-LocalSortArray::LocalSortArray(SegmentedIntervalList *owner)
-    : endpoints(), size(0), chunkListIndex(SIZE_MAX), checkpoints(), owner(owner)
+void LocalSortArray::initFromSplit(LocalSortArray *other, bool isPrimary)
 {
-}
+    const uint8_t oldSize = other->size;
+    const uint8_t movedCount = static_cast<uint8_t>(oldSize / 2);
+    const uint8_t splitIndex = static_cast<uint8_t>(oldSize - movedCount);
 
-void LocalSortArray::initFromSplit(LocalSortArray *other)
-{
-    const size_t oldSize = other->size;
-    const size_t movedCount = oldSize / 2;
-    const size_t splitIndex = oldSize - movedCount;
-
-    owner = other->owner;
     size = movedCount;
     copyEndpointsFrom(*other, splitIndex, movedCount, 0);
     other->size = splitIndex;
 
-    if (!owner->getIsPrimary())
+    if (!isPrimary)
     {
         return;
     }
@@ -109,16 +101,16 @@ void LocalSortArray::copyEndpointsFrom(const LocalSortArray &source, size_t sour
         endpoints[i].proxy->setChunkLocation(this, i);
 }
 
-bool LocalSortArray::tryMergeWith(LocalSortArray &right)
+bool LocalSortArray::tryMergeWith(LocalSortArray &right, bool isPrimary)
 {
-    if (size + right.size > CHUNK_MERGE_THRESHOLD)
+    if (static_cast<size_t>(size) + static_cast<size_t>(right.size) > CHUNK_MERGE_THRESHOLD)
     {
         return false;
     }
 
     copyEndpointsFrom(right, 0, right.size, size);
-    size += right.size;
-    if (owner->getIsPrimary())
+    size = static_cast<uint8_t>(size + right.size);
+    if (isPrimary)
     {
         checkpoints = std::move(right.checkpoints);
     }

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <type_traits>
 #include <vector>
 
 #include "core/flatmap.h"
@@ -19,17 +20,71 @@ class AABB
   public:
     struct ColliderBinding
     {
+        Collider *collider;
         platformator_detail::ProjectionAxisBinding xBinding;
         platformator_detail::ProjectionAxisBinding yBinding;
 
         explicit ColliderBinding(Collider *collider) noexcept
-            : xBinding(collider), yBinding(collider)
+            : collider(collider),
+              xBinding(static_cast<uint8_t>(offsetof(ColliderBinding, xBinding) +
+                                            offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
+                       static_cast<uint8_t>(offsetof(ColliderBinding, xBinding) +
+                                            offsetof(platformator_detail::ProjectionAxisBinding, maxProxy))),
+              yBinding(static_cast<uint8_t>(offsetof(ColliderBinding, yBinding) +
+                                            offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
+                       static_cast<uint8_t>(offsetof(ColliderBinding, yBinding) +
+                                            offsetof(platformator_detail::ProjectionAxisBinding, maxProxy)))
         {
         }
 
+        ColliderBinding(const ColliderBinding &) = delete;
+        ColliderBinding &operator=(const ColliderBinding &) = delete;
+        ColliderBinding(ColliderBinding &&) = delete;
+        ColliderBinding &operator=(ColliderBinding &&) = delete;
+
         Collider *getCollider() const noexcept
         {
-            return xBinding.minProxy.getCollider();
+            return collider;
+        }
+    };
+    static_assert(std::is_standard_layout_v<ColliderBinding>, "ColliderBinding must remain standard-layout");
+    static_assert(sizeof(ColliderBinding) == 72, "ColliderBinding must stay compacted at 72 bytes");
+
+    struct BatchScratch
+    {
+        struct Endpoint
+        {
+            platformator_detail::ProjectionEndpoint endpoint;
+            uint32_t handleSlot;
+            const Collider *collider;
+
+            bool operator<(const Endpoint &other) const noexcept
+            {
+                if (endpoint.position != other.endpoint.position)
+                {
+                    return endpoint.position < other.endpoint.position;
+                }
+                if (endpoint.maximum != other.endpoint.maximum)
+                {
+                    return !endpoint.maximum;
+                }
+                if (handleSlot != other.handleSlot)
+                {
+                    return handleSlot < other.handleSlot;
+                }
+                return std::less<const Collider *>{}(collider, other.collider);
+            }
+        };
+
+        std::vector<ColliderBinding *> added;
+        std::vector<Endpoint> batchEndpoints;
+        std::vector<platformator_detail::ProjectionEndpoint> endpoints;
+
+        void clear() noexcept
+        {
+            added.clear();
+            batchEndpoints.clear();
+            endpoints.clear();
         }
     };
 
@@ -41,7 +96,7 @@ class AABB
     AABB &operator=(AABB &&) = delete;
 
     void add(Collider *element);
-    void addBatch(const std::vector<Collider *> &colliders);
+    void addBatch(const std::vector<Collider *> &colliders, BatchScratch *scratch = nullptr);
     void remove(Collider *element);
     void repair(Collider *element);
     ColliderBinding *getBinding(Collider *element);

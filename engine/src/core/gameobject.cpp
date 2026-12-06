@@ -261,28 +261,28 @@ void GameObject::attachComponent(Component *component)
 
     components[type] = component;
 
-    if (type == ComponentType::COLLIDER || type == ComponentType::RIGID_BODY)
+    if (type == ComponentType::COLLIDER)
     {
         Rigidbody *rigidbodyComponent = getComponent<Rigidbody>();
-        if (auto *collider = getComponent<Collider>())
-        {
-            collider->attachedRigidbody = rigidbodyComponent;
-            collider->setHasNonStaticRigidbody(rigidbodyComponent != nullptr &&
-                                               rigidbodyComponent->getBodyType() != BodyType::STATIC);
-        }
+        auto *collider = static_cast<Collider *>(component);
+        collider->attachedRigidbody = rigidbodyComponent;
+        collider->setHasNonStaticRigidbody(rigidbodyComponent != nullptr &&
+                                           rigidbodyComponent->getBodyType() != BodyType::STATIC);
         if (rigidbodyComponent != nullptr)
         {
             rigidbodyComponent->refreshMomentOfInertiaCache();
         }
+        collider->scheduleSync();
     }
-
-    if (type == ComponentType::COLLIDER)
+    else if (type == ComponentType::RIGID_BODY)
     {
-        static_cast<Collider *>(component)->scheduleSync();
-    }
-    if (type == ComponentType::RIGID_BODY)
+        auto *rigidbodyComponent = static_cast<Rigidbody *>(component);
         if (auto *collider = getComponent<Collider>())
-            collider->invalidateResponse();
+        {
+            collider->updateAttachedRigidbody(rigidbodyComponent);
+        }
+        rigidbodyComponent->refreshMomentOfInertiaCache();
+    }
     if (manager)
         manager->notifyComponentAdded(component);
 }
@@ -317,11 +317,7 @@ bool GameObject::removeComponent(ComponentType componentType)
             body->refreshMomentOfInertiaCache();
     if (componentType == ComponentType::RIGID_BODY)
         if (auto *collider = getComponent<Collider>())
-        {
-            collider->attachedRigidbody = nullptr;
-            collider->setHasNonStaticRigidbody(false);
-            collider->invalidateResponse();
-        }
+            collider->updateAttachedRigidbody(nullptr);
     flushMutations();
     return true;
 }

@@ -1,9 +1,8 @@
 #include "physics/colliderpair.h"
 
 ColliderPair::ColliderPair(Collider *a, Collider *b)
-    : objectA(nullptr), objectB(nullptr), objectAStateVersion(UINT32_MAX), objectBStateVersion(UINT32_MAX),
-      narrowPhaseQueueIndex(INVALID_INDEX), hasCollision(false), collisionStorage(), adjacencyIndexA(INVALID_INDEX),
-      adjacencyIndexB(INVALID_INDEX), witnessCount(0)
+    : objectA(nullptr), objectB(nullptr), narrowPhaseQueueIndex(INVALID_INDEX), hasCollision(false),
+      collisionStorage(), adjacencyIndexA(INVALID_INDEX), adjacencyIndexB(INVALID_INDEX), witnessCount(0)
 {
     if (a->getHandle() < b->getHandle())
     {
@@ -27,13 +26,10 @@ Collision *ColliderPair::getOrCreateCollisionNoEvent()
         hasCollision = true;
     }
 
-    updateCachedCollisionVersions();
-
     return &collisionStorage;
 }
 
 void ColliderPair::clearCollisionNoEvent() noexcept
 {
     hasCollision = false;
-    updateCachedCollisionVersions();
 }

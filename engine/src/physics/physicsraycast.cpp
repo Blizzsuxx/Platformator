@@ -1,11 +1,13 @@
 #include "physics/physicsmanager.h"
 
 #include "benchmark/workprobe.h"
+#include "core/flatset.h"
 #include "platformator/boxcollider.h"
 #include "platformator/circlecollider.h"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -559,13 +561,45 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     visitRayCellsFallback(cells, cellSize, origin, dir, limit, visitCell);
 }
 
+struct SeenMultiCellSet
+{
+    std::array<const Collider *, 32> inlineEntries{};
+    size_t inlineCount = 0;
+    FlatPointerSet<const Collider> overflow;
+
+    bool insert(const Collider *collider)
+    {
+        if (!overflow.empty())
+        {
+            return overflow.insert(collider);
+        }
+        for (size_t i = 0; i < inlineCount; ++i)
+        {
+            if (inlineEntries[i] == collider)
+            {
+                return false;
+            }
+        }
+        if (inlineCount < inlineEntries.size())
+        {
+            inlineEntries[inlineCount++] = collider;
+            return true;
+        }
+        overflow.reserve(inlineEntries.size() * 2);
+        for (const Collider *existing : inlineEntries)
+        {
+            overflow.insert(existing);
+        }
+        return overflow.insert(collider);
+    }
+};
+
 template <typename HitVisitor>
 void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, float maxDistance,
                   const double &limit, uint64_t collisionMask, bool includeTriggers, const HitVisitor &onHit)
 {
     platformator::RaycastHit candidate;
-    std::array<const Collider *, 64> seenMultiCell{};
-    size_t seenMultiCellCount = 0;
+    SeenMultiCellSet seenMultiCell;
 
     const double ox = static_cast<double>(origin.x());
     const double oy = static_cast<double>(origin.y());
@@ -591,19 +625,9 @@ void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::
             segMinX, segMaxX, segMinY, segMaxY,
             [&](Collider *c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
                 const GridCellRange &range = c->getGridCellRange();
-                if (range.minX != range.maxX || range.minY != range.maxY)
+                if ((range.minX != range.maxX || range.minY != range.maxY) && !seenMultiCell.insert(c))
                 {
-                    for (size_t i = 0; i < seenMultiCellCount; ++i)
-                    {
-                        if (seenMultiCell[i] == c)
-                        {
-                            return;
-                        }
-                    }
-                    if (seenMultiCellCount < seenMultiCell.size())
-                    {
-                        seenMultiCell[seenMultiCellCount++] = c;
-                    }
+                    return;
                 }
                 if (intersectColliderRay(c, origin, dir, maxDistance, limit, collisionMask, includeTriggers, cMinX,
                                          cMaxX, cMinY, cMaxY, candidate))
@@ -690,10 +714,8 @@ std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Ve
                  [&](const platformator::RaycastHit &candidate) { hits.push_back(candidate); });
 
     std::sort(hits.begin(), hits.end(), rayHitLess);
-    // Repeated visits intersect the same published geometry and yield the same distance.
-    hits.erase(std::unique(hits.begin(), hits.end(), [](const auto &a, const auto &b) {
-                   return a.collider == b.collider;
-               }),
-               hits.end());
+    assert(std::adjacent_find(hits.begin(), hits.end(), [](const auto &a, const auto &b) {
+               return a.collider == b.collider;
+           }) == hits.end());
     return hits;
 }

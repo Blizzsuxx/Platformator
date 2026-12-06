@@ -6,6 +6,7 @@
 #include "platformator/collision.h"
 #include "platformator/collisiontypes.h"
 #include "platformator/rigidbody.h"
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -46,16 +47,17 @@ struct PhysicsScratch;
 
 struct PhysicsEvent
 {
-    enum EventType
+    enum EventType : uint8_t
     {
         COLLISION_ENTER,
         COLLISION_EXIT
     };
 
     EventType type;
-    Collision *collision;
+    uint8_t stage;
     Collider *colliderA;
     Collider *colliderB;
+    std::optional<Collision> collision;
 };
 
 class PhysicsManager
@@ -69,7 +71,16 @@ public:
     PhysicsManager();
     ~PhysicsManager();
 
-    void stepDynamics(double timeDelta);
+    void advanceBodies(double timeDelta);
+    void finishStep(double timeDelta);
+    void advanceEventStage() noexcept
+    {
+        if (!pendingPhysicsEvents.empty())
+        {
+            assert(currentEventStage < UINT8_MAX);
+            ++currentEventStage;
+        }
+    }
 
     void checkForCollisions();
     void solveDynamics(double timeDelta);
@@ -241,9 +252,10 @@ private:
     // ------------------------------------------------------------------------
     void broadPhase();
     void narrowPhase();
-    void processNarrowPhasePair(ColliderPair *pair);
-    bool needsNarrowPhaseTransition(const ColliderPair *pair, bool noPendingBodyChanges) const noexcept;
-    void applyNarrowPhaseTransition(ColliderPair *pair);
+    bool processNarrowPhasePair(ColliderPair *pair);
+    bool needsNarrowPhaseTransition(const ColliderPair *pair, bool hadContact,
+                                    bool noPendingBodyChanges) const noexcept;
+    void applyNarrowPhaseTransition(ColliderPair *pair, bool hadContact);
     void emitNarrowPhaseDebugDraw() const;
     void refreshContactParticipation(ColliderPair *pair);
     void refreshSolverParticipation(ColliderPair *pair, bool live);
@@ -290,7 +302,8 @@ private:
                                       SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
     static bool hasWakeMotion(const Rigidbody *body) noexcept;
     static void evaluateMixedIslandSleep(const PersistentIsland &island, double timeDelta,
-                                         SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
+                                         bool checkNonCandidateWakeMotion, SleepScratch &scratch,
+                                         std::vector<Rigidbody *> &toSleep);
 
     // ------------------------------------------------------------------------
     // Soft-Contact Solver (Scalar, 8-Wide Island Group, & Graph-Colored)
@@ -352,6 +365,7 @@ private:
     std::vector<ColliderPair *> contactPairs;
     std::vector<Rigidbody *> supportDeltaBodies;
     std::vector<PhysicsEvent> pendingPhysicsEvents;
+    uint8_t currentEventStage = 0;
 
     // Persistent island & kinematic solver membership
     std::vector<int32_t> freeIslandIds;

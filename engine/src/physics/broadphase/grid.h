@@ -87,10 +87,18 @@ class Grid
     void queueRemoveCollider(Collider *collider);
     void queueAddCollider(Collider *collider);
 
+    struct StructuralWorkItem
+    {
+        Collider *collider;
+        GridCellRange nextRange;
+    };
+
     struct FlushScratch
     {
         std::vector<PairDelta> pairDeltas;
-        std::vector<std::vector<Collider *>> structuralWorkChunks;
+        std::vector<GridCellPendingOps> cellPendingOps;
+        tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
+        std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair *>> pairQueueChunks;
         std::vector<std::pair<size_t, size_t>> pairQueueRanges;
         std::vector<size_t> pairQueueOffsets;
@@ -98,6 +106,10 @@ class Grid
         void clear() noexcept
         {
             pairDeltas.clear();
+            for (auto &ops : cellPendingOps)
+                ops.clear();
+            for (auto &local : batchAddScratch)
+                local.clear();
             for (auto &chunk : structuralWorkChunks)
                 chunk.clear();
             for (auto &chunk : pairQueueChunks)
@@ -145,11 +157,15 @@ class Grid
             }
         });
     }
-    void addColliderInternal(Collider *collider);
-    void syncColliderInternal(Collider *collider);
+    void addColliderInternal(Collider *collider, const GridCellRange &range);
+    void syncColliderInternal(Collider *collider, const GridCellRange &newRange);
     void removeColliderInternal(Collider *collider);
-    void queueCellOperation(GridCell &cell, std::vector<Collider *> &queue, Collider *collider);
-    void publishColliderRange(Collider *collider, GridCell *const *cached, uint8_t cachedCount) noexcept;
+    GridCellPendingOps &ensureCellPendingOps(GridCell &cell);
+    void queueCellAdd(GridCell &cell, Collider *collider);
+    void queueCellRemove(GridCell &cell, Collider *collider);
+    void queueCellSync(GridCell &cell, Collider *collider);
+    void publishColliderRange(Collider *collider, const GridCellRange &range, GridCell *const *cached,
+                              uint8_t cachedCount) noexcept;
     bool removeGridCellIfEmpty(GridCell *cell);
 
     // Pair tracking & narrow-phase queueing
@@ -166,7 +182,6 @@ class Grid
     // Cell lookup & internal queues
     GridCell &getOrCreateCell(const GridCellKey &key);
     void queueForEmptyCheck(GridCell *cell);
-    void queueForOperations(GridCell *cell);
     bool queueCollider(Collider *collider);
     std::vector<PairDelta> &getLocalPairDeltaSink()
     {

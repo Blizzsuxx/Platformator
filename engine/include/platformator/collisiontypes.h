@@ -73,29 +73,6 @@ struct ClipVertex
     }
 };
 
-struct ClipPoints
-{
-    std::array<ClipVertex, 2> points;
-    size_t count;
-
-    ClipPoints() : points(), count(0)
-    {
-    }
-
-    void add(const ClipVertex &point)
-    {
-        if (count < points.size())
-        {
-            points[count++] = point;
-        }
-    }
-
-    void add(const Eigen::Vector2f &point, const ContactFeature &feature)
-    {
-        add(ClipVertex(point, feature));
-    }
-};
-
 struct ClipPointWithData
 {
     ClipVertex point;

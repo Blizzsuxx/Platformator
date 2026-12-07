@@ -131,16 +131,4 @@ struct GridCellRange
     {
         forEachOutside(intersection(other), std::forward<Fn>(fn));
     }
-
-    template <typename Fn>
-    void forEachSame(const GridCellRange &other, Fn &&fn) const
-    {
-        GridCellRange overlap = intersection(other);
-        if (!overlap.getIsValid())
-        {
-            return;
-        }
-
-        overlap.forEachCell(std::forward<Fn>(fn));
-    }
 };

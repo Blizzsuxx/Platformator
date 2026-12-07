@@ -17,19 +17,6 @@ Collision::Collision(Collider *colliderA, Collider *colliderB)
 {
 }
 
-void Collision::setContactPoints(const ClipPoints &newContactPoints)
-{
-    const auto warm = contactPoints.snapshotWarmStart();
-    for (size_t i = 0; i < newContactPoints.count; ++i)
-    {
-        ClipPointWithData &dst = contactPoints.points[i];
-        dst.point = newContactPoints.points[i];
-        dst.separation = 0.0f;
-        warm.restore(dst, dst.point.feature.key);
-    }
-    contactPoints.count = static_cast<uint32_t>(newContactPoints.count);
-}
-
 Collision::CollisionType Collision::getResolutionType() const
 {
     if (referenceObject == nullptr || incidentObject == nullptr)

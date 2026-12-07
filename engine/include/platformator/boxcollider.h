@@ -70,16 +70,6 @@ class BoxCollider : public Collider
             *outUnitTangent = xAxis;
         return Edge(vertices[0], vertices[1], EDGE1);
     }
-    Edge getSupportEdge(const Eigen::Vector2f &normal, Eigen::Vector2f *outUnitTangent = nullptr) const noexcept
-    {
-        const float projX = normal.dot(xAxis);
-        const float projY = normal.dot(getPublishedYAxis());
-        if (std::abs(projX) > std::abs(projY))
-        {
-            return getFaceEdge(0, projX > 0.0f, outUnitTangent);
-        }
-        return getFaceEdge(1, projY > 0.0f, outUnitTangent);
-    }
 
   private:
     struct RotatedFrame

@@ -52,7 +52,6 @@ class Collision
     {
         this->normal = normal;
     }
-    void setContactPoints(const ClipPoints &contactPoints);
     // Changing the reference collider invalidates cached contact points (resets count to 0).
     void setReferenceObject(const Collider *colliderA) noexcept
     {

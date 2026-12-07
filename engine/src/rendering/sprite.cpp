@@ -199,8 +199,3 @@ bool Sprite::getIsRegisteredInWindow() const
 {
     return windowIndex != INVALID_WINDOW_INDEX;
 }
-
-size_t Sprite::getWindowIndex() const
-{
-    return windowIndex == INVALID_WINDOW_INDEX ? SIZE_MAX : static_cast<size_t>(windowIndex);
-}

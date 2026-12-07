@@ -384,7 +384,7 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
         return;
     }
 
-    const size_t removeIndex = spriteComponent->getWindowIndex();
+    const size_t removeIndex = spriteComponent->windowIndex;
     assert(removeIndex < spriteComponents.size() && spriteComponents[removeIndex] == spriteComponent);
     const size_t lastIndex = spriteComponents.size() - 1;
 

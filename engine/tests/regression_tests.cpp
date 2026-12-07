@@ -378,51 +378,54 @@ void testCircleCollisionStability()
 
 void testWarmStartFeatureReuse()
 {
-    Collision collision;
+    ClipPointsWithData contacts;
 
     const ContactFeature featureA = makeContactFeature(EDGE1, NO_EDGE, EDGE2, EDGE3);
     const ContactFeature featureB = makeContactFeature(NO_EDGE, EDGE4, EDGE4, EDGE1);
     const ContactFeature featureC = makeContactFeature(EDGE2, NO_EDGE, EDGE3, EDGE4);
 
-    ClipPoints initialContacts;
-    initialContacts.add(Eigen::Vector2f(10.0f, 20.0f), featureA);
-    initialContacts.add(Eigen::Vector2f(30.0f, 40.0f), featureB);
-    collision.setContactPoints(initialContacts);
+    auto applyManifold = [&](std::initializer_list<ClipVertex> next) {
+        const auto warm = contacts.snapshotWarmStart();
+        uint32_t count = 0;
+        for (const ClipVertex &vertex : next)
+        {
+            ClipPointWithData &dst = contacts.points[count++];
+            dst.point = vertex;
+            dst.separation = 0.0f;
+            warm.restore(dst, vertex.feature.key);
+        }
+        contacts.count = count;
+    };
 
-    ClipPointsWithData &cachedContacts = collision.getContactPoints();
-    cachedContacts.points[0].accumulatedNormalImpulse = 1.25f;
-    cachedContacts.points[0].accumulatedTangentImpulse = -0.5f;
-    cachedContacts.points[1].accumulatedNormalImpulse = 2.5f;
-    cachedContacts.points[1].accumulatedTangentImpulse = 0.75f;
+    applyManifold({ClipVertex(Eigen::Vector2f(10.0f, 20.0f), featureA),
+                   ClipVertex(Eigen::Vector2f(30.0f, 40.0f), featureB)});
+    contacts.points[0].accumulatedNormalImpulse = 1.25f;
+    contacts.points[0].accumulatedTangentImpulse = -0.5f;
+    contacts.points[1].accumulatedNormalImpulse = 2.5f;
+    contacts.points[1].accumulatedTangentImpulse = 0.75f;
 
-    ClipPoints reorderedContacts;
-    reorderedContacts.add(Eigen::Vector2f(31.0f, 41.0f), featureB);
-    reorderedContacts.add(Eigen::Vector2f(11.0f, 21.0f), featureA);
-    collision.setContactPoints(reorderedContacts);
+    applyManifold({ClipVertex(Eigen::Vector2f(31.0f, 41.0f), featureB),
+                   ClipVertex(Eigen::Vector2f(11.0f, 21.0f), featureA)});
 
-    const ClipPointsWithData &remappedContacts = collision.getContactPoints();
-    require(remappedContacts.count == 2, "Warm-start feature regression expected both contacts to survive remapping.");
-    require(remappedContacts.points[0].point.feature.key == featureB.key &&
-                std::abs(remappedContacts.points[0].accumulatedNormalImpulse - 2.5f) <= 1e-6f &&
-                std::abs(remappedContacts.points[0].accumulatedTangentImpulse - 0.75f) <= 1e-6f,
+    require(contacts.count == 2, "Warm-start feature regression expected both contacts to survive remapping.");
+    require(contacts.points[0].point.feature.key == featureB.key &&
+                std::abs(contacts.points[0].accumulatedNormalImpulse - 2.5f) <= 1e-6f &&
+                std::abs(contacts.points[0].accumulatedTangentImpulse - 0.75f) <= 1e-6f,
             "Warm-start feature regression failed to remap the first contact by feature id.");
-    require(remappedContacts.points[1].point.feature.key == featureA.key &&
-                std::abs(remappedContacts.points[1].accumulatedNormalImpulse - 1.25f) <= 1e-6f &&
-                std::abs(remappedContacts.points[1].accumulatedTangentImpulse + 0.5f) <= 1e-6f,
+    require(contacts.points[1].point.feature.key == featureA.key &&
+                std::abs(contacts.points[1].accumulatedNormalImpulse - 1.25f) <= 1e-6f &&
+                std::abs(contacts.points[1].accumulatedTangentImpulse + 0.5f) <= 1e-6f,
             "Warm-start feature regression failed to remap the second contact by feature id.");
 
-    ClipPoints partiallyNewContacts;
-    partiallyNewContacts.add(Eigen::Vector2f(32.0f, 42.0f), featureB);
-    partiallyNewContacts.add(Eigen::Vector2f(50.0f, 60.0f), featureC);
-    collision.setContactPoints(partiallyNewContacts);
+    applyManifold({ClipVertex(Eigen::Vector2f(32.0f, 42.0f), featureB),
+                   ClipVertex(Eigen::Vector2f(50.0f, 60.0f), featureC)});
 
-    const ClipPointsWithData &updatedContacts = collision.getContactPoints();
-    require(updatedContacts.points[0].point.feature.key == featureB.key &&
-                std::abs(updatedContacts.points[0].accumulatedNormalImpulse - 2.5f) <= 1e-6f,
+    require(contacts.points[0].point.feature.key == featureB.key &&
+                std::abs(contacts.points[0].accumulatedNormalImpulse - 2.5f) <= 1e-6f,
             "Warm-start feature regression failed to preserve the cached impulse for a stable feature.");
-    require(updatedContacts.points[1].point.feature.key == featureC.key &&
-                std::abs(updatedContacts.points[1].accumulatedNormalImpulse) <= 1e-6f &&
-                std::abs(updatedContacts.points[1].accumulatedTangentImpulse) <= 1e-6f,
+    require(contacts.points[1].point.feature.key == featureC.key &&
+                std::abs(contacts.points[1].accumulatedNormalImpulse) <= 1e-6f &&
+                std::abs(contacts.points[1].accumulatedTangentImpulse) <= 1e-6f,
             "Warm-start feature regression expected a new feature to start without cached impulses.");
 }
 
@@ -1986,8 +1989,8 @@ void testRotatedBoxSupportEdgeSelection()
 
     const auto &vertices = boxCollider->getVertices();
 
-    auto verifySupportEdge = [&](const Eigen::Vector2f &normal, const char *label) {
-        Edge edge = boxCollider->getSupportEdge(normal);
+    auto verifyFaceEdge = [&](int axis, bool positive, const Eigen::Vector2f &normal, const char *label) {
+        Edge edge = boxCollider->getFaceEdge(axis, positive);
 
         float maxProjection = -std::numeric_limits<float>::infinity();
         for (const Eigen::Vector2f &vertex : vertices)
@@ -2003,10 +2006,10 @@ void testRotatedBoxSupportEdgeSelection()
     };
 
     const auto &normals = boxCollider->getAxes();
-    verifySupportEdge(normals[0], "+x face normal");
-    verifySupportEdge(-normals[0], "-x face normal");
-    verifySupportEdge(normals[1], "+y face normal");
-    verifySupportEdge(-normals[1], "-y face normal");
+    verifyFaceEdge(0, true, normals[0], "+x face normal");
+    verifyFaceEdge(0, false, -normals[0], "-x face normal");
+    verifyFaceEdge(1, true, normals[1], "+y face normal");
+    verifyFaceEdge(1, false, -normals[1], "-y face normal");
 }
 
 void testParentChildRelativeMovement()

@@ -57,7 +57,6 @@ public:
     void setAlpha(std::uint8_t alpha);
 
     bool getIsRegisteredInWindow() const;
-    size_t getWindowIndex() const;
 
 private:
     static constexpr uint32_t INVALID_WINDOW_INDEX = UINT32_MAX;

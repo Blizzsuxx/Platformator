@@ -165,22 +165,12 @@ void DebugDraw::renderFpsOverlay(SDL_Renderer *renderer)
 
 void DebugDraw::addBoxColliderDebugObject(const BoxCollider &collider)
 {
-    if (!showColliders)
-    {
-        return;
-    }
-
     const auto &v = collider.getVertices();
     physicsDebugObjectsBuffer.push_back({{v[0], v[1], v[2], v[3]}, 0x00, 0xFF, 0x00, 0xCC, true});
 }
 
 void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
 {
-    if (!showColliders)
-    {
-        return;
-    }
-
     Eigen::Vector2f center = collider.getWorldPosition();
     float radius = collider.getRadius();
 
@@ -200,15 +190,8 @@ void DebugDraw::addCircleColliderDebugObject(const CircleCollider &collider)
     physicsDebugObjectsBuffer.push_back({{center, edge}, 0x00, 0xCC, 0x00, 0xCC, false});
 }
 
-void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey)
+void DebugDraw::addGridCellDebugObject(const GridCellKey &cellKey, float cellSize)
 {
-    if (!showGridCells)
-    {
-        return;
-    }
-
-    const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    const float cellSize = physics ? physics->getGridCellSize() : GRID_CELL_SIZE;
     float minX = static_cast<float>(cellKey.x) * cellSize;
     float minY = static_cast<float>(cellKey.y) * cellSize;
     float maxX = minX + cellSize;
@@ -294,18 +277,15 @@ void DebugDraw::collectPhysicsDebugObjects()
 
     if (showGridCells)
     {
-        physicsManager->getGrid().getCells().forEach([this](const GridCellKey &key, const GridCell &) {
-            addGridCellDebugObject(key);
+        const float cellSize = physicsManager->getGridCellSize();
+        physicsManager->getGrid().getCells().forEach([this, cellSize](const GridCellKey &key, const GridCell &) {
+            addGridCellDebugObject(key, cellSize);
         });
     }
     if (showColliders)
     {
         for (Collider *collider : physicsManager->getColliders())
         {
-            if (collider == nullptr)
-            {
-                continue;
-            }
             if (collider->getColliderType() == ColliderType::BoxCollider)
             {
                 addBoxColliderDebugObject(*static_cast<const BoxCollider *>(collider));

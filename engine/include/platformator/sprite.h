@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <new>
 
 #include <SDL3/SDL.h>
 #include <json.hpp>

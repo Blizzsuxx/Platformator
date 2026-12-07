@@ -16,17 +16,6 @@ namespace platformator_detail
 {
 namespace
 {
-template <typename Entry>
-bool spriteDrawEntryLess(const Entry &left, const Entry &right) noexcept
-{
-    PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderComparisons, 1);
-    if (left.zOrder != right.zOrder)
-    {
-        return left.zOrder < right.zOrder;
-    }
-    return left.registrationSequence < right.registrationSequence;
-}
-
 class SpriteBatcher
 {
   public:
@@ -77,8 +66,8 @@ class SpriteBatcher
             }
             if (textureWrapper != sizedWrapper)
             {
-                const float width = textureWrapper ? textureWrapper->getWidth() : 0.0f;
-                const float height = textureWrapper ? textureWrapper->getHeight() : 0.0f;
+                const float width = textureWrapper->getWidth();
+                const float height = textureWrapper->getHeight();
                 if (width <= 0.0f || height <= 0.0f)
                 {
                     return false;
@@ -246,19 +235,14 @@ void SpriteRenderer::initialize()
 {
     assert(spriteComponents.empty());
     spriteDrawOrder.emplace(SpriteDrawOrder{});
-    publishOrderCapacityObservation();
+    publishCapacityObservation();
 }
 
 void SpriteRenderer::shutdown() noexcept
 {
     clear();
     spriteDrawOrder.reset();
-    publishOrderCapacityObservation();
-}
-
-void SpriteRenderer::publishCapacityObservation() const noexcept
-{
-    publishOrderCapacityObservation();
+    publishCapacityObservation();
 }
 
 void SpriteRenderer::render(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
@@ -316,13 +300,21 @@ void SpriteRenderer::prepareDrawOrder()
     if (!sorted && order.entries.size() > 1)
     {
         PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderSorts, 1);
-        std::sort(order.entries.begin(), order.entries.end(), spriteDrawEntryLess<SpriteDrawEntry>);
+        std::sort(order.entries.begin(), order.entries.end(),
+                  [](const SpriteDrawEntry &left, const SpriteDrawEntry &right) noexcept {
+                      PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderComparisons, 1);
+                      if (left.zOrder != right.zOrder)
+                      {
+                          return left.zOrder < right.zOrder;
+                      }
+                      return left.registrationSequence < right.registrationSequence;
+                  });
     }
 
     order.orderDirty = false;
 }
 
-void SpriteRenderer::publishOrderCapacityObservation() const noexcept
+void SpriteRenderer::publishCapacityObservation() const noexcept
 {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     if (spriteDrawOrder)
@@ -382,7 +374,7 @@ void SpriteRenderer::add(Sprite *spriteComponent)
     }
     invalidateVisibility();
     spriteComponent->windowIndex = static_cast<uint32_t>(newIndex);
-    publishOrderCapacityObservation();
+    publishCapacityObservation();
 }
 
 void SpriteRenderer::remove(Sprite *spriteComponent)
@@ -414,10 +406,10 @@ void SpriteRenderer::remove(Sprite *spriteComponent)
     spriteComponents.pop_back();
     spriteComponent->windowIndex = Sprite::INVALID_WINDOW_INDEX;
     invalidateVisibility();
-    publishOrderCapacityObservation();
+    publishCapacityObservation();
 }
 
-void SpriteRenderer::orderChanged(const Sprite &) noexcept
+void SpriteRenderer::orderChanged() noexcept
 {
     if (spriteDrawOrder)
         spriteDrawOrder->orderDirty = true;
@@ -522,7 +514,7 @@ void SpriteRenderer::clear() noexcept
     std::vector<int>().swap(spriteBatchIndices);
     if (spriteDrawOrder)
         spriteDrawOrder->releaseStorage();
-    publishOrderCapacityObservation();
+    publishCapacityObservation();
 }
 
 } // namespace platformator_detail

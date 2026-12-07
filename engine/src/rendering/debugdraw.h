@@ -62,7 +62,7 @@ class DebugDraw
 
     void addBoxColliderDebugObject(const BoxCollider &collider);
     void addCircleColliderDebugObject(const CircleCollider &collider);
-    void addGridCellDebugObject(const GridCellKey &cellKey);
+    void addGridCellDebugObject(const GridCellKey &cellKey, float cellSize);
     void resetFpsSampling(bool clearDisplayed) noexcept;
     void renderFpsOverlay(SDL_Renderer *renderer);
 

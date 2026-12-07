@@ -21,7 +21,7 @@ class SpriteRenderer
     void shutdown() noexcept;
     void add(Sprite *sprite);
     void remove(Sprite *sprite);
-    void orderChanged(const Sprite &sprite) noexcept;
+    void orderChanged() noexcept;
     void invalidateVisibility() noexcept { visibilityDirty = true; }
     bool isVisibilityDirty() const noexcept { return visibilityDirty; }
     void clear() noexcept;
@@ -52,7 +52,6 @@ class SpriteRenderer
 
         void releaseStorage() noexcept
         {
-            entries.clear();
             orderDirty = false;
             std::vector<uint64_t>().swap(sequenceBySlot);
             std::vector<SpriteDrawEntry>().swap(entries);
@@ -72,6 +71,5 @@ class SpriteRenderer
     void prepareDrawOrder();
     void renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
                               const SpriteRenderView &view, bool reuseVisibility, bool recordVisibility);
-    void publishOrderCapacityObservation() const noexcept;
 };
 } // namespace platformator_detail

@@ -6,8 +6,6 @@
 
 #include <SDL3/SDL.h>
 
-#include "platformator/objecthandle.h"
-
 namespace platformator_detail
 {
 // One frame's camera/output mapping. This type contains values only; it never
@@ -163,7 +161,7 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
     {
         const float centerX = destination.x + destination.w * 0.5f;
         const float centerY = destination.y + destination.h * 0.5f;
-        if (!std::isfinite(sine) || !std::isfinite(cosine) || !std::isfinite(centerX) || !std::isfinite(centerY))
+        if (!std::isfinite(centerX) || !std::isfinite(centerY))
             return false;
 
         const float cornerX[4] = {destination.x, right, destination.x, right};
@@ -214,17 +212,6 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
     bounds.maxY = std::nextafter(static_cast<double>(maximumY), positiveInfinity) + guard;
     return std::isfinite(bounds.minX) && std::isfinite(bounds.minY) && std::isfinite(bounds.maxX) &&
            std::isfinite(bounds.maxY);
-}
-
-inline bool makePaddedBounds(const SDL_FRect &destination, float angleDegrees, SpriteRenderBounds &bounds)
-{
-    if (angleDegrees == 0.0f)
-        return makePaddedBoundsFromSinCos(destination, false, 0.0f, 1.0f, bounds);
-    float sine = 0.0f;
-    float cosine = 1.0f;
-    if (!computeRotationSinCos(angleDegrees, sine, cosine))
-        return false;
-    return makePaddedBoundsFromSinCos(destination, true, sine, cosine, bounds);
 }
 } // namespace sprite_render_geometry_detail
 

@@ -155,7 +155,7 @@ void Sprite::setZOrder(std::int32_t newZOrder)
         return;
     zOrder = newZOrder;
     if (getIsRegisteredInWindow())
-        platformator_detail::RuntimeAccess::window()->notifySpriteOrderChanged(*this);
+        platformator_detail::RuntimeAccess::window()->notifySpriteOrderChanged();
 }
 
 void Sprite::setColor(const SDL_Color &newColor)

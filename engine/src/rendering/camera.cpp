@@ -88,9 +88,8 @@ void Camera::renderWithView(Sprite *sprite, SDL_Renderer *renderer,
     {
         return;
     }
-    SDL_FRect renderQuad{};
-    float angleDegrees = 0.0f;
-    prepareSpriteGeometry(sprite, view, renderQuad, angleDegrees);
+    const SDL_FRect renderQuad = prepareSpriteDestination(sprite, view);
+    const float angleDegrees = sprite->getGameObject()->getRotationInDegrees();
 
     PLATFORMATOR_RENDER_SUBMISSION(sprite);
     platformator_detail::submitSpriteRender(renderer, sprite->getTexture(), sprite->getSourceRect(),
@@ -102,21 +101,9 @@ SDL_FRect Camera::prepareSpriteDestination(Sprite *sprite, const platformator_de
 {
     const float renderW = sprite->getWidth();
     const float renderH = sprite->getHeight();
-    const auto &spritePosition = getPublishedSpritePosition(sprite);
+    const auto &spritePosition = sprite->getGameObject()->worldPosition;
     return platformator_detail::makeSpriteRenderDestination(
         spritePosition.x(), spritePosition.y(), renderW, renderH, view);
-}
-
-void Camera::prepareSpriteGeometry(Sprite *sprite, const platformator_detail::SpriteRenderView &view,
-                                  SDL_FRect &renderQuad, float &angleDegrees) const
-{
-    renderQuad = prepareSpriteDestination(sprite, view);
-    angleDegrees = sprite->getGameObject()->getRotationInDegrees();
-}
-
-const Eigen::Vector2f &Camera::getPublishedSpritePosition(Sprite *sprite) const
-{
-    return sprite->getGameObject()->worldPosition;
 }
 
 Eigen::Vector2f Camera::worldToScreenPoint(const Eigen::Vector2f &worldPoint, int outputWidth, int outputHeight) const

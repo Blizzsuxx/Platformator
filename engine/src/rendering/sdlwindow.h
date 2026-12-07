@@ -26,8 +26,6 @@ class SDLWindow
     SDLWindow &operator=(SDLWindow &&) = delete;
     ~SDLWindow();
 
-    bool isRenderCullingEnabled() const noexcept;
-
     void handleSDLEvents();
     void setEditorKey(SDL_Scancode key, bool down) noexcept
     {
@@ -97,9 +95,9 @@ class SDLWindow
     {
         spriteRenderer.remove(sprite);
     }
-    void notifySpriteOrderChanged(const Sprite &sprite) noexcept
+    void notifySpriteOrderChanged() noexcept
     {
-        spriteRenderer.orderChanged(sprite);
+        spriteRenderer.orderChanged();
     }
     void invalidateSpriteVisibility() noexcept
     {

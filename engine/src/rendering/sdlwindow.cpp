@@ -53,11 +53,6 @@ bool hasDefaultRenderMapping(SDL_Renderer *renderer, int expectedWidth, int expe
 }
 } // namespace
 
-bool SDLWindow::isRenderCullingEnabled() const noexcept
-{
-    return renderer != nullptr;
-}
-
 SDLWindow::SDLWindow(const WindowSettings &windowSettings, const DebugSettings &debugSettings)
     : window(nullptr), renderer(nullptr), audioManager(nullptr), mainCamera(nullptr),
       debugDraw(DebugDraw::getInstance()), windowSettings(windowSettings),
@@ -253,7 +248,7 @@ void SDLWindow::handleSDLEvents()
             quit = true;
         }
         else if ((event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
-                 (window == nullptr || event.window.windowID == SDL_GetWindowID(window)))
+                 event.window.windowID == SDL_GetWindowID(window))
         {
             updateRenderSize();
         }
@@ -406,8 +401,7 @@ bool SDLWindow::shouldSimulateFrame() const
 
 void SDLWindow::clearAdvanceFrameRequest()
 {
-    if (pauseControlsEnabled())
-        advanceFrameRequested = false;
+    advanceFrameRequested = false;
 }
 
 bool SDLWindow::enableEditorSessionControls() noexcept

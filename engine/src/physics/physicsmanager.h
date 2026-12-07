@@ -132,9 +132,6 @@ public:
         benchmarkSleepingDisabled = true;
     }
 #endif
-    void refreshSolverPairs(Collider *collider);
-    void refreshResponse(Collider *collider);
-
     std::optional<platformator::RaycastHit> raycast(const Eigen::Vector2f &origin,
                                                     const Eigen::Vector2f &direction, float maxDistance,
                                                     uint64_t collisionMask = ~uint64_t{0},
@@ -280,8 +277,10 @@ private:
     void applyNarrowPhaseTransition(ColliderPair *pair, bool hadContact);
     void emitNarrowPhaseDebugDraw() const;
     static bool isLiveContact(const ColliderPair *pair) noexcept;
-    void refreshContactParticipation(ColliderPair *pair);
+    void refreshContactParticipation(ColliderPair *pair, bool live);
     void refreshSolverParticipation(ColliderPair *pair, bool live);
+    void refreshSolverPairs(Collider *collider);
+    void refreshResponse(Collider *collider);
     void removePair(ColliderPair *pair);
     void reconcilePairSupport(ColliderPair *pair);
     void reconcileEndpointSupport(ColliderPair *pair, uint8_t bit, Rigidbody *currentBody, bool desired);
@@ -289,6 +288,7 @@ private:
     void queueSupportDelta(Rigidbody *body, int delta);
     void cancelSupportDelta(Rigidbody *body) noexcept;
     void flushSupportDeltas();
+    std::vector<Rigidbody *> *activeListFor(Rigidbody::ActiveList list) noexcept;
     void queueBodyParticipationChange(Rigidbody *body);
     void cancelBodyParticipationChange(Rigidbody *body);
     void reconcileBodyParticipation(Rigidbody *body);

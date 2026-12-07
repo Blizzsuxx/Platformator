@@ -16,6 +16,15 @@ void PhysicsManager::cancelBodyParticipationChange(Rigidbody *body)
     membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, false);
 }
 
+std::vector<Rigidbody *> *PhysicsManager::activeListFor(Rigidbody::ActiveList list) noexcept
+{
+    if (list == Rigidbody::ActiveList::AWAKE_DYNAMIC)
+        return &awakeDynamicBodies;
+    if (list == Rigidbody::ActiveList::MOVING_KINEMATIC)
+        return &movingKinematicBodies;
+    return nullptr;
+}
+
 void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
 {
     // Derive memberships from current physical state after queued changes coalesce.
@@ -29,23 +38,11 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
     const bool activeListChanged = body->activeBodyList != desiredList;
     if (activeListChanged)
     {
-        if (body->activeBodyList == Rigidbody::ActiveList::AWAKE_DYNAMIC)
-        {
-            membership(awakeDynamicBodies, body, &Rigidbody::activeBodyIndex, false);
-        }
-        else if (body->activeBodyList == Rigidbody::ActiveList::MOVING_KINEMATIC)
-        {
-            membership(movingKinematicBodies, body, &Rigidbody::activeBodyIndex, false);
-        }
+        if (auto *oldList = activeListFor(body->activeBodyList))
+            membership(*oldList, body, &Rigidbody::activeBodyIndex, false);
         body->activeBodyList = desiredList;
-        if (desiredList == Rigidbody::ActiveList::AWAKE_DYNAMIC)
-        {
-            membership(awakeDynamicBodies, body, &Rigidbody::activeBodyIndex, true);
-        }
-        else if (desiredList == Rigidbody::ActiveList::MOVING_KINEMATIC)
-        {
-            membership(movingKinematicBodies, body, &Rigidbody::activeBodyIndex, true);
-        }
+        if (auto *newList = activeListFor(desiredList))
+            membership(*newList, body, &Rigidbody::activeBodyIndex, true);
     }
     membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
                awake && (body->hasSupportContact() || !body->getGravity()));

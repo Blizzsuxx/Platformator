@@ -54,10 +54,7 @@ float Grid::selectQuantizedCellSize(const std::vector<Collider *> &colliders)
         // Spread the samples across the entire collection, including both ends.
         const size_t i = sample * stride + sample * remainder / intervals;
         const Collider *c = colliders[i];
-        if (!c->getIsRegisteredInPhysicsManager() && !c->getIsRegisteredInGrid())
-        {
-            continue;
-        }
+        assert(c->getIsRegisteredInPhysicsManager());
         const float extent = c->computeTightExtent();
         if (!std::isfinite(extent) || extent <= 0.0f)
         {
@@ -426,10 +423,7 @@ void Grid::applyCollectedPairDeltas()
         deltas = &scratch.pairDeltas;
     }
 
-    if (deltas->size() > 1)
-    {
-        std::sort(deltas->begin(), deltas->end());
-    }
+    std::sort(deltas->begin(), deltas->end());
 
     for (size_t i = 0; i < deltas->size();)
     {

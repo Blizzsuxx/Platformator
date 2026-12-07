@@ -105,7 +105,7 @@ class ColliderPair
     // Cached endpoints for island contacts (eliminates BoxCollider dereferences during solver packing).
     Rigidbody *cachedRbA = nullptr;
     Rigidbody *cachedRbB = nullptr;
-    uint32_t narrowPhaseQueueIndex;
+    uint32_t narrowPhaseQueueIndex = INVALID_INDEX;
     int32_t solverIslandId = INVALID_ISLAND_ID;
     uint32_t kinematicSolverIndex = INVALID_INDEX;
     uint32_t solverIslandContactIndex = INVALID_INDEX;
@@ -115,9 +115,9 @@ class ColliderPair
 
     // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).
     Collision collisionStorage;
-    uint32_t adjacencyIndexA;
-    uint32_t adjacencyIndexB;
-    int32_t witnessCount;
+    uint32_t adjacencyIndexA = INVALID_INDEX;
+    uint32_t adjacencyIndexB = INVALID_INDEX;
+    int32_t witnessCount = 0;
     uint32_t solverColorSlot = INVALID_INDEX;
     uint8_t solverColoredMask = 0;
     uint8_t contributedSupportMask = 0;

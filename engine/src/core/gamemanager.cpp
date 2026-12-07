@@ -463,7 +463,7 @@ void GameManager::registerComponentIdentity(Component *component)
     registerIdentity(*component, platformator_detail::componentObjectKind(*component));
 }
 
-void GameManager::prepareComponentAttachment(GameObject &object, Component &component, Component *)
+void GameManager::prepareComponentAttachment(GameObject &object, Component &component)
 {
     assignFileId(component);
     registerComponentIdentity(&component);

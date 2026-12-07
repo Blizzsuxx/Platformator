@@ -108,9 +108,6 @@ class AABB
     // Grid queues only existing bindings for removal, at most once per collider.
     static void sortAndLoadAxis(SegmentedIntervalList &list, bool isX, BatchScratch &work);
     void removeBatch(const std::vector<Collider *> &colliders);
-    void addBinding(ColliderBinding &binding);
-    void removeBinding(ColliderBinding &binding);
-    void repairBinding(ColliderBinding &binding);
     void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
     void axisOverlapBegin(Collider *colliderA, Collider *colliderB);
     void axisOverlapEnd(Collider *colliderA, Collider *colliderB);

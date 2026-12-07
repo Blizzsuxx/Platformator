@@ -24,15 +24,10 @@ void AABB::add(Collider *element) {
   if (binding == nullptr) {
     return;
   }
-  addBinding(*binding);
-}
-
-void AABB::addBinding(ColliderBinding &binding) {
-  const Collider *collider = binding.getCollider();
-  intervalListX.add(binding.xBinding, collider->getFatMinX(),
-                    collider->getFatMaxX());
-  intervalListY.add(binding.yBinding, collider->getFatMinY(),
-                    collider->getFatMaxY());
+  intervalListX.add(binding->xBinding, element->getFatMinX(),
+                    element->getFatMaxX());
+  intervalListY.add(binding->yBinding, element->getFatMinY(),
+                    element->getFatMaxY());
 }
 
 void AABB::addBatch(const std::vector<Collider *> &colliders,
@@ -100,15 +95,10 @@ void AABB::remove(Collider *element) {
   if (binding == nullptr) {
     return;
   }
-
-  removeBinding(*binding);
-}
-
-void AABB::removeBinding(ColliderBinding &binding) {
-  intervalListX.remove(binding.xBinding);
-  intervalListY.remove(binding.yBinding);
-  bindingMap.erase(binding.getCollider());
-  bindingPool.destroy(&binding);
+  intervalListX.remove(binding->xBinding);
+  intervalListY.remove(binding->yBinding);
+  bindingMap.erase(element);
+  bindingPool.destroy(binding);
 }
 
 void AABB::removeBatch(const std::vector<Collider *> &colliders) {
@@ -147,16 +137,10 @@ void AABB::repair(Collider *element) {
   if (binding == nullptr) {
     return;
   }
-
-  repairBinding(*binding);
-}
-
-void AABB::repairBinding(ColliderBinding &binding) {
-  const Collider *collider = binding.getCollider();
-  intervalListX.repair(binding.xBinding, collider->getFatMinX(),
-                       collider->getFatMaxX());
-  intervalListY.repair(binding.yBinding, collider->getFatMinY(),
-                       collider->getFatMaxY());
+  intervalListX.repair(binding->xBinding, element->getFatMinX(),
+                       element->getFatMaxX());
+  intervalListY.repair(binding->yBinding, element->getFatMinY(),
+                       element->getFatMaxY());
 }
 
 AABB::ColliderBinding *AABB::getBinding(Collider *element) {

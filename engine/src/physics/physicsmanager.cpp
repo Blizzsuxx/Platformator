@@ -223,15 +223,10 @@ const std::vector<Collider *> &PhysicsManager::getColliders() const
 
 void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 {
-    if (rigidBodyComponent == nullptr)
-    {
-        return;
-    }
-
-    auto *collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
-    const bool refreshCollider = collider != nullptr && collider->getIsRegisteredInPhysicsManager();
+    assert(rigidBodyComponent != nullptr && rigidBodyComponent->getGameObject() != nullptr);
     queueBodyParticipationChange(rigidBodyComponent);
-    if (refreshCollider)
+    if (auto *collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
+        collider != nullptr && collider->getIsRegisteredInPhysicsManager())
     {
         collider->invalidateResponse();
     }
@@ -239,11 +234,7 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 
 void PhysicsManager::addColliderComponent(Collider *colliderComponent)
 {
-    if (colliderComponent == nullptr || colliderComponent->getIsRegisteredInPhysicsManager())
-    {
-        return;
-    }
-
+    assert(colliderComponent != nullptr && !colliderComponent->getIsRegisteredInPhysicsManager());
     grid.queueAddCollider(colliderComponent);
     membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, true);
 }
@@ -255,21 +246,14 @@ void PhysicsManager::queueColliderSync(Collider *colliderComponent)
 
 void PhysicsManager::removeRigidBodyComponent(Rigidbody *rigidBodyComponent)
 {
-    if (rigidBodyComponent == nullptr)
+    assert(rigidBodyComponent != nullptr && rigidBodyComponent->getGameObject() != nullptr);
+    if (auto *collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
+        collider != nullptr && collider->getAttachedRigidbody() == rigidBodyComponent)
     {
-        return;
-    }
-
-    if (auto *owner = rigidBodyComponent->getGameObject())
-    {
-        if (auto *collider = owner->getComponent<Collider>();
-            collider != nullptr && collider->getAttachedRigidbody() == rigidBodyComponent)
+        detachColliderSupport(collider, rigidBodyComponent);
+        if (collider->getIsRegisteredInPhysicsManager())
         {
-            detachColliderSupport(collider, rigidBodyComponent);
-            if (collider->getIsRegisteredInPhysicsManager())
-            {
-                collider->invalidateResponse();
-            }
+            collider->invalidateResponse();
         }
     }
     cancelSupportDelta(rigidBodyComponent);
@@ -279,11 +263,7 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody *rigidBodyComponent)
 
 void PhysicsManager::removeColliderComponent(Collider *colliderComponent)
 {
-    if (colliderComponent == nullptr || !colliderComponent->getIsRegisteredInPhysicsManager())
-    {
-        return;
-    }
-
+    assert(colliderComponent != nullptr && colliderComponent->getIsRegisteredInPhysicsManager());
     grid.queueRemoveCollider(colliderComponent);
     membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, false);
 }
@@ -306,10 +286,7 @@ void PhysicsManager::flushRetiredColliders()
         PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
         grid.flushRetiredColliders();
     }
-    if (!pendingColliderResponses.empty())
-    {
-        flushColliderResponses();
-    }
+    flushColliderResponses();
     flushSupportDeltas();
 }
 
@@ -325,15 +302,7 @@ void PhysicsManager::prepareForSolve()
         advanceEventStage();
         return;
     }
-    if (grid.hasPendingRetirements())
-    {
-        grid.flushRetiredColliders();
-    }
-    if (!pendingColliderResponses.empty())
-    {
-        flushColliderResponses();
-    }
-    flushSupportDeltas();
+    flushRetiredColliders();
     if (!grid.getPendingNarrowPhasePairs()->empty())
     {
         narrowPhase();
@@ -518,28 +487,25 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
         return;
     }
 
-    if (sortKeys.size() > 1)
-    {
-        std::sort(sortKeys.begin(), sortKeys.end(),
-                  [&](const platformator_detail::EventSortKey &a, const platformator_detail::EventSortKey &b) {
-                      if (a.stageFamily != b.stageFamily)
-                      {
-                          return a.stageFamily < b.stageFamily;
-                      }
-                      if (a.slotA != b.slotA)
-                      {
-                          return a.slotA < b.slotA;
-                      }
-                      if (a.slotB != b.slotB)
-                      {
-                          return a.slotB < b.slotB;
-                      }
-                      const PhysicsEvent &evA = pendingPhysicsEvents[a.index];
-                      const PhysicsEvent &evB = pendingPhysicsEvents[b.index];
-                      return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle()} <
-                             std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle()};
-                  });
-    }
+    std::sort(sortKeys.begin(), sortKeys.end(),
+              [&](const platformator_detail::EventSortKey &a, const platformator_detail::EventSortKey &b) {
+                  if (a.stageFamily != b.stageFamily)
+                  {
+                      return a.stageFamily < b.stageFamily;
+                  }
+                  if (a.slotA != b.slotA)
+                  {
+                      return a.slotA < b.slotA;
+                  }
+                  if (a.slotB != b.slotB)
+                  {
+                      return a.slotB < b.slotB;
+                  }
+                  const PhysicsEvent &evA = pendingPhysicsEvents[a.index];
+                  const PhysicsEvent &evB = pendingPhysicsEvents[b.index];
+                  return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle()} <
+                         std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle()};
+              });
 
     std::exception_ptr error;
     for (const auto &entry : sortKeys)

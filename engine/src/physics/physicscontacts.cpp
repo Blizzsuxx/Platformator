@@ -13,10 +13,7 @@ bool PhysicsManager::isLiveContact(const ColliderPair *pair) noexcept
 
 void PhysicsManager::queueSupportDelta(Rigidbody *body, int delta)
 {
-    if (!delta)
-    {
-        return;
-    }
+    assert(delta != 0);
     if (body->supportDeltaIndex == Rigidbody::INVALID_INDEX)
     {
         body->supportDeltaIndex = static_cast<uint32_t>(supportDeltaBodies.size());
@@ -85,16 +82,8 @@ void PhysicsManager::detachColliderSupport(Collider *collider, Rigidbody *depart
     {
         for (ColliderPair *pair : *pairs)
         {
-            const bool isA = pair->getObjectA() == collider;
-            const uint8_t selfBit = isA ? ColliderPair::SUPPORT_BIT_A : ColliderPair::SUPPORT_BIT_B;
-            if ((pair->contributedSupportMask & selfBit) != 0)
-            {
-                pair->contributedSupportMask &= static_cast<uint8_t>(~selfBit);
-                if (departingBody->getIsRegisteredInPhysicsManager())
-                {
-                    queueSupportDelta(departingBody, -1);
-                }
-            }
+            const uint8_t selfBit = pair->getObjectA() == collider ? ColliderPair::SUPPORT_BIT_A : ColliderPair::SUPPORT_BIT_B;
+            reconcileEndpointSupport(pair, selfBit, departingBody, false);
         }
     }
 }
@@ -124,9 +113,8 @@ void PhysicsManager::flushSupportDeltas()
     reconcileChangedBodies();
 }
 
-void PhysicsManager::refreshContactParticipation(ColliderPair *pair)
+void PhysicsManager::refreshContactParticipation(ColliderPair *pair, bool live)
 {
-    const bool live = isLiveContact(pair);
     if (pair->isActiveContact != live)
     {
         pair->isActiveContact = live;
@@ -208,7 +196,7 @@ void PhysicsManager::refreshResponse(Collider *collider)
                 collision->updateSupportState(gravityVectorNormalized);
             }
             reconcilePairSupport(pair);
-            refreshContactParticipation(pair);
+            refreshContactParticipation(pair, isLiveContact(pair));
         }
     }
 }
@@ -242,11 +230,5 @@ void PhysicsManager::removePair(ColliderPair *pair)
     }
     reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_A, pair->getObjectA()->getAttachedRigidbody(), false);
     reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_B, pair->getObjectB()->getAttachedRigidbody(), false);
-    if (pair->isActiveContact)
-    {
-        pair->isActiveContact = false;
-        assert(activeContactCount > 0);
-        --activeContactCount;
-    }
-    updatePersistentIslandContact(pair, false, Collision::NONE_COLLISIONS, nullptr, nullptr);
+    refreshContactParticipation(pair, false);
 }

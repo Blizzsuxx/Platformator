@@ -263,12 +263,9 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
 
     if (!bodiesToSleep.empty())
     {
-        if (bodiesToSleep.size() > 1)
-        {
-            std::sort(bodiesToSleep.begin(), bodiesToSleep.end(), [](const Rigidbody *a, const Rigidbody *b) {
-                return a->getHandle().slot < b->getHandle().slot;
-            });
-        }
+        std::sort(bodiesToSleep.begin(), bodiesToSleep.end(), [](const Rigidbody *a, const Rigidbody *b) {
+            return a->getHandle().slot < b->getHandle().slot;
+        });
         for (Rigidbody *body : bodiesToSleep)
         {
             body->setIsSleeping(true);

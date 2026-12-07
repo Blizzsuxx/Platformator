@@ -1,19 +1,8 @@
 #include "physics/colliderpair.h"
 
 ColliderPair::ColliderPair(Collider *a, Collider *b)
-    : objectA(nullptr), objectB(nullptr), narrowPhaseQueueIndex(INVALID_INDEX), hasCollision(false),
-      collisionStorage(), adjacencyIndexA(INVALID_INDEX), adjacencyIndexB(INVALID_INDEX), witnessCount(0)
+    : objectA(a->getHandle() < b->getHandle() ? a : b), objectB(a->getHandle() < b->getHandle() ? b : a)
 {
-    if (a->getHandle() < b->getHandle())
-    {
-        objectA = a;
-        objectB = b;
-    }
-    else
-    {
-        objectA = b;
-        objectB = a;
-    }
 }
 
 ColliderPair::~ColliderPair() = default;

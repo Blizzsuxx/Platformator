@@ -79,7 +79,7 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair *pair, bool hadCont
         recordContactTransition(type, pair, collision);
     }
     reconcilePairSupport(pair);
-    refreshContactParticipation(pair);
+    refreshContactParticipation(pair, isLiveContact(pair));
 }
 
 void PhysicsManager::emitNarrowPhaseDebugDraw() const

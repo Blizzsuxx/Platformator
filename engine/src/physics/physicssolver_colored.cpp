@@ -150,25 +150,13 @@ void PhysicsManager::packColoredWideBucket(const PersistentIsland &island, uint8
         markSolverBodyTouched(touchedData, idxA);
         markSolverBodyTouched(touchedData, idxB);
         const SolverPreStepJob job{contact.collision, contact.refBody, contact.incBody, idxA, idxB};
-        if (pointCount >= 2)
+        auto &batch = pointCount >= 2 ? twoPointBatch : onePointBatch;
+        size_t &batchCount = pointCount >= 2 ? twoPointCount : onePointCount;
+        batch[batchCount++] = job;
+        if (batchCount == 8)
         {
-            twoPointBatch[twoPointCount++] = job;
-            if (twoPointCount == 8)
-            {
-                emitColoredWideOrTailBatch(twoPointBatch, 8, params, wideOut, coldOut, tailOut, wideCount,
-                                           localRestitution);
-                twoPointCount = 0;
-            }
-        }
-        else
-        {
-            onePointBatch[onePointCount++] = job;
-            if (onePointCount == 8)
-            {
-                emitColoredWideOrTailBatch(onePointBatch, 8, params, wideOut, coldOut, tailOut, wideCount,
-                                           localRestitution);
-                onePointCount = 0;
-            }
+            emitColoredWideOrTailBatch(batch, 8, params, wideOut, coldOut, tailOut, wideCount, localRestitution);
+            batchCount = 0;
         }
     }
     emitColoredWideOrTailBatch(twoPointBatch, twoPointCount, params, wideOut, coldOut, tailOut, wideCount,

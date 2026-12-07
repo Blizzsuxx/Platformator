@@ -244,7 +244,7 @@ class GameManager
     static bool wantsSystemRegistration(const Component &component);
     void notifyComponentAdded(Component *component);
     void registerComponentIdentity(Component *component);
-    void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
+    void prepareComponentAttachment(GameObject &object, Component &component);
     void queueReconciliation(Component *component);
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);

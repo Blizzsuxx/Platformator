@@ -264,7 +264,7 @@ void GameObject::attachComponent(Component *component)
         throw std::invalid_argument("Component is already attached");
     auto *manager = getIsRegisteredInGameManager() ? &platformator_detail::RuntimeAccess::gameManager() : nullptr;
     if (manager)
-        manager->prepareComponentAttachment(*this, *component, old);
+        manager->prepareComponentAttachment(*this, *component);
     else
         component->setGameObject(this);
 

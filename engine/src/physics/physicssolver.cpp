@@ -288,10 +288,7 @@ void PhysicsManager::executeIslandWorkUnits(size_t beginUnit, size_t endUnit, co
 
 void PhysicsManager::solveConstraintIterations(const SoftStepParams &params)
 {
-    if (activeIslandIds.empty())
-    {
-        return;
-    }
+    assert(!activeIslandIds.empty());
 
     auto &persistentIslands = scratch->persistentIslands;
     size_t totalContacts = 0;

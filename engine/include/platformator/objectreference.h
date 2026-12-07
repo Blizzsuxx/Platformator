@@ -100,8 +100,7 @@ template <typename T> class ObjectReference
                 return nullptr;
             if (resolver.allowDeferredInternalReferenceError())
                 return nullptr;
-            throw std::runtime_error("Missing reference target or wrong kind for ID " +
-                                     std::to_string(objectId.value_or(-1)));
+            throw std::runtime_error("Missing reference target or wrong kind for ID " + std::to_string(*objectId));
         }
         handle = target->getHandle();
         objectId = target->getId();

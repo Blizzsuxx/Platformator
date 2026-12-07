@@ -10,7 +10,6 @@
 
 class GameManager;
 class GameObject;
-class Scene;
 
 namespace platformator_detail
 {
@@ -41,7 +40,6 @@ class SceneBuildContext : private platformator_detail::SceneAssetRetentionStorag
   public:
     explicit SceneBuildContext(GameManager &manager);
     ~SceneBuildContext();
-    void prepare(const Scene &scene);
     void prepare(const std::string &sceneFilePath);
     BaseObject *findObject(int id, platformator_detail::ObjectKind kind) override;
     BaseObject *findHandle(platformator::ObjectHandle handle, platformator_detail::ObjectKind kind) override;

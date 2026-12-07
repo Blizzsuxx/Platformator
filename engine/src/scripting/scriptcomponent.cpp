@@ -71,19 +71,6 @@ Behavior *ScriptComponent::addBehavior(Behavior *behavior)
 
 void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver &resolver)
 {
-    size_t processed = 0;
-    const auto promoteProcessed = [&] {
-        for (size_t i = 0; i < processed; ++i)
-        {
-            auto *behavior = pendingBehaviors[i];
-            const uint8_t mask = behavior->getUpdateMask();
-            behavior->detectedUpdateMask = mask;
-            activeUpdateMask |= mask;
-        }
-        behaviors.insert(behaviors.end(), pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
-        pendingBehaviors.erase(pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
-        resolvedPendingCount = resolvedPendingCount > processed ? resolvedPendingCount - processed : 0;
-    };
     const auto reportFailure = [&](const Behavior &behavior, const char *message) noexcept {
         try
         {
@@ -95,33 +82,37 @@ void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver &res
             std::fprintf(stderr, "Behavior initialization failed: %s\n", message);
         }
     };
-    try
+
+    size_t processed = 0;
+    for (; canDispatch() && processed < pendingBehaviors.size(); ++processed)
     {
-        for (; canDispatch() && processed < pendingBehaviors.size(); ++processed)
+        auto *behavior = pendingBehaviors[processed];
+        try
         {
-            auto *behavior = pendingBehaviors[processed];
-            try
-            {
-                if (processed >= resolvedPendingCount)
-                    behavior->resolveReferences(resolver);
-                behavior->start();
-            }
-            catch (const std::exception &error)
-            {
-                reportFailure(*behavior, error.what());
-            }
-            catch (...)
-            {
-                reportFailure(*behavior, "unknown exception");
-            }
+            if (processed >= resolvedPendingCount)
+                behavior->resolveReferences(resolver);
+            behavior->start();
+        }
+        catch (const std::exception &error)
+        {
+            reportFailure(*behavior, error.what());
+        }
+        catch (...)
+        {
+            reportFailure(*behavior, "unknown exception");
         }
     }
-    catch (...)
+
+    for (size_t i = 0; i < processed; ++i)
     {
-        promoteProcessed();
-        throw;
+        auto *behavior = pendingBehaviors[i];
+        const uint8_t mask = behavior->getUpdateMask();
+        behavior->detectedUpdateMask = mask;
+        activeUpdateMask |= mask;
     }
-    promoteProcessed();
+    behaviors.insert(behaviors.end(), pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
+    pendingBehaviors.erase(pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
+    resolvedPendingCount = resolvedPendingCount > processed ? resolvedPendingCount - processed : 0;
 }
 
 template <typename PhaseFn> void ScriptComponent::dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn &&invoke)

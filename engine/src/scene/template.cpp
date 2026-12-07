@@ -301,14 +301,11 @@ GameObject *Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     GameObject *clonedRoot = cloneSubtree(protoRoot, nullptr, initialRootPos, initialRootRot, context);
 
     CloneReferenceResolver cloneResolver(manager, context.protoIdToClone);
-    if (!context.clonedScripts.empty())
+    // Resolve deferred cyclic TemplateAssetRef paths while clones remain Staged so failures roll back via RAII.
+    for (ScriptComponent *script : context.clonedScripts)
     {
-        // Resolve deferred cyclic TemplateAssetRef paths while clones remain Staged so failures roll back via RAII.
-        for (ScriptComponent *script : context.clonedScripts)
-        {
-            for (Behavior *behavior : script->getPendingBehaviors())
-                behavior->resolveTemplateAssets(cloneResolver);
-        }
+        for (Behavior *behavior : script->getPendingBehaviors())
+            behavior->resolveTemplateAssets(cloneResolver);
     }
 
     std::vector<platformator::ObjectHandle> scriptHandles;

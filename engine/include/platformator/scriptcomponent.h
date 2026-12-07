@@ -29,7 +29,7 @@ class ScriptComponent : public Component
     T *addBehavior(T *behavior)
     {
         auto *added = static_cast<T *>(addBehavior(static_cast<Behavior *>(behavior)));
-        if (added != nullptr && typeid(*added) == typeid(T))
+        if (typeid(*added) == typeid(T))
         {
             added->detectedUpdateMask = platformator_detail::detectBehaviorUpdateMask<T>();
         }

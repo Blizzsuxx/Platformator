@@ -136,14 +136,7 @@ void deserializeValidatedFrame(const nlohmann::json &j, AnimationFrame &frame, p
     frame.duration = validatedDuration;
     std::string textureWrapperFilePath;
     j.at("textureWrapperFilePath").get_to(textureWrapperFilePath);
-    if (!textureWrapperFilePath.empty())
-    {
-        frame.setTextureWrapper(resolver.loadTexture(textureWrapperFilePath));
-    }
-    else
-    {
-        frame.setTextureWrapper(nullptr);
-    }
+    frame.setTextureWrapper(textureWrapperFilePath.empty() ? nullptr : resolver.loadTexture(textureWrapperFilePath));
 }
 } // namespace
 
@@ -502,10 +495,7 @@ void to_json(nlohmann::json &j, const GameObject &gameObject)
     j["children"] = nlohmann::json::array();
     for (const GameObject *child : gameObject.getChildren())
     {
-        if (child != nullptr)
-        {
-            j["children"].push_back(*child);
-        }
+        j["children"].push_back(*child);
     }
 
     auto &components = j["components"] = nlohmann::json::array();

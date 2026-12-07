@@ -137,11 +137,6 @@ GameObject *SceneBuildContext::allocateStagedObject()
     return object;
 }
 
-void SceneBuildContext::prepare(const Scene &scene)
-{
-    prepare(scene.filePath);
-}
-
 void SceneBuildContext::prepare(const std::string &sceneFilePath)
 {
     path = PathManager::getInstance().resolveScenePath(sceneFilePath).string();
@@ -171,9 +166,10 @@ void SceneBuildContext::prepare(const std::string &sceneFilePath)
             object->setId(static_cast<int>(nextFileId++));
             object->setName("Main Camera");
             object->addComponent<Camera>();
-            object->getComponent<Camera>()->setId(static_cast<int>(nextFileId++));
+            auto *fallbackCamera = object->getComponent<Camera>();
+            fallbackCamera->setId(static_cast<int>(nextFileId++));
             addIdentity(*object, Kind::GameObject);
-            addIdentity(*object->getComponent<Camera>(), Kind::Camera);
+            addIdentity(*fallbackCamera, Kind::Camera);
         }
         for (auto *object : objects)
         {

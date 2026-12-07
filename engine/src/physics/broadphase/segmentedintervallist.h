@@ -96,8 +96,6 @@ public:
 private:
   friend class AABB;
 
-  void clearForTeardown() noexcept;
-
   // Retains an empty chunk for reuse. AABB must discard the old bindings,
   // whose proxies still reference their previous locations.
   void resetToEmpty();

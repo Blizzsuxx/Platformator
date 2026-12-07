@@ -61,10 +61,7 @@ GameManager::~GameManager()
 {
     shutdown();
     physicsManager.reset();
-    if (window)
-    {
-        window->attachAudioManager(nullptr);
-    }
+    window->attachAudioManager(nullptr);
     audioManager.reset();
     window.reset();
 }
@@ -98,15 +95,20 @@ void GameManager::assertIdleMainThread() const
     }
 }
 
+void GameManager::registerGameObject(GameObject &object)
+{
+    assignFileId(object);
+    registerIdentity(object, platformator_detail::ObjectKind::GameObject);
+    gameObjects.push_back(&object);
+    object.setGameManagerIteratorIndex(gameObjects.size() - 1);
+}
+
 GameObject *GameManager::createGameObject()
 {
     assertCanMutate();
     auto cleanup = [](GameObject *object) { delete object; };
     std::unique_ptr<GameObject, decltype(cleanup)> gameObject(new GameObject(), cleanup);
-    assignFileId(*gameObject);
-    registerIdentity(*gameObject, platformator_detail::ObjectKind::GameObject);
-    gameObjects.push_back(gameObject.get());
-    gameObject->setGameManagerIteratorIndex(gameObjects.size() - 1);
+    registerGameObject(*gameObject);
     return gameObject.release();
 }
 
@@ -127,17 +129,9 @@ void GameManager::destroyGameObject(GameObject *gameObject)
 
 void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree)
 {
-    if (subtree.empty())
-    {
-        return;
-    }
-
     for (GameObject *obj : subtree)
     {
-        assignFileId(*obj);
-        gameObjects.push_back(obj);
-        obj->setGameManagerIteratorIndex(gameObjects.size() - 1);
-        registerIdentity(*obj, platformator_detail::ObjectKind::GameObject);
+        registerGameObject(*obj);
         for (Component *component : obj->components)
         {
             if (component != nullptr)
@@ -322,18 +316,7 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
             PLATFORMATOR_BENCH_SCOPE(Physics);
             platformator_detail::runPhysicsWork([&] {
                 reconcilePhysicsBeforeStep();
-                if (!physicsManager->getGrid().getPendingNarrowPhasePairs()->empty() &&
-                    (!dirtyTransforms.empty() || physicsManager->getGrid().hasPendingOperations()))
-                {
-                    // Idle setup added overlapping colliders and then moved them before the first step.
-                    synchronizeTransforms();
-                    physicsManager->checkForCollisions();
-                    physicsManager->advanceEventStage();
-                }
-                else
-                {
-                    physicsManager->prepareForSolve();
-                }
+                physicsManager->prepareForSolve();
                 physicsManager->advanceBodies(timeDelta);
                 synchronizeTransforms();
                 physicsManager->checkForCollisions();

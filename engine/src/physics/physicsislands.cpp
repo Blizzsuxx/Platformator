@@ -146,13 +146,14 @@ void PhysicsManager::ensureIslandColorGraph(PersistentIsland &island)
         return;
     }
     island.colorGraph = std::make_unique<IslandColorGraph>();
-    for (Rigidbody *body : island.bodies)
+    for (const Rigidbody *body : island.bodies)
     {
-        body->solverColorMask = 0;
+        assert(body->solverColorMask == 0);
+        (void)body;
     }
     for (ColliderPair *pair : island.contacts)
     {
-        pair->clearColorState();
+        assert(pair->solverColor == ColliderPair::UNCOLORED);
         insertContactIntoColorGraph(*island.colorGraph, pair);
     }
 }
@@ -401,45 +402,39 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
         removeContactFromPersistentIsland(pair);
     }
 
+    const auto ensureIsland = [&](Rigidbody *body) -> int32_t {
+        if (body->solverIslandId == ColliderPair::INVALID_ISLAND_ID)
+        {
+            const int32_t id = acquirePersistentIsland();
+            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(id)], body);
+            return id;
+        }
+        return body->solverIslandId;
+    };
+
     int32_t targetId = ColliderPair::INVALID_ISLAND_ID;
     if (dynA && dynB)
     {
         const int32_t idA = rbA->solverIslandId;
         const int32_t idB = rbB->solverIslandId;
-        if (idA == ColliderPair::INVALID_ISLAND_ID && idB == ColliderPair::INVALID_ISLAND_ID)
+        if (idA != ColliderPair::INVALID_ISLAND_ID && idB != ColliderPair::INVALID_ISLAND_ID)
         {
-            targetId = acquirePersistentIsland();
-            PersistentIsland &island = persistentIslands[static_cast<size_t>(targetId)];
-            addBodyToPersistentIsland(island, rbA);
-            addBodyToPersistentIsland(island, rbB);
+            targetId = mergePersistentIslands(idA, idB);
         }
-        else if (idA != ColliderPair::INVALID_ISLAND_ID && idB == ColliderPair::INVALID_ISLAND_ID)
-        {
-            targetId = idA;
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbB);
-        }
-        else if (idA == ColliderPair::INVALID_ISLAND_ID && idB != ColliderPair::INVALID_ISLAND_ID)
+        else if (idB != ColliderPair::INVALID_ISLAND_ID)
         {
             targetId = idB;
             addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbA);
         }
         else
         {
-            targetId = mergePersistentIslands(idA, idB);
+            targetId = ensureIsland(rbA);
+            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbB);
         }
     }
     else
     {
-        Rigidbody *dynBody = dynA ? rbA : rbB;
-        if (dynBody->solverIslandId == ColliderPair::INVALID_ISLAND_ID)
-        {
-            targetId = acquirePersistentIsland();
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], dynBody);
-        }
-        else
-        {
-            targetId = dynBody->solverIslandId;
-        }
+        targetId = ensureIsland(dynA ? rbA : rbB);
     }
 
     PersistentIsland &island = persistentIslands[static_cast<size_t>(targetId)];
@@ -680,7 +675,7 @@ void PhysicsManager::splitPersistentIsland(int32_t islandId)
 
     if (island.bodies.size() <= 1 || island.contacts.empty())
     {
-        if (island.contacts.empty() && island.id != ColliderPair::INVALID_ISLAND_ID)
+        if (island.contacts.empty())
         {
             recyclePersistentIsland(islandId);
         }

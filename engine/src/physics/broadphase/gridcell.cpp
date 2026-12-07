@@ -23,7 +23,6 @@ void GridCell::flushPendingOperations(GridCellPendingOps &ops, AABB::BatchScratc
     if (!ops.collidersToRemove.empty())
     {
         aabb.removeBatch(ops.collidersToRemove);
-        ops.collidersToRemove.clear();
     }
 
     // Bindings follow Grid membership until deferred removal.
@@ -31,11 +30,9 @@ void GridCell::flushPendingOperations(GridCellPendingOps &ops, AABB::BatchScratc
     {
         aabb.repair(collider);
     }
-    ops.collidersToSync.clear();
 
     if (!ops.collidersToAdd.empty())
     {
         aabb.addBatch(ops.collidersToAdd, &batchScratch);
-        ops.collidersToAdd.clear();
     }
 }

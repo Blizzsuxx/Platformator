@@ -131,8 +131,6 @@ void SegmentedIntervalList::remove(ProjectionAxisBinding &binding) {
   removeEndpoint(binding.maxProxy);
 }
 
-void SegmentedIntervalList::clearForTeardown() noexcept { chunks.clear(); }
-
 void SegmentedIntervalList::resetToEmpty() {
   if (chunks.empty()) {
     chunks.push_back(std::make_unique<LocalSortArray>());

@@ -39,10 +39,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
     auto &local = solverScratch.constraints;
     auto &buf = solverScratch.bodies;
     local.clear();
-    if (local.capacity() < island.contacts.size())
-    {
-        local.reserve(island.contacts.size());
-    }
+    local.reserve(island.contacts.size());
     buf.reset(island.bodies.size(), island.bodies.size(), false);
 
     const auto mapBody = [&](Rigidbody *rb) -> uint32_t {

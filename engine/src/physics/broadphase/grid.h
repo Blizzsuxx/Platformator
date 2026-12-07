@@ -112,14 +112,11 @@ class Grid
         void clear() noexcept
         {
             pairDeltas.clear();
-            for (auto &ops : cellPendingOps)
-                ops.clear();
+            cellPendingOps.clear();
             for (auto &local : batchAddScratch)
                 local.clear();
-            for (auto &chunk : structuralWorkChunks)
-                chunk.clear();
-            for (auto &chunk : pairQueueChunks)
-                chunk.clear();
+            structuralWorkChunks.clear();
+            pairQueueChunks.clear();
             pairQueueRanges.clear();
             pairQueueOffsets.clear();
         }
@@ -168,16 +165,11 @@ class Grid
     void syncColliderInternal(Collider *collider, const GridCellRange &newRange);
     void removeColliderInternal(Collider *collider);
     GridCellPendingOps &ensureCellPendingOps(GridCell &cell);
-    void queueCellAdd(GridCell &cell, Collider *collider);
-    void queueCellRemove(GridCell &cell, Collider *collider);
-    void queueCellSync(GridCell &cell, Collider *collider);
     void publishColliderRange(Collider *collider, const GridCellRange &range, GridCell *const *cached,
                               uint8_t cachedCount) noexcept;
     bool removeGridCellIfEmpty(GridCell *cell);
 
     // Pair tracking & narrow-phase queueing
-    void dequeuePairFromNarrowPhase(ColliderPair *pair);
-    void queuePairForNarrowPhase(ColliderPair *pair);
     void queuePairsForCollider(Collider *collider);
     const std::vector<ColliderPair *> *getTouchingPairs(Collider *collider) const;
     void recordPairDelta(Collider *colliderA, Collider *colliderB, int delta);
@@ -189,7 +181,6 @@ class Grid
     // Cell lookup & internal queues
     GridCell &getOrCreateCell(const GridCellKey &key);
     void queueForEmptyCheck(GridCell *cell);
-    bool queueCollider(Collider *collider);
     std::vector<PairDelta> &getLocalPairDeltaSink()
     {
         return activePairDeltaCollector.localPairDeltas.local();

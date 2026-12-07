@@ -185,13 +185,9 @@ void Grid::rebuildGridForCellSize(float newCellSize)
     {
         collider->cachedCellCount = 0;
     }
-    for (size_t i = 0; i < cellsWithOperations.size(); ++i)
-    {
-        scratch.cellPendingOps[i].clear();
-    }
+    assert(cellsWithOperations.empty());
     cells.clear();
     potentiallyEmptyCells.clear();
-    cellsWithOperations.clear();
     activeCellBounds = GridCellRange{};
     activeCellBoundsDirty = false;
     cellSize = newCellSize;
@@ -235,22 +231,6 @@ GridCellPendingOps &Grid::ensureCellPendingOps(GridCell &cell)
     return scratch.cellPendingOps[cell.pendingOpIndex];
 }
 
-void Grid::queueCellAdd(GridCell &cell, Collider *collider)
-{
-    ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
-}
-
-void Grid::queueCellRemove(GridCell &cell, Collider *collider)
-{
-    queueForEmptyCheck(&cell);
-    ensureCellPendingOps(cell).collidersToRemove.push_back(collider);
-}
-
-void Grid::queueCellSync(GridCell &cell, Collider *collider)
-{
-    ensureCellPendingOps(cell).collidersToSync.push_back(collider);
-}
-
 void Grid::publishColliderRange(Collider *collider, const GridCellRange &range, GridCell *const *cached,
                                 uint8_t cachedCount) noexcept
 {
@@ -272,7 +252,7 @@ void Grid::addColliderInternal(Collider *collider, const GridCellRange &range)
     const bool canCache = rangeFitsCellCache(range);
     range.forEachCell([&](const GridCellKey &key) {
         auto &cell = getOrCreateCell(key);
-        queueCellAdd(cell, collider);
+        ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
         if (canCache)
             cached[cachedCount++] = &cell;
     });
@@ -288,7 +268,10 @@ void Grid::removeColliderInternal(Collider *collider)
     PLATFORMATOR_LOG("Removing collider %s from grid cells in range (%d, %d) to (%d, %d)\n",
                      collider->getGameObject()->getName().c_str(), range.minX, range.minY, range.maxX, range.maxY);
 
-    forEachCurrentCell(collider, range, [&](GridCell &cell) { queueCellRemove(cell, collider); });
+    forEachCurrentCell(collider, range, [&](GridCell &cell) {
+        queueForEmptyCheck(&cell);
+        ensureCellPendingOps(cell).collidersToRemove.push_back(collider);
+    });
     collider->cachedCellCount = 0;
 
     collider->invalidateFatBounds();
@@ -319,11 +302,6 @@ void Grid::recomputeActiveCellBounds() const noexcept
     activeCellBoundsDirty = false;
 }
 
-void Grid::dequeuePairFromNarrowPhase(ColliderPair *pair)
-{
-    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, false);
-}
-
 namespace
 {
 inline bool pairNeedsNarrowPhaseCheck(const ColliderPair *pair) noexcept
@@ -344,14 +322,9 @@ void Grid::queuePairsForCollider(Collider *collider)
     {
         if (!pair->getIsQueuedForNarrowPhase() && pairNeedsNarrowPhaseCheck(pair))
         {
-            queuePairForNarrowPhase(pair);
+            membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
         }
     }
-}
-
-void Grid::queuePairForNarrowPhase(ColliderPair *pair)
-{
-    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
 }
 
 const std::vector<ColliderPair *> *Grid::getTouchingPairs(Collider *collider) const
@@ -421,12 +394,14 @@ void Grid::registerCandidatePair(ColliderPair *pair)
     }
 
     if (pairNeedsNarrowPhaseCheck(pair))
-        queuePairForNarrowPhase(pair);
+    {
+        membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
+    }
 }
 
 void Grid::unregisterCandidatePair(ColliderPair *pair)
 {
-    dequeuePairFromNarrowPhase(pair);
+    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, false);
     for (Collider *endpoint : {pair->getObjectA(), pair->getObjectB()})
     {
         auto &adjacency = endpoint->adjacentPairs;
@@ -530,7 +505,8 @@ void Grid::syncColliderInternal(Collider *collider, const GridCellRange &newRang
     const auto oldRange = collider->getGridCellRange();
     if (!filter && oldRange == newRange)
     {
-        forEachCurrentCell(collider, newRange, [&](GridCell &cell) { queueCellSync(cell, collider); });
+        forEachCurrentCell(collider, newRange,
+                           [&](GridCell &cell) { ensureCellPendingOps(cell).collidersToSync.push_back(collider); });
         collider->setFlag(ColliderFlags::BROADPHASE_SYNC_NEEDED, false);
         return;
     }
@@ -539,10 +515,9 @@ void Grid::syncColliderInternal(Collider *collider, const GridCellRange &newRang
     uint8_t cachedCount = 0;
     const bool canCache = rangeFitsCellCache(newRange);
 
-    const auto remove = [&](GridCell &cell) { queueCellRemove(cell, collider); };
     const auto add = [&](const GridCellKey &key) {
         auto &cell = getOrCreateCell(key);
-        queueCellAdd(cell, collider);
+        ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
         if (canCache)
             cached[cachedCount++] = &cell;
     };
@@ -557,43 +532,22 @@ void Grid::syncColliderInternal(Collider *collider, const GridCellRange &newRang
         });
         newRange.forEachCell(add);
     }
-    else if (collider->cachedCellCount > 0)
+    else
     {
-        for (uint8_t i = 0; i < collider->cachedCellCount; ++i)
-        {
-            GridCell *cell = collider->cachedCells[i];
-            if (newRange.contains(cell->getCellKey()))
+        forEachCurrentCell(collider, oldRange, [&](GridCell &cell) {
+            if (newRange.contains(cell.getCellKey()))
             {
-                queueCellSync(*cell, collider);
+                ensureCellPendingOps(cell).collidersToSync.push_back(collider);
                 if (canCache)
-                    cached[cachedCount++] = cell;
+                    cached[cachedCount++] = &cell;
             }
             else
             {
-                remove(*cell);
+                queueForEmptyCheck(&cell);
+                ensureCellPendingOps(cell).collidersToRemove.push_back(collider);
             }
-        }
-        newRange.forEachDifference(oldRange, add);
-    }
-    else
-    {
-        const GridCellRange overlap = oldRange.intersection(newRange);
-        oldRange.forEachOutside(overlap, [&](const GridCellKey &key) {
-            if (auto *cell = cells.find(key))
-                remove(*cell);
         });
-        newRange.forEachOutside(overlap, add);
-        if (overlap.getIsValid())
-        {
-            overlap.forEachCell([&](const GridCellKey &key) {
-                if (auto *cell = cells.find(key))
-                {
-                    queueCellSync(*cell, collider);
-                    if (canCache)
-                        cached[cachedCount++] = cell;
-                }
-            });
-        }
+        newRange.forEachDifference(oldRange, add);
     }
     publishColliderRange(collider, newRange, cached, cachedCount);
 }
@@ -1057,7 +1011,7 @@ void Grid::clearAll()
 
 void Grid::queueAddCollider(Collider *collider)
 {
-    queueCollider(collider);
+    membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true);
     collider->dirty |= Collider::Geometry;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
@@ -1075,12 +1029,8 @@ void Grid::queueRemoveCollider(Collider *collider)
 
 void Grid::queueSyncCollider(Collider *collider)
 {
-    if (queueCollider(collider))
+    if (membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true))
     {
         PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, 1);
     }
-}
-bool Grid::queueCollider(Collider *collider)
-{
-    return membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true);
 }

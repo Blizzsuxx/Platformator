@@ -13,13 +13,9 @@ AABB::AABB(Grid *owner)
 }
 
 AABB::~AABB() {
-  intervalListX.clearForTeardown();
-  intervalListY.clearForTeardown();
   bindingMap.forEach([this](Collider *, ColliderBinding *binding) {
     bindingPool.destroy(binding);
   });
-  bindingMap.clearAndRelease();
-  bindingPool.clear();
 }
 
 void AABB::add(Collider *element) {
@@ -54,8 +50,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
   auto &batchEndpoints = work.batchEndpoints;
 
   added.clear();
-  if (added.capacity() < colliders.size())
-    added.reserve(colliders.size());
+  added.reserve(colliders.size());
   for (Collider *collider : colliders) {
     auto *binding = bindingMap.emplaceIfAbsent(
         collider, [&]() { return bindingPool.create(collider); });
@@ -68,8 +63,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
   const auto sortAndLoad = [&](SegmentedIntervalList &list, bool isX) {
     const size_t endpointCount = added.size() * 2;
     batchEndpoints.clear();
-    if (batchEndpoints.capacity() < endpointCount)
-      batchEndpoints.reserve(endpointCount);
+    batchEndpoints.reserve(endpointCount);
     for (ColliderBinding *binding : added) {
       const Collider *collider = binding->getCollider();
       const uint32_t slot = collider->getHandle().slot;

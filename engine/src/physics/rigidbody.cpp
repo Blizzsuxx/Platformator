@@ -120,25 +120,37 @@ Rigidbody *Rigidbody::refreshMomentOfInertiaCache()
     return this;
 }
 
+namespace
+{
+bool wakeOrIgnore(Rigidbody &body, const Eigen::Vector2f &linear)
+{
+    if (!body.getIsSleeping())
+        return false;
+    if (linear.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
+        return true;
+    body.wakeUp();
+    return false;
+}
+
+bool wakeOrIgnore(Rigidbody &body, float angular)
+{
+    if (!body.getIsSleeping())
+        return false;
+    if (std::abs(angular) <= WAKE_ANGULAR_EPSILON)
+        return true;
+    body.wakeUp();
+    return false;
+}
+} // namespace
+
 // Setters
 Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 {
     platformator_detail::finite(velocity, "body.velocity");
-    if (bodyType == BodyType::STATIC)
+    if (bodyType == BodyType::STATIC || wakeOrIgnore(*this, velocity) || this->velocity == velocity)
     {
         return this;
     }
-    if (getIsSleeping())
-    {
-        if (velocity.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
-        {
-            return this;
-        }
-        wakeUp();
-    }
-
-    if (this->velocity == velocity)
-        return this;
     this->velocity = velocity;
     if (bodyType == KINEMATIC)
     {
@@ -150,15 +162,10 @@ Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (getIsSleeping())
+    if (wakeOrIgnore(*this, force))
     {
-        if (force.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
-        {
-            return this;
-        }
-        wakeUp();
+        return this;
     }
-
     this->force = force;
     return this;
 }
@@ -166,15 +173,10 @@ Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 Rigidbody *Rigidbody::addForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (getIsSleeping())
+    if (wakeOrIgnore(*this, force))
     {
-        if (force.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
-        {
-            return this;
-        }
-        wakeUp();
+        return this;
     }
-
     this->force += force;
     return this;
 }
@@ -197,21 +199,11 @@ Rigidbody *Rigidbody::setMass(const float mass)
 Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 {
     platformator_detail::finite(angularVelocity, "body.angularVelocity");
-    if (bodyType == BodyType::STATIC)
+    if (bodyType == BodyType::STATIC || wakeOrIgnore(*this, angularVelocity) ||
+        this->angularVelocity == angularVelocity)
     {
         return this;
     }
-    if (getIsSleeping())
-    {
-        if (std::abs(angularVelocity) <= WAKE_ANGULAR_EPSILON)
-        {
-            return this;
-        }
-        wakeUp();
-    }
-
-    if (this->angularVelocity == angularVelocity)
-        return this;
     this->angularVelocity = angularVelocity;
     if (bodyType == KINEMATIC)
     {
@@ -223,15 +215,10 @@ Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 Rigidbody *Rigidbody::setTorque(const float torque)
 {
     platformator_detail::finite(torque, "body.torque");
-    if (getIsSleeping())
+    if (wakeOrIgnore(*this, torque))
     {
-        if (std::abs(torque) <= WAKE_ANGULAR_EPSILON)
-        {
-            return this;
-        }
-        wakeUp();
+        return this;
     }
-
     this->torque = torque;
     return this;
 }
@@ -317,14 +304,8 @@ uint8_t Rigidbody::integrateLocal(double timeDelta)
 
 uint8_t Rigidbody::integrateDelta(float dx, float dy, float dAngle)
 {
-    if (this->force.x() != 0.0f || this->force.y() != 0.0f)
-    {
-        this->force = Eigen::Vector2f(0.0f, 0.0f);
-    }
-    if (this->torque != 0.0f)
-    {
-        this->torque = 0.0f;
-    }
+    force.setZero();
+    torque = 0.0f;
 
     const bool translated = dx != 0.0f || dy != 0.0f;
     const bool rotated = dAngle != 0.0f;

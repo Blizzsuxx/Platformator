@@ -187,18 +187,21 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
         }
     };
 
-    if (allowParallel && activeColorCount >= 2)
-    {
-        tbb::parallel_for(
-            size_t(0), activeColorCount, [&](size_t ac) { packColorDirect(activeColors[ac]); }, context);
-    }
-    else
-    {
-        for (size_t ac = 0; ac < activeColorCount; ++ac)
+    const auto runActiveColors = [&](auto &&fn) {
+        if (allowParallel && activeColorCount >= 2)
         {
-            packColorDirect(activeColors[ac]);
+            tbb::parallel_for(
+                size_t(0), activeColorCount, [&](size_t ac) { fn(activeColors[ac]); }, context);
         }
-    }
+        else
+        {
+            for (size_t ac = 0; ac < activeColorCount; ++ac)
+            {
+                fn(activeColors[ac]);
+            }
+        }
+    };
+    runActiveColors(packColorDirect);
 
     cs.overflowConstraints.clear();
     const auto &overflowPairs = graph.buckets[IslandColorGraph::OVERFLOW_COLOR];
@@ -350,18 +353,7 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
             storeConstraintImpulses(sc);
         }
     };
-    if (allowParallel && activeColorCount >= 2)
-    {
-        tbb::parallel_for(
-            size_t(0), activeColorCount, [&](size_t ac) { storeColor(activeColors[ac]); }, context);
-    }
-    else
-    {
-        for (size_t ac = 0; ac < activeColorCount; ++ac)
-        {
-            storeColor(activeColors[ac]);
-        }
-    }
+    runActiveColors(storeColor);
     for (const SolverConstraint &sc : cs.overflowConstraints)
     {
         storeConstraintImpulses(sc);
@@ -386,10 +378,7 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
     const size_t expectedContacts = island.contacts.size();
 
     cs.preStepJobs.clear();
-    if (cs.preStepJobs.capacity() < expectedContacts)
-    {
-        cs.preStepJobs.reserve(expectedContacts);
-    }
+    cs.preStepJobs.reserve(expectedContacts);
 
     const auto resolveBodySlot = [&](Rigidbody *rb) -> uint32_t {
         if (rb->isAwakeDynamic())

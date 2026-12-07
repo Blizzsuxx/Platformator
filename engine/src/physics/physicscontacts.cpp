@@ -104,23 +104,26 @@ void PhysicsManager::detachColliderSupport(Collider *collider, Rigidbody *depart
 
 void PhysicsManager::flushSupportDeltas()
 {
-    // Commit the net change once: losing and gaining support in this batch must not wake at an interim zero.
-    for (auto *body : supportDeltaBodies)
+    if (!supportDeltaBodies.empty())
     {
-        const auto next = static_cast<int64_t>(body->supportContactCount) + body->supportDelta;
-        assert(next >= 0);
-        const bool lostLast = body->supportContactCount && next == 0;
-        const bool changedSupport = (body->supportContactCount == 0) != (next == 0);
-        body->supportContactCount = static_cast<uint32_t>(next);
-        body->supportDelta = 0;
-        body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-        if (lostLast && !body->isRetired())
-            body->wakeUp();
-        if (changedSupport && body->isInAwakeDynamicList())
-            membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
-                       body->hasSupportContact() || !body->getGravity());
+        // Commit the net change once: losing and gaining support in this batch must not wake at an interim zero.
+        for (auto *body : supportDeltaBodies)
+        {
+            const auto next = static_cast<int64_t>(body->supportContactCount) + body->supportDelta;
+            assert(next >= 0);
+            const bool lostLast = body->supportContactCount && next == 0;
+            const bool changedSupport = (body->supportContactCount == 0) != (next == 0);
+            body->supportContactCount = static_cast<uint32_t>(next);
+            body->supportDelta = 0;
+            body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
+            if (lostLast && !body->isRetired())
+                body->wakeUp();
+            if (changedSupport && body->isInAwakeDynamicList())
+                membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
+                           body->hasSupportContact() || !body->getGravity());
+        }
+        supportDeltaBodies.clear();
     }
-    supportDeltaBodies.clear();
     reconcileChangedBodies();
 }
 

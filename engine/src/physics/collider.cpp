@@ -106,10 +106,7 @@ void Collider::setIsTrigger(const bool isTrigger)
 {
     if (getIsTrigger() == isTrigger)
         return;
-    if (isTrigger)
-        flags = static_cast<ColliderFlags>(flags | IS_TRIGGER);
-    else
-        flags = static_cast<ColliderFlags>(flags & ~IS_TRIGGER);
+    setFlag(IS_TRIGGER, isTrigger);
     invalidateResponse();
 }
 
@@ -129,13 +126,8 @@ void Collider::markDirty(Dirty change)
 void Collider::prepareSync()
 {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
-    (void)prepareSyncFromCache();
-}
-
-GridCellRange Collider::prepareSyncFromCache()
-{
     const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    return prepareSyncFromCache(physics ? physics->getGridCellSize() : GRID_CELL_SIZE);
+    (void)prepareSyncFromCache(physics ? physics->getGridCellSize() : GRID_CELL_SIZE);
 }
 
 GridCellRange Collider::prepareSyncFromCache(float cellSize)

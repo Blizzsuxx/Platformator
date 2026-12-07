@@ -154,10 +154,6 @@ class Collider : public Component
     {
         return (flags & HAS_NONSTATIC_RIGIDBODY) != 0;
     }
-    size_t getPhysicsManagerIndex() const
-    {
-        return physicsManagerIndex == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(physicsManagerIndex);
-    }
 
   protected:
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
@@ -248,7 +244,6 @@ class Collider : public Component
         setFlag(HAS_NONSTATIC_RIGIDBODY, hasNonStatic);
     }
 
-    GridCellRange prepareSyncFromCache();
     GridCellRange prepareSyncFromCache(float cellSize);
 };
 

@@ -44,10 +44,7 @@ Collision::CollisionType Collision::getResolutionType() const
 
     const Rigidbody *rbA = referenceObject->getAttachedRigidbody();
     const Rigidbody *rbB = incidentObject->getAttachedRigidbody();
-    if (rbA == nullptr || rbB == nullptr || !rbA->getIsRegisteredInPhysicsManager() ||
-        !rbB->getIsRegisteredInPhysicsManager() || rbA->isRetired() || rbB->isRetired() ||
-        rbA->getGameObject() == nullptr || rbB->getGameObject() == nullptr || !rbA->getGameObject()->getActive() ||
-        !rbB->getGameObject()->getActive())
+    if (!PhysicsManager::isActiveSolverBody(rbA) || !PhysicsManager::isActiveSolverBody(rbB))
     {
         return CollisionType::NONE_COLLISIONS;
     }

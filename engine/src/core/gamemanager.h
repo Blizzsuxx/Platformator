@@ -212,6 +212,7 @@ class GameManager
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
     [[noreturn]] void throwCannotMutate() const;
+    void registerGameObject(GameObject &object);
     void registerGameObjectSubtree(std::span<GameObject *const> subtree);
     void removeGameObject(GameObject *gameObject);
     void startDeletingGameObject(GameObject *gameObject);
@@ -220,7 +221,6 @@ class GameManager
     void reconcilePending(std::exception_ptr &error, bool flushGrid = true);
     void reconcilePhysicsBeforeStep();
     void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
-    bool hasRetiredScripts(const std::vector<GameObject *> *extraObjects = nullptr) const;
     void deliverRetirementDestructionCallbacks(std::exception_ptr &error,
                                                const std::vector<GameObject *> *extraObjects = nullptr);
     void deleteRetiredEntities(const std::vector<GameObject *> *extraObjects = nullptr);

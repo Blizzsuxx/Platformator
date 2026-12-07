@@ -321,6 +321,16 @@ void PhysicsManager::flushRetiredColliders()
 
 void PhysicsManager::prepareForSolve()
 {
+    auto &manager = platformator_detail::RuntimeAccess::gameManager();
+    if (!grid.getPendingNarrowPhasePairs()->empty() &&
+        (!manager.dirtyTransforms.empty() || grid.hasPendingOperations()))
+    {
+        // Idle setup added overlapping colliders and then moved them before the first step.
+        manager.synchronizeTransforms();
+        checkForCollisions();
+        advanceEventStage();
+        return;
+    }
     if (grid.hasPendingRetirements())
     {
         grid.flushRetiredColliders();
@@ -360,10 +370,6 @@ void PhysicsManager::clearAll()
         resetBody(body);
     }
     for (Rigidbody *body : movingKinematicBodies)
-    {
-        resetBody(body);
-    }
-    for (Rigidbody *body : sleepCandidates)
     {
         resetBody(body);
     }

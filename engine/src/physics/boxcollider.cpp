@@ -75,33 +75,52 @@ void BoxCollider::setHeight(const float height)
     notifyShapeChanged();
 }
 
-GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
+namespace
 {
-    const GameObject *object = getGameObject();
-    const Eigen::Vector2f &scale = object->getScale();
+struct RotatedBoxFrame
+{
+    float halfWidth;
+    float halfHeight;
+    float c;
+    float s;
+    float hxX;
+    float hxY;
+    float hyX;
+    float hyY;
+    float extentX;
+    float extentY;
+};
+
+RotatedBoxFrame computeRotatedBoxFrame(const GameObject &object, float width, float height) noexcept
+{
+    const Eigen::Vector2f &scale = object.getScale();
     const float halfWidth = width * scale.x() * 0.5f;
     const float halfHeight = height * scale.y() * 0.5f;
-
-    const float c = object->getCosRotation();
-    const float s = object->getSinRotation();
+    const float c = object.getCosRotation();
+    const float s = object.getSinRotation();
     const float hxX = c * halfWidth;
     const float hxY = s * halfWidth;
     const float hyX = -s * halfHeight;
     const float hyY = c * halfHeight;
+    return {halfWidth, halfHeight, c, s, hxX, hxY, hyX, hyY, std::abs(hxX) + std::abs(hyX),
+            std::abs(hxY) + std::abs(hyY)};
+}
+} // namespace
 
-    const float extentX = std::abs(hxX) + std::abs(hyX);
-    const float extentY = std::abs(hxY) + std::abs(hyY);
-    const GridCellRange nextRange = publishTightBounds(center.x() - extentX, center.x() + extentX,
-                                                       center.y() - extentY, center.y() + extentY, cellSize);
+GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
+{
+    const RotatedBoxFrame f = computeRotatedBoxFrame(*getGameObject(), width, height);
+    const GridCellRange nextRange = publishTightBounds(center.x() - f.extentX, center.x() + f.extentX,
+                                                       center.y() - f.extentY, center.y() + f.extentY, cellSize);
 
-    publishedHalfWidth = halfWidth;
-    publishedHalfHeight = halfHeight;
-    xAxis = Eigen::Vector2f(c, s);
+    publishedHalfWidth = f.halfWidth;
+    publishedHalfHeight = f.halfHeight;
+    xAxis = Eigen::Vector2f(f.c, f.s);
     // top left, top right, bottom right, bottom left
-    vertices[0] = Eigen::Vector2f(center.x() - hxX - hyX, center.y() - hxY - hyY);
-    vertices[1] = Eigen::Vector2f(center.x() + hxX - hyX, center.y() + hxY - hyY);
-    vertices[2] = Eigen::Vector2f(center.x() + hxX + hyX, center.y() + hxY + hyY);
-    vertices[3] = Eigen::Vector2f(center.x() - hxX + hyX, center.y() - hxY + hyY);
+    vertices[0] = Eigen::Vector2f(center.x() - f.hxX - f.hyX, center.y() - f.hxY - f.hyY);
+    vertices[1] = Eigen::Vector2f(center.x() + f.hxX - f.hyX, center.y() + f.hxY - f.hyY);
+    vertices[2] = Eigen::Vector2f(center.x() + f.hxX + f.hyX, center.y() + f.hxY + f.hyY);
+    vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
     return nextRange;
 }
 
@@ -112,12 +131,6 @@ float BoxCollider::computeTightExtent() const noexcept
     {
         return 0.0f;
     }
-    const Eigen::Vector2f &scale = object->getScale();
-    const float halfWidth = width * scale.x() * 0.5f;
-    const float halfHeight = height * scale.y() * 0.5f;
-    const float c = object->getCosRotation();
-    const float s = object->getSinRotation();
-    const float extentX = std::abs(c * halfWidth) + std::abs(-s * halfHeight);
-    const float extentY = std::abs(s * halfWidth) + std::abs(c * halfHeight);
-    return 2.0f * std::max(extentX, extentY);
+    const RotatedBoxFrame f = computeRotatedBoxFrame(*object, width, height);
+    return 2.0f * std::max(f.extentX, f.extentY);
 }

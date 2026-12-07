@@ -420,53 +420,27 @@ void PhysicsManager::resolveKinematicCollision(const Collision *collision, Rigid
         maxPenetrationDepth = std::max(maxPenetrationDepth, -contactPoints.points[i].separation);
     }
 
-    const float correctionDistance = std::max(0.0f, maxPenetrationDepth - COLLISION_ALLOWED_PENETRATION);
-    float perBodyCorrection = correctionDistance;
-    if (referenceIsKinematic && incidentIsKinematic)
+    const float share = (referenceIsKinematic && incidentIsKinematic) ? 0.5f : 1.0f;
+    const Eigen::Vector2f &normal = collision->getNormal();
+    const Eigen::Vector2f vRef = referenceIsKinematic ? refBody->getVelocity() : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f vInc = incidentIsKinematic ? incBody->getVelocity() : Eigen::Vector2f::Zero();
+    const float relNormalSpeed = (vRef - vInc).dot(normal);
+    if (relNormalSpeed > 0.0f)
     {
-        perBodyCorrection *= 0.5f;
+        const Eigen::Vector2f delta = (share * relNormalSpeed) * normal;
+        if (referenceIsKinematic)
+            refBody->setVelocity(vRef - delta);
+        if (incidentIsKinematic)
+            incBody->setVelocity(vInc + delta);
     }
 
-    const Eigen::Vector2f &normal = collision->getNormal();
-    const auto resolveSingleKinematic = [&](Rigidbody *rigidBody, const Eigen::Vector2f &approachNormal) {
-        const Eigen::Vector2f velocity = rigidBody->getVelocity();
-        const float normalSpeed = velocity.dot(approachNormal);
-        if (normalSpeed > 0.0f)
-        {
-            rigidBody->setVelocity(velocity - normalSpeed * approachNormal);
-        }
-        if (perBodyCorrection > 0.0f)
-        {
-            GameObject *gameObject = rigidBody->getGameObject();
-            gameObject->applyLocalPosition(gameObject->position - perBodyCorrection * approachNormal);
-        }
-    };
-    if (referenceIsKinematic && incidentIsKinematic)
+    const float perBodyCorrection = share * std::max(0.0f, maxPenetrationDepth - COLLISION_ALLOWED_PENETRATION);
+    if (perBodyCorrection > 0.0f)
     {
-        const Eigen::Vector2f vRef = refBody->getVelocity();
-        const Eigen::Vector2f vInc = incBody->getVelocity();
-        const float relNormalSpeed = (vRef - vInc).dot(normal);
-        if (relNormalSpeed > 0.0f)
-        {
-            const Eigen::Vector2f delta = (0.5f * relNormalSpeed) * normal;
-            refBody->setVelocity(vRef - delta);
-            incBody->setVelocity(vInc + delta);
-        }
-        if (perBodyCorrection > 0.0f)
-        {
-            GameObject *refObj = refBody->getGameObject();
-            GameObject *incObj = incBody->getGameObject();
-            refObj->applyLocalPosition(refObj->position - perBodyCorrection * normal);
-            incObj->applyLocalPosition(incObj->position + perBodyCorrection * normal);
-        }
-        return;
-    }
-    if (referenceIsKinematic)
-    {
-        resolveSingleKinematic(refBody, normal);
-    }
-    if (incidentIsKinematic)
-    {
-        resolveSingleKinematic(incBody, -normal);
+        const Eigen::Vector2f offset = perBodyCorrection * normal;
+        if (referenceIsKinematic)
+            refBody->getGameObject()->applyLocalPosition(refBody->getGameObject()->position - offset);
+        if (incidentIsKinematic)
+            incBody->getGameObject()->applyLocalPosition(incBody->getGameObject()->position + offset);
     }
 }

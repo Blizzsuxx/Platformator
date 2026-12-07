@@ -1,5 +1,6 @@
 #include "core/gamemanager.h"
 
+#include <algorithm>
 #include <cassert>
 #include <exception>
 
@@ -366,24 +367,23 @@ void forEachRetiredObject(const std::vector<GameObject *> &queued, const std::ve
 }
 } // namespace
 
-bool GameManager::hasRetiredScripts(const std::vector<GameObject *> *extraObjects) const
-{
-    for (auto *component : retiredComponents)
-    {
-        if (component->getType() == ComponentType::SCRIPT)
-            return true;
-    }
-    bool found = false;
-    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
-        if (object->components[ComponentType::SCRIPT] != nullptr)
-            found = true;
-    });
-    return found;
-}
-
 void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &error,
                                                         const std::vector<GameObject *> *extraObjects)
 {
+    bool anyScripts = std::any_of(retiredComponents.begin(), retiredComponents.end(), [](const Component *c) {
+        return c->getType() == ComponentType::SCRIPT;
+    });
+    if (!anyScripts)
+    {
+        forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](const GameObject *object) {
+            anyScripts |= object->components[ComponentType::SCRIPT] != nullptr;
+        });
+    }
+    if (!anyScripts)
+    {
+        return;
+    }
+
     // Move the whole batch into the callback phase before invoking any script.
     for (auto *component : retiredComponents)
         component->lifecycle = ObjectLifecycle::DestroyCallbacks;
@@ -442,10 +442,7 @@ void GameManager::drainRetirements(std::exception_ptr &error, const std::vector<
     }
 
     PLATFORMATOR_BENCH_SCOPE(Retirement);
-    if (hasRetiredScripts(extraObjects))
-    {
-        deliverRetirementDestructionCallbacks(error, extraObjects);
-    }
+    deliverRetirementDestructionCallbacks(error, extraObjects);
     // All callbacks finish before any batch allocation is freed.
     deleteRetiredEntities(extraObjects);
 }

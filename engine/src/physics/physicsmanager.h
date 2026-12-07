@@ -90,6 +90,12 @@ public:
     {
         return grid.getCellSize();
     }
+    static bool isActiveSolverBody(const Rigidbody *rb) noexcept
+    {
+        return rb != nullptr && rb->getIsRegisteredInPhysicsManager() && !rb->isRetired() &&
+               rb->getGameObject() != nullptr && rb->getGameObject()->getActive();
+    }
+
     const std::vector<Collider *> &getColliders() const;
 
     size_t getActiveContactCount() const noexcept
@@ -232,12 +238,6 @@ private:
              (referenceIsA ? Collision::SUPPORTS_INCIDENT : Collision::SUPPORTS_REFERENCE)) != 0;
         return (supportsA ? ColliderPair::SUPPORT_BIT_A : 0u) |
                (supportsB ? ColliderPair::SUPPORT_BIT_B : 0u);
-    }
-
-    static bool isActiveSolverBody(const Rigidbody *rb) noexcept
-    {
-        return rb != nullptr && rb->getIsRegisteredInPhysicsManager() && !rb->isRetired() &&
-               rb->getGameObject() != nullptr && rb->getGameObject()->getActive();
     }
 
     // Reference/incident-ordered contact endpoints (collision->getNormal() points refBody -> incBody).

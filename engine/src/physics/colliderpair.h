@@ -2,96 +2,90 @@
 
 #include <cassert>
 #include <cstdint>
+
 #include "platformator/collider.h"
 #include "platformator/collision.h"
 
-class ColliderPair
-{
+class ColliderPair {
     friend class Grid;
     friend class PhysicsManager;
 
-  public:
+   public:
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
     static constexpr int32_t INVALID_ISLAND_ID = -1;
     static constexpr uint8_t UNCOLORED = 0xFFu;
     static constexpr uint8_t SUPPORT_BIT_A = 1u << 0;
     static constexpr uint8_t SUPPORT_BIT_B = 1u << 1;
 
-    ColliderPair(Collider *a, Collider *b);
+    ColliderPair(Collider* a, Collider* b);
     ~ColliderPair();
-    ColliderPair(const ColliderPair &) = delete;
-    ColliderPair &operator=(const ColliderPair &) = delete;
+    ColliderPair(const ColliderPair&) = delete;
+    ColliderPair& operator=(const ColliderPair&) = delete;
 
-    Collision *getCollision() noexcept
-    {
+    Collision* getCollision() noexcept {
         return hasCollision ? &collisionStorage : nullptr;
     }
-    const Collision *getCollision() const noexcept
-    {
+
+    const Collision* getCollision() const noexcept {
         return hasCollision ? &collisionStorage : nullptr;
     }
-    Collision *getOrCreateCollisionNoEvent();
+
+    Collision* getOrCreateCollisionNoEvent();
     void clearCollisionNoEvent() noexcept;
 
-    bool getIsQueuedForNarrowPhase() const noexcept
-    {
+    bool getIsQueuedForNarrowPhase() const noexcept {
         return narrowPhaseQueueIndex != INVALID_INDEX;
     }
-    size_t getNarrowPhaseQueueIndex() const noexcept
-    {
-        return narrowPhaseQueueIndex == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(narrowPhaseQueueIndex);
+
+    size_t getNarrowPhaseQueueIndex() const noexcept {
+        return narrowPhaseQueueIndex == INVALID_INDEX ? SIZE_MAX
+                                                      : static_cast<size_t>(narrowPhaseQueueIndex);
     }
-    void setNarrowPhaseQueueIndex(size_t index) noexcept
-    {
+
+    void setNarrowPhaseQueueIndex(size_t index) noexcept {
         narrowPhaseQueueIndex = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
     }
-    Collider *getObjectA() const noexcept
-    {
+
+    Collider* getObjectA() const noexcept {
         return objectA;
     }
-    Collider *getObjectB() const noexcept
-    {
+
+    Collider* getObjectB() const noexcept {
         return objectB;
     }
 
-    bool isInSolver() const noexcept
-    {
+    bool isInSolver() const noexcept {
         return solverIslandId != INVALID_ISLAND_ID || kinematicSolverIndex != INVALID_INDEX;
     }
 
-    int getWitnessCount() const noexcept
-    {
+    int getWitnessCount() const noexcept {
         return witnessCount;
     }
-    void addToWitnessCount(int delta) noexcept
-    {
+
+    void addToWitnessCount(int delta) noexcept {
         witnessCount += delta;
     }
 
-  private:
-    size_t getAdjacencyIndex(const Collider *endpoint) const noexcept
-    {
+   private:
+    size_t getAdjacencyIndex(const Collider* endpoint) const noexcept {
         assert(endpoint == objectA || endpoint == objectB);
         const auto index = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
         return index == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(index);
     }
 
-    void setAdjacencyIndex(const Collider *endpoint, size_t index) noexcept
-    {
+    void setAdjacencyIndex(const Collider* endpoint, size_t index) noexcept {
         assert(endpoint == objectA || endpoint == objectB);
-        auto &position = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
+        auto& position = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
         position = index == SIZE_MAX ? INVALID_INDEX : static_cast<uint32_t>(index);
     }
 
-    void clearColorState() noexcept
-    {
+    void clearColorState() noexcept {
         solverColor = UNCOLORED;
         solverColorSlot = INVALID_INDEX;
         solverColoredMask = 0;
     }
 
-    void clearIslandState() noexcept
-    {
+    void clearIslandState() noexcept {
         solverIslandId = INVALID_ISLAND_ID;
         solverIslandContactIndex = INVALID_INDEX;
         cachedRbA = nullptr;
@@ -99,12 +93,14 @@ class ColliderPair
         clearColorState();
     }
 
-    // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver endpoints.
-    Collider *objectA;
-    Collider *objectB;
-    // Cached endpoints for island contacts (eliminates BoxCollider dereferences during solver packing).
-    Rigidbody *cachedRbA = nullptr;
-    Rigidbody *cachedRbB = nullptr;
+    // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver
+    // endpoints.
+    Collider* objectA;
+    Collider* objectB;
+    // Cached endpoints for island contacts (eliminates BoxCollider dereferences during solver
+    // packing).
+    Rigidbody* cachedRbA = nullptr;
+    Rigidbody* cachedRbB = nullptr;
     uint32_t narrowPhaseQueueIndex = INVALID_INDEX;
     int32_t solverIslandId = INVALID_ISLAND_ID;
     uint32_t kinematicSolverIndex = INVALID_INDEX;

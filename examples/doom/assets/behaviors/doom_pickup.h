@@ -7,35 +7,28 @@
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
-namespace doom
-{
-    class DoomPlayer;
+namespace doom {
+class DoomPlayer;
 
-    class DoomPickup : public Behavior
-    {
-      public:
-        DoomPickup();
+class DoomPickup : public Behavior {
+   public:
+    DoomPickup();
 
-        void fixedUpdate(double timeDelta) override;
-        void onCollisionEnter(const Collision *collision, Collider *other, double timeDelta) override;
+    void fixedUpdate(double timeDelta) override;
+    void onCollisionEnter(const Collision* collision, Collider* other, double timeDelta) override;
 
-        bool collect(DoomPlayer *player);
-        int getPickupKind() const;
-        bool isCollected() const;
+    bool collect(DoomPlayer* player);
+    int getPickupKind() const;
+    bool isCollected() const;
 
-      private:
-        int pickupKind = PICKUP_AMMO;
-        int amount = 25;
-        std::string targetScenePath = "";
-        platformator::AudioAssetRef pickupSound;
+   private:
+    int pickupKind = PICKUP_AMMO;
+    int amount = 25;
+    std::string targetScenePath = "";
+    platformator::AudioAssetRef pickupSound;
 
-        bool collected = false;
+    bool collected = false;
 
-        SERIALIZABLE_SCRIPT(
-            DoomPickup,
-            pickupKind,
-            amount,
-            targetScenePath,
-            pickupSound);
-    };
-} // namespace doom
+    SERIALIZABLE_SCRIPT(DoomPickup, pickupKind, amount, targetScenePath, pickupSound);
+};
+}  // namespace doom

@@ -46,7 +46,9 @@ float Grid::selectQuantizedCellSize(const std::vector<Collider*>& colliders) {
     size_t dynamicCount = 0;
     size_t allCount = 0;
     const size_t sampleCount = std::min(colliders.size(), maxSamples);
-    if (sampleCount < 16) return GRID_CELL_SIZE;
+    if (sampleCount < 16) {
+        return GRID_CELL_SIZE;
+    }
     const size_t intervals = sampleCount - 1;
     const size_t stride = (colliders.size() - 1) / intervals;
     const size_t remainder = (colliders.size() - 1) % intervals;
@@ -90,9 +92,13 @@ void Grid::flushDirtyCells(size_t operationWeight) {
     if (cellsWithOperations.empty()) {
         return;
     }
+
     struct ClearDirtyCells {
         std::vector<GridCell*>& cells;
-        ~ClearDirtyCells() noexcept { cells.clear(); }
+
+        ~ClearDirtyCells() noexcept {
+            cells.clear();
+        }
     } clearDirtyCells{cellsWithOperations};
 
     pairDeltasPending = true;
@@ -108,8 +114,9 @@ void Grid::flushDirtyCells(size_t operationWeight) {
         });
     } else {
         auto& batchScratch = scratch.batchAddScratch.local();
-        for (size_t i = 0; i < cellsWithOperations.size(); ++i)
+        for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
             cellsWithOperations[i]->flushPendingOperations(scratch.cellPendingOps[i], batchScratch);
+        }
     }
 }
 
@@ -193,7 +200,9 @@ void Grid::queueColliderCellAdd(Collider* collider, const GridCellKey& key, Grid
                                 uint8_t& cachedCount, bool canCache) {
     auto& cell = cells.getOrCreate(key, this);
     ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
-    if (canCache) cached[cachedCount++] = &cell;
+    if (canCache) {
+        cached[cachedCount++] = &cell;
+    }
 }
 
 void Grid::addColliderInternal(Collider* collider, const GridCellRange& range) {
@@ -343,7 +352,9 @@ void Grid::unregisterCandidatePair(ColliderPair* pair) {
         }
     }
 
-    if (owner) owner->removePair(pair);
+    if (owner) {
+        owner->removePair(pair);
+    }
 }
 
 void Grid::applyCollectedPairDeltas() {
@@ -384,7 +395,9 @@ void Grid::applyCollectedPairDeltas() {
             delta += (*deltas)[i++].delta;
         } while (i < deltas->size() && (*deltas)[i].colliderA == first.colliderA &&
                  (*deltas)[i].colliderB == first.colliderB);
-        if (delta) applyPairWitnessDelta(first.colliderA, first.colliderB, delta);
+        if (delta) {
+            applyPairWitnessDelta(first.colliderA, first.colliderB, delta);
+        }
     }
     deltas->clear();
     pairDeltasPending = false;
@@ -400,7 +413,9 @@ bool Grid::containsCellPair(Collider* colliderA, Collider* colliderB) const {
     return found;
 }
 
-void Grid::flushDeferredPairDeltas() { applyCollectedPairDeltas(); }
+void Grid::flushDeferredPairDeltas() {
+    applyCollectedPairDeltas();
+}
 
 void Grid::syncColliderInternal(Collider* collider, const GridCellRange& newRange) {
     const bool filter = (collider->dirty & Collider::Filter) != 0;
@@ -431,7 +446,9 @@ void Grid::syncColliderInternal(Collider* collider, const GridCellRange& newRang
         forEachCurrentCell(collider, oldRange, [&](GridCell& cell) {
             if (newRange.contains(cell.getCellKey())) {
                 ensureCellPendingOps(cell).collidersToSync.push_back(collider);
-                if (canCache) cached[cachedCount++] = &cell;
+                if (canCache) {
+                    cached[cachedCount++] = &cell;
+                }
             } else {
                 queueForEmptyCheck(&cell);
                 ensureCellPendingOps(cell).collidersToRemove.push_back(collider);
@@ -454,7 +471,9 @@ void Grid::queueForEmptyCheck(GridCell* cell) {
 }
 
 void Grid::flushPendingCellUpdates() {
-    if (!hasPendingOperations()) return;
+    if (!hasPendingOperations()) {
+        return;
+    }
 
     platformator_detail::runPhysicsWork([&] { flushPendingWork(); });
 }
@@ -775,10 +794,11 @@ void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers) 
         }
     }
 
-    if (totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD)
+    if (totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD) {
         queueNarrowPhasePairsParallel(/*useUniformChunks=*/false, totalAdjacentPairs);
-    else
+    } else {
         queueNarrowPhasePairsSerial();
+    }
 }
 
 void Grid::resetColliderState(Collider* collider) noexcept {

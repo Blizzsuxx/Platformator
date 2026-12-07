@@ -2,14 +2,14 @@
 
 #include <SDL3/SDL_pixels.h>
 
-struct WindowSettings
-{
+struct WindowSettings {
     int width = 640;
     int height = 480;
     bool fullscreen = false;
     bool maximizeOnStartup = false;
     bool keepAspectRatio = false;
-    // Strict physics-only mode (never initializes SDL video/audio). For full-scene tests, use hidden = true with SDL dummy drivers.
+    // Strict physics-only mode (never initializes SDL video/audio). For full-scene tests, use
+    // hidden = true with SDL dummy drivers.
     bool headless = false;
     bool hidden = false;
     bool highPixelDensity = false;

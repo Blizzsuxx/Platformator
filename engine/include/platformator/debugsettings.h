@@ -1,7 +1,6 @@
 #pragma once
 
-struct DebugSettings
-{
+struct DebugSettings {
     bool startPaused = false;
     bool showColliders = false;
     bool showCollisionPoints = false;

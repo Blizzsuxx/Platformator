@@ -14,42 +14,34 @@ class Collider;
 class Rigidbody;
 class Sprite;
 
-namespace mario
-{
-    class MarioPlayer;
+namespace mario {
+class MarioPlayer;
 
-    class MarioPatrolEnemy : public Behavior
-    {
-    public:
-        MarioPatrolEnemy();
+class MarioPatrolEnemy : public Behavior {
+   public:
+    MarioPatrolEnemy();
 
-        void start() override;
-        void fixedUpdate(double timeDelta) override;
-        void onCollisionEnter(const Collision *collision, Collider *other, double timeDelta) override;
-        void handlePlayerContact(MarioPlayer *player, const Collision *collision);
+    void start() override;
+    void fixedUpdate(double timeDelta) override;
+    void onCollisionEnter(const Collision* collision, Collider* other, double timeDelta) override;
+    void handlePlayerContact(MarioPlayer* player, const Collision* collision);
 
-    private:
-        Rigidbody *body;
-        Animator *animator;
-        Sprite *sprite;
-        Audio *audio;
-        float direction;
-        float walkSpeed;
-        float squashDuration;
-        platformator::AnimationClipRef walkAnimset;
-        platformator::AnimationClipRef squashAnimset;
-        platformator::AudioAssetRef stompSound;
-        bool defeated;
-        double defeatedTimer;
-        float maxFallSpeed;
+   private:
+    Rigidbody* body;
+    Animator* animator;
+    Sprite* sprite;
+    Audio* audio;
+    float direction;
+    float walkSpeed;
+    float squashDuration;
+    platformator::AnimationClipRef walkAnimset;
+    platformator::AnimationClipRef squashAnimset;
+    platformator::AudioAssetRef stompSound;
+    bool defeated;
+    double defeatedTimer;
+    float maxFallSpeed;
 
-        SERIALIZABLE_SCRIPT(
-            MarioPatrolEnemy,
-            direction,
-            walkSpeed,
-            squashDuration,
-            walkAnimset,
-            squashAnimset,
-            stompSound);
-    };
-} // namespace mario
+    SERIALIZABLE_SCRIPT(MarioPatrolEnemy, direction, walkSpeed, squashDuration, walkAnimset,
+                        squashAnimset, stompSound);
+};
+}  // namespace mario

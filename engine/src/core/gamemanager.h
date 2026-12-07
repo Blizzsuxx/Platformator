@@ -1,15 +1,5 @@
 #pragma once
 
-#include "assets/assetstore.h"
-#include "audio/audiomanager.h"
-#include "core/flatmap.h"
-#include "core/objectregistry.h"
-#include "physics/physicsmanager.h"
-#include "platformator/debugsettings.h"
-#include "platformator/scene.h"
-#include "platformator/windowsettings.h"
-#include "rendering/sdlwindow.h"
-
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -20,28 +10,34 @@
 #include <thread>
 #include <vector>
 
+#include "assets/assetstore.h"
+#include "audio/audiomanager.h"
+#include "core/flatmap.h"
+#include "core/objectregistry.h"
+#include "physics/physicsmanager.h"
+#include "platformator/debugsettings.h"
+#include "platformator/scene.h"
+#include "platformator/windowsettings.h"
+#include "rendering/sdlwindow.h"
+
 class Animator;
 class Asset;
 class Behavior;
 class ScriptComponent;
 
-namespace platformator
-{
+namespace platformator {
 class Runtime;
-} // namespace platformator
+}  // namespace platformator
 
-namespace platformator_detail
-{
+namespace platformator_detail {
 class RuntimeAccess;
-} // namespace platformator_detail
+}  // namespace platformator_detail
 
-namespace platformator_editor_detail
-{
+namespace platformator_editor_detail {
 class EditorPreviewAccess;
 }
 
-class GameManager
-{
+class GameManager {
     friend class SceneBuildContext;
     friend class Template;
     friend class platformator::Runtime;
@@ -53,9 +49,8 @@ class GameManager
     friend class PhysicsManager;
     friend class platformator_editor_detail::EditorPreviewAccess;
 
-  public:
-    enum class Phase
-    {
+   public:
+    enum class Phase {
         Idle,
         Starting,
         StepHook,
@@ -73,38 +68,35 @@ class GameManager
         Shutdown
     };
 
-    class PhaseGuard
-    {
-      public:
-        PhaseGuard(GameManager &manager, Phase next) : manager(manager), previous(manager.phase)
-        {
+    class PhaseGuard {
+       public:
+        PhaseGuard(GameManager& manager, Phase next) : manager(manager), previous(manager.phase) {
             manager.phase = next;
         }
 
-        ~PhaseGuard()
-        {
+        ~PhaseGuard() {
             manager.phase = previous;
         }
 
-      private:
-        GameManager &manager;
+       private:
+        GameManager& manager;
         Phase previous;
     };
 
-    GameManager(const GameManager &) = delete;
-    GameManager &operator=(const GameManager &) = delete;
+    GameManager(const GameManager&) = delete;
+    GameManager& operator=(const GameManager&) = delete;
 
-    GameManager(const WindowSettings &windowSettings, const DebugSettings &debugSettings);
+    GameManager(const WindowSettings& windowSettings, const DebugSettings& debugSettings);
     ~GameManager();
 
-    void assertCanMutate() const
-    {
-        if (std::this_thread::get_id() != mainThread || shuttingDown || phase == Phase::PreparingScene ||
-            phase == Phase::DestructionCallbacks || phase == Phase::Saving)
-        {
+    void assertCanMutate() const {
+        if (std::this_thread::get_id() != mainThread || shuttingDown ||
+            phase == Phase::PreparingScene || phase == Phase::DestructionCallbacks ||
+            phase == Phase::Saving) {
             throwCannotMutate();
         }
     }
+
     void commitLocalMutations(bool flushGrid = true);
     void commitMutations(bool flushGrid = true);
     void flushIfIdle();
@@ -112,62 +104,64 @@ class GameManager
     void clearObjects();
     void requestScene(std::optional<std::string> path);
 
-    bool isIdle() const
-    {
+    bool isIdle() const {
         return phase == Phase::Idle;
     }
 
     // ------------------------------------------------------------------------
     // Object Queries & Subsystem Access
     // ------------------------------------------------------------------------
-    BaseObject *resolveHandle(platformator::ObjectHandle handle, platformator_detail::ObjectKind kind) const;
-    BaseObject *getObjectById(int id) const;
-    GameObject *getGameObject(const std::string &name) const;
-    std::vector<GameObject *> collectRootObjects() const;
-    GameObject *createGameObject();
-    void destroyGameObject(GameObject *gameObject);
-    SDLWindow *getWindow() const;
-    AudioManager *getAudioManager() const;
+    BaseObject* resolveHandle(platformator::ObjectHandle handle,
+                              platformator_detail::ObjectKind kind) const;
+    BaseObject* getObjectById(int id) const;
+    GameObject* getGameObject(const std::string& name) const;
+    std::vector<GameObject*> collectRootObjects() const;
+    GameObject* createGameObject();
+    void destroyGameObject(GameObject* gameObject);
+    SDLWindow* getWindow() const;
+    AudioManager* getAudioManager() const;
 
     // ------------------------------------------------------------------------
     // Simulation Loop & Stepping
     // ------------------------------------------------------------------------
-    void loop(const std::function<bool(SDLWindow &)> &ownerThreadService = {},
-              const std::function<void(std::uint64_t)> &afterSimulationStep = {});
-    void runSimulationStep(double timeDelta, const std::function<void(double)> &customCallback = {});
-    bool simulateAndRenderFrame(double timeDelta, const std::function<void(double)> &customCallback = {});
+    void loop(const std::function<bool(SDLWindow&)>& ownerThreadService = {},
+              const std::function<void(std::uint64_t)>& afterSimulationStep = {});
+    void runSimulationStep(double timeDelta,
+                           const std::function<void(double)>& customCallback = {});
+    bool simulateAndRenderFrame(double timeDelta,
+                                const std::function<void(double)>& customCallback = {});
 
     // ------------------------------------------------------------------------
     // Assets & Scenes
     // ------------------------------------------------------------------------
-    platformator_detail::AssetStore &assetStore() noexcept
-    {
+    platformator_detail::AssetStore& assetStore() noexcept {
         return assets;
     }
 
-    const std::string &getCurrentSceneFilePath() const noexcept
-    {
+    const std::string& getCurrentSceneFilePath() const noexcept {
         return currentSceneFilePath;
     }
-    void setCurrentSceneFilePath(std::string path) noexcept
-    {
+
+    void setCurrentSceneFilePath(std::string path) noexcept {
         currentSceneFilePath = std::move(path);
     }
 
-    void loadScene(const Scene &scene);
-    std::filesystem::path saveScene(const Scene &scene, const std::vector<GameObject *> *roots = nullptr);
+    void loadScene(const Scene& scene);
+    std::filesystem::path saveScene(const Scene& scene,
+                                    const std::vector<GameObject*>* roots = nullptr);
 
-  private:
-    struct SceneRequest
-    {
+   private:
+    struct SceneRequest {
         // A null path requests clearing; no pending request means no scene work.
         std::optional<std::string> path;
     };
 
-    struct AdvanceRequestGuard
-    {
-        SDLWindow &window;
-        ~AdvanceRequestGuard() { window.clearAdvanceFrameRequest(); }
+    struct AdvanceRequestGuard {
+        SDLWindow& window;
+
+        ~AdvanceRequestGuard() {
+            window.clearAdvanceFrameRequest();
+        }
     };
 
     // ------------------------------------------------------------------------
@@ -191,80 +185,83 @@ class GameManager
     platformator_detail::AssetStore assets;
 
     // Registered objects & per-phase dispatch lists
-    std::vector<GameObject *> gameObjects;
-    std::vector<Animator *> animatorComponents;
-    std::vector<ScriptComponent *> fixedUpdateScripts;
-    std::vector<ScriptComponent *> updateScripts;
-    std::vector<ScriptComponent *> lateUpdateScripts;
+    std::vector<GameObject*> gameObjects;
+    std::vector<Animator*> animatorComponents;
+    std::vector<ScriptComponent*> fixedUpdateScripts;
+    std::vector<ScriptComponent*> updateScripts;
+    std::vector<ScriptComponent*> lateUpdateScripts;
     platformator_detail::FlatIdMap idToObjectMap;
 
     // Deferred mutation queues (drained by commitMutations)
-    std::vector<Component *> reconciliations;
-    std::vector<Component *> reconciliationDrain;
-    std::vector<Component *> retiredComponents;
-    std::vector<GameObject *> gameObjectsToDelete;
-    std::vector<ScriptComponent *> pendingStartScripts;
-    std::vector<GameObject *> dirtyTransforms;
+    std::vector<Component*> reconciliations;
+    std::vector<Component*> reconciliationDrain;
+    std::vector<Component*> retiredComponents;
+    std::vector<GameObject*> gameObjectsToDelete;
+    std::vector<ScriptComponent*> pendingStartScripts;
+    std::vector<GameObject*> dirtyTransforms;
     uint64_t transformStamp = 0;
-    std::vector<GameObject *> transformStack;
-    std::vector<GameObject *> destroySubtree;
+    std::vector<GameObject*> transformStack;
+    std::vector<GameObject*> destroySubtree;
 
     // AssetStore helpers
-    void tagAssetRuntime(Asset &asset) const;
-    void loadTemplateDocument(Template &tpl, const nlohmann::json &document);
+    void tagAssetRuntime(Asset& asset) const;
+    void loadTemplateDocument(Template& tpl, const nlohmann::json& document);
 
     // Object & scene lifecycle
-    void assignFileId(BaseObject &object);
-    void registerIdentity(BaseObject &object, platformator_detail::ObjectKind kind);
+    void assignFileId(BaseObject& object);
+    void registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind);
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
     [[noreturn]] void throwCannotMutate() const;
-    void registerGameObject(GameObject &object);
-    void registerGameObjectSubtree(std::span<GameObject *const> subtree);
-    void removeGameObject(GameObject *gameObject);
-    void retireGameObjectNode(GameObject *node);
-    void clearAllSceneObjects(std::exception_ptr &error);
-    static void silenceComponent(Component *component);
-    void silenceObjectComponents(GameObject *object, bool retire);
+    void registerGameObject(GameObject& object);
+    void registerGameObjectSubtree(std::span<GameObject* const> subtree);
+    void removeGameObject(GameObject* gameObject);
+    void retireGameObjectNode(GameObject* node);
+    void clearAllSceneObjects(std::exception_ptr& error);
+    static void silenceComponent(Component* component);
+    void silenceObjectComponents(GameObject* object, bool retire);
     void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
-    void reconcilePending(std::exception_ptr &error, bool flushGrid = true);
+    void reconcilePending(std::exception_ptr& error, bool flushGrid = true);
     void reconcilePhysicsBeforeStep();
-    void drainPhysicsReconciliations(std::vector<Component *> &pending);
-    void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
-    void deliverRetirementDestructionCallbacks(std::exception_ptr &error,
-                                               const std::vector<GameObject *> *extraObjects = nullptr);
-    void deleteRetiredEntities(const std::vector<GameObject *> *extraObjects = nullptr);
-    void detachAndEraseComponent(Component *component);
-    void runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error);
-    template <typename Fn> void forEachRetiredObject(const std::vector<GameObject *> *extraObjects, Fn &&fn) const;
+    void drainPhysicsReconciliations(std::vector<Component*>& pending);
+    void drainRetirements(std::exception_ptr& error,
+                          const std::vector<GameObject*>* extraObjects = nullptr);
+    void deliverRetirementDestructionCallbacks(
+        std::exception_ptr& error, const std::vector<GameObject*>* extraObjects = nullptr);
+    void deleteRetiredEntities(const std::vector<GameObject*>* extraObjects = nullptr);
+    void detachAndEraseComponent(Component* component);
+    void runDestructionCallbacks(ScriptComponent* script, std::exception_ptr& error);
+    template <typename Fn>
+    void forEachRetiredObject(const std::vector<GameObject*>* extraObjects, Fn&& fn) const;
 
     // Component subsystem registration
-    static bool wantsSystemRegistration(const Component &component);
-    void prepareComponentAttachment(GameObject &object, Component &component);
-    void queueReconciliation(Component *component);
-    void retireComponent(Component *component);
-    void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
-    void setComponentSystemsRegistration(Component *component, bool registered);
-    bool reconcilePhysicsRegistration(Component *component);
+    static bool wantsSystemRegistration(const Component& component);
+    void prepareComponentAttachment(GameObject& object, Component& component);
+    void queueReconciliation(Component* component);
+    void retireComponent(Component* component);
+    void setScriptUpdateLists(ScriptComponent* script, uint8_t mask);
+    void setComponentSystemsRegistration(Component* component, bool registered);
+    bool reconcilePhysicsRegistration(Component* component);
 
     // Transform synchronization
-    void queueTransform(GameObject *object);
+    void queueTransform(GameObject* object);
     void synchronizeTransforms();
-    static bool hasDirtyAncestor(GameObject *object, uint64_t cleanStamp) noexcept;
-    void synchronizeSubtree(GameObject *object);
-    void synchronizeNode(GameObject *node);
-    void invalidateSpriteVisibility(const GameObject &object) noexcept;
+    static bool hasDirtyAncestor(GameObject* object, uint64_t cleanStamp) noexcept;
+    void synchronizeSubtree(GameObject* object);
+    void synchronizeNode(GameObject* node);
+    void invalidateSpriteVisibility(const GameObject& object) noexcept;
 
     // Simulation step & script dispatch
     void runPhysicsStep(double timeDelta);
     void finishRenderedFrame(bool ranSimulationStep);
-    PhysicsManager *getPhysicsManager() const;
+    PhysicsManager* getPhysicsManager() const;
     template <typename MemberFn>
-    static void dispatchScriptUpdate(const std::vector<ScriptComponent *> &scripts, MemberFn fn, double timeDelta);
+    static void dispatchScriptUpdate(const std::vector<ScriptComponent*>& scripts, MemberFn fn,
+                                     double timeDelta);
     void updateAnimatorComponents(double timeDelta);
     void startPendingScripts();
-    void queueScriptStart(ScriptComponent *script);
-    void cancelScriptStart(ScriptComponent *script);
+    void queueScriptStart(ScriptComponent* script);
+    void cancelScriptStart(ScriptComponent* script);
 
-    const std::vector<GameObject *> &getGameObjects() const;
+    const std::vector<GameObject*>& getGameObjects() const;
 };

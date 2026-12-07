@@ -6,14 +6,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <json.hpp>
 #include <string>
 #include <vector>
-#include <json.hpp>
 
-namespace platformator_detail
-{
-enum class BenchmarkScopeId : uint8_t
-{
+namespace platformator_detail {
+enum class BenchmarkScopeId : uint8_t {
     CompleteStep,
     Physics,
     Cleanup,
@@ -27,8 +25,7 @@ enum class BenchmarkScopeId : uint8_t
     DeferredGridFlush,
     COUNT
 };
-enum class BenchmarkCounterId : uint8_t
-{
+enum class BenchmarkCounterId : uint8_t {
     ObjectCount,
     OccupiedCellCount,
     CandidatePairCount,
@@ -44,15 +41,15 @@ enum class BenchmarkCounterId : uint8_t
 };
 constexpr size_t BENCHMARK_SCOPE_COUNT = static_cast<size_t>(BenchmarkScopeId::COUNT);
 constexpr size_t BENCHMARK_COUNTER_COUNT = static_cast<size_t>(BenchmarkCounterId::COUNT);
-struct BenchmarkFrameStats
-{
+
+struct BenchmarkFrameStats {
     std::array<uint64_t, BENCHMARK_SCOPE_COUNT> scopeDurationsNanoseconds{};
     std::array<int64_t, BENCHMARK_COUNTER_COUNT> counters{};
 };
-class BenchmarkRecorder
-{
-  public:
-    static BenchmarkRecorder &getInstance();
+
+class BenchmarkRecorder {
+   public:
+    static BenchmarkRecorder& getInstance();
     void reset();
     void configure(size_t expectedSamples, nlohmann::json metadata);
     void beginFrame();
@@ -62,24 +59,24 @@ class BenchmarkRecorder
     bool scopeActive(BenchmarkScopeId scope) const;
     void setCounter(BenchmarkCounterId counter, int64_t value);
     void addCounter(BenchmarkCounterId counter, int64_t delta);
-    void updateMetadata(const nlohmann::json &metadata);
+    void updateMetadata(const nlohmann::json& metadata);
     nlohmann::json manifest() const;
-    void writeOutputs(const std::string &path) const;
-    void printSummary(FILE *output = stdout) const;
-    const std::vector<BenchmarkFrameStats> &samples() const
-    {
+    void writeOutputs(const std::string& path) const;
+    void printSummary(FILE* output = stdout) const;
+
+    const std::vector<BenchmarkFrameStats>& samples() const {
         return frames;
     }
-    size_t sampleCapacity() const
-    {
+
+    size_t sampleCapacity() const {
         return ringCapacity;
     }
-    size_t renderSampleCount() const
-    {
+
+    size_t renderSampleCount() const {
         return renders.size();
     }
 
-  private:
+   private:
     BenchmarkRecorder();
     std::vector<double> collectScopeMilliseconds(size_t scope) const;
     bool frameActive = false;
@@ -94,34 +91,37 @@ class BenchmarkRecorder
     std::vector<uint64_t> renders;
     nlohmann::json metadata;
 };
-class BenchmarkScopeTimer
-{
-  public:
+
+class BenchmarkScopeTimer {
+   public:
     explicit BenchmarkScopeTimer(BenchmarkScopeId scope);
     ~BenchmarkScopeTimer();
-    BenchmarkScopeTimer(const BenchmarkScopeTimer &) = delete;
-    BenchmarkScopeTimer &operator=(const BenchmarkScopeTimer &) = delete;
-    BenchmarkScopeTimer(BenchmarkScopeTimer &&) = delete;
-    BenchmarkScopeTimer &operator=(BenchmarkScopeTimer &&) = delete;
+    BenchmarkScopeTimer(const BenchmarkScopeTimer&) = delete;
+    BenchmarkScopeTimer& operator=(const BenchmarkScopeTimer&) = delete;
+    BenchmarkScopeTimer(BenchmarkScopeTimer&&) = delete;
+    BenchmarkScopeTimer& operator=(BenchmarkScopeTimer&&) = delete;
 
-  private:
+   private:
     BenchmarkScopeId scope;
     std::chrono::steady_clock::time_point started;
 };
-} // namespace platformator_detail
+}  // namespace platformator_detail
+
 #define PLATFORMATOR_BENCH_CONCAT_INNER(a, b) a##b
 #define PLATFORMATOR_BENCH_CONCAT(a, b) PLATFORMATOR_BENCH_CONCAT_INNER(a, b)
-#define PLATFORMATOR_BENCH_SCOPE(scope)                                                                                \
-    platformator_detail::BenchmarkScopeTimer PLATFORMATOR_BENCH_CONCAT(benchmarkScope_, __LINE__)(                     \
-        platformator_detail::BenchmarkScopeId::scope)
-#define PLATFORMATOR_BENCH_FRAME_BEGIN() platformator_detail::BenchmarkRecorder::getInstance().beginFrame()
-#define PLATFORMATOR_BENCH_FRAME_END() platformator_detail::BenchmarkRecorder::getInstance().endFrame()
-#define PLATFORMATOR_BENCH_SET_COUNTER(counter, value)                                                                 \
-    platformator_detail::BenchmarkRecorder::getInstance().setCounter(platformator_detail::BenchmarkCounterId::counter, \
-                                                                     static_cast<int64_t>(value))
-#define PLATFORMATOR_BENCH_ADD_COUNTER(counter, delta)                                                                 \
-    platformator_detail::BenchmarkRecorder::getInstance().addCounter(platformator_detail::BenchmarkCounterId::counter, \
-                                                                     static_cast<int64_t>(delta))
+#define PLATFORMATOR_BENCH_SCOPE(scope)                                 \
+    platformator_detail::BenchmarkScopeTimer PLATFORMATOR_BENCH_CONCAT( \
+        benchmarkScope_, __LINE__)(platformator_detail::BenchmarkScopeId::scope)
+#define PLATFORMATOR_BENCH_FRAME_BEGIN() \
+    platformator_detail::BenchmarkRecorder::getInstance().beginFrame()
+#define PLATFORMATOR_BENCH_FRAME_END() \
+    platformator_detail::BenchmarkRecorder::getInstance().endFrame()
+#define PLATFORMATOR_BENCH_SET_COUNTER(counter, value)                \
+    platformator_detail::BenchmarkRecorder::getInstance().setCounter( \
+        platformator_detail::BenchmarkCounterId::counter, static_cast<int64_t>(value))
+#define PLATFORMATOR_BENCH_ADD_COUNTER(counter, delta)                \
+    platformator_detail::BenchmarkRecorder::getInstance().addCounter( \
+        platformator_detail::BenchmarkCounterId::counter, static_cast<int64_t>(delta))
 #define PLATFORMATOR_BENCH_RESET() platformator_detail::BenchmarkRecorder::getInstance().reset()
 #else
 #define PLATFORMATOR_BENCH_SCOPE(scope) ((void)0)

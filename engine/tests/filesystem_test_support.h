@@ -8,23 +8,19 @@
 #include <winerror.h>
 #endif
 
-namespace test_filesystem
-{
-inline bool supports_symlinks([[maybe_unused]] const std::filesystem::path &directory)
-{
+namespace test_filesystem {
+inline bool supports_symlinks([[maybe_unused]] const std::filesystem::path& directory) {
 #if defined(_WIN32)
     const auto link = directory / "platformator-symlink-probe";
     std::error_code error;
     std::filesystem::create_directory_symlink(directory, link, error);
-    if (!error)
-    {
+    if (!error) {
         std::filesystem::remove(link);
         return true;
     }
     if (error == std::errc::permission_denied || error == std::errc::operation_not_permitted ||
         error == std::errc::function_not_supported || error == std::errc::not_supported ||
-        error == std::error_code(ERROR_PRIVILEGE_NOT_HELD, std::system_category()))
-    {
+        error == std::error_code(ERROR_PRIVILEGE_NOT_HELD, std::system_category())) {
         std::clog << "Skipping symlink cases: " << error.message() << '\n';
         return false;
     }
@@ -33,4 +29,4 @@ inline bool supports_symlinks([[maybe_unused]] const std::filesystem::path &dire
     return true;
 #endif
 }
-} // namespace test_filesystem
+}  // namespace test_filesystem

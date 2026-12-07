@@ -3,8 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
-void LocalSortArray::initFromSplit(LocalSortArray *other, bool isPrimary)
-{
+void LocalSortArray::initFromSplit(LocalSortArray* other, bool isPrimary) {
     const uint8_t oldSize = other->size;
     const uint8_t movedCount = static_cast<uint8_t>(oldSize / 2);
     const uint8_t splitIndex = static_cast<uint8_t>(oldSize - movedCount);
@@ -13,8 +12,7 @@ void LocalSortArray::initFromSplit(LocalSortArray *other, bool isPrimary)
     copyEndpointsFrom(*other, splitIndex, movedCount, 0);
     other->size = splitIndex;
 
-    if (!isPrimary)
-    {
+    if (!isPrimary) {
         return;
     }
 
@@ -22,30 +20,23 @@ void LocalSortArray::initFromSplit(LocalSortArray *other, bool isPrimary)
 
     // Recompute the left chunk's checkpoints by walking the moved right half backwards:
     // encountering a maxima adds its collider; encountering a minima removes it.
-    for (size_t i = size; i-- > 0;)
-    {
-        const auto &endpoint = endpoints[i];
-        if (endpoint.maximum)
-        {
+    for (size_t i = size; i-- > 0;) {
+        const auto& endpoint = endpoints[i];
+        if (endpoint.maximum) {
             other->checkpoints.insert(endpoint.proxy->getCollider());
-        }
-        else
-        {
+        } else {
             other->checkpoints.erase(endpoint.proxy->getCollider());
         }
     }
 }
 
-size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint)
-{
-    if (size == MAX_CHUNK_SIZE)
-    {
+size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint) {
+    if (size == MAX_CHUNK_SIZE) {
         return SIZE_MAX;
     }
 
     const size_t index = binarySearch(endpoint);
-    for (size_t i = size; i > index; i--)
-    {
+    for (size_t i = size; i > index; i--) {
         writeSlot(i, endpoints[i - 1]);
     }
     placeEndpoint(index, endpoint);
@@ -54,34 +45,28 @@ size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint)
     return index;
 }
 
-platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
-{
+platformator_detail::ProjectionProxy* LocalSortArray::remove(size_t index) {
     assert(index < size);
-    platformator_detail::ProjectionProxy *removed = endpoints[index].proxy;
+    platformator_detail::ProjectionProxy* removed = endpoints[index].proxy;
     removed->setChunkLocation(nullptr, 0);
 
-    for (size_t i = index; i < size - 1; i++)
-    {
+    for (size_t i = index; i < size - 1; i++) {
         writeSlot(i, endpoints[i + 1]);
     }
     size--;
     return removed;
 }
 
-size_t LocalSortArray::binarySearch(const platformator_detail::ProjectionEndpoint &endpoint) const noexcept
-{
+size_t LocalSortArray::binarySearch(
+    const platformator_detail::ProjectionEndpoint& endpoint) const noexcept {
     size_t low = 0;
     size_t high = size;
 
-    while (low < high)
-    {
+    while (low < high) {
         const size_t mid = low + ((high - low) >> 1);
-        if (endpoints[mid] < endpoint)
-        {
+        if (endpoints[mid] < endpoint) {
             low = mid + 1;
-        }
-        else
-        {
+        } else {
             high = mid;
         }
     }
@@ -89,25 +74,22 @@ size_t LocalSortArray::binarySearch(const platformator_detail::ProjectionEndpoin
     return low;
 }
 
-void LocalSortArray::copyEndpointsFrom(const LocalSortArray &source, size_t sourceStart, size_t count,
-                                       size_t destination) noexcept
-{
+void LocalSortArray::copyEndpointsFrom(const LocalSortArray& source, size_t sourceStart,
+                                       size_t count, size_t destination) noexcept {
     std::copy_n(source.endpoints + sourceStart, count, endpoints + destination);
-    for (size_t i = destination; i < destination + count; ++i)
+    for (size_t i = destination; i < destination + count; ++i) {
         endpoints[i].proxy->setChunkLocation(this, i);
+    }
 }
 
-bool LocalSortArray::tryMergeWith(LocalSortArray &right, bool isPrimary)
-{
-    if (static_cast<size_t>(size) + static_cast<size_t>(right.size) > CHUNK_MERGE_THRESHOLD)
-    {
+bool LocalSortArray::tryMergeWith(LocalSortArray& right, bool isPrimary) {
+    if (static_cast<size_t>(size) + static_cast<size_t>(right.size) > CHUNK_MERGE_THRESHOLD) {
         return false;
     }
 
     copyEndpointsFrom(right, 0, right.size, size);
     size = static_cast<uint8_t>(size + right.size);
-    if (isPrimary)
-    {
+    if (isPrimary) {
         checkpoints = std::move(right.checkpoints);
     }
     return true;

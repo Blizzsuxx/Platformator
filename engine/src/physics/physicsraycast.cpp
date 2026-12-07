@@ -1,11 +1,5 @@
 #include "physics/physicsraycast.h"
 
-#include "benchmark/workprobe.h"
-#include "core/flatset.h"
-#include "physics/broadphase/grid.h"
-#include "platformator/boxcollider.h"
-#include "platformator/circlecollider.h"
-
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -14,24 +8,27 @@
 #include <limits>
 #include <stdexcept>
 
-namespace physics_raycast
-{
-namespace
-{
+#include "benchmark/workprobe.h"
+#include "core/flatset.h"
+#include "physics/broadphase/grid.h"
+#include "platformator/boxcollider.h"
+#include "platformator/circlecollider.h"
+
+namespace physics_raycast {
+namespace {
 // ============================================================================
 // Ray Validation & Slab / Primitive Intersection Helpers (Zero-Allocation)
 // ============================================================================
 
-Eigen::Vector2d validateAndNormalizeRay(const Eigen::Vector2f &origin, const Eigen::Vector2f &direction,
-                                        float maxDistance)
-{
-    if (!origin.allFinite() || !direction.allFinite() || !std::isfinite(maxDistance) || maxDistance < 0.0f)
-    {
-        throw std::invalid_argument("Raycast origin, direction, and non-negative maxDistance must be finite");
+Eigen::Vector2d validateAndNormalizeRay(const Eigen::Vector2f& origin,
+                                        const Eigen::Vector2f& direction, float maxDistance) {
+    if (!origin.allFinite() || !direction.allFinite() || !std::isfinite(maxDistance) ||
+        maxDistance < 0.0f) {
+        throw std::invalid_argument(
+            "Raycast origin, direction, and non-negative maxDistance must be finite");
     }
     const float maxAbs = direction.cwiseAbs().maxCoeff();
-    if (maxAbs == 0.0f || (maxAbs <= 1e-6f && direction.squaredNorm() <= 1e-12f))
-    {
+    if (maxAbs == 0.0f || (maxAbs <= 1e-6f && direction.squaredNorm() <= 1e-12f)) {
         throw std::invalid_argument("Raycast direction must be non-zero");
     }
     const double scale = static_cast<double>(maxAbs);
@@ -40,49 +37,43 @@ Eigen::Vector2d validateAndNormalizeRay(const Eigen::Vector2f &origin, const Eig
     return scaled / std::hypot(scaled.x(), scaled.y());
 }
 
-bool clipRayToSlab(double origin, double dir, double minBound, double maxBound, double &tMin, double &tMax,
-                   int axis = -1, int *outHitAxis = nullptr, double *outHitSign = nullptr) noexcept
-{
-    if (dir == 0.0)
-    {
+bool clipRayToSlab(double origin, double dir, double minBound, double maxBound, double& tMin,
+                   double& tMax, int axis = -1, int* outHitAxis = nullptr,
+                   double* outHitSign = nullptr) noexcept {
+    if (dir == 0.0) {
         return origin >= minBound && origin <= maxBound;
     }
     double t1 = (minBound - origin) / dir;
     double t2 = (maxBound - origin) / dir;
     double sign = -1.0;
-    if (t1 > t2)
-    {
+    if (t1 > t2) {
         std::swap(t1, t2);
         sign = 1.0;
     }
-    if (t1 > tMin)
-    {
+    if (t1 > tMin) {
         tMin = t1;
-        if (outHitAxis != nullptr)
-        {
+        if (outHitAxis != nullptr) {
             *outHitAxis = axis;
         }
-        if (outHitSign != nullptr)
-        {
+        if (outHitSign != nullptr) {
             *outHitSign = sign;
         }
     }
-    if (t2 < tMax)
-    {
+    if (t2 < tMax) {
         tMax = t2;
     }
     return tMin <= tMax;
 }
 
-bool rayIntersectsAABBInterval(const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, double dLimit,
-                               double minX, double maxX, double minY, double maxY, double tol,
-                               double &outTMin, double &outTMax) noexcept
-{
+bool rayIntersectsAABBInterval(const Eigen::Vector2f& origin, const Eigen::Vector2d& dir,
+                               double dLimit, double minX, double maxX, double minY, double maxY,
+                               double tol, double& outTMin, double& outTMax) noexcept {
     double tMin = 0.0;
     double tMax = dLimit;
-    if (!clipRayToSlab(static_cast<double>(origin.x()), dir.x(), minX - tol, maxX + tol, tMin, tMax) ||
-        !clipRayToSlab(static_cast<double>(origin.y()), dir.y(), minY - tol, maxY + tol, tMin, tMax))
-    {
+    if (!clipRayToSlab(static_cast<double>(origin.x()), dir.x(), minX - tol, maxX + tol, tMin,
+                       tMax) ||
+        !clipRayToSlab(static_cast<double>(origin.y()), dir.y(), minY - tol, maxY + tol, tMin,
+                       tMax)) {
         return false;
     }
     outTMin = tMin;
@@ -90,13 +81,12 @@ bool rayIntersectsAABBInterval(const Eigen::Vector2f &origin, const Eigen::Vecto
     return true;
 }
 
-bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &center, const Eigen::Vector2f &origin,
-                        const Eigen::Vector2d &dir, double maxDist, double maxTol, double pruneLimit,
-                        float &hitDistance, Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
-{
+bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& center,
+                        const Eigen::Vector2f& origin, const Eigen::Vector2d& dir, double maxDist,
+                        double maxTol, double pruneLimit, float& hitDistance,
+                        Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
     const float radius = circle->getPublishedRadius();
-    if (!std::isfinite(radius) || radius <= 0.0f)
-    {
+    if (!std::isfinite(radius) || radius <= 0.0f) {
         return false;
     }
 
@@ -107,8 +97,7 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     const double originDistSq = toCenterX * toCenterX + toCenterY * toCenterY;
     const double r = static_cast<double>(radius);
     const double rSq = r * r;
-    if (originDistSq <= rSq)
-    {
+    if (originDistSq <= rSq) {
         // Origin starts inside or on the boundary of the circle: immediate hit at t = 0.
         hitDistance = 0.0f;
         hitPoint = origin;
@@ -117,8 +106,7 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     }
 
     const double proj = toCenterX * dirX + toCenterY * dirY;
-    if (proj < 0.0)
-    {
+    if (proj < 0.0) {
         return false;
     }
     const double perpX = toCenterX - proj * dirX;
@@ -126,19 +114,16 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     const double perpSq = perpX * perpX + perpY * perpY;
     const double tangencyTol = 1e-11 * std::max({1.0, r, std::abs(toCenterX), std::abs(toCenterY)});
     const double maxPerp = r + tangencyTol;
-    if (perpSq > maxPerp * maxPerp)
-    {
+    if (perpSq > maxPerp * maxPerp) {
         return false;
     }
     const double disc = std::max(0.0, rSq - perpSq);
     double tHit = std::max(0.0, proj - std::sqrt(disc));
-    if (tHit > maxDist + maxTol)
-    {
+    if (tHit > maxDist + maxTol) {
         return false;
     }
     tHit = std::min(tHit, maxDist);
-    if (tHit > pruneLimit)
-    {
+    if (tHit > pruneLimit) {
         return false;
     }
     const double exactHitX = static_cast<double>(origin.x()) + tHit * dirX;
@@ -148,23 +133,23 @@ bool intersectCircleRay(const CircleCollider *circle, const Eigen::Vector2f &cen
     const double nx = exactHitX - static_cast<double>(center.x());
     const double ny = exactHitY - static_cast<double>(center.y());
     const double nLen = std::hypot(nx, ny);
-    hitNormal = nLen > 0.0 ? Eigen::Vector2f(static_cast<float>(nx / nLen), static_cast<float>(ny / nLen))
-                           : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+    hitNormal = nLen > 0.0
+                    ? Eigen::Vector2f(static_cast<float>(nx / nLen), static_cast<float>(ny / nLen))
+                    : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
     return true;
 }
 
-bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, const Eigen::Vector2f &origin,
-                     const Eigen::Vector2d &dir, double maxDist, double maxTol, double pruneLimit,
-                     float &hitDistance, Eigen::Vector2f &hitPoint, Eigen::Vector2f &hitNormal) noexcept
-{
+bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
+                     const Eigen::Vector2f& origin, const Eigen::Vector2d& dir, double maxDist,
+                     double maxTol, double pruneLimit, float& hitDistance,
+                     Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
     const float halfW = box->getPublishedHalfWidth();
     const float halfH = box->getPublishedHalfHeight();
-    if (!std::isfinite(halfW) || !std::isfinite(halfH) || halfW <= 0.0f || halfH <= 0.0f)
-    {
+    if (!std::isfinite(halfW) || !std::isfinite(halfH) || halfW <= 0.0f || halfH <= 0.0f) {
         return false;
     }
 
-    const Eigen::Vector2f &xAxis = box->getPublishedXAxis();
+    const Eigen::Vector2f& xAxis = box->getPublishedXAxis();
     const double cosR = static_cast<double>(xAxis.x());
     const double sinR = static_cast<double>(xAxis.y());
     const double dirX = dir.x();
@@ -176,8 +161,7 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     const double dHalfW = static_cast<double>(halfW);
     const double dHalfH = static_cast<double>(halfH);
 
-    if (std::abs(ox) <= dHalfW && std::abs(oy) <= dHalfH)
-    {
+    if (std::abs(ox) <= dHalfW && std::abs(oy) <= dHalfH) {
         // Origin starts inside or on the boundary of the OBB: immediate hit at t = 0.
         hitDistance = 0.0f;
         hitPoint = origin;
@@ -193,14 +177,12 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     double hitSign = 0.0;
 
     if (!clipRayToSlab(ox, dx, -dHalfW, dHalfW, tMin, tMax, 0, &hitAxis, &hitSign) ||
-        !clipRayToSlab(oy, dy, -dHalfH, dHalfH, tMin, tMax, 1, &hitAxis, &hitSign) || hitAxis < 0)
-    {
+        !clipRayToSlab(oy, dy, -dHalfH, dHalfH, tMin, tMax, 1, &hitAxis, &hitSign) || hitAxis < 0) {
         return false;
     }
 
     tMin = std::min(tMin, maxDist);
-    if (tMin > pruneLimit)
-    {
+    if (tMin > pruneLimit) {
         return false;
     }
     hitDistance = static_cast<float>(tMin);
@@ -211,30 +193,27 @@ bool intersectBoxRay(const BoxCollider *box, const Eigen::Vector2f &center, cons
     const double wnx = lnx * cosR - lny * sinR;
     const double wny = lnx * sinR + lny * cosR;
     const double nLen = std::hypot(wnx, wny);
-    hitNormal = nLen > 0.0 ? Eigen::Vector2f(static_cast<float>(wnx / nLen), static_cast<float>(wny / nLen))
-                           : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+    hitNormal =
+        nLen > 0.0 ? Eigen::Vector2f(static_cast<float>(wnx / nLen), static_cast<float>(wny / nLen))
+                   : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
     return true;
 }
 
-bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir,
-                          float maxDistance, double limit, uint64_t collisionMask, bool includeTriggers, float cMinX,
-                          float cMaxX, float cMinY, float cMaxY, platformator::RaycastHit &outHit)
-{
-    if (collider == nullptr || collider->isRetired())
-    {
+bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
+                          const Eigen::Vector2d& dir, float maxDistance, double limit,
+                          uint64_t collisionMask, bool includeTriggers, float cMinX, float cMaxX,
+                          float cMinY, float cMaxY, platformator::RaycastHit& outHit) {
+    if (collider == nullptr || collider->isRetired()) {
         return false;
     }
-    GameObject *obj = collider->getGameObject();
-    if (obj == nullptr || !obj->getActive() || obj->isRetired())
-    {
+    GameObject* obj = collider->getGameObject();
+    if (obj == nullptr || !obj->getActive() || obj->isRetired()) {
         return false;
     }
-    if ((collider->getCollisionGroup() & collisionMask) == 0ULL)
-    {
+    if ((collider->getCollisionGroup() & collisionMask) == 0ULL) {
         return false;
     }
-    if (collider->getIsTrigger() && !includeTriggers)
-    {
+    if (collider->getIsTrigger() && !includeTriggers) {
         return false;
     }
 
@@ -245,22 +224,20 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
 
     PLATFORMATOR_WORK_ADD(raycastCandidateVisits, 1);
 
-    const double maxCoord =
-        std::max({1.0, std::abs(aabbMinX), std::abs(aabbMaxX), std::abs(aabbMinY), std::abs(aabbMaxY)});
+    const double maxCoord = std::max(
+        {1.0, std::abs(aabbMinX), std::abs(aabbMaxX), std::abs(aabbMinY), std::abs(aabbMaxY)});
     const double aabbTol = std::max(1e-4, 1e-6 * maxCoord);
     const double maxDist = static_cast<double>(maxDistance);
     const double dLimit = std::min(maxDist, limit);
     double unusedTMin = 0.0;
     double unusedTMax = 0.0;
-    if (!rayIntersectsAABBInterval(origin, dir, dLimit, aabbMinX, aabbMaxX, aabbMinY, aabbMaxY, aabbTol, unusedTMin,
-                                   unusedTMax))
-    {
+    if (!rayIntersectsAABBInterval(origin, dir, dLimit, aabbMinX, aabbMaxX, aabbMinY, aabbMaxY,
+                                   aabbTol, unusedTMin, unusedTMax)) {
         return false;
     }
 
-    const Eigen::Vector2f &center = collider->getCachedWorldPosition();
-    if (!center.allFinite())
-    {
+    const Eigen::Vector2f& center = collider->getCachedWorldPosition();
+    if (!center.allFinite()) {
         return false;
     }
 
@@ -271,18 +248,14 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
 
     const ColliderType shape = collider->getColliderType();
     bool hit = false;
-    if (shape == ColliderType::CircleCollider)
-    {
-        hit = intersectCircleRay(static_cast<const CircleCollider *>(collider), center, origin, dir, maxDist, maxTol,
-                                 dLimit, hitDistance, hitPoint, hitNormal);
+    if (shape == ColliderType::CircleCollider) {
+        hit = intersectCircleRay(static_cast<const CircleCollider*>(collider), center, origin, dir,
+                                 maxDist, maxTol, dLimit, hitDistance, hitPoint, hitNormal);
+    } else if (shape == ColliderType::BoxCollider) {
+        hit = intersectBoxRay(static_cast<const BoxCollider*>(collider), center, origin, dir,
+                              maxDist, maxTol, dLimit, hitDistance, hitPoint, hitNormal);
     }
-    else if (shape == ColliderType::BoxCollider)
-    {
-        hit = intersectBoxRay(static_cast<const BoxCollider *>(collider), center, origin, dir, maxDist, maxTol,
-                              dLimit, hitDistance, hitPoint, hitNormal);
-    }
-    if (!hit)
-    {
+    if (!hit) {
         return false;
     }
 
@@ -297,15 +270,13 @@ bool intersectColliderRay(Collider *collider, const Eigen::Vector2f &origin, con
 
 // The endpoint tolerance can extend past the grid key limits. Keep even the
 // clamped indices wide so stepping and inclusive endpoint loops cannot overflow.
-inline std::int64_t clampRayCellIndex(double position, double cellSize) noexcept
-{
+inline std::int64_t clampRayCellIndex(double position, double cellSize) noexcept {
     constexpr double minKey = std::numeric_limits<int>::min();
     constexpr double maxKey = std::numeric_limits<int>::max();
     return static_cast<std::int64_t>(std::clamp(std::floor(position / cellSize), minKey, maxKey));
 }
 
-struct RayGridSegment
-{
+struct RayGridSegment {
     double ox;
     double oy;
     double dx;
@@ -322,38 +293,37 @@ struct RayGridSegment
     std::int64_t endCy;
     std::int64_t maxSteps;
 
-    double clampedEnd(double limit) const noexcept
-    {
+    double clampedEnd(double limit) const noexcept {
         return std::max(tStart, std::min(limit, tEnd));
     }
 };
 
 template <typename CellVisitor>
-void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBounds, double cellSize,
-                      const RayGridSegment &seg, const double &limit, const CellVisitor &visitCell)
-{
+void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBounds, double cellSize,
+                      const RayGridSegment& seg, const double& limit,
+                      const CellVisitor& visitCell) {
     const int stepX = (seg.dx > 0.0) ? 1 : (seg.dx < 0.0 ? -1 : 0);
     const int stepY = (seg.dy > 0.0) ? 1 : (seg.dy < 0.0 ? -1 : 0);
     const double inf = std::numeric_limits<double>::infinity();
     double tDeltaX = inf;
     double tMaxX = inf;
-    if (stepX != 0)
-    {
+    if (stepX != 0) {
         tDeltaX = cellSize / std::abs(seg.dx);
-        const double nextX = static_cast<double>(stepX > 0 ? (seg.startCx + 1) : seg.startCx) * cellSize;
+        const double nextX =
+            static_cast<double>(stepX > 0 ? (seg.startCx + 1) : seg.startCx) * cellSize;
         tMaxX = std::max(seg.tStart, (nextX - seg.ox) / seg.dx);
     }
     double tDeltaY = inf;
     double tMaxY = inf;
-    if (stepY != 0)
-    {
+    if (stepY != 0) {
         tDeltaY = cellSize / std::abs(seg.dy);
-        const double nextY = static_cast<double>(stepY > 0 ? (seg.startCy + 1) : seg.startCy) * cellSize;
+        const double nextY =
+            static_cast<double>(stepY > 0 ? (seg.startCy + 1) : seg.startCy) * cellSize;
         tMaxY = std::max(seg.tStart, (nextY - seg.oy) / seg.dy);
     }
 
-    const double maxAbsCoord =
-        std::max({1.0, std::abs(seg.startX), std::abs(seg.startY), std::abs(seg.endX), std::abs(seg.endY)});
+    const double maxAbsCoord = std::max(
+        {1.0, std::abs(seg.startX), std::abs(seg.startY), std::abs(seg.endX), std::abs(seg.endY)});
     const double boundaryCoordEps = std::min(std::max(1e-4, 1e-6 * maxAbsCoord), 0.25 * cellSize);
     const double tCornerEps = 1e-7 * std::max(1.0, seg.tEnd) + 1e-12;
 
@@ -361,41 +331,38 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
     size_t recentCount = 0;
     size_t recentWrite = 0;
     const auto visitOnce = [&](std::int64_t vx, std::int64_t vy, double t0, double t1) {
-        if (vx < activeBounds.minX || vx > activeBounds.maxX || vy < activeBounds.minY || vy > activeBounds.maxY)
-        {
+        if (vx < activeBounds.minX || vx > activeBounds.maxX || vy < activeBounds.minY ||
+            vy > activeBounds.maxY) {
             return;
         }
         const GridCellKey key(static_cast<int>(vx), static_cast<int>(vy));
-        for (size_t i = 0; i < recentCount; ++i)
-        {
-            if (recentCells[i] == key)
-            {
+        for (size_t i = 0; i < recentCount; ++i) {
+            if (recentCells[i] == key) {
                 return;
             }
         }
         recentCells[recentWrite] = key;
         recentWrite = (recentWrite + 1) % recentCells.size();
-        if (recentCount < recentCells.size())
-        {
+        if (recentCount < recentCells.size()) {
             ++recentCount;
         }
-        if (const GridCell *cell = cells.find(key))
-        {
+        if (const GridCell* cell = cells.find(key)) {
             visitCell(*cell, t0, t1);
         }
     };
 
-    const auto visitBoundaryCells = [&](double px, double py, double t, auto &&predicate) {
-        const auto minCx = std::max(clampRayCellIndex(px - boundaryCoordEps, cellSize), std::int64_t{activeBounds.minX});
-        const auto maxCx = std::min(clampRayCellIndex(px + boundaryCoordEps, cellSize), std::int64_t{activeBounds.maxX});
-        const auto minCy = std::max(clampRayCellIndex(py - boundaryCoordEps, cellSize), std::int64_t{activeBounds.minY});
-        const auto maxCy = std::min(clampRayCellIndex(py + boundaryCoordEps, cellSize), std::int64_t{activeBounds.maxY});
-        for (auto bx = minCx; bx <= maxCx; ++bx)
-        {
-            for (auto by = minCy; by <= maxCy; ++by)
-            {
-                if (predicate(bx, by))
-                {
+    const auto visitBoundaryCells = [&](double px, double py, double t, auto&& predicate) {
+        const auto minCx = std::max(clampRayCellIndex(px - boundaryCoordEps, cellSize),
+                                    std::int64_t{activeBounds.minX});
+        const auto maxCx = std::min(clampRayCellIndex(px + boundaryCoordEps, cellSize),
+                                    std::int64_t{activeBounds.maxX});
+        const auto minCy = std::max(clampRayCellIndex(py - boundaryCoordEps, cellSize),
+                                    std::int64_t{activeBounds.minY});
+        const auto maxCy = std::min(clampRayCellIndex(py + boundaryCoordEps, cellSize),
+                                    std::int64_t{activeBounds.maxY});
+        for (auto bx = minCx; bx <= maxCx; ++bx) {
+            for (auto by = minCy; by <= maxCy; ++by) {
+                if (predicate(bx, by)) {
                     visitOnce(bx, by, t, t);
                 }
             }
@@ -407,7 +374,8 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
     const auto sMinCy = clampRayCellIndex(seg.startY - boundaryCoordEps, cellSize);
     const auto sMaxCy = clampRayCellIndex(seg.startY + boundaryCoordEps, cellSize);
     visitBoundaryCells(seg.startX, seg.startY, seg.tStart, [&](std::int64_t bx, std::int64_t by) {
-        return (stepX != 0 && (bx - seg.startCx) * stepX < 0) || (stepY != 0 && (by - seg.startCy) * stepY < 0);
+        return (stepX != 0 && (bx - seg.startCx) * stepX < 0) ||
+               (stepY != 0 && (by - seg.startCy) * stepY < 0);
     });
     const auto parallelAltCx = sMinCx == seg.startCx ? sMaxCx : sMinCx;
     const bool hasParallelAltX = (stepX == 0 && sMinCx != sMaxCx);
@@ -418,37 +386,34 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
     auto cy = seg.startCy;
     double tCellEnter = seg.tStart;
     const std::int64_t stepBudget = seg.maxSteps + 4;
-    for (std::int64_t step = 0; step <= stepBudget; ++step)
-    {
+    for (std::int64_t step = 0; step <= stepBudget; ++step) {
         const double activeEnd = seg.clampedEnd(limit);
-        if (tCellEnter > activeEnd + tCornerEps)
-        {
+        if (tCellEnter > activeEnd + tCornerEps) {
             break;
         }
 
         const double t0 = std::clamp(tCellEnter, seg.tStart, activeEnd);
         const double t1 = std::clamp(std::min({activeEnd, tMaxX, tMaxY}), t0, activeEnd);
         visitOnce(cx, cy, t0, t1);
-        if (hasParallelAltX)
+        if (hasParallelAltX) {
             visitOnce(parallelAltCx, cy, t0, t1);
-        if (hasParallelAltY)
+        }
+        if (hasParallelAltY) {
             visitOnce(cx, parallelAltCy, t0, t1);
+        }
 
         const double postHitEnd = seg.clampedEnd(limit);
         const double postHitLimit = postHitEnd + tCornerEps;
-        if (cx == seg.endCx && cy == seg.endCy && tMaxX > postHitLimit && tMaxY > postHitLimit)
-        {
+        if (cx == seg.endCx && cy == seg.endCy && tMaxX > postHitLimit && tMaxY > postHitLimit) {
             break;
         }
 
         const double tNext = std::min(tMaxX, tMaxY);
-        if (!std::isfinite(tNext) || tNext > postHitLimit)
-        {
+        if (!std::isfinite(tNext) || tNext > postHitLimit) {
             break;
         }
 
-        if (std::isfinite(tMaxX) && std::isfinite(tMaxY) && std::abs(tMaxX - tMaxY) <= tCornerEps)
-        {
+        if (std::isfinite(tMaxX) && std::isfinite(tMaxY) && std::abs(tMaxX - tMaxY) <= tCornerEps) {
             const double tC0 = std::clamp(tNext, seg.tStart, postHitEnd);
             const double tC1 = std::clamp(std::max(tMaxX, tMaxY), tC0, postHitEnd);
             visitOnce(cx + stepX, cy, tC0, tC1);
@@ -458,15 +423,11 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
             tMaxY += tDeltaY;
             cx += stepX;
             cy += stepY;
-        }
-        else if (tMaxX < tMaxY)
-        {
+        } else if (tMaxX < tMaxY) {
             tCellEnter = tMaxX;
             tMaxX += tDeltaX;
             cx += stepX;
-        }
-        else
-        {
+        } else {
             tCellEnter = tMaxY;
             tMaxY += tDeltaY;
             cy += stepY;
@@ -479,18 +440,18 @@ void visitRayCellsDDA(const FlatCellMap &cells, const GridCellRange &activeBound
 }
 
 template <typename CellVisitor>
-void visitRayCellsFallback(const FlatCellMap &cells, double cellSize, const Eigen::Vector2f &origin,
-                           const Eigen::Vector2d &dir, const double &limit, const CellVisitor &visitCell)
-{
-    cells.forEach([&](const GridCellKey &key, const GridCell &cell) {
+void visitRayCellsFallback(const FlatCellMap& cells, double cellSize, const Eigen::Vector2f& origin,
+                           const Eigen::Vector2d& dir, const double& limit,
+                           const CellVisitor& visitCell) {
+    cells.forEach([&](const GridCellKey& key, const GridCell& cell) {
         const double cMinX = static_cast<double>(key.x) * cellSize;
         const double cMaxX = static_cast<double>(key.x + 1) * cellSize;
         const double cMinY = static_cast<double>(key.y) * cellSize;
         const double cMaxY = static_cast<double>(key.y + 1) * cellSize;
         double cTEnter = 0.0;
         double cTExit = 0.0;
-        if (rayIntersectsAABBInterval(origin, dir, limit, cMinX, cMaxX, cMinY, cMaxY, 1e-2, cTEnter, cTExit))
-        {
+        if (rayIntersectsAABBInterval(origin, dir, limit, cMinX, cMaxX, cMinY, cMaxY, 1e-2, cTEnter,
+                                      cTExit)) {
             visitCell(cell, cTEnter, cTExit);
         }
     });
@@ -499,13 +460,11 @@ void visitRayCellsFallback(const FlatCellMap &cells, double cellSize, const Eige
 // The visitor can shorten the limit. Read it again after visiting cells so the
 // nearest-hit query can prune the rest of the walk.
 template <typename CellVisitor>
-void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir,
-                   const double &limit, const CellVisitor &visitCell)
-{
-    const GridCellRange &activeBounds = grid.getActiveCellBounds();
-    const auto &cells = grid.getCells();
-    if (!activeBounds.getIsValid() || cells.empty())
-    {
+void visitRayCells(const Grid& grid, const Eigen::Vector2f& origin, const Eigen::Vector2d& dir,
+                   const double& limit, const CellVisitor& visitCell) {
+    const GridCellRange& activeBounds = grid.getActiveCellBounds();
+    const auto& cells = grid.getCells();
+    if (!activeBounds.getIsValid() || cells.empty()) {
         return;
     }
 
@@ -517,8 +476,8 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
 
     double tStart = 0.0;
     double tEnd = 0.0;
-    if (!rayIntersectsAABBInterval(origin, dir, limit, gridMinX, gridMaxX, gridMinY, gridMaxY, 1.0, tStart, tEnd))
-    {
+    if (!rayIntersectsAABBInterval(origin, dir, limit, gridMinX, gridMaxX, gridMinY, gridMaxY, 1.0,
+                                   tStart, tEnd)) {
         return;
     }
 
@@ -539,10 +498,9 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     constexpr std::int64_t kMaxGridDdaSteps = 65536;
     const std::int64_t sparseStepLimit =
         std::min<std::int64_t>(kMaxGridDdaSteps, static_cast<std::int64_t>(cells.size()) * 2 + 16);
-    if (maxSteps <= sparseStepLimit)
-    {
-        const RayGridSegment seg{ox,     oy,     dx,      dy,      tStart, tEnd,   startX,  startY,
-                                 endX,   endY,   startCx, startCy, endCx,  endCy,  maxSteps};
+    if (maxSteps <= sparseStepLimit) {
+        const RayGridSegment seg{ox,   oy,   dx,      dy,      tStart, tEnd,  startX,  startY,
+                                 endX, endY, startCx, startCy, endCx,  endCy, maxSteps};
         visitRayCellsDDA(cells, activeBounds, cellSize, seg, limit, visitCell);
         return;
     }
@@ -550,33 +508,26 @@ void visitRayCells(const Grid &grid, const Eigen::Vector2f &origin, const Eigen:
     visitRayCellsFallback(cells, cellSize, origin, dir, limit, visitCell);
 }
 
-struct SeenMultiCellSet
-{
-    std::array<const Collider *, 32> inlineEntries{};
+struct SeenMultiCellSet {
+    std::array<const Collider*, 32> inlineEntries{};
     size_t inlineCount = 0;
     FlatPointerSet<const Collider> overflow;
 
-    bool insert(const Collider *collider)
-    {
-        if (!overflow.empty())
-        {
+    bool insert(const Collider* collider) {
+        if (!overflow.empty()) {
             return overflow.insert(collider);
         }
-        for (size_t i = 0; i < inlineCount; ++i)
-        {
-            if (inlineEntries[i] == collider)
-            {
+        for (size_t i = 0; i < inlineCount; ++i) {
+            if (inlineEntries[i] == collider) {
                 return false;
             }
         }
-        if (inlineCount < inlineEntries.size())
-        {
+        if (inlineCount < inlineEntries.size()) {
             inlineEntries[inlineCount++] = collider;
             return true;
         }
         overflow.reserve(inlineEntries.size() * 2);
-        for (const Collider *existing : inlineEntries)
-        {
+        for (const Collider* existing : inlineEntries) {
             overflow.insert(existing);
         }
         return overflow.insert(collider);
@@ -584,9 +535,9 @@ struct SeenMultiCellSet
 };
 
 template <typename HitVisitor>
-void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, float maxDistance,
-                  const double &limit, uint64_t collisionMask, bool includeTriggers, HitVisitor &&onHit)
-{
+void visitRayHits(const Grid& grid, const Eigen::Vector2f& origin, const Eigen::Vector2d& dir,
+                  float maxDistance, const double& limit, uint64_t collisionMask,
+                  bool includeTriggers, HitVisitor&& onHit) {
     platformator::RaycastHit candidate;
     SeenMultiCellSet seenMultiCell;
 
@@ -595,7 +546,7 @@ void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::
     const double dx = dir.x();
     const double dy = dir.y();
 
-    visitRayCells(grid, origin, dir, limit, [&](const GridCell &cell, double tEnter, double tExit) {
+    visitRayCells(grid, origin, dir, limit, [&](const GridCell& cell, double tEnter, double tExit) {
         const double tClampedEnter = std::max(0.0, tEnter);
         const double tClampedExit = std::max(tClampedEnter, std::min(limit, tExit));
         const double p0x = ox + tClampedEnter * dx;
@@ -612,93 +563,89 @@ void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::
 
         cell.getAABB()->forEachOverlappingAABB(
             segMinX, segMaxX, segMinY, segMaxY,
-            [&](Collider *c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
-                const GridCellRange &range = c->getGridCellRange();
-                if ((range.minX != range.maxX || range.minY != range.maxY) && !seenMultiCell.insert(c))
-                {
+            [&](Collider* c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
+                const GridCellRange& range = c->getGridCellRange();
+                if ((range.minX != range.maxX || range.minY != range.maxY) &&
+                    !seenMultiCell.insert(c)) {
                     return;
                 }
-                if (intersectColliderRay(c, origin, dir, maxDistance, limit, collisionMask, includeTriggers, cMinX,
-                                         cMaxX, cMinY, cMaxY, candidate))
-                {
+                if (intersectColliderRay(c, origin, dir, maxDistance, limit, collisionMask,
+                                         includeTriggers, cMinX, cMaxX, cMinY, cMaxY, candidate)) {
                     onHit(candidate);
                 }
             });
     });
 }
 
-bool rayHitLess(const platformator::RaycastHit &left, const platformator::RaycastHit &right) noexcept
-{
-    if (left.distance != right.distance)
-    {
+bool rayHitLess(const platformator::RaycastHit& left,
+                const platformator::RaycastHit& right) noexcept {
+    if (left.distance != right.distance) {
         return left.distance < right.distance;
     }
     const int leftId = left.collider->getId();
     const int rightId = right.collider->getId();
-    if (leftId != rightId)
-    {
+    if (leftId != rightId) {
         return leftId < rightId;
     }
     const auto leftHandle = left.collider->getHandle();
     const auto rightHandle = right.collider->getHandle();
-    if (leftHandle != rightHandle)
-    {
+    if (leftHandle != rightHandle) {
         return leftHandle < rightHandle;
     }
     return left.collider < right.collider;
 }
 
-struct ClosestRayHitCollector
-{
+struct ClosestRayHitCollector {
     float maxDistance;
     double limit;
     bool hasHit = false;
     platformator::RaycastHit best;
 
-    void operator()(const platformator::RaycastHit &candidate) noexcept
-    {
-        if (hasHit && !rayHitLess(candidate, best))
-        {
+    void operator()(const platformator::RaycastHit& candidate) noexcept {
+        if (hasHit && !rayHitLess(candidate, best)) {
             return;
         }
         best = candidate;
         hasHit = true;
         // Preserve candidates whose distances could round to the same float.
-        const float nextDistance = std::nextafter(best.distance, std::numeric_limits<float>::infinity());
-        const double roundingLimit = 0.5 * (static_cast<double>(best.distance) + static_cast<double>(nextDistance));
+        const float nextDistance =
+            std::nextafter(best.distance, std::numeric_limits<float>::infinity());
+        const double roundingLimit =
+            0.5 * (static_cast<double>(best.distance) + static_cast<double>(nextDistance));
         limit = std::min(static_cast<double>(maxDistance), roundingLimit);
     }
 };
-} // namespace
+}  // namespace
 
-bool raycastClosest(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2f &direction,
-                    float maxDistance, platformator::RaycastHit &outHit, uint64_t collisionMask, bool includeTriggers)
-{
+bool raycastClosest(const Grid& grid, const Eigen::Vector2f& origin,
+                    const Eigen::Vector2f& direction, float maxDistance,
+                    platformator::RaycastHit& outHit, uint64_t collisionMask,
+                    bool includeTriggers) {
     const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
     ClosestRayHitCollector collector{maxDistance, static_cast<double>(maxDistance)};
-    visitRayHits(grid, origin, dir, maxDistance, collector.limit, collisionMask, includeTriggers, collector);
-    if (collector.hasHit)
-    {
+    visitRayHits(grid, origin, dir, maxDistance, collector.limit, collisionMask, includeTriggers,
+                 collector);
+    if (collector.hasHit) {
         outHit = collector.best;
     }
     return collector.hasHit;
 }
 
-std::vector<platformator::RaycastHit> raycastAll(const Grid &grid, const Eigen::Vector2f &origin,
-                                                 const Eigen::Vector2f &direction, float maxDistance,
-                                                 uint64_t collisionMask, bool includeTriggers)
-{
+std::vector<platformator::RaycastHit> raycastAll(const Grid& grid, const Eigen::Vector2f& origin,
+                                                 const Eigen::Vector2f& direction,
+                                                 float maxDistance, uint64_t collisionMask,
+                                                 bool includeTriggers) {
     const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
 
     std::vector<platformator::RaycastHit> hits;
     const double limit = static_cast<double>(maxDistance);
     visitRayHits(grid, origin, dir, maxDistance, limit, collisionMask, includeTriggers,
-                 [&](const platformator::RaycastHit &candidate) { hits.push_back(candidate); });
+                 [&](const platformator::RaycastHit& candidate) { hits.push_back(candidate); });
 
     std::sort(hits.begin(), hits.end(), rayHitLess);
-    assert(std::adjacent_find(hits.begin(), hits.end(), [](const auto &a, const auto &b) {
+    assert(std::adjacent_find(hits.begin(), hits.end(), [](const auto& a, const auto& b) {
                return a.collider == b.collider;
            }) == hits.end());
     return hits;
 }
-} // namespace physics_raycast
+}  // namespace physics_raycast

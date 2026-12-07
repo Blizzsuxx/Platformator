@@ -1,6 +1,5 @@
 #include "platformator/runner.h"
 
-int main(int argc, char *args[])
-{
+int main(int argc, char* args[]) {
     return platformator::run(argc, args, "");
 }

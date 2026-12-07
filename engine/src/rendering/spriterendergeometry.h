@@ -1,17 +1,15 @@
 #pragma once
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-#include <SDL3/SDL.h>
-
-namespace platformator_detail
-{
+namespace platformator_detail {
 // One frame's camera/output mapping. This type contains values only; it never
 // retains references to Camera, GameObject, Sprite, or SDL state.
-struct SpriteRenderView
-{
+struct SpriteRenderView {
     float cameraX = 0.0f;
     float cameraY = 0.0f;
     float scaleX = 0.0f;
@@ -20,11 +18,11 @@ struct SpriteRenderView
     int outputHeight = 0;
     bool cullingEligible = false;
 
-    bool operator==(const SpriteRenderView &) const = default;
+    bool operator==(const SpriteRenderView&) const = default;
 };
 
-inline SDL_FPoint worldToScreenPoint(float worldX, float worldY, const SpriteRenderView &view) noexcept
-{
+inline SDL_FPoint worldToScreenPoint(float worldX, float worldY,
+                                     const SpriteRenderView& view) noexcept {
     return {(worldX - view.cameraX) * view.scaleX, (worldY - view.cameraY) * view.scaleY};
 }
 
@@ -32,38 +30,36 @@ inline SDL_FPoint worldToScreenPoint(float worldX, float worldY, const SpriteRen
 // and height already include the sprite GameObject's local scale, matching
 // Sprite::getWidth/getHeight; only parent translation is reflected in worldX/Y.
 inline SDL_FRect makeSpriteRenderDestination(float worldX, float worldY, float width, float height,
-                                             const SpriteRenderView &view) noexcept
-{
-    const SDL_FPoint origin = worldToScreenPoint(worldX - width * 0.5f, worldY - height * 0.5f, view);
+                                             const SpriteRenderView& view) noexcept {
+    const SDL_FPoint origin =
+        worldToScreenPoint(worldX - width * 0.5f, worldY - height * 0.5f, view);
     return {origin.x, origin.y, width * view.scaleX, height * view.scaleY};
 }
 
-inline bool isColorModulated(SDL_Color color) noexcept
-{
+inline bool isColorModulated(SDL_Color color) noexcept {
     return color.r != 255 || color.g != 255 || color.b != 255 || color.a != 255;
 }
 
-inline bool shouldPromoteSpriteAlphaBlend(SDL_Color color, SDL_BlendMode blendMode) noexcept
-{
+inline bool shouldPromoteSpriteAlphaBlend(SDL_Color color, SDL_BlendMode blendMode) noexcept {
     return color.a < 255 && blendMode == SDL_BLENDMODE_NONE;
 }
 
-inline bool isSafeSpriteRenderDestination(const SDL_FRect &destination) noexcept
-{
+inline bool isSafeSpriteRenderDestination(const SDL_FRect& destination) noexcept {
     // The SDL software backend converts coordinates to integers and uses fixed-point
     // vertices. Leave room for rotated corners and differences between vertices.
     constexpr float limit = static_cast<float>(std::numeric_limits<int>::max() / 8);
     return std::abs(destination.x) <= limit && std::abs(destination.y) <= limit &&
-           destination.w > 0.0f && destination.w <= limit && destination.h > 0.0f && destination.h <= limit;
+           destination.w > 0.0f && destination.w <= limit && destination.h > 0.0f &&
+           destination.h <= limit;
 }
 
-inline bool submitSpriteRender(SDL_Renderer *renderer, SDL_Texture *texture,
-                               const SDL_FRect *source, const SDL_FRect &destination,
+inline bool submitSpriteRender(SDL_Renderer* renderer, SDL_Texture* texture,
+                               const SDL_FRect* source, const SDL_FRect& destination,
                                float angleDegrees, SDL_FlipMode flip,
-                               SDL_Color color = SDL_Color{255, 255, 255, 255})
-{
-    if (!isSafeSpriteRenderDestination(destination) || !std::isfinite(angleDegrees))
+                               SDL_Color color = SDL_Color{255, 255, 255, 255}) {
+    if (!isSafeSpriteRenderDestination(destination) || !std::isfinite(angleDegrees)) {
         return false;
+    }
 
     const bool modulated = texture != nullptr && isColorModulated(color);
     Uint8 previousR = 255;
@@ -72,78 +68,68 @@ inline bool submitSpriteRender(SDL_Renderer *renderer, SDL_Texture *texture,
     Uint8 previousA = 255;
     SDL_BlendMode previousBlend = SDL_BLENDMODE_BLEND;
     bool restoreBlend = false;
-    if (modulated)
-    {
+    if (modulated) {
         SDL_GetTextureColorMod(texture, &previousR, &previousG, &previousB);
         SDL_GetTextureAlphaMod(texture, &previousA);
         SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
         SDL_SetTextureAlphaMod(texture, color.a);
         if (color.a < 255 && SDL_GetTextureBlendMode(texture, &previousBlend) &&
-            shouldPromoteSpriteAlphaBlend(color, previousBlend))
-        {
+            shouldPromoteSpriteAlphaBlend(color, previousBlend)) {
             SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
             restoreBlend = true;
         }
     }
-    const bool ok = SDL_RenderTextureRotated(renderer, texture, source, &destination,
-                                             angleDegrees, nullptr, flip);
-    if (modulated)
-    {
+    const bool ok = SDL_RenderTextureRotated(renderer, texture, source, &destination, angleDegrees,
+                                             nullptr, flip);
+    if (modulated) {
         SDL_SetTextureColorMod(texture, previousR, previousG, previousB);
         SDL_SetTextureAlphaMod(texture, previousA);
-        if (restoreBlend)
+        if (restoreBlend) {
             SDL_SetTextureBlendMode(texture, previousBlend);
+        }
     }
     return ok;
 }
 
-struct SpriteRenderBounds
-{
+struct SpriteRenderBounds {
     double minX = 0.0;
     double minY = 0.0;
     double maxX = 0.0;
     double maxY = 0.0;
 };
 
-enum class SpriteRenderClassification
-{
-    Unclassifiable,
-    Retain,
-    Reject
-};
+enum class SpriteRenderClassification { Unclassifiable, Retain, Reject };
 
-namespace sprite_render_geometry_detail
-{
-inline bool finitePositive(float value)
-{
+namespace sprite_render_geometry_detail {
+inline bool finitePositive(float value) {
     return std::isfinite(value) && value > 0.0f;
 }
 
-inline double absoluteMaximum(double current, float value)
-{
+inline double absoluteMaximum(double current, float value) {
     return std::max(current, std::abs(static_cast<double>(value)));
 }
 
 // Match SDL's degree-to-radian float conversion and float sin/cos (used by
 // Camera::render's SDL_RenderTextureRotated path and mirrored for culling bounds
 // alongside SpriteBatcher's SDL_RenderGeometryRaw quad submission).
-inline bool computeRotationSinCos(float angleDegrees, float &sine, float &cosine) noexcept
-{
-    const float radians = static_cast<float>((SDL_PI_D * static_cast<double>(angleDegrees)) / 180.0);
-    if (!std::isfinite(radians))
+inline bool computeRotationSinCos(float angleDegrees, float& sine, float& cosine) noexcept {
+    const float radians =
+        static_cast<float>((SDL_PI_D * static_cast<double>(angleDegrees)) / 180.0);
+    if (!std::isfinite(radians)) {
         return false;
+    }
     sine = SDL_sinf(radians);
     cosine = SDL_cosf(radians);
     return std::isfinite(sine) && std::isfinite(cosine);
 }
 
-inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotated, float sine, float cosine,
-                                       SpriteRenderBounds &bounds) noexcept
-{
+inline bool makePaddedBoundsFromSinCos(const SDL_FRect& destination, bool rotated, float sine,
+                                       float cosine, SpriteRenderBounds& bounds) noexcept {
     const float right = destination.x + destination.w;
     const float bottom = destination.y + destination.h;
-    if (!std::isfinite(right) || !std::isfinite(bottom))
+    if (!std::isfinite(right) || !std::isfinite(bottom)) {
         return false;
+    }
 
     float minimumX = destination.x;
     float minimumY = destination.y;
@@ -157,12 +143,12 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
     maximumMagnitude = absoluteMaximum(maximumMagnitude, right);
     maximumMagnitude = absoluteMaximum(maximumMagnitude, bottom);
 
-    if (rotated)
-    {
+    if (rotated) {
         const float centerX = destination.x + destination.w * 0.5f;
         const float centerY = destination.y + destination.h * 0.5f;
-        if (!std::isfinite(centerX) || !std::isfinite(centerY))
+        if (!std::isfinite(centerX) || !std::isfinite(centerY)) {
             return false;
+        }
 
         const float cornerX[4] = {destination.x, right, destination.x, right};
         const float cornerY[4] = {destination.y, destination.y, bottom, bottom};
@@ -173,8 +159,7 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
         maximumMagnitude = absoluteMaximum(maximumMagnitude, centerX);
         maximumMagnitude = absoluteMaximum(maximumMagnitude, centerY);
 
-        for (int index = 0; index < 4; ++index)
-        {
+        for (int index = 0; index < 4; ++index) {
             const float offsetX = cornerX[index] - centerX;
             const float offsetY = cornerY[index] - centerY;
             const float cosineX = cosine * offsetX;
@@ -185,8 +170,9 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
             const float transformedY = (sineX + cosineY) + centerY;
             if (!std::isfinite(offsetX) || !std::isfinite(offsetY) || !std::isfinite(cosineX) ||
                 !std::isfinite(sineY) || !std::isfinite(sineX) || !std::isfinite(cosineY) ||
-                !std::isfinite(transformedX) || !std::isfinite(transformedY))
+                !std::isfinite(transformedX) || !std::isfinite(transformedY)) {
                 return false;
+            }
 
             minimumX = std::min(minimumX, transformedX);
             minimumY = std::min(minimumY, transformedY);
@@ -201,8 +187,9 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
     // corner calculations. Outside this range, float spacing can consume the
     // guard, so retain the sprite and preserve SDL's existing handling.
     const double roundingAllowance = maximumMagnitude * std::numeric_limits<float>::epsilon() * 8.0;
-    if (!std::isfinite(roundingAllowance) || roundingAllowance >= 1.0)
+    if (!std::isfinite(roundingAllowance) || roundingAllowance >= 1.0) {
         return false;
+    }
     const double guard = 1.0 + roundingAllowance;
     const double negativeInfinity = -std::numeric_limits<double>::infinity();
     const double positiveInfinity = std::numeric_limits<double>::infinity();
@@ -213,48 +200,55 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect &destination, bool rotate
     return std::isfinite(bounds.minX) && std::isfinite(bounds.minY) && std::isfinite(bounds.maxX) &&
            std::isfinite(bounds.maxY);
 }
-} // namespace sprite_render_geometry_detail
+}  // namespace sprite_render_geometry_detail
 
 // Bounds and classification consume the already prepared destination
 // rectangle. Invalid or uncertain inputs return Unclassifiable and stay in the
 // selection for geometry validation at submission time.
-inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &destination, bool rotated, float sine,
-                                                            float cosine, const SpriteRenderView &view,
-                                                            SpriteRenderBounds *paddedBounds = nullptr) noexcept
-{
+inline SpriteRenderClassification classifySpriteForRender(
+    const SDL_FRect& destination, bool rotated, float sine, float cosine,
+    const SpriteRenderView& view, SpriteRenderBounds* paddedBounds = nullptr) noexcept {
     if (!view.cullingEligible || view.outputWidth <= 0 || view.outputHeight <= 0 ||
         !std::isfinite(view.cameraX) || !std::isfinite(view.cameraY) ||
         !sprite_render_geometry_detail::finitePositive(view.scaleX) ||
-        !sprite_render_geometry_detail::finitePositive(view.scaleY) || !std::isfinite(destination.x) ||
-        !std::isfinite(destination.y) || !sprite_render_geometry_detail::finitePositive(destination.w) ||
+        !sprite_render_geometry_detail::finitePositive(view.scaleY) ||
+        !std::isfinite(destination.x) || !std::isfinite(destination.y) ||
+        !sprite_render_geometry_detail::finitePositive(destination.w) ||
         !sprite_render_geometry_detail::finitePositive(destination.h) || !std::isfinite(sine) ||
-        !std::isfinite(cosine))
+        !std::isfinite(cosine)) {
         return SpriteRenderClassification::Unclassifiable;
+    }
 
     SpriteRenderBounds bounds;
-    if (!sprite_render_geometry_detail::makePaddedBoundsFromSinCos(destination, rotated, sine, cosine, bounds))
+    if (!sprite_render_geometry_detail::makePaddedBoundsFromSinCos(destination, rotated, sine,
+                                                                   cosine, bounds)) {
         return SpriteRenderClassification::Unclassifiable;
-    if (paddedBounds != nullptr)
+    }
+    if (paddedBounds != nullptr) {
         *paddedBounds = bounds;
+    }
 
     if (bounds.maxX < 0.0 || bounds.maxY < 0.0 || bounds.minX > view.outputWidth ||
-        bounds.minY > view.outputHeight)
+        bounds.minY > view.outputHeight) {
         return SpriteRenderClassification::Reject;
+    }
     return SpriteRenderClassification::Retain;
 }
 
-inline SpriteRenderClassification classifySpriteForRender(const SDL_FRect &destination, float angleDegrees,
-                                                            const SpriteRenderView &view,
-                                                            SpriteRenderBounds *paddedBounds = nullptr) noexcept
-{
-    if (!std::isfinite(angleDegrees))
+inline SpriteRenderClassification classifySpriteForRender(
+    const SDL_FRect& destination, float angleDegrees, const SpriteRenderView& view,
+    SpriteRenderBounds* paddedBounds = nullptr) noexcept {
+    if (!std::isfinite(angleDegrees)) {
         return SpriteRenderClassification::Unclassifiable;
-    if (angleDegrees == 0.0f)
+    }
+    if (angleDegrees == 0.0f) {
         return classifySpriteForRender(destination, false, 0.0f, 1.0f, view, paddedBounds);
+    }
     float sine = 0.0f;
     float cosine = 1.0f;
-    if (!sprite_render_geometry_detail::computeRotationSinCos(angleDegrees, sine, cosine))
+    if (!sprite_render_geometry_detail::computeRotationSinCos(angleDegrees, sine, cosine)) {
         return SpriteRenderClassification::Unclassifiable;
+    }
     return classifySpriteForRender(destination, true, sine, cosine, view, paddedBounds);
 }
-} // namespace platformator_detail
+}  // namespace platformator_detail

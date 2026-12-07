@@ -1,32 +1,28 @@
-#include "physics/physicsmanager.h"
-
 #include "benchmark/workprobe.h"
 #include "core/membership.h"
+#include "physics/physicsmanager.h"
 
-void PhysicsManager::queueBodyParticipationChange(Rigidbody *body)
-{
-    if (membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, true))
-    {
+void PhysicsManager::queueBodyParticipationChange(Rigidbody* body) {
+    if (membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, true)) {
         PLATFORMATOR_WORK_ADD(bodyParticipationEnqueues, 1);
     }
 }
 
-void PhysicsManager::cancelBodyParticipationChange(Rigidbody *body)
-{
+void PhysicsManager::cancelBodyParticipationChange(Rigidbody* body) {
     membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, false);
 }
 
-std::vector<Rigidbody *> *PhysicsManager::activeListFor(Rigidbody::ActiveList list) noexcept
-{
-    if (list == Rigidbody::ActiveList::AWAKE_DYNAMIC)
+std::vector<Rigidbody*>* PhysicsManager::activeListFor(Rigidbody::ActiveList list) noexcept {
+    if (list == Rigidbody::ActiveList::AWAKE_DYNAMIC) {
         return &awakeDynamicBodies;
-    if (list == Rigidbody::ActiveList::MOVING_KINEMATIC)
+    }
+    if (list == Rigidbody::ActiveList::MOVING_KINEMATIC) {
         return &movingKinematicBodies;
+    }
     return nullptr;
 }
 
-void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
-{
+void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
     // Derive memberships from current physical state after queued changes coalesce.
     const bool live = body->getIsRegisteredInPhysicsManager();
 
@@ -34,38 +30,36 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
     const bool movingKinematic = live && body->isMovingKinematic();
     const Rigidbody::ActiveList desiredList =
         awake ? Rigidbody::ActiveList::AWAKE_DYNAMIC
-              : (movingKinematic ? Rigidbody::ActiveList::MOVING_KINEMATIC : Rigidbody::ActiveList::NONE);
+              : (movingKinematic ? Rigidbody::ActiveList::MOVING_KINEMATIC
+                                 : Rigidbody::ActiveList::NONE);
     const bool activeListChanged = body->activeBodyList != desiredList;
-    if (activeListChanged)
-    {
-        if (auto *oldList = activeListFor(body->activeBodyList))
+    if (activeListChanged) {
+        if (auto* oldList = activeListFor(body->activeBodyList)) {
             membership(*oldList, body, &Rigidbody::activeBodyIndex, false);
+        }
         body->activeBodyList = desiredList;
-        if (auto *newList = activeListFor(desiredList))
+        if (auto* newList = activeListFor(desiredList)) {
             membership(*newList, body, &Rigidbody::activeBodyIndex, true);
+        }
     }
     membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
                awake && (body->hasSupportContact() || !body->getGravity()));
 
-    if (activeListChanged || !live || body->getBodyType() != DYNAMIC)
-    {
-        if (auto *collider = body->getGameObject()->getComponent<Collider>())
-        {
+    if (activeListChanged || !live || body->getBodyType() != DYNAMIC) {
+        if (auto* collider = body->getGameObject()->getComponent<Collider>()) {
             refreshSolverPairs(collider);
         }
     }
 
-    if ((!live || body->getBodyType() != DYNAMIC) && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID)
-    {
+    if ((!live || body->getBodyType() != DYNAMIC) &&
+        body->solverIslandId != ColliderPair::INVALID_ISLAND_ID) {
         detachBodyFromPersistentIsland(body);
     }
 }
 
-void PhysicsManager::reconcileChangedBodies()
-{
+void PhysicsManager::reconcileChangedBodies() {
     // No integration or callback occurs here; participation and affected solver neighbors catch up.
-    for (auto *body : pendingBodyChanges)
-    {
+    for (auto* body : pendingBodyChanges) {
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;
         reconcileBodyParticipation(body);
     }

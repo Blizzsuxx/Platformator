@@ -4,36 +4,34 @@
 
 #include "platformator/collider.h"
 
-class CircleCollider : public Collider
-{
-  public:
-
+class CircleCollider : public Collider {
+   public:
     CircleCollider();
-    CircleCollider(GameObject *gameObject, float radius);
+    CircleCollider(GameObject* gameObject, float radius);
     ~CircleCollider();
-    Component *clone() const override;
+    Component* clone() const override;
 
     float getRadius() const;
     float getRadiusWithoutScale() const;
-    float getPublishedRadius() const noexcept
-    {
+
+    float getPublishedRadius() const noexcept {
         return publishedRadius;
     }
 
     void setRadius(float radius);
 
-  private:
+   private:
     float radius;
     float publishedRadius;
 
-    GridCellRange updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) final;
+    GridCellRange updateColliderGeometry(const Eigen::Vector2f& position, float cellSize) final;
     float computeTightExtent() const noexcept final;
 };
 
-template <> struct ComponentTypeFor<CircleCollider>
-{
+template <>
+struct ComponentTypeFor<CircleCollider> {
     static constexpr ComponentType value = ComponentType::COLLIDER;
 };
 
-void to_json(nlohmann::json &j, const CircleCollider &circleCollider);
-void from_json(const nlohmann::json &j, CircleCollider &circleCollider);
+void to_json(nlohmann::json& j, const CircleCollider& circleCollider);
+void from_json(const nlohmann::json& j, CircleCollider& circleCollider);

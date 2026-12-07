@@ -14,15 +14,13 @@ class Collision;
 class ColliderPair;
 class Grid;
 
-enum class ColliderType : uint8_t
-{
+enum class ColliderType : uint8_t {
     // Serialized shape IDs.
     CircleCollider = 0,
     BoxCollider = 1
 };
 
-enum ColliderFlags : uint8_t
-{
+enum ColliderFlags : uint8_t {
     IS_TRIGGER = 1 << 0,
     IS_REGISTERED_IN_GRID = 1 << 1,
     HAS_NONSTATIC_RIGIDBODY = 1 << 2,
@@ -31,131 +29,129 @@ enum ColliderFlags : uint8_t
     RESPONSE_QUEUED = 1 << 5
 };
 
-class Collider : public Component
-{
+class Collider : public Component {
     friend class GameObject;
     friend class PhysicsManager;
     friend class Rigidbody;
     friend class Grid;
 
-  public:
-    Collider(GameObject *gameObject, ComponentType type, ColliderType colliderType);
+   public:
+    Collider(GameObject* gameObject, ComponentType type, ColliderType colliderType);
     Collider(ComponentType type, ColliderType colliderType);
     ~Collider();
 
-    ColliderType getColliderType() const
-    {
+    ColliderType getColliderType() const {
         return colliderType;
     }
-    Rigidbody *getAttachedRigidbody() const noexcept
-    {
+
+    Rigidbody* getAttachedRigidbody() const noexcept {
         return attachedRigidbody;
     }
 
-    void triggerCollisionEnter(const Collision *collision, Collider *other, double timeDelta) const;
-    void triggerCollisionExit(Collider *other, double timeDelta) const;
+    void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
+    void triggerCollisionExit(Collider* other, double timeDelta) const;
 
-    float getFatMinX() const noexcept
-    {
+    float getFatMinX() const noexcept {
         return fatMinX;
     }
-    float getFatMaxX() const noexcept
-    {
+
+    float getFatMaxX() const noexcept {
         return fatMaxX;
     }
-    float getFatMinY() const noexcept
-    {
+
+    float getFatMinY() const noexcept {
         return fatMinY;
     }
-    float getFatMaxY() const noexcept
-    {
+
+    float getFatMaxY() const noexcept {
         return fatMaxY;
     }
-    float getTightMinX() const noexcept
-    {
+
+    float getTightMinX() const noexcept {
         return tightMinX;
     }
-    float getTightMaxX() const noexcept
-    {
+
+    float getTightMaxX() const noexcept {
         return tightMaxX;
     }
-    float getTightMinY() const noexcept
-    {
+
+    float getTightMinY() const noexcept {
         return tightMinY;
     }
-    float getTightMaxY() const noexcept
-    {
+
+    float getTightMaxY() const noexcept {
         return tightMaxY;
     }
-    bool overlapsTightBounds(float minX, float maxX, float minY, float maxY) const noexcept
-    {
+
+    bool overlapsTightBounds(float minX, float maxX, float minY, float maxY) const noexcept {
         return tightMaxX >= minX && tightMinX <= maxX && tightMaxY >= minY && tightMinY <= maxY;
     }
-    bool overlapsTightBounds(const Collider &other) const noexcept
-    {
-        return overlapsTightBounds(other.tightMinX, other.tightMaxX, other.tightMinY, other.tightMaxY);
+
+    bool overlapsTightBounds(const Collider& other) const noexcept {
+        return overlapsTightBounds(other.tightMinX, other.tightMaxX, other.tightMinY,
+                                   other.tightMaxY);
     }
-    bool overlapsFatBounds(const Collider &other) const noexcept
-    {
+
+    bool overlapsFatBounds(const Collider& other) const noexcept {
         return fatMaxX >= other.fatMinX && fatMinX <= other.fatMaxX && fatMaxY >= other.fatMinY &&
                fatMinY <= other.fatMaxY;
     }
 
-    uint64_t getCollisionGroup() const
-    {
+    uint64_t getCollisionGroup() const {
         return collisionGroup;
     }
+
     void setCollisionGroup(uint64_t collisionGroup);
 
-    uint64_t getCollisionMask() const
-    {
+    uint64_t getCollisionMask() const {
         return collisionMask;
     }
+
     void setCollisionMask(uint64_t collisionMask);
 
-    bool getIsTrigger() const
-    {
+    bool getIsTrigger() const {
         return (flags & IS_TRIGGER) != 0;
     }
+
     void setIsTrigger(bool isTrigger);
 
-    const Eigen::Vector2f &getOffset() const;
-    void setOffset(const Eigen::Vector2f &offset);
+    const Eigen::Vector2f& getOffset() const;
+    void setOffset(const Eigen::Vector2f& offset);
     Eigen::Vector2f getWorldPosition() const;
-    const Eigen::Vector2f &getCachedWorldPosition() const
-    {
+
+    const Eigen::Vector2f& getCachedWorldPosition() const {
         return cachedWorldPosition;
     }
 
-    bool getIsQueuedForSync() const
-    {
-        return getIsRegisteredInPhysicsManager() && (isResponseQueued() || (gridQueueIndex != INVALID_INDEX && dirty));
+    bool getIsQueuedForSync() const {
+        return getIsRegisteredInPhysicsManager() &&
+               (isResponseQueued() || (gridQueueIndex != INVALID_INDEX && dirty));
     }
+
     void scheduleSync();
     void invalidateResponse();
 
     void prepareSync();
 
-    const GridCellRange &getGridCellRange() const
-    {
+    const GridCellRange& getGridCellRange() const {
         return gridCellRange;
     }
+
     GridCellRange computeCellRange(float cellSize) const;
 
-    bool getIsRegisteredInGrid() const
-    {
+    bool getIsRegisteredInGrid() const {
         return (flags & IS_REGISTERED_IN_GRID) != 0;
     }
-    bool getIsRegisteredInPhysicsManager() const
-    {
+
+    bool getIsRegisteredInPhysicsManager() const {
         return physicsManagerIndex != INVALID_INDEX;
     }
-    bool hasNonStaticRigidbody() const noexcept
-    {
+
+    bool hasNonStaticRigidbody() const noexcept {
         return (flags & HAS_NONSTATIC_RIGIDBODY) != 0;
     }
 
-  protected:
+   protected:
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
 
     // Fills bytes 60..63 after Component so CL 1 starts aligned on cachedWorldPosition.
@@ -171,7 +167,7 @@ class Collider : public Component
     float fatMaxX = 0.0f;
     float fatMinY = 0.0f;
     float fatMaxY = 0.0f;
-    Rigidbody *attachedRigidbody = nullptr;
+    Rigidbody* attachedRigidbody = nullptr;
     uint32_t gridQueueIndex = INVALID_INDEX;
     ColliderType colliderType;
     ColliderFlags flags;
@@ -180,29 +176,26 @@ class Collider : public Component
     Eigen::Vector2f offset;
 
     // Cache Line 2+ (bytes 128+): adjacency, cell cache, and cold filter/grid metadata.
-    std::vector<ColliderPair *> adjacentPairs;
+    std::vector<ColliderPair*> adjacentPairs;
     static constexpr uint8_t MAX_CACHED_GRID_CELLS = 4;
-    GridCell *cachedCells[MAX_CACHED_GRID_CELLS] = {};
+    GridCell* cachedCells[MAX_CACHED_GRID_CELLS] = {};
     uint64_t collisionGroup;
     uint64_t collisionMask;
     GridCellRange gridCellRange;
 
-    void setTightBounds(float minX, float maxX, float minY, float maxY) noexcept
-    {
+    void setTightBounds(float minX, float maxX, float minY, float maxY) noexcept {
         tightMinX = minX;
         tightMaxX = maxX;
         tightMinY = minY;
         tightMaxY = maxY;
     }
 
-    void invalidateFatBounds() noexcept
-    {
+    void invalidateFatBounds() noexcept {
         setFlag(FAT_BOUNDS_VALID, false);
         setFlag(BROADPHASE_SYNC_NEEDED, true);
     }
 
-    void copyColliderSettingsTo(Collider &dst) const
-    {
+    void copyColliderSettingsTo(Collider& dst) const {
         dst.setOffset(offset);
         dst.setIsTrigger(getIsTrigger());
         dst.setCollisionGroup(collisionGroup);
@@ -210,47 +203,56 @@ class Collider : public Component
     }
 
     void notifyShapeChanged(bool refreshInertia = true);
-    GridCellRange publishTightBounds(float minX, float maxX, float minY, float maxY, float cellSize);
+    GridCellRange publishTightBounds(float minX, float maxX, float minY, float maxY,
+                                     float cellSize);
 
-    virtual GridCellRange updateColliderGeometry(const Eigen::Vector2f &position, float cellSize) = 0;
+    virtual GridCellRange updateColliderGeometry(const Eigen::Vector2f& position,
+                                                 float cellSize) = 0;
     virtual float computeTightExtent() const noexcept = 0;
 
-  private:
-    enum Dirty : uint8_t
-    {
-        Geometry = 1,
-        Filter = 2
-    };
+   private:
+    enum Dirty : uint8_t { Geometry = 1, Filter = 2 };
 
     static int computeCellIndex(float projection, float cellSize);
-    static GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY, float cellSize);
-    Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen::Vector2f &basePosition) const noexcept;
+    static GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY,
+                                              float cellSize);
+    Eigen::Vector2f computeOffsetWorldPosition(const GameObject* object,
+                                               const Eigen::Vector2f& basePosition) const noexcept;
     void markDirty(Dirty change);
-    void updateAttachedRigidbody(Rigidbody *rb);
-    void setFlag(ColliderFlags bit, bool enabled) noexcept
-    {
+    void updateAttachedRigidbody(Rigidbody* rb);
+
+    void setFlag(ColliderFlags bit, bool enabled) noexcept {
         flags = static_cast<ColliderFlags>(enabled ? (flags | bit) : (flags & ~bit));
     }
-    bool hasFlag(ColliderFlags bit) const noexcept
-    {
+
+    bool hasFlag(ColliderFlags bit) const noexcept {
         return (flags & bit) != 0;
     }
-    bool isFatBoundsValid() const noexcept { return hasFlag(FAT_BOUNDS_VALID); }
-    bool isBroadPhaseSyncNeeded() const noexcept { return hasFlag(BROADPHASE_SYNC_NEEDED); }
-    bool isResponseQueued() const noexcept { return hasFlag(RESPONSE_QUEUED); }
-    void setIsRegisteredInGrid(bool isRegisteredInGrid) noexcept
-    {
+
+    bool isFatBoundsValid() const noexcept {
+        return hasFlag(FAT_BOUNDS_VALID);
+    }
+
+    bool isBroadPhaseSyncNeeded() const noexcept {
+        return hasFlag(BROADPHASE_SYNC_NEEDED);
+    }
+
+    bool isResponseQueued() const noexcept {
+        return hasFlag(RESPONSE_QUEUED);
+    }
+
+    void setIsRegisteredInGrid(bool isRegisteredInGrid) noexcept {
         setFlag(IS_REGISTERED_IN_GRID, isRegisteredInGrid);
     }
-    void setHasNonStaticRigidbody(bool hasNonStatic) noexcept
-    {
+
+    void setHasNonStaticRigidbody(bool hasNonStatic) noexcept {
         setFlag(HAS_NONSTATIC_RIGIDBODY, hasNonStatic);
     }
 
     GridCellRange prepareSyncFromCache(float cellSize);
 };
 
-template <> struct ComponentTypeFor<Collider>
-{
+template <>
+struct ComponentTypeFor<Collider> {
     static constexpr ComponentType value = ComponentType::COLLIDER;
 };

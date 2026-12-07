@@ -1,140 +1,122 @@
 #pragma once
 
+#include <Eigen/Dense>
 #include <cstddef>
 #include <cstdint>
-
-#include <Eigen/Dense>
 #include <json.hpp>
 
 #include "platformator/gameobject.h"
 
-enum BodyType : uint8_t
-{
-    DYNAMIC,
-    STATIC,
-    KINEMATIC
-};
+enum BodyType : uint8_t { DYNAMIC, STATIC, KINEMATIC };
 
-class Rigidbody : public Component
-{
+class Rigidbody : public Component {
     friend class PhysicsManager;
 
-  public:
-
+   public:
     Rigidbody();
-    Rigidbody(GameObject *gameObject);
-    Rigidbody(GameObject *gameObject, BodyType bodyType, bool gravity);
+    Rigidbody(GameObject* gameObject);
+    Rigidbody(GameObject* gameObject, BodyType bodyType, bool gravity);
     ~Rigidbody();
-    Component *clone() const override;
+    Component* clone() const override;
 
-    const Eigen::Vector2f &getVelocity() const
-    {
+    const Eigen::Vector2f& getVelocity() const {
         return velocity;
     }
-    const Eigen::Vector2f &getForce() const
-    {
+
+    const Eigen::Vector2f& getForce() const {
         return force;
     }
 
-    float getMass() const
-    {
+    float getMass() const {
         return mass;
     }
 
-    float getAngularVelocity() const
-    {
+    float getAngularVelocity() const {
         return angularVelocity;
     }
-    float getTorque() const
-    {
+
+    float getTorque() const {
         return torque;
     }
 
     float getMomentOfInertia() const;
-    float getFriction() const
-    {
+
+    float getFriction() const {
         return friction;
     }
-    float getRestitution() const
-    {
+
+    float getRestitution() const {
         return restitution;
     }
 
-    BodyType getBodyType() const
-    {
+    BodyType getBodyType() const {
         return bodyType;
     }
-    bool getGravity() const
-    {
+
+    bool getGravity() const {
         return gravity;
     }
 
-    Rigidbody *setVelocity(const Eigen::Vector2f &velocity);
-    Rigidbody *setForce(const Eigen::Vector2f &force);
-    Rigidbody *addForce(const Eigen::Vector2f &force);
+    Rigidbody* setVelocity(const Eigen::Vector2f& velocity);
+    Rigidbody* setForce(const Eigen::Vector2f& force);
+    Rigidbody* addForce(const Eigen::Vector2f& force);
 
-    Rigidbody *setMass(float mass);
+    Rigidbody* setMass(float mass);
 
-    Rigidbody *setAngularVelocity(float angularVelocity);
-    Rigidbody *setTorque(float torque);
+    Rigidbody* setAngularVelocity(float angularVelocity);
+    Rigidbody* setTorque(float torque);
 
-    Rigidbody *setFriction(float friction);
-    Rigidbody *setRestitution(float restitution);
+    Rigidbody* setFriction(float friction);
+    Rigidbody* setRestitution(float restitution);
 
-    Rigidbody *setBodyType(BodyType bodyType);
-    Rigidbody *setGravity(bool gravity);
+    Rigidbody* setBodyType(BodyType bodyType);
+    Rigidbody* setGravity(bool gravity);
 
-    float getInverseMass() const noexcept
-    {
+    float getInverseMass() const noexcept {
         return inverseMass;
     }
-    float getInverseMomentOfInertia() const noexcept
-    {
+
+    float getInverseMomentOfInertia() const noexcept {
         return inverseMomentOfInertia;
     }
 
-    Rigidbody *addImpulse(const Eigen::Vector2f &impulse);
+    Rigidbody* addImpulse(const Eigen::Vector2f& impulse);
 
-    bool getIsSleeping() const
-    {
+    bool getIsSleeping() const {
         return sleeping;
     }
-    Rigidbody *setIsSleeping(bool sleeping);
-    Rigidbody *wakeUp();
-    bool hasSupportContact() const
-    {
+
+    Rigidbody* setIsSleeping(bool sleeping);
+    Rigidbody* wakeUp();
+
+    bool hasSupportContact() const {
         return supportContactCount > 0;
     }
-    size_t getSupportContactCount() const
-    {
+
+    size_t getSupportContactCount() const {
         return supportContactCount;
     }
-    double getSleepTimer() const
-    {
+
+    double getSleepTimer() const {
         return sleepTimer;
     }
-    Rigidbody *setSleepTimer(double sleepTimer);
 
-    bool getIsRegisteredInPhysicsManager() const
-    {
+    Rigidbody* setSleepTimer(double sleepTimer);
+
+    bool getIsRegisteredInPhysicsManager() const {
         return isRegisteredWithSystems();
     }
 
-    Rigidbody *refreshMomentOfInertiaCache();
-    bool qualifiesAsSupportContact(const Eigen::Vector2f &contactDirection,
-                                   const Eigen::Vector2f &gravityVectorNormalized) const;
+    Rigidbody* refreshMomentOfInertiaCache();
+    bool qualifiesAsSupportContact(const Eigen::Vector2f& contactDirection,
+                                   const Eigen::Vector2f& gravityVectorNormalized) const;
 
-  private:
+   private:
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
     static constexpr uint8_t INTEGRATE_TRANSLATED = 1 << 0;
     static constexpr uint8_t INTEGRATE_ROTATED = 1 << 1;
 
-    enum class ActiveList : uint8_t
-    {
-        NONE = 0,
-        AWAKE_DYNAMIC = 1,
-        MOVING_KINEMATIC = 2
-    };
+    enum class ActiveList : uint8_t { NONE = 0, AWAKE_DYNAMIC = 1, MOVING_KINEMATIC = 2 };
 
     // Fills bytes 60..63 after Component so CL 1 starts aligned on velocity.
     int32_t solverIslandId = -1;
@@ -165,32 +147,31 @@ class Rigidbody : public Component
     int32_t supportDelta = 0;
     uint32_t supportDeltaIndex = INVALID_INDEX;
 
-    bool isInAwakeDynamicList() const noexcept
-    {
+    bool isInAwakeDynamicList() const noexcept {
         return activeBodyList == ActiveList::AWAKE_DYNAMIC;
     }
 
-    bool isAwakeDynamic() const noexcept
-    {
+    bool isAwakeDynamic() const noexcept {
         return bodyType == BodyType::DYNAMIC && !sleeping;
     }
-    bool isMovingKinematic() const noexcept
-    {
+
+    bool isMovingKinematic() const noexcept {
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
+
     void initialize();
-    bool wakeOrIgnore(const Eigen::Vector2f &linear);
+    bool wakeOrIgnore(const Eigen::Vector2f& linear);
     bool wakeOrIgnore(float angular);
     uint8_t integrateLocal(double timeDelta);
     uint8_t integrateDelta(float dx, float dy, float dAngle);
-    void integrateForces(double timeDelta, const Eigen::Vector2f &gravityVector);
+    void integrateForces(double timeDelta, const Eigen::Vector2f& gravityVector);
     void queueParticipationChange();
 };
 
-template <> struct ComponentTypeFor<Rigidbody>
-{
+template <>
+struct ComponentTypeFor<Rigidbody> {
     static constexpr ComponentType value = ComponentType::RIGID_BODY;
 };
 
-void to_json(nlohmann::json &j, const Rigidbody &rigidbody);
-void from_json(const nlohmann::json &j, Rigidbody &rigidbody);
+void to_json(nlohmann::json& j, const Rigidbody& rigidbody);
+void from_json(const nlohmann::json& j, Rigidbody& rigidbody);

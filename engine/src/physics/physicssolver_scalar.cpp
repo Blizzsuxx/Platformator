@@ -1,24 +1,20 @@
-#include "physics/physicsmanager.h"
-
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 
+#include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/solvercontactmath.h"
 
-void PhysicsManager::applyLinearImpulsePair(SolverBodyState &bodyA, SolverBodyState &bodyB, float impX, float impY,
-                                            float wA, float wB) noexcept
-{
-    if (bodyA.inverseMass != 0.0f || bodyA.inverseMomentOfInertia != 0.0f)
-    {
+void PhysicsManager::applyLinearImpulsePair(SolverBodyState& bodyA, SolverBodyState& bodyB,
+                                            float impX, float impY, float wA, float wB) noexcept {
+    if (bodyA.inverseMass != 0.0f || bodyA.inverseMomentOfInertia != 0.0f) {
         bodyA.vx -= bodyA.inverseMass * impX;
         bodyA.vy -= bodyA.inverseMass * impY;
         bodyA.w = wA;
     }
-    if (bodyB.inverseMass != 0.0f || bodyB.inverseMomentOfInertia != 0.0f)
-    {
+    if (bodyB.inverseMass != 0.0f || bodyB.inverseMomentOfInertia != 0.0f) {
         bodyB.vx += bodyB.inverseMass * impX;
         bodyB.vy += bodyB.inverseMass * impY;
         bodyB.w = wB;
@@ -29,21 +25,19 @@ void PhysicsManager::applyLinearImpulsePair(SolverBodyState &bodyA, SolverBodySt
 // Scalar Single-Island Soft-Step Solver
 // ============================================================================
 
-void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const SoftStepParams &params,
-                                           IslandSolverScratch &solverScratch)
-{
-    auto &local = solverScratch.constraints;
-    auto &buf = solverScratch.bodies;
+void PhysicsManager::solvePersistentIsland(const PersistentIsland& island,
+                                           const SoftStepParams& params,
+                                           IslandSolverScratch& solverScratch) {
+    auto& local = solverScratch.constraints;
+    auto& buf = solverScratch.bodies;
     local.clear();
     local.reserve(island.contacts.size());
     buf.reset(island.bodies.size(), island.bodies.size(), false);
 
     bool anyRestitution = false;
-    for (ColliderPair *pair : island.contacts)
-    {
+    for (ColliderPair* pair : island.contacts) {
         SolverContactPair contact;
-        if (!extractSolverContactPair(pair, contact))
-        {
+        if (!extractSolverContactPair(pair, contact)) {
             continue;
         }
         const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, 0, false);
@@ -51,16 +45,15 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
         assert(idxA != UNMAPPED_SOLVER_BODY && idxB != UNMAPPED_SOLVER_BODY);
         local.emplace_back();
         anyRestitution |= prepareSolverConstraint(
-            SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB}, buf.states.data(),
-            buf.forces.data(), params, local.back());
+            SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB},
+            buf.states.data(), buf.forces.data(), params, local.back());
     }
 
-    if (local.empty())
-    {
+    if (local.empty()) {
         return;
     }
 
-    auto &bodies = buf.states;
+    auto& bodies = buf.states;
     const size_t bodyCount = bodies.size();
     const float h = params.h;
 
@@ -68,28 +61,27 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
         params, anyRestitution,
         [&] { integrateSolverVelocities(bodies.data(), buf.forces.data(), 1, bodyCount, h); },
         [&] {
-            for (const SolverConstraint &constraint : local)
-            {
-                applyWarmStart(constraint, bodies[constraint.bodyIndexA], bodies[constraint.bodyIndexB]);
+            for (const SolverConstraint& constraint : local) {
+                applyWarmStart(constraint, bodies[constraint.bodyIndexA],
+                               bodies[constraint.bodyIndexB]);
             }
         },
         [&](auto useBias) {
-            for (SolverConstraint &constraint : local)
-            {
-                solveConstraintSoft<decltype(useBias)::value>(constraint, bodies[constraint.bodyIndexA],
-                                                              bodies[constraint.bodyIndexB], params);
+            for (SolverConstraint& constraint : local) {
+                solveConstraintSoft<decltype(useBias)::value>(
+                    constraint, bodies[constraint.bodyIndexA], bodies[constraint.bodyIndexB],
+                    params);
             }
         },
         [&] { integrateSolverPositions(bodies.data(), 1, bodyCount, h); },
         [&] {
-            for (const SolverConstraint &constraint : local)
-            {
-                applyRestitutionSoft(constraint, bodies[constraint.bodyIndexA], bodies[constraint.bodyIndexB], params);
+            for (const SolverConstraint& constraint : local) {
+                applyRestitutionSoft(constraint, bodies[constraint.bodyIndexA],
+                                     bodies[constraint.bodyIndexB], params);
             }
         });
 
-    for (const SolverConstraint &constraint : local)
-    {
+    for (const SolverConstraint& constraint : local) {
         storeConstraintImpulses(constraint);
     }
     commitWritableBodies(buf.writable, bodies);
@@ -99,16 +91,17 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
 // Constraint Pre-Step & Scalar Soft-Step Kernels
 // ============================================================================
 
-bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
-                                             const SolverBodyForce *bodyForces, const SoftStepParams &params,
-                                             SolverConstraint &outConstraint) noexcept
-{
-    Collision *collision = job.collision;
-    const Rigidbody *rbA = job.rbA;
-    const Rigidbody *rbB = job.rbB;
+bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob& job,
+                                             const SolverBodyState* bodies,
+                                             const SolverBodyForce* bodyForces,
+                                             const SoftStepParams& params,
+                                             SolverConstraint& outConstraint) noexcept {
+    Collision* collision = job.collision;
+    const Rigidbody* rbA = job.rbA;
+    const Rigidbody* rbB = job.rbB;
 
-    const SolverBodyState &bA = bodies[job.bodyIndexA];
-    const SolverBodyState &bB = bodies[job.bodyIndexB];
+    const SolverBodyState& bA = bodies[job.bodyIndexA];
+    const SolverBodyState& bB = bodies[job.bodyIndexB];
     const bool activeA = job.bodyIndexA != STATIC_SOLVER_BODY_SLOT;
     const bool activeB = job.bodyIndexB != STATIC_SOLVER_BODY_SLOT;
     const float invMassA = bA.inverseMass;
@@ -116,14 +109,16 @@ bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
     const float invInertiaA = bA.inverseMomentOfInertia;
     const float invInertiaB = bB.inverseMomentOfInertia;
 
-    const Eigen::Vector2f positionA = activeA ? rbA->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
-    const Eigen::Vector2f positionB = activeB ? rbB->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f positionA =
+        activeA ? rbA->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f positionB =
+        activeB ? rbB->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
 
-    const Eigen::Vector2f &normal = collision->getNormal();
+    const Eigen::Vector2f& normal = collision->getNormal();
     const float nX = normal.x();
     const float nY = normal.y();
     const float inverseMassSum = invMassA + invMassB;
-    ClipPointsWithData &contactPoints = collision->getContactPoints();
+    ClipPointsWithData& contactPoints = collision->getContactPoints();
     const uint8_t pointCount = static_cast<uint8_t>(std::min<size_t>(contactPoints.count, 2));
 
     const auto material = platformator_detail::mixContactMaterial(
@@ -138,16 +133,14 @@ bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
     outConstraint.pointCount = pointCount;
 
     platformator_detail::PredictedContactVelocity predicted{0.0f, 0.0f, 0.0f};
-    if (material.restitution > 0.0f)
-    {
-        predicted = platformator_detail::predictContactVelocity(bA, bodyForces[job.bodyIndexA], bB,
-                                                                bodyForces[job.bodyIndexB], nX, nY, params.h);
+    if (material.restitution > 0.0f) {
+        predicted = platformator_detail::predictContactVelocity(
+            bA, bodyForces[job.bodyIndexA], bB, bodyForces[job.bodyIndexB], nX, nY, params.h);
     }
 
     bool hasActiveRestitution = false;
-    for (uint8_t i = 0; i < pointCount; ++i)
-    {
-        const ClipPointWithData &cp = contactPoints.points[i];
+    for (uint8_t i = 0; i < pointCount; ++i) {
+        const ClipPointWithData& cp = contactPoints.points[i];
         const float px = cp.point.point.x();
         const float py = cp.point.point.y();
         const float rAx = activeA ? (px - positionA.x()) : 0.0f;
@@ -169,13 +162,12 @@ bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
         outConstraint.massTangent[i] = kTangent > 0.0f ? 1.0f / kTangent : 0.0f;
 
         outConstraint.baseSeparation[i] = cp.separation;
-        const float relVel =
-            material.restitution > 0.0f
-                ? platformator_detail::contactPointNormalVelocity(predicted.dvN, predicted.wA, predicted.wB, rnA, rnB)
-                : 0.0f;
+        const float relVel = material.restitution > 0.0f
+                                 ? platformator_detail::contactPointNormalVelocity(
+                                       predicted.dvN, predicted.wA, predicted.wB, rnA, rnB)
+                                 : 0.0f;
         outConstraint.relativeVelocity[i] = relVel;
-        if (material.restitution > 0.0f && relVel < -params.restitutionThreshold)
-        {
+        if (material.restitution > 0.0f && relVel < -params.restitutionThreshold) {
             hasActiveRestitution = true;
         }
         outConstraint.accumulatedNormalImpulse[i] = cp.accumulatedNormalImpulse;
@@ -184,15 +176,13 @@ bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob &job, const 
     return hasActiveRestitution;
 }
 
-void PhysicsManager::applyWarmStart(const SolverConstraint &constraint, SolverBodyState &bodyA,
-                                    SolverBodyState &bodyB) noexcept
-{
+void PhysicsManager::applyWarmStart(const SolverConstraint& constraint, SolverBodyState& bodyA,
+                                    SolverBodyState& bodyB) noexcept {
     float sumN = 0.0f;
     float sumT = 0.0f;
     float angA = 0.0f;
     float angB = 0.0f;
-    for (uint8_t i = 0; i < constraint.pointCount; ++i)
-    {
+    for (uint8_t i = 0; i < constraint.pointCount; ++i) {
         const float aN = constraint.accumulatedNormalImpulse[i];
         const float aT = constraint.accumulatedTangentImpulse[i];
         sumN += aN;
@@ -210,9 +200,9 @@ void PhysicsManager::applyWarmStart(const SolverConstraint &constraint, SolverBo
 }
 
 template <bool UseBias>
-void PhysicsManager::solveConstraintSoft(SolverConstraint &constraint, SolverBodyState &bodyA, SolverBodyState &bodyB,
-                                         const SoftStepParams &params) noexcept
-{
+void PhysicsManager::solveConstraintSoft(SolverConstraint& constraint, SolverBodyState& bodyA,
+                                         SolverBodyState& bodyB,
+                                         const SoftStepParams& params) noexcept {
     const float invMassA = bodyA.inverseMass;
     const float invInertiaA = bodyA.inverseMomentOfInertia;
     const float invMassB = bodyB.inverseMass;
@@ -228,38 +218,31 @@ void PhysicsManager::solveConstraintSoft(SolverConstraint &constraint, SolverBod
     float wA = bodyA.w;
     float wB = bodyB.w;
     float dpN = 0.0f;
-    if constexpr (UseBias)
-    {
+    if constexpr (UseBias) {
         dpN = (bodyB.dpX - bodyA.dpX) * nX + (bodyB.dpY - bodyA.dpY) * nY;
     }
 
     float totalN = 0.0f;
     float totalT = 0.0f;
-    for (uint8_t i = 0; i < constraint.pointCount; ++i)
-    {
+    for (uint8_t i = 0; i < constraint.pointCount; ++i) {
         const float rnA = constraint.rnA[i];
         const float rnB = constraint.rnB[i];
         const float vn = dvN + wB * rnB - wA * rnA;
 
         float normalImpulse = 0.0f;
-        if constexpr (UseBias)
-        {
-            const float sep = constraint.baseSeparation[i] + dpN + bodyB.dAngle * rnB - bodyA.dAngle * rnA;
+        if constexpr (UseBias) {
+            const float sep =
+                constraint.baseSeparation[i] + dpN + bodyB.dAngle * rnB - bodyA.dAngle * rnA;
             float bias = 0.0f;
-            if (sep > 0.0f)
-            {
+            if (sep > 0.0f) {
                 bias = sep * params.invH;
-            }
-            else
-            {
+            } else {
                 const float penDepth = std::min(0.0f, sep + params.slop);
                 bias = std::max(params.biasRate * penDepth, params.negMaxPushSpeed);
             }
             normalImpulse = -constraint.massNormal[i] * params.massScale * (vn + bias) -
                             params.impulseScale * constraint.accumulatedNormalImpulse[i];
-        }
-        else
-        {
+        } else {
             (void)params;
             normalImpulse = -constraint.massNormal[i] * vn;
         }
@@ -294,17 +277,18 @@ void PhysicsManager::solveConstraintSoft(SolverConstraint &constraint, SolverBod
     applyLinearImpulsePair(bodyA, bodyB, impX, impY, wA, wB);
 }
 
-template void PhysicsManager::solveConstraintSoft<true>(SolverConstraint &, SolverBodyState &, SolverBodyState &,
-                                                        const SoftStepParams &) noexcept;
-template void PhysicsManager::solveConstraintSoft<false>(SolverConstraint &, SolverBodyState &, SolverBodyState &,
-                                                         const SoftStepParams &) noexcept;
+template void PhysicsManager::solveConstraintSoft<true>(SolverConstraint&, SolverBodyState&,
+                                                        SolverBodyState&,
+                                                        const SoftStepParams&) noexcept;
+template void PhysicsManager::solveConstraintSoft<false>(SolverConstraint&, SolverBodyState&,
+                                                         SolverBodyState&,
+                                                         const SoftStepParams&) noexcept;
 
-void PhysicsManager::applyRestitutionSoft(const SolverConstraint &constraint, SolverBodyState &bodyA,
-                                          SolverBodyState &bodyB, const SoftStepParams &params) noexcept
-{
+void PhysicsManager::applyRestitutionSoft(const SolverConstraint& constraint,
+                                          SolverBodyState& bodyA, SolverBodyState& bodyB,
+                                          const SoftStepParams& params) noexcept {
     const float restitution = constraint.solverRestitution;
-    if (restitution <= 0.0f)
-    {
+    if (restitution <= 0.0f) {
         return;
     }
 
@@ -322,19 +306,17 @@ void PhysicsManager::applyRestitutionSoft(const SolverConstraint &constraint, So
     float totalN = 0.0f;
     bool changed = false;
 
-    for (uint8_t i = 0; i < constraint.pointCount; ++i)
-    {
+    for (uint8_t i = 0; i < constraint.pointCount; ++i) {
         const float relVel = constraint.relativeVelocity[i];
-        if (relVel >= -params.restitutionThreshold)
-        {
+        if (relVel >= -params.restitutionThreshold) {
             continue;
         }
         const float rnA = constraint.rnA[i];
         const float rnB = constraint.rnB[i];
         const float vn = dvN + wB * rnB - wA * rnA;
-        const float applied = std::max(constraint.massNormal[i] * (-restitution * relVel - vn), 0.0f);
-        if (applied <= 0.0f)
-        {
+        const float applied =
+            std::max(constraint.massNormal[i] * (-restitution * relVel - vn), 0.0f);
+        if (applied <= 0.0f) {
             continue;
         }
         totalN += applied;
@@ -344,8 +326,7 @@ void PhysicsManager::applyRestitutionSoft(const SolverConstraint &constraint, So
         changed = true;
     }
 
-    if (!changed)
-    {
+    if (!changed) {
         return;
     }
     const float impX = totalN * nX;
@@ -353,11 +334,9 @@ void PhysicsManager::applyRestitutionSoft(const SolverConstraint &constraint, So
     applyLinearImpulsePair(bodyA, bodyB, impX, impY, wA, wB);
 }
 
-void PhysicsManager::storeConstraintImpulses(const SolverConstraint &constraint) noexcept
-{
-    ClipPointsWithData &contactPoints = *constraint.contactPoints;
-    for (uint8_t i = 0; i < constraint.pointCount; ++i)
-    {
+void PhysicsManager::storeConstraintImpulses(const SolverConstraint& constraint) noexcept {
+    ClipPointsWithData& contactPoints = *constraint.contactPoints;
+    for (uint8_t i = 0; i < constraint.pointCount; ++i) {
         contactPoints.points[i].accumulatedNormalImpulse = constraint.accumulatedNormalImpulse[i];
         contactPoints.points[i].accumulatedTangentImpulse = constraint.accumulatedTangentImpulse[i];
     }

@@ -1,53 +1,59 @@
 #pragma once
 
-#include "physics/broadphase/aabb.h"
-#include "platformator/gridtypes.h"
 #include <cassert>
 #include <cstdint>
 #include <vector>
 
+#include "physics/broadphase/aabb.h"
+#include "platformator/gridtypes.h"
+
 class Grid;
 
-struct GridCellPendingOps
-{
-    std::vector<Collider *> collidersToAdd;
-    std::vector<Collider *> collidersToRemove;
-    std::vector<Collider *> collidersToSync;
+struct GridCellPendingOps {
+    std::vector<Collider*> collidersToAdd;
+    std::vector<Collider*> collidersToRemove;
+    std::vector<Collider*> collidersToSync;
 
-    void clear() noexcept
-    {
+    void clear() noexcept {
         collidersToAdd.clear();
         collidersToRemove.clear();
         collidersToSync.clear();
     }
 };
 
-class GridCell
-{
+class GridCell {
     friend class Grid;
     friend class FlatCellMap;
 
-  public:
+   public:
     static constexpr uint32_t INVALID_OP_INDEX = UINT32_MAX;
 
-    GridCell(GridCellKey key, Grid *owner);
+    GridCell(GridCellKey key, Grid* owner);
     ~GridCell();
-    GridCell(const GridCell &) = delete;
-    GridCell &operator=(const GridCell &) = delete;
-    GridCell(GridCell &&) = delete;
-    GridCell &operator=(GridCell &&) = delete;
+    GridCell(const GridCell&) = delete;
+    GridCell& operator=(const GridCell&) = delete;
+    GridCell(GridCell&&) = delete;
+    GridCell& operator=(GridCell&&) = delete;
 
-    AABB *getAABB() noexcept { return &aabb; }
-    const AABB *getAABB() const noexcept { return &aabb; }
-    const GridCellKey &getCellKey() const noexcept { return key; }
+    AABB* getAABB() noexcept {
+        return &aabb;
+    }
 
-  private:
-    void resetKey(GridCellKey newKey) noexcept
-    {
+    const AABB* getAABB() const noexcept {
+        return &aabb;
+    }
+
+    const GridCellKey& getCellKey() const noexcept {
+        return key;
+    }
+
+   private:
+    void resetKey(GridCellKey newKey) noexcept {
         assert(pendingOpIndex == INVALID_OP_INDEX && !queuedForEmpty);
         key = newKey;
     }
-    void flushPendingOperations(GridCellPendingOps &ops, AABB::BatchScratch &batchScratch);
+
+    void flushPendingOperations(GridCellPendingOps& ops, AABB::BatchScratch& batchScratch);
 
     AABB aabb;
     GridCellKey key;

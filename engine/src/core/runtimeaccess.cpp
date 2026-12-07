@@ -6,61 +6,49 @@
 #include "core/gamemanager.h"
 #include "platformator/runtime.h"
 
-namespace platformator_detail
-{
-PathManager &RuntimeAccess::pathManager()
-{
+namespace platformator_detail {
+PathManager& RuntimeAccess::pathManager() {
     return *runtime().paths;
 }
 
-platformator::Runtime &RuntimeAccess::runtime()
-{
+platformator::Runtime& RuntimeAccess::runtime() {
     return platformator::Runtime::current();
 }
 
-GameManager &RuntimeAccess::gameManager()
-{
-    auto *active = platformator::Runtime::tryGetCurrent();
-    if (active == nullptr || active->gameManager == nullptr)
-    {
+GameManager& RuntimeAccess::gameManager() {
+    auto* active = platformator::Runtime::tryGetCurrent();
+    if (active == nullptr || active->gameManager == nullptr) {
         throw std::logic_error("Platformator runtime is not active.");
     }
 
     return active->getGameManager();
 }
 
-PhysicsManager *RuntimeAccess::physicsManager()
-{
+PhysicsManager* RuntimeAccess::physicsManager() {
     return gameManager().getPhysicsManager();
 }
 
-SDLWindow *RuntimeAccess::window()
-{
+SDLWindow* RuntimeAccess::window() {
     return gameManager().getWindow();
 }
 
-AudioManager *RuntimeAccess::audioManager()
-{
+AudioManager* RuntimeAccess::audioManager() {
     return gameManager().getAudioManager();
 }
 
-void RuntimeAccess::freeTexture(TextureWrapper *textureWrapper)
-{
+void RuntimeAccess::freeTexture(TextureWrapper* textureWrapper) {
     gameManager().assetStore().freeTexture(textureWrapper);
 }
 
-void RuntimeAccess::freeAudio(AudioWrapper *audioWrapper)
-{
+void RuntimeAccess::freeAudio(AudioWrapper* audioWrapper) {
     gameManager().assetStore().freeAudio(audioWrapper);
 }
 
-void RuntimeAccess::freeAnimationClip(AnimationClip *animationClip)
-{
+void RuntimeAccess::freeAnimationClip(AnimationClip* animationClip) {
     gameManager().assetStore().freeAnimationClip(animationClip);
 }
 
-void RuntimeAccess::freeTemplate(Template *tpl)
-{
+void RuntimeAccess::freeTemplate(Template* tpl) {
     gameManager().assetStore().freeTemplate(tpl);
 }
-} // namespace platformator_detail
+}  // namespace platformator_detail

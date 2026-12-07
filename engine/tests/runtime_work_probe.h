@@ -1,27 +1,24 @@
 #pragma once
 
+#include <SDL3/SDL.h>
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-#include <SDL3/SDL.h>
-
 class Sprite;
 
-namespace platformator_test
-{
-struct SpriteIdentity
-{
+namespace platformator_test {
+struct SpriteIdentity {
     size_t slot = 0;
     uint32_t generation = 0;
 
-    bool operator==(const SpriteIdentity &) const = default;
+    bool operator==(const SpriteIdentity&) const = default;
 };
 
 // Main-thread reductions only. Instrumented test builds opt in explicitly.
-struct WorkCounters
-{
+struct WorkCounters {
     size_t positionReadVisits = 0;
     size_t immediatePositionRefreshVisits = 0;
     size_t colliderSyncRequests = 0;
@@ -56,96 +53,91 @@ struct WorkCounters
     size_t solverDeltaSlotsInitialized = 0;
     size_t gridSizingSampleVisits = 0;
 };
+
 inline WorkCounters work;
 
-struct RenderObservation
-{
-    using IdentityResolver = bool (*)(const Sprite *, SpriteIdentity &, void *);
-    using BeforePresentCallback = void (*)(SDL_Renderer *, int, int, void *);
+struct RenderObservation {
+    using IdentityResolver = bool (*)(const Sprite*, SpriteIdentity&, void*);
+    using BeforePresentCallback = void (*)(SDL_Renderer*, int, int, void*);
 
-    void *identityContext = nullptr;
+    void* identityContext = nullptr;
     IdentityResolver resolveIdentity = nullptr;
-    std::vector<SpriteIdentity> *submissions = nullptr;
+    std::vector<SpriteIdentity>* submissions = nullptr;
     size_t unresolvedSprites = 0;
     size_t submissionOverflows = 0;
-    void *readbackContext = nullptr;
+    void* readbackContext = nullptr;
     BeforePresentCallback beforePresent = nullptr;
 };
 
-inline RenderObservation *activeRenderObservation = nullptr;
+inline RenderObservation* activeRenderObservation = nullptr;
 
-class ScopedRenderObservation
-{
-  public:
-    explicit ScopedRenderObservation(RenderObservation &observation)
-        : previous_(activeRenderObservation)
-    {
+class ScopedRenderObservation {
+   public:
+    explicit ScopedRenderObservation(RenderObservation& observation)
+        : previous_(activeRenderObservation) {
         activeRenderObservation = &observation;
-        if (observation.submissions != nullptr)
-        {
+        if (observation.submissions != nullptr) {
             observation.submissions->clear();
         }
         observation.unresolvedSprites = 0;
         observation.submissionOverflows = 0;
     }
 
-    ScopedRenderObservation(const ScopedRenderObservation &) = delete;
-    ScopedRenderObservation &operator=(const ScopedRenderObservation &) = delete;
+    ScopedRenderObservation(const ScopedRenderObservation&) = delete;
+    ScopedRenderObservation& operator=(const ScopedRenderObservation&) = delete;
 
-    ~ScopedRenderObservation()
-    {
+    ~ScopedRenderObservation() {
         activeRenderObservation = previous_;
     }
 
-  private:
-    RenderObservation *previous_;
+   private:
+    RenderObservation* previous_;
 };
 
-inline void observeSpriteSubmission(const Sprite *sprite)
-{
+inline void observeSpriteSubmission(const Sprite* sprite) {
     ++work.renderSubmittedSprites;
-    RenderObservation *observation = activeRenderObservation;
-    if (observation == nullptr || observation->submissions == nullptr || observation->resolveIdentity == nullptr)
-    {
+    RenderObservation* observation = activeRenderObservation;
+    if (observation == nullptr || observation->submissions == nullptr ||
+        observation->resolveIdentity == nullptr) {
         return;
     }
 
     SpriteIdentity identity;
-    if (!observation->resolveIdentity(sprite, identity, observation->identityContext))
-    {
+    if (!observation->resolveIdentity(sprite, identity, observation->identityContext)) {
         ++observation->unresolvedSprites;
         return;
     }
 
-    auto &submissions = *observation->submissions;
-    if (submissions.size() == submissions.capacity())
-    {
+    auto& submissions = *observation->submissions;
+    if (submissions.size() == submissions.capacity()) {
         ++observation->submissionOverflows;
         return;
     }
     submissions.push_back(identity);
 }
 
-inline void observeBeforePresent(SDL_Renderer *renderer, int width, int height)
-{
-    RenderObservation *observation = activeRenderObservation;
-    if (observation != nullptr && observation->beforePresent != nullptr)
-    {
+inline void observeBeforePresent(SDL_Renderer* renderer, int width, int height) {
+    RenderObservation* observation = activeRenderObservation;
+    if (observation != nullptr && observation->beforePresent != nullptr) {
         ++work.renderReadbackCallbacks;
         observation->beforePresent(renderer, width, height, observation->readbackContext);
     }
 }
-} // namespace platformator_test
+}  // namespace platformator_test
 
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-#define PLATFORMATOR_WORK_ADD(field, count) \
-    (::std::atomic_ref<size_t>(::platformator_test::work.field).fetch_add((count), ::std::memory_order_relaxed))
-#define PLATFORMATOR_WORK_SET(field, value) \
-    (::std::atomic_ref<size_t>(::platformator_test::work.field).store((value), ::std::memory_order_relaxed))
+#define PLATFORMATOR_WORK_ADD(field, count)                     \
+    (::std::atomic_ref<size_t>(::platformator_test::work.field) \
+         .fetch_add((count), ::std::memory_order_relaxed))
+#define PLATFORMATOR_WORK_SET(field, value)                     \
+    (::std::atomic_ref<size_t>(::platformator_test::work.field) \
+         .store((value), ::std::memory_order_relaxed))
 #define PLATFORMATOR_RENDER_VIEW_PREPARED() (++::platformator_test::work.renderViewPreparations)
-#define PLATFORMATOR_RENDER_ELIGIBILITY_CHECK() (++::platformator_test::work.renderEligibilityChecks)
+#define PLATFORMATOR_RENDER_ELIGIBILITY_CHECK() \
+    (++::platformator_test::work.renderEligibilityChecks)
 #define PLATFORMATOR_RENDER_VISIBILITY_CHECK() (++::platformator_test::work.renderVisibilityChecks)
-#define PLATFORMATOR_RENDER_SUBMISSION(sprite) (::platformator_test::observeSpriteSubmission(sprite))
+#define PLATFORMATOR_RENDER_SUBMISSION(sprite) \
+    (::platformator_test::observeSpriteSubmission(sprite))
 #define PLATFORMATOR_RENDER_BEFORE_PRESENT(renderer, width, height) \
     (::platformator_test::observeBeforePresent(renderer, width, height))
 #define PLATFORMATOR_RENDER_CULLING_ADD(field, count) (::platformator_test::work.field += (count))

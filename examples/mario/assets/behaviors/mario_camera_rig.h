@@ -8,27 +8,21 @@
 
 class Camera;
 
-namespace mario
-{
-    class MarioPlayer;
+namespace mario {
+class MarioPlayer;
 
-    class MarioCameraRig : public Behavior
-    {
-    public:
-        MarioCameraRig();
+class MarioCameraRig : public Behavior {
+   public:
+    MarioCameraRig();
 
-        void lateUpdate(double timeDelta) override;
+    void lateUpdate(double timeDelta) override;
 
-    private:
-        ObjectReference<Camera> camera;
-        ObjectReference<GameObject> target;
-        float cameraLead;
+   private:
+    ObjectReference<Camera> camera;
+    ObjectReference<GameObject> target;
+    float cameraLead;
 
-        SERIALIZABLE_SCRIPT(
-            MarioCameraRig,
-            camera,
-            target,
-            cameraLead);
-    };
+    SERIALIZABLE_SCRIPT(MarioCameraRig, camera, target, cameraLead);
+};
 
-} // namespace mario
+}  // namespace mario

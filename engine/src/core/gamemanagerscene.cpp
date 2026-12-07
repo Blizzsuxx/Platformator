@@ -1,11 +1,10 @@
-#include "core/gamemanager.h"
-
 #include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
 
 #include "benchmark/benchmark.h"
+#include "core/gamemanager.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
 #include "platformator/scene.h"
@@ -13,8 +12,7 @@
 #include "platformator/template.h"
 #include "scene/scenebuilder.h"
 
-void GameManager::loadTemplateDocument(Template &tpl, const nlohmann::json &document)
-{
+void GameManager::loadTemplateDocument(Template& tpl, const nlohmann::json& document) {
     tpl.loadFromJsonDocument(document, *this);
 }
 
@@ -22,100 +20,87 @@ void GameManager::loadTemplateDocument(Template &tpl, const nlohmann::json &docu
 // Scene & Object Management
 // ============================================================================
 
-void GameManager::loadScene(const Scene &scene)
-{
+void GameManager::loadScene(const Scene& scene) {
     requestScene(scene.filePath);
-    if (isIdle())
-    {
+    if (isIdle()) {
         commitMutations();
     }
 }
 
-std::vector<GameObject *> GameManager::collectRootObjects() const
-{
-    std::vector<GameObject *> rootObjects;
+std::vector<GameObject*> GameManager::collectRootObjects() const {
+    std::vector<GameObject*> rootObjects;
     rootObjects.reserve(gameObjects.size());
-    for (GameObject *gameObject : gameObjects)
-    {
-        if (gameObject->getParent() == nullptr)
-        {
+    for (GameObject* gameObject : gameObjects) {
+        if (gameObject->getParent() == nullptr) {
             rootObjects.push_back(gameObject);
         }
     }
     return rootObjects;
 }
 
-std::filesystem::path GameManager::saveScene(const Scene &scene, const std::vector<GameObject *> *roots)
-{
+std::filesystem::path GameManager::saveScene(const Scene& scene,
+                                             const std::vector<GameObject*>* roots) {
     assertCanMutate();
-    if (!isIdle())
-    {
+    if (!isIdle()) {
         throw std::logic_error("Scene save requires an idle runtime");
     }
-    if (scene.filePath.empty())
-    {
+    if (scene.filePath.empty()) {
         throw std::invalid_argument("Scene save path is empty");
     }
     PhaseGuard saving(*this, Phase::Saving);
     return roots ? scene.writeScene(*roots) : scene.writeScene(collectRootObjects());
 }
 
-void GameManager::clearObjects()
-{
+void GameManager::clearObjects() {
     requestScene(std::nullopt);
-    if (isIdle())
-    {
+    if (isIdle()) {
         commitMutations();
     }
 }
 
-void GameManager::requestScene(std::optional<std::string> path)
-{
+void GameManager::requestScene(std::optional<std::string> path) {
     assertCanMutate();
-    if (path && path->empty())
-    {
+    if (path && path->empty()) {
         throw std::invalid_argument("Scene path is empty");
     }
     pendingSceneRequest = SceneRequest{std::move(path)};
 }
 
-void GameManager::silenceComponent(Component *component)
-{
+void GameManager::silenceComponent(Component* component) {
     component->callbackEligible = false;
     component->reconcileQueued = false;
     component->systemsRegistered = false;
-    if (component->getType() == ComponentType::AUDIO)
-    {
-        static_cast<Audio *>(component)->stop();
+    if (component->getType() == ComponentType::AUDIO) {
+        static_cast<Audio*>(component)->stop();
     }
 }
 
-void GameManager::silenceObjectComponents(GameObject *object, bool retire)
-{
-    for (Component *component : object->components)
-    {
-        if (!component)
+void GameManager::silenceObjectComponents(GameObject* object, bool retire) {
+    for (Component* component : object->components) {
+        if (!component) {
             continue;
-        if (retire)
+        }
+        if (retire) {
             registry.retire(*component);
+        }
         silenceComponent(component);
     }
 }
 
-void GameManager::clearAllSceneObjects(std::exception_ptr &error)
-{
+void GameManager::clearAllSceneObjects(std::exception_ptr& error) {
     // Bulk whole-scene teardown: zero live survivors exist, so skip per-collider
     // broadphase removal, exit-event sorting, and per-sprite culling updates.
-    for (Component *component : retiredComponents)
+    for (Component* component : retiredComponents) {
         silenceComponent(component);
-    for (GameObject *object : gameObjectsToDelete)
+    }
+    for (GameObject* object : gameObjectsToDelete) {
         silenceObjectComponents(object, false);
+    }
 
     // Swap out gameObjects without allocating so shutdown/destructor teardown stays noexcept.
-    std::vector<GameObject *> clearingObjects;
+    std::vector<GameObject*> clearingObjects;
     clearingObjects.swap(gameObjects);
-    for (GameObject *object : clearingObjects)
-    {
+    for (GameObject* object : clearingObjects) {
         registry.retire(*object);
         object->setGameManagerIteratorIndex(SIZE_MAX);
         object->transformQueueIndex = SIZE_MAX;
@@ -129,11 +114,10 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
     updateScripts.clear();
     lateUpdateScripts.clear();
     animatorComponents.clear();
-    // Clear pendingStartIndex before drainRetirements() because onDestroy() calls cancelScriptStart().
-    for (ScriptComponent *script : pendingStartScripts)
-    {
-        if (script)
-        {
+    // Clear pendingStartIndex before drainRetirements() because onDestroy() calls
+    // cancelScriptStart().
+    for (ScriptComponent* script : pendingStartScripts) {
+        if (script) {
             script->pendingStartIndex = ScriptComponent::INVALID_LIST_INDEX;
         }
     }
@@ -144,39 +128,33 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
     drainRetirements(error, &clearingObjects);
 }
 
-void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid)
-{
+void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid) {
     PLATFORMATOR_BENCH_SCOPE(SceneTransition);
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
 
     std::unique_ptr<SceneBuildContext> prepared;
-    if (selected.path)
-    {
+    if (selected.path) {
         PhaseGuard preparePhase(*this, Phase::PreparingScene);
-        try
-        {
+        try {
             auto candidate = std::make_unique<SceneBuildContext>(*this);
             candidate->prepare(*selected.path);
             reconciliations.reserve(candidate->componentCount);
             animatorComponents.reserve(candidate->animatorCount);
             prepared = std::move(candidate);
-        }
-        catch (...)
-        {
+        } catch (...) {
             error = std::current_exception();
         }
     }
 
     const bool clearing = !selected.path;
-    if (!clearing && !prepared)
-    {
-        // Preparation failed: preserve the current scene, but still drain ordinary mutations/retirements.
-        // Any scene request queued by exit callbacks during retirement commits on the following step.
+    if (!clearing && !prepared) {
+        // Preparation failed: preserve the current scene, but still drain ordinary
+        // mutations/retirements. Any scene request queued by exit callbacks during retirement
+        // commits on the following step.
         reconcilePending(error, flushGrid);
         drainRetirements(error);
-        if (error)
-        {
+        if (error) {
             std::rethrow_exception(error);
         }
         return;
@@ -184,26 +162,21 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid)
 
     clearAllSceneObjects(error);
 
-    if (clearing)
-    {
+    if (clearing) {
         nextFileId = 0;
         currentSceneFilePath.clear();
     }
 
-    if (prepared)
-    {
+    if (prepared) {
         gameObjects.swap(prepared->objects);
         idToObjectMap.swap(prepared->ids);
         nextFileId = prepared->nextFileId;
-        for (size_t i = 0; i < gameObjects.size(); ++i)
-        {
-            auto *object = gameObjects[i];
+        for (size_t i = 0; i < gameObjects.size(); ++i) {
+            auto* object = gameObjects[i];
             registry.publish(*object);
             object->setGameManagerIteratorIndex(i);
-            for (auto *component : object->components)
-            {
-                if (component)
-                {
+            for (auto* component : object->components) {
+                if (component) {
                     registry.publish(*component);
                     queueReconciliation(component);
                 }
@@ -212,16 +185,13 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid)
         currentSceneFilePath = std::move(prepared->path);
         reconcilePending(error, /*flushGrid=*/true);
     }
-    if (error)
-    {
+    if (error) {
         std::rethrow_exception(error);
     }
 }
 
-void GameManager::shutdown()
-{
-    if (shutdownComplete)
-    {
+void GameManager::shutdown() {
+    if (shutdownComplete) {
         return;
     }
     shuttingDown = true;
@@ -229,18 +199,12 @@ void GameManager::shutdown()
     PhaseGuard shutdownPhase(*this, Phase::Shutdown);
     std::exception_ptr error;
     clearAllSceneObjects(error);
-    if (error)
-    {
-        try
-        {
+    if (error) {
+        try {
             std::rethrow_exception(error);
-        }
-        catch (const std::exception &caught)
-        {
+        } catch (const std::exception& caught) {
             std::fprintf(stderr, "Runtime shutdown callback failed: %s\n", caught.what());
-        }
-        catch (...)
-        {
+        } catch (...) {
             std::fprintf(stderr, "Runtime shutdown callback failed\n");
         }
     }

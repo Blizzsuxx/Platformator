@@ -6,26 +6,21 @@
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
-namespace mario
-{
-    class MarioGoalFlag : public Behavior
-    {
-    public:
-        MarioGoalFlag();
+namespace mario {
+class MarioGoalFlag : public Behavior {
+   public:
+    MarioGoalFlag();
 
-        void start() override;
+    void start() override;
 
-        bool reach();
+    bool reach();
 
-    private:
-        platformator::AnimationClipRef waveAnimset;
-        platformator::AudioAssetRef winSound;
-        Animator *animator;
-        Audio *audio;
+   private:
+    platformator::AnimationClipRef waveAnimset;
+    platformator::AudioAssetRef winSound;
+    Animator* animator;
+    Audio* audio;
 
-        SERIALIZABLE_SCRIPT(
-            MarioGoalFlag,
-            waveAnimset,
-            winSound);
-    };
-} // namespace mario
+    SERIALIZABLE_SCRIPT(MarioGoalFlag, waveAnimset, winSound);
+};
+}  // namespace mario

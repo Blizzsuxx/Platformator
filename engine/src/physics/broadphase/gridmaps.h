@@ -12,59 +12,54 @@
 
 class Grid;
 
-class FlatCellMap
-{
-  public:
-    using Table = FlatHashMap<GridCellKey, GridCell *, GridCellKey::Hash, std::equal_to<GridCellKey>, 32>;
+class FlatCellMap {
+   public:
+    using Table =
+        FlatHashMap<GridCellKey, GridCell*, GridCellKey::Hash, std::equal_to<GridCellKey>, 32>;
 
     FlatCellMap() = default;
-    ~FlatCellMap()
-    {
+
+    ~FlatCellMap() {
         clear();
     }
-    FlatCellMap(const FlatCellMap &) = delete;
-    FlatCellMap &operator=(const FlatCellMap &) = delete;
-    FlatCellMap(FlatCellMap &&) = delete;
-    FlatCellMap &operator=(FlatCellMap &&) = delete;
 
-    size_t size() const noexcept
-    {
+    FlatCellMap(const FlatCellMap&) = delete;
+    FlatCellMap& operator=(const FlatCellMap&) = delete;
+    FlatCellMap(FlatCellMap&&) = delete;
+    FlatCellMap& operator=(FlatCellMap&&) = delete;
+
+    size_t size() const noexcept {
         return table.size();
     }
 
-    bool empty() const noexcept
-    {
+    bool empty() const noexcept {
         return table.empty();
     }
 
     template <typename Fn>
-    void forEach(Fn &&fn)
-    {
-        table.forEach([&](const GridCellKey &key, GridCell *cell) { fn(key, *cell); });
+    void forEach(Fn&& fn) {
+        table.forEach([&](const GridCellKey& key, GridCell* cell) { fn(key, *cell); });
     }
 
     template <typename Fn>
-    void forEach(Fn &&fn) const
-    {
-        table.forEach([&](const GridCellKey &key, GridCell *cell) { fn(key, static_cast<const GridCell &>(*cell)); });
+    void forEach(Fn&& fn) const {
+        table.forEach([&](const GridCellKey& key, GridCell* cell) {
+            fn(key, static_cast<const GridCell&>(*cell));
+        });
     }
 
-    GridCell *find(const GridCellKey &key) noexcept
-    {
+    GridCell* find(const GridCellKey& key) noexcept {
         return table.find(key);
     }
 
-    const GridCell *find(const GridCellKey &key) const noexcept
-    {
+    const GridCell* find(const GridCellKey& key) const noexcept {
         return table.find(key);
     }
 
-    GridCell &getOrCreate(const GridCellKey &key, Grid *owner)
-    {
+    GridCell& getOrCreate(const GridCellKey& key, Grid* owner) {
         return *table.findOrEmplace(key, [&]() {
-            if (!recycledCells.empty())
-            {
-                GridCell *cell = recycledCells.back();
+            if (!recycledCells.empty()) {
+                GridCell* cell = recycledCells.back();
                 recycledCells.pop_back();
                 cell->resetKey(key);
                 return cell;
@@ -73,24 +68,18 @@ class FlatCellMap
         });
     }
 
-    bool eraseAndMaybeRecycle(const GridCellKey &key, size_t maxRecycled) noexcept
-    {
-        GridCell *cell = table.extract(key);
-        if (cell == nullptr)
-        {
+    bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycled) noexcept {
+        GridCell* cell = table.extract(key);
+        if (cell == nullptr) {
             return false;
         }
 
-        if (recycledCells.size() < maxRecycled)
-        {
-            try
-            {
+        if (recycledCells.size() < maxRecycled) {
+            try {
                 // Keep the empty cell's AABB and operation storage available for reuse.
                 recycledCells.push_back(cell);
                 return true;
-            }
-            catch (...)
-            {
+            } catch (...) {
                 // A cell can still be released if the recycling list cannot grow.
             }
         }
@@ -99,11 +88,9 @@ class FlatCellMap
         return true;
     }
 
-    void clear() noexcept
-    {
-        table.forEach([this](const GridCellKey &, GridCell *cell) { cellPool.destroy(cell); });
-        for (GridCell *cell : recycledCells)
-        {
+    void clear() noexcept {
+        table.forEach([this](const GridCellKey&, GridCell* cell) { cellPool.destroy(cell); });
+        for (GridCell* cell : recycledCells) {
             cellPool.destroy(cell);
         }
         recycledCells.clear();
@@ -111,45 +98,41 @@ class FlatCellMap
         cellPool.clear();
     }
 
-  private:
+   private:
     platformator_detail::ChunkedSlotPool<GridCell, 16, 256> cellPool;
-    std::vector<GridCell *> recycledCells;
+    std::vector<GridCell*> recycledCells;
     Table table;
 };
 
-class FlatCandidatePairPool
-{
-  public:
+class FlatCandidatePairPool {
+   public:
     FlatCandidatePairPool() = default;
-    ~FlatCandidatePairPool()
-    {
+
+    ~FlatCandidatePairPool() {
         clear();
     }
-    FlatCandidatePairPool(const FlatCandidatePairPool &) = delete;
-    FlatCandidatePairPool &operator=(const FlatCandidatePairPool &) = delete;
-    FlatCandidatePairPool(FlatCandidatePairPool &&) = delete;
-    FlatCandidatePairPool &operator=(FlatCandidatePairPool &&) = delete;
 
-    size_t size() const noexcept
-    {
+    FlatCandidatePairPool(const FlatCandidatePairPool&) = delete;
+    FlatCandidatePairPool& operator=(const FlatCandidatePairPool&) = delete;
+    FlatCandidatePairPool(FlatCandidatePairPool&&) = delete;
+    FlatCandidatePairPool& operator=(FlatCandidatePairPool&&) = delete;
+
+    size_t size() const noexcept {
         return table.size();
     }
 
-    ColliderPair *find(Collider *a, Collider *b) const noexcept
-    {
+    ColliderPair* find(Collider* a, Collider* b) const noexcept {
         return table.find(PairKey(a, b));
     }
 
-    ColliderPair *findOrEmplace(Collider *origA, Collider *origB)
-    {
-        return table.findOrEmplace(PairKey(origA, origB), [&]() { return pairPool.create(origA, origB); });
+    ColliderPair* findOrEmplace(Collider* origA, Collider* origB) {
+        return table.findOrEmplace(PairKey(origA, origB),
+                                   [&]() { return pairPool.create(origA, origB); });
     }
 
-    bool erase(Collider *a, Collider *b) noexcept
-    {
-        ColliderPair *pair = table.extract(PairKey(a, b));
-        if (pair == nullptr)
-        {
+    bool erase(Collider* a, Collider* b) noexcept {
+        ColliderPair* pair = table.extract(PairKey(a, b));
+        if (pair == nullptr) {
             return false;
         }
         pairPool.destroy(pair);
@@ -157,21 +140,19 @@ class FlatCandidatePairPool
     }
 
     template <typename Fn>
-    void forEach(Fn &&fn) const
-    {
-        table.forEach([&](const PairKey &, ColliderPair *pair) { fn(*pair); });
+    void forEach(Fn&& fn) const {
+        table.forEach([&](const PairKey&, ColliderPair* pair) { fn(*pair); });
     }
 
-    void clear() noexcept
-    {
-        table.forEach([this](const PairKey &, ColliderPair *pair) { pairPool.destroy(pair); });
+    void clear() noexcept {
+        table.forEach([this](const PairKey&, ColliderPair* pair) { pairPool.destroy(pair); });
         table.clearAndRelease();
         pairPool.clear();
     }
 
-  private:
+   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
     platformator_detail::ChunkedSlotPool<ColliderPair, 64, 1024> pairPool;
-    FlatHashMap<PairKey, ColliderPair *, PairKey::Hash, std::equal_to<PairKey>, 64> table;
+    FlatHashMap<PairKey, ColliderPair*, PairKey::Hash, std::equal_to<PairKey>, 64> table;
 };

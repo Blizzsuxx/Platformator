@@ -6,26 +6,21 @@
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
-namespace mario
-{
-    class MarioCoin : public Behavior
-    {
-    public:
-        MarioCoin();
+namespace mario {
+class MarioCoin : public Behavior {
+   public:
+    MarioCoin();
 
-        void start() override;
+    void start() override;
 
-        bool collect();
+    bool collect();
 
-    private:
-        platformator::AnimationClipRef spinAnimset;
-        platformator::AudioAssetRef coinSound;
-        Audio *audioComponent;
-        Animator *animatorComponent;
+   private:
+    platformator::AnimationClipRef spinAnimset;
+    platformator::AudioAssetRef coinSound;
+    Audio* audioComponent;
+    Animator* animatorComponent;
 
-        SERIALIZABLE_SCRIPT(
-            MarioCoin,
-            spinAnimset,
-            coinSound);
-    };
-} // namespace mario
+    SERIALIZABLE_SCRIPT(MarioCoin, spinAnimset, coinSound);
+};
+}  // namespace mario

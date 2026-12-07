@@ -1,47 +1,43 @@
-#include "test_support.h"
-#include <cmath>
-#include <iostream>
 #include <oneapi/tbb/global_control.h>
 #include <platformator/boxcollider.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
+#include <cmath>
+#include <iostream>
+
+#include "test_support.h"
+
 using namespace test_support;
 
-namespace
-{
-struct Events : test_support::Behavior
-{
+namespace {
+struct Events : test_support::Behavior {
     int enter = 0, exit = 0;
     std::vector<int> trace;
 
-    void onCollisionEnter(const Collision *, Collider *other, double) override
-    {
+    void onCollisionEnter(const Collision*, Collider* other, double) override {
         ++enter;
         trace.push_back(other->getId());
     }
 
-    void onCollisionExit(Collider *other, double) override
-    {
+    void onCollisionExit(Collider* other, double) override {
         require(other->getGameObject() != nullptr, "Exit other must remain readable");
         ++exit;
     }
 };
 
-std::vector<int> supports(size_t workers)
-{
+std::vector<int> supports(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()
+    auto* object = runtime.createGameObject()
                        ->addComponent<BoxCollider>(2048, 20)
                        ->addComponent<Rigidbody>(DYNAMIC, false)
                        ->addComponent<ScriptComponent>();
-    auto *body = object->getComponent<Rigidbody>();
-    auto *events = new Events();
+    auto* body = object->getComponent<Rigidbody>();
+    auto* events = new Events();
     object->getComponent<ScriptComponent>()->addBehavior(events);
-    std::vector<GameObject *> floors;
-    for (int i = 0; i < 128; ++i)
-    {
+    std::vector<GameObject*> floors;
+    for (int i = 0; i < 128; ++i) {
         floors.push_back(runtime.createGameObject()
                              ->setPosition({-1016.f + i * 16.f, 19})
                              ->addComponent<BoxCollider>(15, 20)
@@ -55,28 +51,31 @@ std::vector<int> supports(size_t workers)
     require(body->getSupportContactCount() == 128,
             "Frozen 128-support layout must count every contribution exactly");
     const auto trace = events->trace;
-    for (int i = 0; i < 4; ++i)
-    {
+    for (int i = 0; i < 4; ++i) {
         runtime.simulateFrameWithCustomCallback(dt, freeze);
         require(body->getSupportContactCount() == 128,
                 "Repeated manifold updates cannot drift support counts");
     }
-    auto *floor = floors[0]->getComponent<BoxCollider>();
+    auto* floor = floors[0]->getComponent<BoxCollider>();
     floor->setCollisionMask(0);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
-    require(body->getSupportContactCount() == 127, "Filter removal must balance exactly one support");
+    require(body->getSupportContactCount() == 127,
+            "Filter removal must balance exactly one support");
     floor->setCollisionMask(1);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
-    require(body->getSupportContactCount() == 128, "Unchanged geometry must regain re-enabled support");
+    require(body->getSupportContactCount() == 128,
+            "Unchanged geometry must regain re-enabled support");
     floor->setIsTrigger(true);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
-    require(body->getSupportContactCount() == 127, "Triggers retain overlap without contributing support");
+    require(body->getSupportContactCount() == 127,
+            "Triggers retain overlap without contributing support");
     floor->setIsTrigger(false);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
     require(body->getSupportContactCount() == 128, "Trigger response change must restore support");
     floors[0]->setActive(false)->setActive(true);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
-    require(body->getSupportContactCount() == 128, "Off/on coalescing cannot lose collider membership");
+    require(body->getSupportContactCount() == 128,
+            "Off/on coalescing cannot lose collider membership");
     floors[0]->removeComponent(RIGID_BODY);
     runtime.simulateFrameWithCustomCallback(dt, freeze);
     require(body->getSupportContactCount() == 127,
@@ -87,38 +86,37 @@ std::vector<int> supports(size_t workers)
     return trace;
 }
 
-void referenceSwaps()
-{
+void referenceSwaps() {
     platformator::Runtime runtime(physicsOnly());
-    auto *a = runtime.createGameObject()
+    auto* a = runtime.createGameObject()
                   ->addComponent<BoxCollider>(40, 20)
                   ->addComponent<Rigidbody>(DYNAMIC, false)
                   ->addComponent<ScriptComponent>();
-    auto *b = runtime.createGameObject()
+    auto* b = runtime.createGameObject()
                   ->setPosition({0, 15})
                   ->addComponent<BoxCollider>(40, 20)
                   ->addComponent<Rigidbody>(STATIC, false);
-    for (int i = 0; i < 20; ++i)
-    {
+    for (int i = 0; i < 20; ++i) {
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
             a->setPosition({0, 0})->setRotation(i % 2 ? 0 : 0.4f);
             b->setRotation(i % 2 ? 0.4f : 0);
             a->getComponent<Rigidbody>()->setVelocity({0, 0})->setAngularVelocity(0);
         });
-        require(a->getComponent<Rigidbody>()->getSupportContactCount() == 1,
-                "Reference/incident changes cannot drop or duplicate canonical support contributions");
+        require(
+            a->getComponent<Rigidbody>()->getSupportContactCount() == 1,
+            "Reference/incident changes cannot drop or duplicate canonical support contributions");
     }
 }
 
-void stationary()
-{
+void stationary() {
     platformator::Runtime runtime(physicsOnly());
-    auto *a = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<ScriptComponent>();
-    auto *events = new Events();
+    auto* a = runtime.createGameObject()
+                  ->addComponent<BoxCollider>(20, 20)
+                  ->addComponent<ScriptComponent>();
+    auto* events = new Events();
     a->getComponent<ScriptComponent>()->addBehavior(events);
-    auto *b = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
-    for (int i = 0; i < 3; ++i)
-    {
+    auto* b = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
+    for (int i = 0; i < 3; ++i) {
         runtime.simulateFrame(dt);
     }
     require(events->enter == 1 && events->exit == 0,
@@ -134,28 +132,33 @@ void stationary()
         b->getComponent<BoxCollider>()->setCollisionMask(0);
         b->getComponent<BoxCollider>()->setCollisionMask(1);
     });
-    require(events->enter == 2 && events->exit == 1, "Net-unchanged toggles cannot manufacture exit/enter");
+    require(events->enter == 2 && events->exit == 1,
+            "Net-unchanged toggles cannot manufacture exit/enter");
     b->destroy();
-    require(events->exit == 2, "Eligible survivor receives the retirement exit synchronously while idle");
+    require(events->exit == 2,
+            "Eligible survivor receives the retirement exit synchronously while idle");
 }
 
-void scriptsPreserveSleepingSupport()
-{
+void scriptsPreserveSleepingSupport() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
-        DYNAMIC, false);
-    auto *floor = runtime.createGameObject()
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* floor = runtime.createGameObject()
                       ->setPosition({0, 19})
                       ->addComponent<BoxCollider>(40, 20)
                       ->addComponent<Rigidbody>(STATIC, false);
     runtime.simulateFrame(dt);
-    auto *body = object->getComponent<Rigidbody>();
-    require(body->getSupportContactCount() == 1, "Control contact contributes one physical support");
+    auto* body = object->getComponent<Rigidbody>();
+    require(body->getSupportContactCount() == 1,
+            "Control contact contributes one physical support");
     body->setIsSleeping(true);
-    object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(new Events);
+    object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        new Events);
     runtime.simulateFrame(dt);
     object->removeComponent(SCRIPT);
-    object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(new Events);
+    object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        new Events);
     runtime.simulateFrame(dt);
     require(body->getIsSleeping() && body->getSupportContactCount() == 1,
             "Script replacement preserves sleeping physical support");
@@ -171,32 +174,32 @@ void scriptsPreserveSleepingSupport()
             "Losing final support wakes the replacement body");
 }
 
-void prePhysicsDeactivationRemovesSupport()
-{
+void prePhysicsDeactivationRemovesSupport() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
-        DYNAMIC, true);
-    auto *floor = runtime.createGameObject()
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+            DYNAMIC, true);
+    auto* floor = runtime.createGameObject()
                       ->setPosition({0, 19})
                       ->addComponent<BoxCollider>(40, 20)
                       ->addComponent<Rigidbody>(STATIC, false);
-    struct ObserveSupportLoss : Events
-    {
-        Rigidbody *body = nullptr;
 
-        void update(double) override
-        {
-            if (body)
-            {
+    struct ObserveSupportLoss : Events {
+        Rigidbody* body = nullptr;
+
+        void update(double) override {
+            if (body) {
                 require(exit == 1 && body->getSupportContactCount() == 0 && !body->getIsSleeping(),
-                        "Disabling a stationary floor before physics must end contact and wake its sleeper before Update");
+                        "Disabling a stationary floor before physics must end contact and wake its "
+                        "sleeper before Update");
                 body = nullptr;
             }
         }
     };
-    auto *observer = new ObserveSupportLoss;
+
+    auto* observer = new ObserveSupportLoss;
     object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(observer);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* body = object->getComponent<Rigidbody>();
     runtime.simulateFrame(dt);
     body->setIsSleeping(true);
     runtime.simulateFrame(dt);
@@ -209,23 +212,23 @@ void prePhysicsDeactivationRemovesSupport()
             "The observer must see the transition during the disabled floor's first physics step.");
 }
 
-void netSupportTransfer(size_t workers)
-{
+void netSupportTransfer(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
-        DYNAMIC, false);
-    auto *a = runtime.createGameObject()
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* a = runtime.createGameObject()
                   ->setPosition({0, 19})
                   ->addComponent<BoxCollider>(40, 20)
                   ->addComponent<Rigidbody>(STATIC, false);
-    auto *b = runtime.createGameObject()
+    auto* b = runtime.createGameObject()
                   ->setPosition({0, 19})
                   ->addComponent<BoxCollider>(40, 20)
                   ->addComponent<Rigidbody>(STATIC, false);
     b->getComponent<BoxCollider>()->setIsTrigger(true);
     runtime.simulateFrame(dt);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* body = object->getComponent<Rigidbody>();
     require(body->getSupportContactCount() == 1, "Transfer control starts with one real support");
     body->setIsSleeping(true);
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
@@ -240,41 +243,37 @@ void netSupportTransfer(size_t workers)
             "Actual final committed support loss wakes the body");
 }
 
-struct RetiredSupportObserver : test_support::Behavior
-{
-    RetiredSupportObserver(Rigidbody *oldBody, GameObject *object, bool &observed)
-        : oldBody(oldBody), object(object), observed(observed)
-    {
-    }
+struct RetiredSupportObserver : test_support::Behavior {
+    RetiredSupportObserver(Rigidbody* oldBody, GameObject* object, bool& observed)
+        : oldBody(oldBody), object(object), observed(observed) {}
 
-    void onDestroy() override
-    {
+    void onDestroy() override {
         require(oldBody->getSupportContactCount() == 0,
                 "Old recipient loses its contribution before the retirement batch frees it");
-        auto *current = object->getComponent<Rigidbody>();
+        auto* current = object->getComponent<Rigidbody>();
         require(current && current != oldBody && current->getSupportContactCount() == 1,
                 "Unmoved contact credits the exact replacement body before destruction callbacks");
         observed = true;
     }
 
-    Rigidbody *oldBody;
-    GameObject *object;
-    bool &observed;
+    Rigidbody* oldBody;
+    GameObject* object;
+    bool& observed;
 };
 
-void replacementBeforeFree(size_t workers)
-{
+void replacementBeforeFree(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     bool observed = false;
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
-        DYNAMIC, false);
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+            DYNAMIC, false);
     runtime.createGameObject()
         ->setPosition({0, 19})
         ->addComponent<BoxCollider>(40, 20)
         ->addComponent<Rigidbody>(STATIC, false);
     runtime.simulateFrame(dt);
-    auto *oldBody = object->getComponent<Rigidbody>();
+    auto* oldBody = object->getComponent<Rigidbody>();
     require(oldBody->getSupportContactCount() == 1, "Replacement control begins supported");
     object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
         new RetiredSupportObserver(oldBody, object, observed));
@@ -286,21 +285,19 @@ void replacementBeforeFree(size_t workers)
     require(observed, "Support transfer was observed at the real destruction-before-free boundary");
 }
 
-void impactWakeResumesMovement(size_t workers)
-{
+void impactWakeResumesMovement(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
-    for (const auto type : {DYNAMIC, KINEMATIC})
-    {
+    for (const auto type : {DYNAMIC, KINEMATIC}) {
         platformator::Runtime runtime(physicsOnly());
-        auto *sleeper =
-            runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(DYNAMIC,
-                                                                                                   false);
-        auto *incoming = runtime.createGameObject()
+        auto* sleeper =
+            runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+                DYNAMIC, false);
+        auto* incoming = runtime.createGameObject()
                              ->setPosition({19.995f, 0})
                              ->addComponent<BoxCollider>(20, 20)
                              ->addComponent<Rigidbody>(type, false);
         runtime.simulateFrame(dt);
-        auto *body = sleeper->getComponent<Rigidbody>();
+        auto* body = sleeper->getComponent<Rigidbody>();
         body->setIsSleeping(true);
         const float before = sleeper->getX();
         incoming->getComponent<Rigidbody>()->setVelocity({type == DYNAMIC ? -20.f : -0.0005f, 0});
@@ -308,38 +305,35 @@ void impactWakeResumesMovement(size_t workers)
         runtime.simulateFrame(dt);
         require(!body->getIsSleeping(),
                 "Dynamic impact and tiny moving-kinematic contact both wake sleepers");
-        require(sleeper->getX() < before, "A body woken after integration resumes movement in this step");
-        require(body->getSupportContactCount() == 0, "Horizontal impact must not manufacture support");
+        require(sleeper->getX() < before,
+                "A body woken after integration resumes movement in this step");
+        require(body->getSupportContactCount() == 0,
+                "Horizontal impact must not manufacture support");
     }
 }
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     headlessEnvironment();
-    try
-    {
+    try {
         const auto reference = supports(1);
-        for (int i = 0; i < 5; ++i)
-        {
+        for (int i = 0; i < 5; ++i) {
             const auto parallel = supports(6);
-            require(parallel == reference, "Canonical event order must not depend on worker completion");
+            require(parallel == reference,
+                    "Canonical event order must not depend on worker completion");
         }
         stationary();
         scriptsPreserveSleepingSupport();
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
-        for (size_t workers : {size_t(1), size_t(6)})
-        {
+        for (size_t workers : {size_t(1), size_t(6)}) {
             impactWakeResumesMovement(workers);
             netSupportTransfer(workers);
             replacementBeforeFree(workers);
         }
         std::cout << "[PASS] support accounting and persistent contacts\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

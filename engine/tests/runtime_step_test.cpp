@@ -1,78 +1,68 @@
+#include <SDL3/SDL_events.h>
+#include <SDL3_image/SDL_image.h>
+#include <platformator/animator.h>
+#include <platformator/camera.h>
+#include <platformator/scriptcomponent.h>
+#include <platformator/sprite.h>
+
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <memory>
+
 #include "buildconfig.h"
 #include "core/simulationclock.h"
 #include "runtime_work_probe.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenecomponentio.h"
 #include "test_support.h"
-#include <SDL3/SDL_events.h>
-#include <SDL3_image/SDL_image.h>
-#include <cmath>
-#include <iostream>
-#include <limits>
-#include <memory>
-#include <platformator/animator.h>
-#include <platformator/camera.h>
-#include <platformator/sprite.h>
-#include <platformator/scriptcomponent.h>
 
 using namespace test_support;
 
-namespace
-{
-struct Trace : test_support::Behavior
-{
-    explicit Trace(std::string &trace) : trace(trace)
-    {
-    }
+namespace {
+struct Trace : test_support::Behavior {
+    explicit Trace(std::string& trace) : trace(trace) {}
 
-    void start() override
-    {
+    void start() override {
         trace += 'S';
     }
 
-    void fixedUpdate(double) override
-    {
+    void fixedUpdate(double) override {
         trace += 'F';
     }
 
-    void update(double) override
-    {
+    void update(double) override {
         trace += 'U';
     }
 
-    void lateUpdate(double) override
-    {
+    void lateUpdate(double) override {
         trace += 'L';
     }
 
-    std::string &trace;
+    std::string& trace;
 };
 
-size_t partition(int pieces)
-{
+size_t partition(int pieces) {
     platformator_detail::SimulationClock clock(dt, 8);
     size_t steps = 0;
-    for (int i = 0; i < pieces; ++i)
-    {
+    for (int i = 0; i < pieces; ++i) {
         steps += clock.advance(4 * dt / pieces, false, false);
     }
     require(clock.droppedSteps() == 0, "Equivalent partitions cannot drop time below the cap");
     return steps;
 }
-} // namespace
+}  // namespace
 
-namespace
-{
-void addVisibleRenderFixture(platformator::Runtime &runtime)
-{
+namespace {
+void addVisibleRenderFixture(platformator::Runtime& runtime) {
     runtime.createMainCameraIfNoMainCameraExists();
     runtime.createGameObject()
         ->setPosition({80.0f, 70.0f})
-        ->addComponent<Sprite>(runtime.loadTexture("assets/textures/black_square.png"), SDL_FLIP_NONE, 32.0f, 32.0f);
+        ->addComponent<Sprite>(runtime.loadTexture("assets/textures/black_square.png"),
+                               SDL_FLIP_NONE, 32.0f, 32.0f);
 }
 
-void requireVisibleCullingWork(const std::string &label)
-{
+void requireVisibleCullingWork(const std::string& label) {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     // A cached visible-rank list avoids repeating per-sprite visibility checks
     // on later frames. Both a fresh check and a cache hit must still submit the
@@ -85,14 +75,14 @@ void requireVisibleCullingWork(const std::string &label)
                 std::to_string(platformator_test::work.renderViewPreparations) +
                 ", eligibility=" + std::to_string(platformator_test::work.renderEligibilityChecks) +
                 ", visibility=" + std::to_string(platformator_test::work.renderVisibilityChecks) +
-                ", submissions=" + std::to_string(platformator_test::work.renderSubmittedSprites) + ")");
+                ", submissions=" + std::to_string(platformator_test::work.renderSubmittedSprites) +
+                ")");
 #else
     (void)label;
 #endif
 }
 
-void renderedPausePaths()
-{
+void renderedPausePaths() {
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW
     RuntimeOptions options;
     options.debugSettings.startPaused = true;
@@ -107,10 +97,7 @@ void renderedPausePaths()
             "Paused plain rendering does not validate a skipped simulation dt");
     requireVisibleCullingWork("paused rendering");
     platformator_test::work = {};
-    require(runtime.simulateAndRenderFrameWithCustomCallback(dt,
-                                                             [&](double) {
-                                                                 ++hooks;
-                                                             }) &&
+    require(runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++hooks; }) &&
                 hooks == 0,
             "Paused rendering skips its hook");
     requireVisibleCullingWork("paused custom rendering");
@@ -120,68 +107,67 @@ void renderedPausePaths()
     advance.key.key = SDLK_F6;
     require(SDL_PushEvent(&advance), "Manual advance event must queue");
     platformator_test::work = {};
-    require(runtime.simulateAndRenderFrameWithCustomCallback(dt,
-                                                             [&](double) {
-                                                                 ++hooks;
-                                                             }) &&
+    require(runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++hooks; }) &&
                 hooks == 1,
             "A manual advance runs the custom hook once");
     requireVisibleCullingWork("manual-advance debug overlay rendering");
     platformator_test::work = {};
-    require(runtime.simulateAndRenderFrameWithCustomCallback(dt,
-                                                             [&](double) {
-                                                                 ++hooks;
-                                                             }) &&
+    require(runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++hooks; }) &&
                 hooks == 1,
             "The manual advance request is cleared after rendering");
     requireVisibleCullingWork("paused rendering after manual advance");
 #endif
 }
 
-void renderedCullingWithoutDebugDraw()
-{
+void renderedCullingWithoutDebugDraw() {
     platformator::Runtime runtime;
     addVisibleRenderFixture(runtime);
     platformator_test::work = {};
-    require(runtime.simulateAndRenderFrame(dt), "Debug-tools-off runtime must render its visible fixture");
+    require(runtime.simulateAndRenderFrame(dt),
+            "Debug-tools-off runtime must render its visible fixture");
     requireVisibleCullingWork("debug-tools-off rendering");
 }
 
-void captureNextRenderedFrame()
-{
+void captureNextRenderedFrame() {
     RuntimeOptions options;
     options.windowSettings.hidden = true;
     platformator::Runtime runtime(options);
     addVisibleRenderFixture(runtime);
 
-    const char *path = "runtime-step-screenshot.png";
+    const char* path = "runtime-step-screenshot.png";
     std::filesystem::remove(path);
-    require(runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) {
-                require(runtime.requestScreenshot(path), "A simulation callback can request a screenshot");
-            }),
+    require(runtime.simulateAndRenderFrameWithCustomCallback(
+                dt,
+                [&](double) {
+                    require(runtime.requestScreenshot(path),
+                            "A simulation callback can request a screenshot");
+                }),
             "Hidden runtime must render a frame under the SDL dummy drivers");
 
-    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(IMG_Load(path), SDL_DestroySurface);
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(IMG_Load(path),
+                                                                      SDL_DestroySurface);
     std::filesystem::remove(path);
-    require(image && image->w == options.windowSettings.width && image->h == options.windowSettings.height,
+    require(image && image->w == options.windowSettings.width &&
+                image->h == options.windowSettings.height,
             "Screenshot must decode at the window resolution");
-    const auto spriteCenter = runtime.getMainCamera()->worldToScreenPoint({80.0f, 70.0f}, image->w, image->h);
+    const auto spriteCenter =
+        runtime.getMainCamera()->worldToScreenPoint({80.0f, 70.0f}, image->w, image->h);
     Uint8 r = 0, g = 0, b = 0;
-    require(SDL_ReadSurfacePixel(image.get(), static_cast<int>(spriteCenter.x()), static_cast<int>(spriteCenter.y()),
-                                 &r, &g, &b, nullptr) && r == 0 && g == 0 && b == 0,
+    require(SDL_ReadSurfacePixel(image.get(), static_cast<int>(spriteCenter.x()),
+                                 static_cast<int>(spriteCenter.y()), &r, &g, &b, nullptr) &&
+                r == 0 && g == 0 && b == 0,
             "Screenshot must contain the rendered sprite");
-    require(SDL_ReadSurfacePixel(image.get(), 200, 200, &r, &g, &b, nullptr) && r == 255 && g == 255 && b == 255,
+    require(SDL_ReadSurfacePixel(image.get(), 200, 200, &r, &g, &b, nullptr) && r == 255 &&
+                g == 255 && b == 255,
             "Screenshot must contain the window background");
     require(runtime.simulateAndRenderFrame(dt) && !std::filesystem::exists(path),
             "A screenshot request must be consumed after one frame");
 }
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     headlessEnvironment();
-    try
-    {
+    try {
         require(partition(1) == 4 && partition(4) == 4 && partition(40) == 4,
                 "Elapsed-time partitioning must preserve fixed steps");
         platformator_detail::SimulationClock clock(dt, 8);
@@ -199,12 +185,9 @@ int main()
                         std::isfinite(hugeClock.remainder()),
                     "Huge elapsed time must saturate cleanly without float-to-uint64 UB");
             bool nonFiniteRejected = false;
-            try
-            {
+            try {
                 (void)hugeClock.advance(std::numeric_limits<double>::infinity(), false, false);
-            }
-            catch (const std::invalid_argument &)
-            {
+            } catch (const std::invalid_argument&) {
                 nonFiniteRejected = true;
             }
             require(nonFiniteRejected, "Non-finite elapsed time must be rejected");
@@ -227,17 +210,14 @@ int main()
                 require(actual == 0.02, "Explicit host dt passes through unchanged");
                 trace += 'H';
             });
-            require(trace == "SHFUL", "Custom hook follows starts and precedes fixed/update/late once");
-            for (double invalid :
-                 {0., -dt, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
-            {
+            require(trace == "SHFUL",
+                    "Custom hook follows starts and precedes fixed/update/late once");
+            for (double invalid : {0., -dt, std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::quiet_NaN()}) {
                 bool rejected = false;
-                try
-                {
+                try {
                     runtime.simulateFrame(invalid);
-                }
-                catch (const std::invalid_argument &)
-                {
+                } catch (const std::invalid_argument&) {
                     rejected = true;
                 }
                 require(rejected && trace == "SHFUL", "Invalid dt rejects before any callback");
@@ -245,26 +225,21 @@ int main()
             runtime.simulateFrame(dt);
             require(trace == "SHFULFUL", "Explicit steps do not use the interactive accumulator");
             require(runtime.simulateAndRenderFrame(dt), "Plain rendered stepping must run");
-            require(runtime.simulateAndRenderFrameWithCustomCallback(dt,
-                                                                     [&](double) {
-                                                                         trace += 'H';
-                                                                     }),
-                    "Custom rendered stepping must run");
+            require(
+                runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { trace += 'H'; }),
+                "Custom rendered stepping must run");
             require(trace == "SHFULFULFULHFUL",
                     "Both rendered paths preserve the same simulation phase order");
 
-            auto *victim = runtime.createGameObject();
+            auto* victim = runtime.createGameObject();
             const auto victimId = victim->getId();
             bool failed = false;
-            try
-            {
+            try {
                 runtime.simulateFrameWithCustomCallback(dt, [&](double) {
                     victim->destroy();
                     throw std::runtime_error("step hook failure");
                 });
-            }
-            catch (const std::runtime_error &)
-            {
+            } catch (const std::runtime_error&) {
                 failed = true;
             }
             require(failed && runtime.getObjectById(victimId) == nullptr,
@@ -279,31 +254,31 @@ int main()
             require(SDL_PushEvent(&quit), "Quit fixture must enter the event queue");
             require(!runtime.simulateAndRenderFrame(dt) && trace == beforeQuit,
                     "Quit must stop stepping/rendered work");
-            require(!runtime.simulateAndRenderFrameWithCustomCallback(dt,
-                                                                      [&](double) {
-                                                                          trace += 'X';
-                                                                      }),
+            require(!runtime.simulateAndRenderFrameWithCustomCallback(
+                        dt, [&](double) { trace += 'X'; }),
                     "A stopped window cannot run custom rendered work");
         }
 
         {
             platformator::Runtime stepRuntime(physicsOnly());
-            require(!stepRuntime.requestScreenshot("physics-only.png"), "Screenshots require a renderer");
+            require(!stepRuntime.requestScreenshot("physics-only.png"),
+                    "Screenshots require a renderer");
             std::string interactiveOrder;
-            auto *hostObj = stepRuntime.createGameObject();
+            auto* hostObj = stepRuntime.createGameObject();
             hostObj->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
                 new Trace(interactiveOrder));
             int hostSteps = 0;
             std::uint64_t lastStepNo = 0;
-            stepRuntime.run_with_owner_service(
-                [&](SDLWindow &) { return hostSteps < 1; },
-                [&](std::uint64_t stepNo) {
-                    ++hostSteps;
-                    lastStepNo = stepNo;
-                    interactiveOrder += "|post";
-                });
-            require(hostSteps >= 1 && lastStepNo >= 1 && interactiveOrder.find("FUL|post") != std::string::npos,
-                    "Simulation step must commit before host afterSimulationStep in interactive loop");
+            stepRuntime.run_with_owner_service([&](SDLWindow&) { return hostSteps < 1; },
+                                               [&](std::uint64_t stepNo) {
+                                                   ++hostSteps;
+                                                   lastStepNo = stepNo;
+                                                   interactiveOrder += "|post";
+                                               });
+            require(
+                hostSteps >= 1 && lastStepNo >= 1 &&
+                    interactiveOrder.find("FUL|post") != std::string::npos,
+                "Simulation step must commit before host afterSimulationStep in interactive loop");
 
             // Out-of-range ComponentType bounds checks.
             require(hostObj->getComponent(COMPONENT_TYPE_COUNT) == nullptr,
@@ -315,39 +290,43 @@ int main()
             require(clampedCam.getWidth() == 1.0f && clampedCam.getHeight() == 1.0f,
                     "Camera constructor must clamp non-positive dimensions to 1.0f");
             bool nanCamRejected = false;
-            try
-            {
+            try {
                 Camera badCam(hostObj, std::numeric_limits<float>::quiet_NaN(), 100.0f);
                 (void)badCam;
-            }
-            catch (const std::invalid_argument &)
-            {
+            } catch (const std::invalid_argument&) {
                 nanCamRejected = true;
             }
             require(nanCamRejected, "Camera constructor must reject non-finite dimensions");
 
-            // Animator bounds, clear-clip pause, negative timeDelta, and finished non-looping replay.
-            AnimationClip oneShot({AnimationFrame(nullptr, 0.05f), AnimationFrame(nullptr, 0.05f)}, false);
-            auto *animObj = stepRuntime.createGameObject()->addComponent<Animator>();
-            auto *animator = animObj->getComponent<Animator>();
+            // Animator bounds, clear-clip pause, negative timeDelta, and finished non-looping
+            // replay.
+            AnimationClip oneShot({AnimationFrame(nullptr, 0.05f), AnimationFrame(nullptr, 0.05f)},
+                                  false);
+            auto* animObj = stepRuntime.createGameObject()->addComponent<Animator>();
+            auto* animator = animObj->getComponent<Animator>();
             require(animator->play(&oneShot), "Animator must start one-shot clip");
             animator->setCurrentFrameIndex(999);
-            require(animator->getCurrentFrameIndex() == 1, "setCurrentFrameIndex must clamp out-of-bounds index");
+            require(animator->getCurrentFrameIndex() == 1,
+                    "setCurrentFrameIndex must clamp out-of-bounds index");
             animator->update(-1.0);
-            require(animator->getIsPlaying(), "Negative timeDelta must be ignored without corrupting playback");
+            require(animator->getIsPlaying(),
+                    "Negative timeDelta must be ignored without corrupting playback");
             stepRuntime.simulateFrame(0.1);
             require(!animator->getIsPlaying() && animator->getCurrentFrameIndex() == 1,
                     "Non-looping clip must finish on last frame");
-            require(animator->play(&oneShot) && animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
+            require(animator->play(&oneShot) && animator->getIsPlaying() &&
+                        animator->getCurrentFrameIndex() == 0,
                     "play(sameClip) on a finished non-looping clip must restart from frame 0");
             animator->setCurrentClip(nullptr);
             require(!animator->getIsPlaying(), "setCurrentClip(nullptr) must stop playback");
 
-            // Deserializing empty clip / playing=false into a playing Animator must clear clip & pause.
+            // Deserializing empty clip / playing=false into a playing Animator must clear clip &
+            // pause.
             Animator populatedAnimator;
             populatedAnimator.play(&oneShot);
-            require(populatedAnimator.getCurrentClip() == &oneShot && populatedAnimator.getIsPlaying(),
-                    "Precondition: animator must start playing with a clip");
+            require(
+                populatedAnimator.getCurrentClip() == &oneShot && populatedAnimator.getIsPlaying(),
+                "Precondition: animator must start playing with a clip");
             const nlohmann::json emptyAnimJson{{"id", 10},
                                                {"type", ANIMATOR},
                                                {"animationClipFilePath", ""},
@@ -356,14 +335,13 @@ int main()
                                                {"playing", false}};
             platformator_detail::ActiveReferenceResolver resolver(stepRuntime);
             deserialize(emptyAnimJson, populatedAnimator, resolver);
-            require(populatedAnimator.getCurrentClip() == nullptr && !populatedAnimator.getIsPlaying(),
-                    "Deserializing empty clip into playing Animator must clear clip and pause");
+            require(
+                populatedAnimator.getCurrentClip() == nullptr && !populatedAnimator.getIsPlaying(),
+                "Deserializing empty clip into playing Animator must clear clip and pause");
         }
         std::cout << "[PASS] simulation step and clock contracts\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

@@ -15,111 +15,114 @@
 class Grid;
 struct PairDelta;
 
-class AABB
-{
-  public:
-    struct ColliderBinding
-    {
-        Collider *collider;
+class AABB {
+   public:
+    struct ColliderBinding {
+        Collider* collider;
         platformator_detail::ProjectionAxisBinding xBinding;
         platformator_detail::ProjectionAxisBinding yBinding;
 
-        explicit ColliderBinding(Collider *collider) noexcept
+        explicit ColliderBinding(Collider* collider) noexcept
             : collider(collider),
-              xBinding(static_cast<uint8_t>(offsetof(ColliderBinding, xBinding) +
-                                            offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
-                       static_cast<uint8_t>(offsetof(ColliderBinding, xBinding) +
-                                            offsetof(platformator_detail::ProjectionAxisBinding, maxProxy))),
-              yBinding(static_cast<uint8_t>(offsetof(ColliderBinding, yBinding) +
-                                            offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
-                       static_cast<uint8_t>(offsetof(ColliderBinding, yBinding) +
-                                            offsetof(platformator_detail::ProjectionAxisBinding, maxProxy)))
-        {
-        }
+              xBinding(static_cast<uint8_t>(
+                           offsetof(ColliderBinding, xBinding) +
+                           offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
+                       static_cast<uint8_t>(
+                           offsetof(ColliderBinding, xBinding) +
+                           offsetof(platformator_detail::ProjectionAxisBinding, maxProxy))),
+              yBinding(static_cast<uint8_t>(
+                           offsetof(ColliderBinding, yBinding) +
+                           offsetof(platformator_detail::ProjectionAxisBinding, minProxy)),
+                       static_cast<uint8_t>(
+                           offsetof(ColliderBinding, yBinding) +
+                           offsetof(platformator_detail::ProjectionAxisBinding, maxProxy))) {}
 
-        ColliderBinding(const ColliderBinding &) = delete;
-        ColliderBinding &operator=(const ColliderBinding &) = delete;
-        ColliderBinding(ColliderBinding &&) = delete;
-        ColliderBinding &operator=(ColliderBinding &&) = delete;
+        ColliderBinding(const ColliderBinding&) = delete;
+        ColliderBinding& operator=(const ColliderBinding&) = delete;
+        ColliderBinding(ColliderBinding&&) = delete;
+        ColliderBinding& operator=(ColliderBinding&&) = delete;
 
-        Collider *getCollider() const noexcept
-        {
+        Collider* getCollider() const noexcept {
             return collider;
         }
     };
-    static_assert(std::is_standard_layout_v<ColliderBinding>, "ColliderBinding must remain standard-layout");
+
+    static_assert(std::is_standard_layout_v<ColliderBinding>,
+                  "ColliderBinding must remain standard-layout");
     static_assert(sizeof(ColliderBinding) == 72, "ColliderBinding must stay compacted at 72 bytes");
 
-    struct BatchScratch
-    {
-        std::vector<ColliderBinding *> added;
+    struct BatchScratch {
+        std::vector<ColliderBinding*> added;
         std::vector<SegmentedIntervalList::BulkEndpoint> batchEndpoints;
-        std::vector<Collider *> active;
+        std::vector<Collider*> active;
 
-        void clear() noexcept
-        {
+        void clear() noexcept {
             added.clear();
             batchEndpoints.clear();
             active.clear();
         }
     };
 
-    AABB(Grid *owner);
+    AABB(Grid* owner);
     ~AABB();
-    AABB(const AABB &) = delete;
-    AABB &operator=(const AABB &) = delete;
-    AABB(AABB &&) = delete;
-    AABB &operator=(AABB &&) = delete;
+    AABB(const AABB&) = delete;
+    AABB& operator=(const AABB&) = delete;
+    AABB(AABB&&) = delete;
+    AABB& operator=(AABB&&) = delete;
 
-    void add(Collider *element);
-    void addBatch(const std::vector<Collider *> &colliders, BatchScratch *scratch = nullptr);
-    void remove(Collider *element);
-    void repair(Collider *element);
-    ColliderBinding *getBinding(Collider *element);
-    SegmentedIntervalList *getIntervalListX();
-    template <typename Fn> void forEachRegisteredCollider(Fn &&fn) const
-    {
-        bindingMap.forEach([&](Collider *collider, ColliderBinding *) { fn(collider); });
+    void add(Collider* element);
+    void addBatch(const std::vector<Collider*>& colliders, BatchScratch* scratch = nullptr);
+    void remove(Collider* element);
+    void repair(Collider* element);
+    ColliderBinding* getBinding(Collider* element);
+    SegmentedIntervalList* getIntervalListX();
+
+    template <typename Fn>
+    void forEachRegisteredCollider(Fn&& fn) const {
+        bindingMap.forEach([&](Collider* collider, ColliderBinding*) { fn(collider); });
     }
+
     template <typename Visitor>
-    void forEachOverlappingAABB(float minX, float maxX, float minY, float maxY, Visitor &&visitor) const
-    {
-        intervalListX.forEachOverlappingInterval(minX, maxX, [&](Collider *collider) {
-            if (collider->overlapsTightBounds(minX, maxX, minY, maxY))
-            {
-                visitor(collider, collider->getTightMinX(), collider->getTightMaxX(), collider->getTightMinY(),
-                        collider->getTightMaxY());
+    void forEachOverlappingAABB(float minX, float maxX, float minY, float maxY,
+                                Visitor&& visitor) const {
+        intervalListX.forEachOverlappingInterval(minX, maxX, [&](Collider* collider) {
+            if (collider->overlapsTightBounds(minX, maxX, minY, maxY)) {
+                visitor(collider, collider->getTightMinX(), collider->getTightMaxX(),
+                        collider->getTightMinY(), collider->getTightMaxY());
             }
         });
     }
+
     void beginDeltaBatch();
-    void endDeltaBatch() noexcept
-    {
+
+    void endDeltaBatch() noexcept {
         activeDeltaSink = nullptr;
     }
-    bool getIsEmpty() const noexcept
-    {
+
+    bool getIsEmpty() const noexcept {
         return bindingMap.empty();
     }
 
-  private:
+   private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
     // Grid queues only existing bindings for removal, at most once per collider.
-    static void sortAndLoadAxis(SegmentedIntervalList &list, bool isX, BatchScratch &work);
-    void removeBatch(const std::vector<Collider *> &colliders);
-    void recordDelta(Collider *colliderA, Collider *colliderB, int delta);
-    void axisOverlapBegin(Collider *colliderA, Collider *colliderB);
-    void axisOverlapEnd(Collider *colliderA, Collider *colliderB);
+    static void sortAndLoadAxis(SegmentedIntervalList& list, bool isX, BatchScratch& work);
+    void removeBatch(const std::vector<Collider*>& colliders);
+    void recordDelta(Collider* colliderA, Collider* colliderB, int delta);
+    void axisOverlapBegin(Collider* colliderA, Collider* colliderB);
+    void axisOverlapEnd(Collider* colliderA, Collider* colliderB);
 
-    // Declare binding storage before intervalLists so proxies outlive interval chunks if implicitly torn down.
+    // Declare binding storage before intervalLists so proxies outlive interval chunks if implicitly
+    // torn down.
     platformator_detail::ChunkedSlotPool<ColliderBinding, 4, 64> bindingPool;
     FlatPointerMap<Collider, ColliderBinding, 8> bindingMap;
     SegmentedIntervalList intervalListX;
     SegmentedIntervalList intervalListY;
-    FlatHashSet<PairKey, PairKey::Hash, std::equal_to<PairKey>, PairKey::IsEmpty> pairsWithBothAxisOverlapping;
-    Grid *owner;
-    std::vector<PairDelta> *activeDeltaSink = nullptr;
+    FlatHashSet<PairKey, PairKey::Hash, std::equal_to<PairKey>, PairKey::IsEmpty>
+        pairsWithBothAxisOverlapping;
+    Grid* owner;
+    std::vector<PairDelta>* activeDeltaSink = nullptr;
 
     friend class Grid;
     friend class GridCell;

@@ -1,5 +1,7 @@
 #include "audio/audiomanager.h"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -7,28 +9,22 @@
 #include <string>
 #include <utility>
 
-#include <SDL3/SDL.h>
-
 #include "buildconfig.h"
 #include "platformator/audio.h"
 #include "platformator/gameobject.h"
 
-AudioManager::AudioManager(bool headless)
-{
-    if (headless)
-    {
+AudioManager::AudioManager(bool headless) {
+    if (headless) {
         return;
     }
 
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
-    {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         PLATFORMATOR_LOG("SDL audio could not initialize! SDL_Error: %s\n", SDL_GetError());
         throw std::runtime_error(std::string("Failed to initialize SDL audio: ") + SDL_GetError());
     }
     audioSubsystemInitialized = true;
 
-    if (!MIX_Init())
-    {
+    if (!MIX_Init()) {
         PLATFORMATOR_LOG("SDL_mixer could not initialize! SDL_mixer Error: %s\n", SDL_GetError());
         close();
         throw std::runtime_error(std::string("Failed to initialize SDL_mixer: ") + SDL_GetError());
@@ -36,52 +32,45 @@ AudioManager::AudioManager(bool headless)
     mixerInitialized = true;
 
     mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
-    if (mixer == nullptr)
-    {
-        PLATFORMATOR_LOG("SDL_mixer could not create a mixer device! SDL_mixer Error: %s\n", SDL_GetError());
+    if (mixer == nullptr) {
+        PLATFORMATOR_LOG("SDL_mixer could not create a mixer device! SDL_mixer Error: %s\n",
+                         SDL_GetError());
         close();
-        throw std::runtime_error(std::string("Failed to create SDL_mixer device: ") + SDL_GetError());
+        throw std::runtime_error(std::string("Failed to create SDL_mixer device: ") +
+                                 SDL_GetError());
     }
 }
 
-AudioManager::~AudioManager()
-{
+AudioManager::~AudioManager() {
     close();
 }
 
-void AudioManager::close()
-{
+void AudioManager::close() {
     clearTransientAudio();
     pendingAudioReplays.clear();
 
-    if (mixer != nullptr)
-    {
+    if (mixer != nullptr) {
         MIX_DestroyMixer(mixer);
         mixer = nullptr;
     }
 
-    if (mixerInitialized)
-    {
+    if (mixerInitialized) {
         MIX_Quit();
         mixerInitialized = false;
     }
 
-    if (audioSubsystemInitialized)
-    {
+    if (audioSubsystemInitialized) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         audioSubsystemInitialized = false;
     }
 }
 
-MIX_Mixer *AudioManager::getMixer() const noexcept
-{
+MIX_Mixer* AudioManager::getMixer() const noexcept {
     return mixer;
 }
 
-bool AudioManager::setPaused(bool paused) noexcept
-{
-    if (mixer == nullptr)
-    {
+bool AudioManager::setPaused(bool paused) noexcept {
+    if (mixer == nullptr) {
         return true;
     }
 
@@ -89,27 +78,22 @@ bool AudioManager::setPaused(bool paused) noexcept
         SDL_GetNumberProperty(MIX_GetMixerProperties(mixer), MIX_PROP_MIXER_DEVICE_NUMBER, 0));
     // Suspend this mixer's logical device, keeping individual track states
     // intact. This also freezes fades and tracks started during game pause.
-    if (device == 0)
-    {
+    if (device == 0) {
         return SDL_SetError("Game mixer has no audio playback device");
     }
     return paused ? SDL_PauseAudioDevice(device) : SDL_ResumeAudioDevice(device);
 }
 
-bool AudioManager::playTrackWithLoops(MIX_Track *track, int loopCount) noexcept
-{
-    if (track == nullptr)
-    {
+bool AudioManager::playTrackWithLoops(MIX_Track* track, int loopCount) noexcept {
+    if (track == nullptr) {
         return false;
     }
     SDL_PropertiesID options = 0;
-    if (loopCount != 0)
-    {
+    if (loopCount != 0) {
         options = SDL_CreateProperties();
-        if (options == 0 || !SDL_SetNumberProperty(options, MIX_PROP_PLAY_LOOPS_NUMBER, loopCount))
-        {
-            if (options != 0)
-            {
+        if (options == 0 ||
+            !SDL_SetNumberProperty(options, MIX_PROP_PLAY_LOOPS_NUMBER, loopCount)) {
+            if (options != 0) {
                 SDL_DestroyProperties(options);
             }
             return false;
@@ -117,30 +101,26 @@ bool AudioManager::playTrackWithLoops(MIX_Track *track, int loopCount) noexcept
     }
 
     const bool played = MIX_PlayTrack(track, options);
-    if (options != 0)
-    {
+    if (options != 0) {
         SDL_DestroyProperties(options);
     }
     return played;
 }
 
-bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loopCount)
-{
-    if (audioWrapper == nullptr || mixer == nullptr || !std::isfinite(gain))
-    {
+bool AudioManager::playAndForget(AudioWrapper* audioWrapper, float gain, int loopCount) {
+    if (audioWrapper == nullptr || mixer == nullptr || !std::isfinite(gain)) {
         return false;
     }
 
-    std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track(MIX_CreateTrack(mixer), MIX_DestroyTrack);
-    if (!track || !MIX_SetTrackAudio(track.get(), audioWrapper->getAudio()))
-    {
+    std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track(MIX_CreateTrack(mixer),
+                                                                  MIX_DestroyTrack);
+    if (!track || !MIX_SetTrackAudio(track.get(), audioWrapper->getAudio())) {
         return false;
     }
 
     MIX_SetTrackGain(track.get(), std::max(0.0f, gain));
 
-    if (!playTrackWithLoops(track.get(), loopCount))
-    {
+    if (!playTrackWithLoops(track.get(), loopCount)) {
         return false;
     }
 
@@ -148,14 +128,11 @@ bool AudioManager::playAndForget(AudioWrapper *audioWrapper, float gain, int loo
     return true;
 }
 
-void AudioManager::update(bool simulationPaused)
-{
+void AudioManager::update(bool simulationPaused) {
     size_t index = 0;
-    while (index < transientAudioPlaybacks.size())
-    {
-        MIX_Track *track = transientAudioPlaybacks[index].track.get();
-        if (!MIX_TrackPlaying(track))
-        {
+    while (index < transientAudioPlaybacks.size()) {
+        MIX_Track* track = transientAudioPlaybacks[index].track.get();
+        if (!MIX_TrackPlaying(track)) {
             releaseTransientAudioPlayback(index);
             continue;
         }
@@ -163,17 +140,14 @@ void AudioManager::update(bool simulationPaused)
     }
 
     index = 0;
-    while (index < pendingAudioReplays.size())
-    {
-        Audio *audio = pendingAudioReplays[index];
-        auto *owner = audio->getGameObject();
-        if (audio->isRetired() || (owner && (owner->isRetired() || !owner->getActive())))
-        {
+    while (index < pendingAudioReplays.size()) {
+        Audio* audio = pendingAudioReplays[index];
+        auto* owner = audio->getGameObject();
+        if (audio->isRetired() || (owner && (owner->isRetired() || !owner->getActive()))) {
             audio->cancelPendingReplay();
             continue;
         }
-        if (simulationPaused || audio->isPlaying() || audio->isPaused())
-        {
+        if (simulationPaused || audio->isPlaying() || audio->isPaused()) {
             ++index;
             continue;
         }
@@ -183,33 +157,28 @@ void AudioManager::update(bool simulationPaused)
     }
 }
 
-void AudioManager::scheduleReplay(Audio *audio)
-{
+void AudioManager::scheduleReplay(Audio* audio) {
     pendingAudioReplays.push_back(audio);
 }
 
-void AudioManager::cancelReplay(Audio *audio)
-{
+void AudioManager::cancelReplay(Audio* audio) {
     auto found = std::find(pendingAudioReplays.begin(), pendingAudioReplays.end(), audio);
-    if (found != pendingAudioReplays.end())
-    {
+    if (found != pendingAudioReplays.end()) {
         *found = pendingAudioReplays.back();
         pendingAudioReplays.pop_back();
     }
 }
 
-void AudioManager::clearTransientAudio()
-{
+void AudioManager::clearTransientAudio() {
     transientAudioPlaybacks.clear();
 }
 
-void AudioManager::releaseTransientAudioPlayback(size_t index)
-{
-    // Take ownership before overwriting the slot so its track is destroyed before its audio reference.
+void AudioManager::releaseTransientAudioPlayback(size_t index) {
+    // Take ownership before overwriting the slot so its track is destroyed before its audio
+    // reference.
     auto playback = std::move(transientAudioPlaybacks[index]);
     const size_t lastIndex = transientAudioPlaybacks.size() - 1;
-    if (index != lastIndex)
-    {
+    if (index != lastIndex) {
         transientAudioPlaybacks[index] = std::move(transientAudioPlaybacks[lastIndex]);
     }
     transientAudioPlaybacks.pop_back();

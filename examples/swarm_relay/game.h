@@ -1,11 +1,9 @@
 #pragma once
 
-namespace platformator
-{
+namespace platformator {
 class Runtime;
 }
 
-namespace swarm
-{
-void buildGame(platformator::Runtime &runtime, bool startImmediately);
+namespace swarm {
+void buildGame(platformator::Runtime& runtime, bool startImmediately);
 }

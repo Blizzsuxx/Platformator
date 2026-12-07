@@ -1,71 +1,79 @@
-#include "test_support.h"
-#include <cmath>
-#include <functional>
-#include <iostream>
-#include <limits>
 #include <platformator/boxcollider.h>
 #include <platformator/circlecollider.h>
 #include <platformator/collision.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
+#include <cmath>
+#include <functional>
+#include <iostream>
+#include <limits>
+
+#include "test_support.h"
+
 using namespace test_support;
-namespace
-{
-struct Contact : test_support::Behavior
-{
-    explicit Contact(int &count) : count(count)
-    {
-    }
-    void onCollisionEnter(const Collision *collision, Collider *, double) override
-    {
+
+namespace {
+struct Contact : test_support::Behavior {
+    explicit Contact(int& count) : count(count) {}
+
+    void onCollisionEnter(const Collision* collision, Collider*, double) override {
         ++count;
-        const auto direction =
-            (collision->getIncidentObject()->getWorldPosition() - collision->getReferenceObject()->getWorldPosition())
-                .eval();
-        require(collision->getNormal().allFinite() && collision->getNormal().dot(direction) >= -0.0001f,
-                "Normals must orient by collider centers, including offsets");
-        const auto &points = collision->getContactPoints();
-        require(points.count > 0 && points.count <= 2, "Accepted geometry must have a bounded manifold");
-        for (size_t i = 0; i < points.count; ++i)
-            require(std::isfinite(points.points[i].separation), "Contact separation must be finite");
+        const auto direction = (collision->getIncidentObject()->getWorldPosition() -
+                                collision->getReferenceObject()->getWorldPosition())
+                                   .eval();
+        require(
+            collision->getNormal().allFinite() && collision->getNormal().dot(direction) >= -0.0001f,
+            "Normals must orient by collider centers, including offsets");
+        const auto& points = collision->getContactPoints();
+        require(points.count > 0 && points.count <= 2,
+                "Accepted geometry must have a bounded manifold");
+        for (size_t i = 0; i < points.count; ++i) {
+            require(std::isfinite(points.points[i].separation),
+                    "Contact separation must be finite");
+        }
     }
-    int &count;
+
+    int& count;
 };
+
 void circleBox(Eigen::Vector2f center, bool expected, float rotation = 0,
-               Eigen::Vector2f offset = Eigen::Vector2f::Zero())
-{
+               Eigen::Vector2f offset = Eigen::Vector2f::Zero()) {
     int contacts = 0;
     platformator::Runtime runtime(physicsOnly());
-    auto *box = runtime.createGameObject()->setRotation(rotation)->addComponent<BoxCollider>(20, 20);
-    auto *circle = runtime.createGameObject()
+    auto* box =
+        runtime.createGameObject()->setRotation(rotation)->addComponent<BoxCollider>(20, 20);
+    auto* circle = runtime.createGameObject()
                        ->setPosition(center)
                        ->addComponent<CircleCollider>(1)
                        ->addComponent<ScriptComponent>();
     circle->getComponent<CircleCollider>()->setOffset(offset);
     circle->getComponent<ScriptComponent>()->addBehavior(new Contact(contacts));
     runtime.simulateFrame(dt);
-    require((contacts == 1) == expected, "Circle/box closest-point oracle disagrees at " + std::to_string(center.x()) +
-                                             "," + std::to_string(center.y()));
+    require((contacts == 1) == expected, "Circle/box closest-point oracle disagrees at " +
+                                             std::to_string(center.x()) + "," +
+                                             std::to_string(center.y()));
 }
-void circleCircle(Eigen::Vector2f offset, bool expected)
-{
+
+void circleCircle(Eigen::Vector2f offset, bool expected) {
     int contacts = 0;
     platformator::Runtime runtime(physicsOnly());
-    auto *a = runtime.createGameObject()->addComponent<CircleCollider>(2)->addComponent<ScriptComponent>();
+    auto* a = runtime.createGameObject()
+                  ->addComponent<CircleCollider>(2)
+                  ->addComponent<ScriptComponent>();
     runtime.createGameObject()->setPosition(offset)->addComponent<CircleCollider>(2);
     a->getComponent<ScriptComponent>()->addBehavior(new Contact(contacts));
     runtime.simulateFrame(dt);
     require((contacts == 1) == expected,
             "Circle distance oracle must distinguish AABB candidates from confirmed contact");
 }
-void roundedBoxGap()
-{
+
+void roundedBoxGap() {
     // In double precision these OBBs have a 3e-5 separating gap. Float SAT
     // projections round to touching, but clipping must not publish an empty contact.
     int contacts = 0;
     platformator::Runtime runtime(physicsOnly());
-    auto *a = runtime.createGameObject()
+    auto* a = runtime.createGameObject()
                   ->setPosition({-431.325165f, 138.851532f})
                   ->setRotation(-0.81292206f)
                   ->addComponent<BoxCollider>(28, 28)
@@ -78,50 +86,61 @@ void roundedBoxGap()
     runtime.simulateFrame(dt);
     require(contacts == 0, "A rounded SAT gap cannot publish an empty contact manifold");
 }
-void exactCornerToCornerContact()
-{
+
+void exactCornerToCornerContact() {
     int contacts = 0;
     Eigen::Vector2f observedPoint = Eigen::Vector2f::Zero();
     uint32_t observedCount = 0;
-    struct CornerProbe : test_support::Behavior
-    {
-        CornerProbe(int &contacts, Eigen::Vector2f &point, uint32_t &count)
-            : contacts(contacts), point(point), count(count)
-        {
-        }
-        void onCollisionEnter(const Collision *collision, Collider *, double) override
-        {
+
+    struct CornerProbe : test_support::Behavior {
+        CornerProbe(int& contacts, Eigen::Vector2f& point, uint32_t& count)
+            : contacts(contacts), point(point), count(count) {}
+
+        void onCollisionEnter(const Collision* collision, Collider*, double) override {
             ++contacts;
-            const auto &manifold = collision->getContactPoints();
+            const auto& manifold = collision->getContactPoints();
             count = manifold.count;
-            if (manifold.count > 0)
+            if (manifold.count > 0) {
                 point = manifold.points[0].point.point;
+            }
         }
-        int &contacts;
-        Eigen::Vector2f &point;
-        uint32_t &count;
+
+        int& contacts;
+        Eigen::Vector2f& point;
+        uint32_t& count;
     };
+
     platformator::Runtime runtime(physicsOnly());
-    auto *a = runtime.createGameObject()
+    auto* a = runtime.createGameObject()
                   ->setPosition({0.f, 0.f})
                   ->addComponent<BoxCollider>(20.f, 2.f)
                   ->addComponent<ScriptComponent>();
     runtime.createGameObject()->setPosition({11.f, 2.f})->addComponent<BoxCollider>(2.f, 2.f);
-    a->getComponent<ScriptComponent>()->addBehavior(new CornerProbe(contacts, observedPoint, observedCount));
+    a->getComponent<ScriptComponent>()->addBehavior(
+        new CornerProbe(contacts, observedPoint, observedCount));
     runtime.simulateFrame(dt);
-    require(contacts == 1 && observedCount == 1 && (observedPoint - Eigen::Vector2f(10.f, 1.f)).norm() < 1e-4f,
-            "Exact corner-to-corner box contact must preserve the true corner point instead of a center midpoint");
+    require(contacts == 1 && observedCount == 1 &&
+                (observedPoint - Eigen::Vector2f(10.f, 1.f)).norm() < 1e-4f,
+            "Exact corner-to-corner box contact must preserve the true corner point instead of a "
+            "center midpoint");
 }
-void parameters()
-{
+
+void parameters() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>();
-    auto *circle = runtime.createGameObject()->addComponent<CircleCollider>(5)->getComponent<CircleCollider>();
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>();
+    auto* circle =
+        runtime.createGameObject()->addComponent<CircleCollider>(5)->getComponent<CircleCollider>();
     const std::function<void()> invalid[] = {
         [&] { object->getComponent<BoxCollider>()->setWidth(0); },
         [&] { object->getComponent<BoxCollider>()->setHeight(-1); },
-        [&] { object->getComponent<BoxCollider>()->setWidth(std::numeric_limits<float>::infinity()); },
-        [&] { object->getComponent<Collider>()->setOffset({std::numeric_limits<float>::quiet_NaN(), 0}); },
+        [&] {
+            object->getComponent<BoxCollider>()->setWidth(std::numeric_limits<float>::infinity());
+        },
+        [&] {
+            object->getComponent<Collider>()->setOffset(
+                {std::numeric_limits<float>::quiet_NaN(), 0});
+        },
         [&] { circle->setRadius(0); },
         [&] { object->setScale({1, 0}); },
         [&] { object->setScale({-1, 1}); },
@@ -130,16 +149,15 @@ void parameters()
         [&] { object->getComponent<Rigidbody>()->setMass(0); },
         [&] { object->getComponent<Rigidbody>()->setFriction(-1); },
         [&] { object->getComponent<Rigidbody>()->setRestitution(1.1f); },
-        [&] { object->getComponent<Rigidbody>()->setVelocity({0, std::numeric_limits<float>::quiet_NaN()}); }};
-    for (const auto &operation : invalid)
-    {
+        [&] {
+            object->getComponent<Rigidbody>()->setVelocity(
+                {0, std::numeric_limits<float>::quiet_NaN()});
+        }};
+    for (const auto& operation : invalid) {
         bool failed = false;
-        try
-        {
+        try {
             operation();
-        }
-        catch (const std::invalid_argument &)
-        {
+        } catch (const std::invalid_argument&) {
             failed = true;
         }
         require(failed, "Invalid shape/body/transform inputs must reject at their boundary");
@@ -148,12 +166,13 @@ void parameters()
     require(object->getComponent<Rigidbody>()->getInverseMass() == 0,
             "Static bodies have intentional zero inverse mass");
 }
-void unchangedProperties()
-{
+
+void unchangedProperties() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 30)->addComponent<Rigidbody>();
-    auto *box = object->getComponent<BoxCollider>();
-    auto *body = object->getComponent<Rigidbody>();
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 30)->addComponent<Rigidbody>();
+    auto* box = object->getComponent<BoxCollider>();
+    auto* body = object->getComponent<Rigidbody>();
     body->setGravity(false);
     runtime.simulateFrame(dt);
     body->setIsSleeping(true);
@@ -162,7 +181,9 @@ void unchangedProperties()
     box->setWidth(20);
     box->setHeight(30);
     box->setOffset({0, 0});
-    body->setMass(body->getMass())->setFriction(body->getFriction())->setRestitution(body->getRestitution())
+    body->setMass(body->getMass())
+        ->setFriction(body->getFriction())
+        ->setRestitution(body->getRestitution())
         ->setGravity(body->getGravity());
     require(body->getIsSleeping(), "Unchanged properties must not wake a body");
     require(!box->getIsQueuedForSync(), "Unchanged collider properties must not queue geometry");
@@ -181,10 +202,12 @@ void unchangedProperties()
     body->setBodyType(KINEMATIC);
     require(body->getVelocity() == Eigen::Vector2f(3, 0) && body->getForce().isZero(0),
             "Repeating a body type preserves its initialization semantics");
-    auto *circleObject = runtime.createGameObject()->setPosition({1000, 0})->addComponent<CircleCollider>(5);
-    auto *circle = circleObject->getComponent<CircleCollider>();
+    auto* circleObject =
+        runtime.createGameObject()->setPosition({1000, 0})->addComponent<CircleCollider>(5);
+    auto* circle = circleObject->getComponent<CircleCollider>();
     runtime.simulateFrame(dt);
-    require(!circle->getIsQueuedForSync(), "Circle fixture must start with no queued geometry update");
+    require(!circle->getIsQueuedForSync(),
+            "Circle fixture must start with no queued geometry update");
     circle->setRadius(5);
     circle->setOffset({0, 0});
     require(!circle->getIsQueuedForSync(), "Unchanged radius must not queue geometry");
@@ -195,12 +218,13 @@ void unchangedProperties()
     require(circle->getIsQueuedForSync(), "A changed finite circle offset queues geometry");
 }
 
-void retiredBodyDoesNotChangeReplacementBounds()
-{
+void retiredBodyDoesNotChangeReplacementBounds() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(DYNAMIC, false);
-    auto *box = object->getComponent<BoxCollider>();
-    auto *original = object->getComponent<Rigidbody>();
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* box = object->getComponent<BoxCollider>();
+    auto* original = object->getComponent<Rigidbody>();
     runtime.simulateFrame(dt);
 
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
@@ -209,33 +233,36 @@ void retiredBodyDoesNotChangeReplacementBounds()
         box->setWidth(24);
     });
 
-    require(box->hasNonStaticRigidbody() && box->getFatMaxX() > box->getTightMaxX(),
-            "Changing a retired body type must preserve the dynamic replacement's broadphase margin");
+    require(
+        box->hasNonStaticRigidbody() && box->getFatMaxX() > box->getTightMaxX(),
+        "Changing a retired body type must preserve the dynamic replacement's broadphase margin");
 }
 
-void largeCoordinateBoxClipping()
-{
+void largeCoordinateBoxClipping() {
     platformator::Runtime runtime(physicsOnly());
     const float big = 100000.0f;
     size_t contactCount = 0;
     float separations[2] = {0.0f, 0.0f};
-    struct Observer : test_support::Behavior
-    {
-        size_t &contactCount;
-        float *separations;
-        Observer(size_t &c, float *s) : contactCount(c), separations(s) {}
-        void onCollisionEnter(const Collision *collision, Collider *, double) override
-        {
+
+    struct Observer : test_support::Behavior {
+        size_t& contactCount;
+        float* separations;
+
+        Observer(size_t& c, float* s) : contactCount(c), separations(s) {}
+
+        void onCollisionEnter(const Collision* collision, Collider*, double) override {
             contactCount = collision->getContactPoints().count;
-            for (size_t i = 0; i < contactCount && i < 2; ++i)
+            for (size_t i = 0; i < contactCount && i < 2; ++i) {
                 separations[i] = collision->getContactPoints().points[i].separation;
+            }
         }
     };
+
     runtime.createGameObject()
         ->setPosition({big, big})
         ->addComponent<BoxCollider>(20.0f, 20.0f)
         ->addComponent<Rigidbody>(STATIC, false);
-    auto *top = runtime.createGameObject()
+    auto* top = runtime.createGameObject()
                     ->setPosition({big, big - 19.5f})
                     ->addComponent<BoxCollider>(20.0f, 20.0f)
                     ->addComponent<Rigidbody>(STATIC, false)
@@ -243,57 +270,61 @@ void largeCoordinateBoxClipping()
     top->getComponent<ScriptComponent>()->addBehavior(new Observer(contactCount, separations));
     runtime.simulateFrame(dt);
 
-    require(contactCount == 2, "Large-coordinate face-face box contact must preserve both contact points");
-    for (size_t i = 0; i < 2; ++i)
-    {
+    require(contactCount == 2,
+            "Large-coordinate face-face box contact must preserve both contact points");
+    for (size_t i = 0; i < 2; ++i) {
         require(std::abs(separations[i] - (-0.5f)) < 1e-3f,
                 "Large-coordinate clipping separation must remain accurate");
     }
 }
 
-void changedShapeWakesBody(bool resize)
-{
+void changedShapeWakesBody(bool resize) {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<CircleCollider>(5)
-                       ->addComponent<Rigidbody>(DYNAMIC, false);
-    runtime.createGameObject()->setPosition({12, 0})->addComponent<CircleCollider>(5)
+    auto* object =
+        runtime.createGameObject()->addComponent<CircleCollider>(5)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    runtime.createGameObject()
+        ->setPosition({12, 0})
+        ->addComponent<CircleCollider>(5)
         ->addComponent<Rigidbody>(STATIC, false);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* body = object->getComponent<Rigidbody>();
     body->setIsSleeping(true);
     runtime.simulateFrame(dt);
 
-    auto *circle = object->getComponent<CircleCollider>();
-    if (resize)
+    auto* circle = object->getComponent<CircleCollider>();
+    if (resize) {
         circle->setRadius(10);
-    else
+    } else {
         circle->setOffset({5, 0});
+    }
     runtime.simulateFrame(dt);
-    require(!body->getIsSleeping(), "A sleeping collider edited into an obstacle must wake immediately");
+    require(!body->getIsSleeping(),
+            "A sleeping collider edited into an obstacle must wake immediately");
     runtime.simulateFrame(dt);
     require(!body->getIsSleeping() && object->getX() < 0,
             "A sleeping collider edited into an obstacle must wake and resolve the overlap");
 }
 
-void impulseWakeUsesVelocityDelta()
-{
+void impulseWakeUsesVelocityDelta() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<CircleCollider>(2)
-                       ->addComponent<Rigidbody>(DYNAMIC, false);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* object =
+        runtime.createGameObject()->addComponent<CircleCollider>(2)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* body = object->getComponent<Rigidbody>();
     body->setMass(1000.0f);
     body->setIsSleeping(true);
-    body->addImpulse({1.0f, 0.0f}); // deltaV = 0.001 <= WAKE_LINEAR_EPSILON
+    body->addImpulse({1.0f, 0.0f});  // deltaV = 0.001 <= WAKE_LINEAR_EPSILON
     require(body->getIsSleeping() && body->getVelocity().isZero(0),
             "A heavy sleeping body must stay asleep with zero velocity on a sub-threshold impulse");
-    body->addImpulse({10.0f, 0.0f}); // deltaV = 0.01 > WAKE_LINEAR_EPSILON
-    require(!body->getIsSleeping(), "An impulse producing above-threshold velocity must wake a sleeping body");
+    body->addImpulse({10.0f, 0.0f});  // deltaV = 0.01 > WAKE_LINEAR_EPSILON
+    require(!body->getIsSleeping(),
+            "An impulse producing above-threshold velocity must wake a sleeping body");
 }
 
-void rigidbodyAttachRemoveUpdatesFatBounds()
-{
+void rigidbodyAttachRemoveUpdatesFatBounds() {
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(20.0f, 20.0f);
-    auto *box = object->getComponent<BoxCollider>();
+    auto* object = runtime.createGameObject()->addComponent<BoxCollider>(20.0f, 20.0f);
+    auto* box = object->getComponent<BoxCollider>();
     runtime.simulateFrame(dt);
     require(!box->hasNonStaticRigidbody() && box->getFatMinX() == box->getTightMinX() &&
                 box->getFatMaxX() == box->getTightMaxX(),
@@ -308,16 +339,16 @@ void rigidbodyAttachRemoveUpdatesFatBounds()
 
     object->removeComponent(RIGID_BODY);
     require(!box->hasNonStaticRigidbody() && box->getFatMinX() == box->getTightMinX() &&
-                box->getFatMaxX() == box->getTightMaxX() && box->getFatMinY() == box->getTightMinY() &&
+                box->getFatMaxX() == box->getTightMaxX() &&
+                box->getFatMinY() == box->getTightMinY() &&
                 box->getFatMaxY() == box->getTightMaxY(),
             "Removing a dynamic rigidbody must shrink broadphase bounds back to tight bounds");
 }
-} // namespace
-int main()
-{
+}  // namespace
+
+int main() {
     headlessEnvironment();
-    try
-    {
+    try {
         circleBox({10.95f, 10.4f}, false);
         circleBox({10.5f, 10.5f}, true);
         circleBox({0, 0}, true);
@@ -340,9 +371,7 @@ int main()
         rigidbodyAttachRemoveUpdatesFatBounds();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

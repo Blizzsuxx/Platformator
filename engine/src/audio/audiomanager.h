@@ -1,38 +1,36 @@
 #pragma once
 
+#include <SDL3_mixer/SDL_mixer.h>
+
 #include <cstddef>
 #include <memory>
 #include <vector>
-
-#include <SDL3_mixer/SDL_mixer.h>
 
 #include "platformator/audiowrapper.h"
 
 class Audio;
 
-class AudioManager
-{
-  public:
+class AudioManager {
+   public:
     explicit AudioManager(bool headless);
     ~AudioManager();
-    AudioManager(const AudioManager &) = delete;
-    AudioManager &operator=(const AudioManager &) = delete;
-    AudioManager(AudioManager &&) = delete;
-    AudioManager &operator=(AudioManager &&) = delete;
+    AudioManager(const AudioManager&) = delete;
+    AudioManager& operator=(const AudioManager&) = delete;
+    AudioManager(AudioManager&&) = delete;
+    AudioManager& operator=(AudioManager&&) = delete;
 
-    MIX_Mixer *getMixer() const noexcept;
+    MIX_Mixer* getMixer() const noexcept;
     bool setPaused(bool paused) noexcept;
 
-    bool playAndForget(AudioWrapper *audioWrapper, float gain = 1.0f, int loopCount = 0);
-    static bool playTrackWithLoops(MIX_Track *track, int loopCount) noexcept;
+    bool playAndForget(AudioWrapper* audioWrapper, float gain = 1.0f, int loopCount = 0);
+    static bool playTrackWithLoops(MIX_Track* track, int loopCount) noexcept;
     void update(bool simulationPaused);
     void clearTransientAudio();
-    void scheduleReplay(Audio *audio);
-    void cancelReplay(Audio *audio);
+    void scheduleReplay(Audio* audio);
+    void cancelReplay(Audio* audio);
 
-  private:
-    struct TransientAudioPlayback
-    {
+   private:
+    struct TransientAudioPlayback {
         Asset::Reference<AudioWrapper> audio;
         std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track;
     };
@@ -40,9 +38,9 @@ class AudioManager
     void close();
     void releaseTransientAudioPlayback(size_t index);
 
-    MIX_Mixer *mixer = nullptr;
+    MIX_Mixer* mixer = nullptr;
     bool audioSubsystemInitialized = false;
     bool mixerInitialized = false;
     std::vector<TransientAudioPlayback> transientAudioPlaybacks;
-    std::vector<Audio *> pendingAudioReplays;
+    std::vector<Audio*> pendingAudioReplays;
 };

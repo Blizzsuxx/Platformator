@@ -3,39 +3,37 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
-
 #include <json.hpp>
 
 #include "platformator/animationclip.h"
 #include "platformator/gameobject.h"
 
-class Animator : public Component
-{
-  public:
-    Animator(GameObject *gameObject);
+class Animator : public Component {
+   public:
+    Animator(GameObject* gameObject);
     Animator();
     ~Animator() override;
-    Component *clone() const override;
+    Component* clone() const override;
 
     size_t getCurrentFrameIndex() const;
     float getPlaybackSpeed() const;
     bool getIsPlaying() const;
     bool getIsPaused() const;
 
-    bool play(const AnimationClip *animationClip);
+    bool play(const AnimationClip* animationClip);
     void stop();
     void pause();
     void resume();
     void setPlaybackSpeed(float playbackSpeed);
     void update(double timeDelta);
-    void setGameObject(GameObject *gameObject) override;
+    void setGameObject(GameObject* gameObject) override;
 
-    const AnimationClip *getCurrentClip() const;
-    void setCurrentClip(const AnimationClip *clip);
+    const AnimationClip* getCurrentClip() const;
+    void setCurrentClip(const AnimationClip* clip);
     void setCurrentFrameIndex(size_t frameIndex);
-    void addOnClipEndCallback(const std::function<void()> &callback);
+    void addOnClipEndCallback(const std::function<void()>& callback);
 
-  private:
+   private:
     friend class GameManager;
 
     Asset::Reference<AnimationClip> currentAnimationClip;
@@ -52,9 +50,9 @@ class Animator : public Component
     void advanceFrame();
 };
 
-template <> struct ComponentTypeFor<Animator>
-{
+template <>
+struct ComponentTypeFor<Animator> {
     static constexpr ComponentType value = ComponentType::ANIMATOR;
 };
 
-void to_json(nlohmann::json &j, const Animator &animator);
+void to_json(nlohmann::json& j, const Animator& animator);

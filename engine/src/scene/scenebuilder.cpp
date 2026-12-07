@@ -7,57 +7,62 @@
 #include <unordered_set>
 
 #include "core/gamemanager.h"
-#include "core/objectregistry.h"
 #include "core/jsonvalidation.h"
+#include "core/objectregistry.h"
 #include "core/pathmanager.h"
 #include "platformator/behavior.h"
 #include "platformator/camera.h"
 #include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
-#include "scene/scenecomponentio.h"
 #include "scene/referenceserialization.h"
+#include "scene/scenecomponentio.h"
 
-namespace
-{
+namespace {
 using Json = nlohmann::json;
 using Kind = platformator_detail::ObjectKind;
-void validateObjectSubtreeIdsImpl(const Json &record, std::unordered_set<int> &ids, int64_t &next, size_t depth)
-{
+
+void validateObjectSubtreeIdsImpl(const Json& record, std::unordered_set<int>& ids, int64_t& next,
+                                  size_t depth) {
     platformator_detail::validateSceneDepth(depth);
-    auto add = [&](const Json &value) {
-        const int id = platformator_detail::parseCheckedJsonInt<int>(value.at("id"), "object.id", "[0, int_max]");
-        if (id < 0 || !ids.insert(id).second)
+    auto add = [&](const Json& value) {
+        const int id = platformator_detail::parseCheckedJsonInt<int>(value.at("id"), "object.id",
+                                                                     "[0, int_max]");
+        if (id < 0 || !ids.insert(id).second) {
             throw std::invalid_argument("Negative or duplicate file ID: " + std::to_string(id));
+        }
         next = std::max(next, static_cast<int64_t>(id) + 1);
     };
     add(record);
     unsigned slots = 0;
-    if (!record.at("components").is_array() || !record.at("children").is_array())
+    if (!record.at("components").is_array() || !record.at("children").is_array()) {
         throw std::invalid_argument("components/children must be arrays");
-    for (const auto &component : record.at("components"))
-    {
+    }
+    for (const auto& component : record.at("components")) {
         add(component);
-        const int type =
-            platformator_detail::parseCheckedJsonInt<int>(component.at("type"), "component.type", "[0, int_max]");
-        if (type < 0 || type >= COMPONENT_TYPE_COUNT || (slots & (1u << type)))
+        const int type = platformator_detail::parseCheckedJsonInt<int>(
+            component.at("type"), "component.type", "[0, int_max]");
+        if (type < 0 || type >= COMPONENT_TYPE_COUNT || (slots & (1u << type))) {
             throw std::invalid_argument("Unknown or duplicate component slot");
+        }
         slots |= 1u << type;
     }
-    for (const auto &child : record.at("children"))
+    for (const auto& child : record.at("children")) {
         validateObjectSubtreeIdsImpl(child, ids, next, depth + 1);
+    }
 }
 
-GameObject *buildObjectSubtreeImpl(const Json &record, platformator::ReferenceResolver &resolver,
-                                   platformator_detail::SubtreeBuildSink &sink, GameObject *parent, size_t depth)
-{
+GameObject* buildObjectSubtreeImpl(const Json& record, platformator::ReferenceResolver& resolver,
+                                   platformator_detail::SubtreeBuildSink& sink, GameObject* parent,
+                                   size_t depth) {
     platformator_detail::validateSceneDepth(depth);
-    auto *object = sink.allocateStagedObject();
+    auto* object = sink.allocateStagedObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());
     object->setTag(record.at("tag").get<std::string>());
     sink.addIdentity(*object, Kind::GameObject);
-    if (parent != nullptr)
+    if (parent != nullptr) {
         parent->addChild(object);
+    }
     const auto position = record.at("position").get<Eigen::Vector2f>();
     const auto scale = record.at("scale").get<Eigen::Vector2f>();
     const auto rotation = record.at("rotation").get<float>();
@@ -65,134 +70,124 @@ GameObject *buildObjectSubtreeImpl(const Json &record, platformator::ReferenceRe
     object->setRotation(rotation);
     object->setScale(scale);
     object->setActive(record.at("active").get<bool>());
-    for (const auto &entry : record.at("components"))
-    {
+    for (const auto& entry : record.at("components")) {
         auto component = platformator_detail::deserializeComponent(entry, resolver);
         object->addComponent(component.get());
-        auto *raw = component.release();
+        auto* raw = component.release();
         sink.addIdentity(*raw, platformator_detail::componentObjectKind(*raw));
     }
-    for (const auto &child : record.at("children"))
+    for (const auto& child : record.at("children")) {
         buildObjectSubtreeImpl(child, resolver, sink, object, depth + 1);
+    }
     return object;
 }
-} // namespace
+}  // namespace
 
-namespace platformator_detail
-{
-void validateObjectSubtreeIds(const Json &record, std::unordered_set<int> &ids, int64_t &next)
-{
+namespace platformator_detail {
+void validateObjectSubtreeIds(const Json& record, std::unordered_set<int>& ids, int64_t& next) {
     validateObjectSubtreeIdsImpl(record, ids, next, 0);
 }
 
-GameObject *buildObjectSubtree(const Json &record, platformator::ReferenceResolver &resolver,
-                               SubtreeBuildSink &sink, GameObject *parent)
-{
+GameObject* buildObjectSubtree(const Json& record, platformator::ReferenceResolver& resolver,
+                               SubtreeBuildSink& sink, GameObject* parent) {
     return buildObjectSubtreeImpl(record, resolver, sink, parent, 0);
 }
-} // namespace platformator_detail
+}  // namespace platformator_detail
 
-SceneBuildContext::SceneBuildContext(GameManager &manager)
-    : SceneAssetRetentionStorage(), RetainingReferenceResolver(manager, ownedRetainedAssets)
-{
-}
+SceneBuildContext::SceneBuildContext(GameManager& manager)
+    : SceneAssetRetentionStorage(), RetainingReferenceResolver(manager, ownedRetainedAssets) {}
 
-SceneBuildContext::~SceneBuildContext()
-{
-    for (auto *object : objects)
-    {
-        for (auto *component : object->components)
-            if (component && component->getHandle())
+SceneBuildContext::~SceneBuildContext() {
+    for (auto* object : objects) {
+        for (auto* component : object->components) {
+            if (component && component->getHandle()) {
                 manager.registry.erase(*component);
-        if (object->getHandle())
+            }
+        }
+        if (object->getHandle()) {
             manager.registry.erase(*object);
+        }
         delete object;
     }
 }
 
-void SceneBuildContext::addIdentity(BaseObject &object, Kind kind)
-{
+void SceneBuildContext::addIdentity(BaseObject& object, Kind kind) {
     manager.registry.add(object, kind, false);
     ids.insertOrAssign(object.getId(), &object);
-    if (kind != Kind::GameObject)
-    {
+    if (kind != Kind::GameObject) {
         ++componentCount;
-        if (kind == Kind::Animator)
+        if (kind == Kind::Animator) {
             ++animatorCount;
+        }
     }
 }
 
-GameObject *SceneBuildContext::allocateStagedObject()
-{
-    auto *object = new GameObject();
-    try
-    {
+GameObject* SceneBuildContext::allocateStagedObject() {
+    auto* object = new GameObject();
+    try {
         objects.push_back(object);
-    }
-    catch (...)
-    {
+    } catch (...) {
         delete object;
         throw;
     }
     return object;
 }
 
-void SceneBuildContext::prepare(const std::string &sceneFilePath)
-{
+void SceneBuildContext::prepare(const std::string& sceneFilePath) {
     path = PathManager::getInstance().resolveScenePath(sceneFilePath).string();
-    try
-    {
+    try {
         std::ifstream file(path);
-        if (!file)
+        if (!file) {
             throw std::runtime_error("Cannot open scene");
+        }
         const auto document = Json::parse(file);
-        if (!document.is_array())
+        if (!document.is_array()) {
             throw std::invalid_argument("Scene root must be an array");
+        }
         std::unordered_set<int> fileIds;
-        for (const auto &record : document)
+        for (const auto& record : document) {
             platformator_detail::validateObjectSubtreeIds(record, fileIds, nextFileId);
+        }
         ids.reserve(fileIds.size() + 2);
         objects.reserve(fileIds.size());
-        for (const auto &record : document)
+        for (const auto& record : document) {
             platformator_detail::buildObjectSubtree(record, *this, *this);
+        }
         bool camera = false;
-        for (auto *object : objects)
+        for (auto* object : objects) {
             camera |= object->getActive() && object->getComponent<Camera>();
-        if (!camera)
-        {
-            if (nextFileId > static_cast<int64_t>(std::numeric_limits<int>::max()) - 1)
+        }
+        if (!camera) {
+            if (nextFileId > static_cast<int64_t>(std::numeric_limits<int>::max()) - 1) {
                 throw std::overflow_error("No IDs available for fallback camera");
-            auto *object = allocateStagedObject();
+            }
+            auto* object = allocateStagedObject();
             object->setId(static_cast<int>(nextFileId++));
             object->setName("Main Camera");
             object->addComponent<Camera>();
-            auto *fallbackCamera = object->getComponent<Camera>();
+            auto* fallbackCamera = object->getComponent<Camera>();
             fallbackCamera->setId(static_cast<int>(nextFileId++));
             addIdentity(*object, Kind::GameObject);
             addIdentity(*fallbackCamera, Kind::Camera);
         }
-        for (auto *object : objects)
-        {
-            if (auto *script = object->getComponent<ScriptComponent>())
-            {
-                for (Behavior *behavior : script->getPendingBehaviors())
+        for (auto* object : objects) {
+            if (auto* script = object->getComponent<ScriptComponent>()) {
+                for (Behavior* behavior : script->getPendingBehaviors()) {
                     behavior->resolveTemplateAssets(*this);
+                }
             }
         }
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         throw std::runtime_error("Scene '" + path + "': " + error.what());
     }
 }
 
-BaseObject *SceneBuildContext::findHandle(platformator::ObjectHandle handle, Kind kind)
-{
-    auto *object = manager.registry.get(handle, kind, true);
+BaseObject* SceneBuildContext::findHandle(platformator::ObjectHandle handle, Kind kind) {
+    auto* object = manager.registry.get(handle, kind, true);
     return object && object->getLifecycle() == ObjectLifecycle::Staged ? object : nullptr;
 }
-BaseObject *SceneBuildContext::findObject(int id, Kind kind)
-{
-    BaseObject *found = ids.find(id);
+
+BaseObject* SceneBuildContext::findObject(int id, Kind kind) {
+    BaseObject* found = ids.find(id);
     return found == nullptr ? nullptr : findHandle(found->getHandle(), kind);
 }

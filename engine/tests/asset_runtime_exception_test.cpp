@@ -1,10 +1,3 @@
-#include "assets/assetrequestaliases.h"
-#include "assets/assetstore.h"
-#include "core/gamemanager.h"
-#include "core/runtimeaccess.h"
-#include "filesystem_test_support.h"
-#include "test_support.h"
-#include <json.hpp>
 #include <platformator/animationclip.h>
 #include <platformator/assetreference.h>
 #include <platformator/runtime.h>
@@ -13,35 +6,42 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <json.hpp>
 #include <stdexcept>
 #include <string>
 
-namespace
-{
+#include "assets/assetrequestaliases.h"
+#include "assets/assetstore.h"
+#include "core/gamemanager.h"
+#include "core/runtimeaccess.h"
+#include "filesystem_test_support.h"
+#include "test_support.h"
+
+namespace {
 using test_support::require;
 namespace fs = std::filesystem;
 
-void exerciseClipTextureRebind(const fs::path &root)
-{
-    if (!test_filesystem::supports_symlinks(root))
-    {
+void exerciseClipTextureRebind(const fs::path& root) {
+    if (!test_filesystem::supports_symlinks(root)) {
         return;
     }
     const auto textures = root / "textures";
     const auto firstAlias = textures / "rebind-first.png";
     const auto secondAlias = textures / "rebind-second.png";
-    fs::copy_file(textures / "missing.png", textures / "rebind-a.png", fs::copy_options::overwrite_existing);
-    fs::copy_file(textures / "missing.png", textures / "rebind-b.png", fs::copy_options::overwrite_existing);
+    fs::copy_file(textures / "missing.png", textures / "rebind-a.png",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(textures / "missing.png", textures / "rebind-b.png",
+                  fs::copy_options::overwrite_existing);
     fs::remove(firstAlias);
     fs::remove(secondAlias);
     fs::create_symlink("rebind-a.png", firstAlias);
     fs::create_symlink("rebind-b.png", secondAlias);
 
-    auto &assets = platformator_detail::RuntimeAccess::gameManager().assetStore();
+    auto& assets = platformator_detail::RuntimeAccess::gameManager().assetStore();
     const std::string first = "assets/textures/rebind-first.png";
     const std::string second = "assets/textures/rebind-second.png";
-    auto *textureA = assets.loadTexture(first);
-    auto *textureB = assets.loadTexture(second);
+    auto* textureA = assets.loadTexture(first);
+    auto* textureB = assets.loadTexture(second);
     require(textureA->getReferenceCount() == 0 && textureB->getReferenceCount() == 0,
             "The cache aliases must have no independently retained textures");
 
@@ -61,8 +61,9 @@ void exerciseClipTextureRebind(const fs::path &root)
     frame["textureWrapperFilePath"] = second;
     document["frames"].push_back(frame);
 
-    auto clip = Asset::retain(assets.reloadAnimationClip("assets/animations/missing.animset", document));
-    const auto &frames = clip->getFrames();
+    auto clip =
+        Asset::retain(assets.reloadAnimationClip("assets/animations/missing.animset", document));
+    const auto& frames = clip->getFrames();
     require(frames.size() == 2 && frames[0].getTextureWrapper() == textureB &&
                 frames[1].getTextureWrapper() == textureA,
             "Reload must bind both frames to their current texture targets");
@@ -73,19 +74,19 @@ void exerciseClipTextureRebind(const fs::path &root)
     require(assets.findTexture(first) == nullptr && assets.findTexture(second) == nullptr,
             "Releasing the replacement clip must release both textures and their aliases");
 }
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     test_support::headlessEnvironment();
     const auto root = fs::absolute("asset-runtime-fixtures");
-    try
-    {
+    try {
         fs::create_directories(root / "textures");
         fs::create_directories(root / "animations");
         const auto source = fs::path(__FILE__).parent_path() / "fixtures/assets";
-        fs::copy_file(source / "textures/missing.png", root / "textures/missing.png", fs::copy_options::overwrite_existing);
-        fs::copy_file(source / "animations/missing.animset", root / "animations/missing.animset", fs::copy_options::overwrite_existing);
+        fs::copy_file(source / "textures/missing.png", root / "textures/missing.png",
+                      fs::copy_options::overwrite_existing);
+        fs::copy_file(source / "animations/missing.animset", root / "animations/missing.animset",
+                      fs::copy_options::overwrite_existing);
         {
             RuntimeOptions options;
             options.assetRoot = root.string();
@@ -95,9 +96,7 @@ int main()
         fs::remove_all(root);
         std::cout << "[PASS] runtime asset alias shrink and clip texture rebind\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         fs::remove_all(root);
         std::cerr << error.what() << '\n';
         return 1;

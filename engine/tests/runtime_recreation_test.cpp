@@ -1,33 +1,27 @@
-#include "test_support.h"
-
 #include <SDL3/SDL.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <json.hpp>
 #include <stdexcept>
 #include <string>
 
-#include <json.hpp>
-
-#include "runtime_work_probe.h"
 #include "platformator/camera.h"
 #include "platformator/runtime.h"
 #include "platformator/sprite.h"
+#include "runtime_work_probe.h"
+#include "test_support.h"
 
-namespace
-{
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
+namespace {
+void require(bool condition, const std::string& message) {
+    if (!condition) {
         throw std::runtime_error(message);
     }
 }
 
-void writeSceneFile(const std::filesystem::path &path, const std::string &name, int objectId)
-{
+void writeSceneFile(const std::filesystem::path& path, const std::string& name, int objectId) {
     nlohmann::json gameObject = {
         {"id", objectId},
         {"name", name},
@@ -45,9 +39,9 @@ void writeSceneFile(const std::filesystem::path &path, const std::string &name, 
     file << nlohmann::json::array({gameObject}).dump(4);
 }
 
-uint64_t runRuntimePass(const std::filesystem::path &scenePath, const std::filesystem::path &savedScenePath,
-                        const std::string &name, int objectId)
-{
+uint64_t runRuntimePass(const std::filesystem::path& scenePath,
+                        const std::filesystem::path& savedScenePath, const std::string& name,
+                        int objectId) {
     platformator::Runtime runtime;
     require(&platformator::Runtime::current() == &runtime,
             "Current access must bind to the newly constructed runtime");
@@ -56,25 +50,27 @@ uint64_t runRuntimePass(const std::filesystem::path &scenePath, const std::files
 
     runtime.loadScene(scenePath.string());
 
-    GameObject *gameObject = runtime.getGameObject(name);
+    GameObject* gameObject = runtime.getGameObject(name);
     require(gameObject != nullptr,
             "Runtime recreation test failed to load the named GameObject through Runtime.");
-    require(runtime.getObjectById(objectId) != nullptr,
-            "Runtime recreation test failed to resolve the loaded GameObject by id through Runtime.");
+    require(
+        runtime.getObjectById(objectId) != nullptr,
+        "Runtime recreation test failed to resolve the loaded GameObject by id through Runtime.");
 
     runtime.saveScene(savedScenePath.string());
     require(std::filesystem::exists(savedScenePath),
             "Runtime recreation test failed to save the scene through Runtime.");
     return runtime.getRuntimeSerial();
 }
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     test_support::headlessEnvironment();
 
-    const std::filesystem::path scenePathA = std::filesystem::current_path() / "runtime_recreation_a.scene";
-    const std::filesystem::path scenePathB = std::filesystem::current_path() / "runtime_recreation_b.scene";
+    const std::filesystem::path scenePathA =
+        std::filesystem::current_path() / "runtime_recreation_a.scene";
+    const std::filesystem::path scenePathB =
+        std::filesystem::current_path() / "runtime_recreation_b.scene";
     const std::filesystem::path savedScenePathA =
         std::filesystem::current_path() / "runtime_recreation_saved_a.scene";
     const std::filesystem::path savedScenePathB =
@@ -90,27 +86,31 @@ int main()
 
     cleanup();
 
-    try
-    {
+    try {
         writeSceneFile(scenePathA, "Runtime A", 4100);
         writeSceneFile(scenePathB, "Runtime B", 4200);
 
-        require(platformator::Runtime::tryGetCurrent() == nullptr, "No runtime is published before creation");
+        require(platformator::Runtime::tryGetCurrent() == nullptr,
+                "No runtime is published before creation");
         const auto firstSerial = runRuntimePass(scenePathA, savedScenePathA, "Runtime A", 4100);
-        require(platformator::Runtime::tryGetCurrent() == nullptr, "Shutdown clears current access");
+        require(platformator::Runtime::tryGetCurrent() == nullptr,
+                "Shutdown clears current access");
         const auto secondSerial = runRuntimePass(scenePathB, savedScenePathB, "Runtime B", 4200);
         require(firstSerial != secondSerial && platformator::Runtime::tryGetCurrent() == nullptr,
                 "Recreation publishes a distinct identity lifetime and clears access again");
 
         const auto assetRoot = std::filesystem::current_path() / "runtime_recreation_assets";
         std::filesystem::create_directories(assetRoot / "textures");
-        std::filesystem::copy_file(std::filesystem::path(SDL_GetBasePath()) / "assets/textures/missing.png",
-                                   assetRoot / "textures/recreated.png", std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::copy_file(
+            std::filesystem::path(SDL_GetBasePath()) / "assets/textures/missing.png",
+            assetRoot / "textures/recreated.png",
+            std::filesystem::copy_options::overwrite_existing);
         RuntimeOptions assetOptions;
         assetOptions.assetRoot = assetRoot.string();
         {
             platformator::Runtime first(assetOptions);
-            require(first.loadTexture("assets/textures/recreated.png") != nullptr, "Initial asset must load");
+            require(first.loadTexture("assets/textures/recreated.png") != nullptr,
+                    "Initial asset must load");
             std::filesystem::remove(assetRoot / "textures/recreated.png");
             require(first.loadTexture("assets/textures/recreated.png") != nullptr,
                     "Retained cached request survives file deletion");
@@ -118,8 +118,11 @@ int main()
         {
             platformator::Runtime second(assetOptions);
             bool rejected = false;
-            try { second.loadTexture("assets/textures/recreated.png"); }
-            catch (const std::exception &) { rejected = true; }
+            try {
+                second.loadTexture("assets/textures/recreated.png");
+            } catch (const std::exception&) {
+                rejected = true;
+            }
             require(rejected, "A new runtime cannot reuse a previous runtime's asset alias");
         }
         std::filesystem::remove_all(assetRoot);
@@ -132,10 +135,10 @@ int main()
             platformator_test::work = {};
             platformator::Runtime runtime(renderOptions);
             renderRuntimeSerial = runtime.getRuntimeSerial();
-            auto *cameraObject = runtime.createGameObject();
+            auto* cameraObject = runtime.createGameObject();
             cameraObject->addComponent<Camera>(320.0f, 240.0f);
-            auto *spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
-            auto *texture = runtime.loadTexture("assets/textures/black_square.png");
+            auto* spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
+            auto* texture = runtime.loadTexture("assets/textures/black_square.png");
             spriteObject->addComponent<Sprite>(texture, SDL_FLIP_NONE, 32.0f, 28.0f);
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Render-culling runtime recreation fixture did not render");
@@ -156,10 +159,10 @@ int main()
             platformator::Runtime runtime(renderOptions);
             require(runtime.getRuntimeSerial() != renderRuntimeSerial,
                     "A recreated runtime must have a new identity for renderer cache handles");
-            auto *cameraObject = runtime.createGameObject();
+            auto* cameraObject = runtime.createGameObject();
             cameraObject->addComponent<Camera>(320.0f, 240.0f);
-            auto *spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
-            auto *texture = runtime.loadTexture("assets/textures/black_square.png");
+            auto* spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
+            auto* texture = runtime.loadTexture("assets/textures/black_square.png");
             spriteObject->addComponent<Sprite>(texture, SDL_FLIP_NONE, 32.0f, 28.0f);
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Recreated render-culling runtime did not render");
@@ -173,9 +176,7 @@ int main()
         cleanup();
         std::cout << "[PASS] runtime_recreation_test\n";
         return 0;
-    }
-    catch (const std::exception &exception)
-    {
+    } catch (const std::exception& exception) {
         cleanup();
         std::cerr << "[FAIL] runtime_recreation_test: " << exception.what() << '\n';
         return 1;

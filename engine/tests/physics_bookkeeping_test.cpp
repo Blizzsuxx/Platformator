@@ -1,17 +1,12 @@
 #include "core/constants.h"
 #include "core/gamemanager.h"
+#include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
-#include "core/runtimeaccess.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
 #include "runtime_work_probe.h"
 #endif
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <functional>
-#include <iostream>
 #include <oneapi/tbb/global_control.h>
 #include <oneapi/tbb/task.h>
 #include <oneapi/tbb/task_arena.h>
@@ -20,20 +15,25 @@
 #include <platformator/circlecollider.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <functional>
+#include <iostream>
 #include <unordered_set>
 #include <vector>
 
 using namespace test_support;
 
-namespace
-{
-void baselineControls(size_t workers)
-{
+namespace {
+void baselineControls(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGrid().getPendingNarrowPhasePairs()->empty(), "Empty runtime has no pair work");
-    auto *object = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getGrid().getPendingNarrowPhasePairs()->empty(),
+            "Empty runtime has no pair work");
+    auto* object = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
     runtime.simulateFrame(dt);
     require(object->getComponent<Rigidbody>()->getIsRegisteredInPhysicsManager(),
             "The live body is registered before physical consumers run");
@@ -42,45 +42,43 @@ void baselineControls(size_t workers)
             "A body without shape has no contact work");
 }
 
-void queueLifecycle(size_t workers)
-{
+void queueLifecycle(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    auto &manager = platformator_detail::RuntimeAccess::gameManager();
-    const auto pending = [&]() -> const auto & {
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    auto& manager = platformator_detail::RuntimeAccess::gameManager();
+    const auto pending = [&]() -> const auto& {
         return *physics->getGrid().getPendingNarrowPhasePairs();
     };
     const auto verifyQueue = [&] {
-        std::unordered_set<const ColliderPair *> distinct;
-        for (size_t i = 0; i < pending().size(); ++i)
-        {
-            const auto *pair = pending()[i];
+        std::unordered_set<const ColliderPair*> distinct;
+        for (size_t i = 0; i < pending().size(); ++i) {
+            const auto* pair = pending()[i];
             require(pair->getIsQueuedForNarrowPhase() && pair->getNarrowPhaseQueueIndex() == i,
                     "Queued entries have their actual slot, including swap-repaired entries");
             require(distinct.insert(pair).second, "A pair is queued at most once");
         }
     };
-    for (int i = 0; i < 131; ++i)
-    {
-        auto *a =
-            runtime.createGameObject()->setPosition({float(i * 40), 0})->addComponent<BoxCollider>(4, 4);
-        runtime.createGameObject()->setPosition({float(i * 40 + 1), 0})->addComponent<BoxCollider>(4, 4);
+    for (int i = 0; i < 131; ++i) {
+        auto* a = runtime.createGameObject()
+                      ->setPosition({float(i * 40), 0})
+                      ->addComponent<BoxCollider>(4, 4);
+        runtime.createGameObject()
+            ->setPosition({float(i * 40 + 1), 0})
+            ->addComponent<BoxCollider>(4, 4);
         a->getComponent<BoxCollider>()->setIsTrigger(true);
     }
     manager.commitMutations();
     require(pending().size() == 131, "The fixture has one independent queued pair per group");
     verifyQueue();
-    auto *first = pending().front()->getObjectA()->getGameObject();
-    for (int i = 0; i < 3; ++i)
-    {
+    auto* first = pending().front()->getObjectA()->getGameObject();
+    for (int i = 0; i < 3; ++i) {
         first->setPosition({float(i % 2), 0});
         manager.commitMutations();
         require(pending().size() == 131, "Repeated sync does not duplicate pending pairs");
         verifyQueue();
     }
-    for (int removal = 0; removal < 3; ++removal)
-    {
+    for (int removal = 0; removal < 3; ++removal) {
         const auto before = pending().size();
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pending()[index]->getObjectB()->setCollisionMask(0);
@@ -90,17 +88,18 @@ void queueLifecycle(size_t workers)
     }
     require(pending().size() == 128, "Parallel-path fixture retains 128 actual changed pairs");
     physics->checkForCollisions();
-    require(pending().empty() && physics->getActiveContactCount() == 128 && physics->getPendingPhysicsEvents().empty(),
-            "Cancellation removes unconfirmed work and unobserved surviving pairs skip event recording");
+    require(pending().empty() && physics->getActiveContactCount() == 128 &&
+                physics->getPendingPhysicsEvents().empty(),
+            "Cancellation removes unconfirmed work and unobserved surviving pairs skip event "
+            "recording");
     physics->handlePendingPhysicsEvents(dt);
-    std::vector<GameObject *> endpoints;
-    physics->forEachContactPair([&](const ColliderPair *pair) {
+    std::vector<GameObject*> endpoints;
+    physics->forEachContactPair([&](const ColliderPair* pair) {
         require(!pair->getIsQueuedForNarrowPhase() && pair->getNarrowPhaseQueueIndex() == SIZE_MAX,
                 "Consumed entries retain no live queue membership");
         endpoints.push_back(pair->getObjectB()->getGameObject());
     });
-    for (auto *endpoint : endpoints)
-    {
+    for (auto* endpoint : endpoints) {
         endpoint->setPosition(endpoint->getPosition() + Eigen::Vector2f(0.25f, 0));
     }
     manager.commitMutations();
@@ -113,25 +112,26 @@ void queueLifecycle(size_t workers)
     require(pending().empty(), "Empty evaluation batch is valid");
 }
 
-void contactMembershipRemoval(size_t workers)
-{
+void contactMembershipRemoval(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    auto &manager = platformator_detail::RuntimeAccess::gameManager();
-    for (int i = 0; i < 5; ++i)
-    {
-        auto *a = runtime.createGameObject()->setPosition({float(i * 40), 0})->addComponent<BoxCollider>(4, 4);
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    auto& manager = platformator_detail::RuntimeAccess::gameManager();
+    for (int i = 0; i < 5; ++i) {
+        auto* a = runtime.createGameObject()
+                      ->setPosition({float(i * 40), 0})
+                      ->addComponent<BoxCollider>(4, 4);
         a->getComponent<BoxCollider>()->setIsTrigger(true);
-        runtime.createGameObject()->setPosition({float(i * 40 + 1), 0})->addComponent<BoxCollider>(4, 4);
+        runtime.createGameObject()
+            ->setPosition({float(i * 40 + 1), 0})
+            ->addComponent<BoxCollider>(4, 4);
     }
     manager.commitMutations();
     physics->checkForCollisions();
     require(physics->getActiveContactCount() == 5, "Fixture starts with five independent contacts");
-    for (int removal = 0; removal < 3; ++removal)
-    {
-        std::vector<ColliderPair *> pairs;
-        physics->forEachContactPair([&](ColliderPair *pair) { pairs.push_back(pair); });
+    for (int removal = 0; removal < 3; ++removal) {
+        std::vector<ColliderPair*> pairs;
+        physics->forEachContactPair([&](ColliderPair* pair) { pairs.push_back(pair); });
         const size_t before = pairs.size();
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pairs[index]->getObjectA()->setCollisionMask(0);
@@ -142,26 +142,24 @@ void contactMembershipRemoval(size_t workers)
     }
 }
 
-void bodyMembershipRemoval(size_t workers)
-{
+void bodyMembershipRemoval(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    std::vector<GameObject *> objects;
-    for (int i = 0; i < 5; ++i)
-    {
-        auto *object = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
+    std::vector<GameObject*> objects;
+    for (int i = 0; i < 5; ++i) {
+        auto* object = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
         object->getComponent<Rigidbody>()->setVelocity({12, 0});
         objects.push_back(object);
     }
     runtime.simulateFrame(dt);
-    for (int removal : {0, 2, 3})
-    {
+    for (int removal : {0, 2, 3}) {
         objects[removal]->setActive(false);
         std::vector<float> before;
-        for (auto *object : objects) before.push_back(object->getPosition().x());
+        for (auto* object : objects) {
+            before.push_back(object->getPosition().x());
+        }
         runtime.simulateFrame(dt);
-        for (size_t i = 0; i < objects.size(); ++i)
-        {
+        for (size_t i = 0; i < objects.size(); ++i) {
             const float expected = objects[i]->getActive() ? 0.1f : 0.0f;
             require(std::abs(objects[i]->getPosition().x() - before[i] - expected) < 1e-5f,
                     "Removing active body memberships preserves movement for all survivors");
@@ -169,12 +167,11 @@ void bodyMembershipRemoval(size_t workers)
     }
 }
 
-void bodyParticipation(size_t workers)
-{
+void bodyParticipation(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* object = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
+    auto* body = object->getComponent<Rigidbody>();
     runtime.simulateFrame(dt);
     body->setVelocity({12, 0});
     runtime.simulateFrame(dt);
@@ -211,21 +208,22 @@ void bodyParticipation(size_t workers)
     require(object->getPosition() == sleeping, "Sleeping bodies leave active movement");
     body->setVelocity({12, 0});
     runtime.simulateFrame(dt);
-    require(!body->getIsSleeping() && std::abs(object->getPosition().x() - sleeping.x() - 0.1f) < 1e-5f,
-            "Velocity wake restores active movement");
+    require(
+        !body->getIsSleeping() && std::abs(object->getPosition().x() - sleeping.x() - 0.1f) < 1e-5f,
+        "Velocity wake restores active movement");
     body->setVelocity({0, 0})->setGravity(false);
-    for (int i = 0; i < 40; ++i)
-    {
+    for (int i = 0; i < 40; ++i) {
         runtime.simulateFrame(dt);
     }
-    require(body->getIsSleeping(), "A quiet gravity-free unsupported body remains eligible to sleep");
+    require(body->getIsSleeping(),
+            "A quiet gravity-free unsupported body remains eligible to sleep");
     body->setGravity(true);
     runtime.simulateFrame(dt);
     require(!body->getIsSleeping() &&
                 body->getVelocity().dot(
                     platformator_detail::RuntimeAccess::physicsManager()->getGravityVector()) > 0,
             "Gravity change wakes and integrates an unsupported body");
-    auto *victim = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+    auto* victim = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
     const auto victimId = victim->getId();
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         victim->getComponent<Rigidbody>()->setBodyType(KINEMATIC)->setVelocity({100, 0});
@@ -236,26 +234,30 @@ void bodyParticipation(size_t workers)
     runtime.simulateFrame(dt);
 }
 
-void sameValuesAndWakeThresholds(size_t workers)
-{
+void sameValuesAndWakeThresholds(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto *object = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
-    auto *body = object->getComponent<Rigidbody>();
+    auto* object = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+    auto* body = object->getComponent<Rigidbody>();
     runtime.simulateFrame(dt);
 
     body->setIsSleeping(true);
-    body->setMass(body->getMass())->setFriction(body->getFriction())->setRestitution(body->getRestitution())
+    body->setMass(body->getMass())
+        ->setFriction(body->getFriction())
+        ->setRestitution(body->getRestitution())
         ->setGravity(body->getGravity());
-    require(body->getIsSleeping(), "Unchanged mass/material/gravity assignments keep a sleeping body asleep");
+    require(body->getIsSleeping(),
+            "Unchanged mass/material/gravity assignments keep a sleeping body asleep");
     body->setVelocity({0, 0})->setAngularVelocity(0)->setForce({0, 0})->setTorque(0);
-    require(body->getIsSleeping(), "Zero motion and force assignments do not cross wake thresholds");
+    require(body->getIsSleeping(),
+            "Zero motion and force assignments do not cross wake thresholds");
 
     body->setVelocity({0.0001f, 0})->setForce({0.0001f, 0})->addForce({0.0001f, 0});
     body->setAngularVelocity(0.00001f)->setTorque(0.00001f);
     require(body->getIsSleeping() && body->getVelocity().isZero(0) && body->getForce().isZero(0) &&
                 body->getAngularVelocity() == 0.0f && body->getTorque() == 0.0f,
-            "Sub-threshold motion, force and torque assignments preserve sleep without storing dormant motion");
+            "Sub-threshold motion, force and torque assignments preserve sleep without storing "
+            "dormant motion");
     body->setVelocity({1, 0});
     require(!body->getIsSleeping(), "Above-threshold velocity wakes a sleeping body");
     body->setIsSleeping(true)->setForce({1, 0});
@@ -265,8 +267,8 @@ void sameValuesAndWakeThresholds(size_t workers)
     body->setIsSleeping(true)->setTorque(1);
     require(!body->getIsSleeping(), "Above-threshold torque wakes a sleeping body");
 
-    auto *kinematic = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
-    auto *kinematicBody = kinematic->getComponent<Rigidbody>();
+    auto* kinematic = runtime.createGameObject()->addComponent<Rigidbody>(KINEMATIC, false);
+    auto* kinematicBody = kinematic->getComponent<Rigidbody>();
     kinematicBody->setVelocity({12, 0});
     runtime.simulateFrame(dt);
     const float before = kinematic->getX();
@@ -280,14 +282,12 @@ void sameValuesAndWakeThresholds(size_t workers)
             "Changed kinematic velocity updates movement participation");
 }
 
-void sleepTransitionsAndGroups(size_t workers)
-{
+void sleepTransitionsAndGroups(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    std::vector<Rigidbody *> bodies;
-    for (int i = 0; i < 3; ++i)
-    {
-        auto *object = runtime.createGameObject()
+    std::vector<Rigidbody*> bodies;
+    for (int i = 0; i < 3; ++i) {
+        auto* object = runtime.createGameObject()
                            ->setPosition({i * 0.995f, 0})
                            ->addComponent<BoxCollider>(1, 1)
                            ->addComponent<Rigidbody>(DYNAMIC, false);
@@ -301,20 +301,20 @@ void sleepTransitionsAndGroups(size_t workers)
     bodies[1]->setSleepTimer(0.05);
     bodies[2]->setSleepTimer(0.15);
     runtime.simulateFrame(dt);
-    for (auto *body : bodies)
-    {
+    for (auto* body : bodies) {
         require(!body->getIsSleeping() && std::abs(body->getSleepTimer() - (0.05 + dt)) < 1e-12,
                 "Connected candidates share their minimum prior quiet time");
     }
 
-    auto *body = bodies.front();
+    auto* body = bodies.front();
     const double quietTime = body->getSleepTimer();
     body->wakeUp()->setIsSleeping(false);
     require(body->getSleepTimer() == quietTime, "No-op waking preserves accrued quiet time");
     body->setVelocity({10, 0})->setForce({3, 4})->setAngularVelocity(2)->setTorque(4);
     body->setIsSleeping(true);
-    require(body->getVelocity().isZero() && body->getForce().isZero() && body->getAngularVelocity() == 0 &&
-                body->getTorque() == 0 && body->getSleepTimer() == 0,
+    require(body->getVelocity().isZero() && body->getForce().isZero() &&
+                body->getAngularVelocity() == 0 && body->getTorque() == 0 &&
+                body->getSleepTimer() == 0,
             "Sleep entry clears motion and accumulated force and resets time");
     body->setSleepTimer(0.03)->setIsSleeping(true);
     require(body->getSleepTimer() == 0.03, "Repeated sleep requests are also no-ops");
@@ -324,42 +324,39 @@ void sleepTransitionsAndGroups(size_t workers)
 
     body->setAngularVelocity(1);
     runtime.simulateFrame(dt);
-    for (auto *member : bodies)
-    {
+    for (auto* member : bodies) {
         require(!member->getIsSleeping() && member->getSleepTimer() == 0,
                 "One moving connected member resets the whole group's quiet time");
     }
 }
 
-std::vector<std::array<uint32_t, 3>> solveAgainstSharedKinematicFloor(size_t workers)
-{
+std::vector<std::array<uint32_t, 3>> solveAgainstSharedKinematicFloor(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     constexpr int bodyCount = 384;
-    auto *floor = runtime.createGameObject()
+    auto* floor = runtime.createGameObject()
                       ->setPosition({float(bodyCount * 10), 9.5f})
                       ->addComponent<BoxCollider>(float(bodyCount * 20 + 20), 10)
                       ->addComponent<Rigidbody>(KINEMATIC, false);
     floor->getComponent<Rigidbody>()->setVelocity({12, 0});
-    std::vector<Rigidbody *> bodies;
-    for (int i = 0; i < bodyCount; ++i)
-    {
-        auto *object = runtime.createGameObject()
+    std::vector<Rigidbody*> bodies;
+    for (int i = 0; i < bodyCount; ++i) {
+        auto* object = runtime.createGameObject()
                            ->setPosition({float(i * 20), 0})
                            ->addComponent<BoxCollider>(10, 10)
                            ->addComponent<Rigidbody>(DYNAMIC, true);
-        auto *body = object->getComponent<Rigidbody>();
+        auto* body = object->getComponent<Rigidbody>();
         body->setVelocity({float(i % 5), 15})->setAngularVelocity(float(i % 3));
         bodies.push_back(body);
     }
     runtime.simulateFrame(dt);
 
-    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getActiveContactCount() == bodyCount, "Each dynamic body contacts the shared kinematic floor");
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getActiveContactCount() == bodyCount,
+            "Each dynamic body contacts the shared kinematic floor");
     std::vector<std::array<uint32_t, 3>> state;
-    for (const auto *body : bodies)
-    {
-        const auto &v = body->getVelocity();
+    for (const auto* body : bodies) {
+        const auto& v = body->getVelocity();
         require(v.y() < 0, "The shared floor actually resolves each contact");
         state.push_back(std::bit_cast<std::array<uint32_t, 3>>(
             std::array{v.x(), v.y(), body->getAngularVelocity()}));
@@ -367,32 +364,32 @@ std::vector<std::array<uint32_t, 3>> solveAgainstSharedKinematicFloor(size_t wor
     return state;
 }
 
-struct SolverResult
-{
+struct SolverResult {
     std::vector<std::array<uint32_t, 6>> motion;
     std::vector<std::array<uint32_t, 7>> contacts;
-    bool operator==(const SolverResult &) const = default;
+    bool operator==(const SolverResult&) const = default;
 };
 
-SolverResult captureSolverResult(const PhysicsManager &physics, const std::vector<Rigidbody *> &bodies)
-{
+SolverResult captureSolverResult(const PhysicsManager& physics,
+                                 const std::vector<Rigidbody*>& bodies) {
     SolverResult result;
-    for (const auto *body : bodies)
-    {
-        const auto &v = body->getVelocity();
+    for (const auto* body : bodies) {
+        const auto& v = body->getVelocity();
         const auto p = body->getGameObject()->getPosition();
         result.motion.push_back(std::bit_cast<std::array<uint32_t, 6>>(
-            std::array{v.x(), v.y(), body->getAngularVelocity(), p.x(), p.y(), body->getGameObject()->getRotation()}));
+            std::array{v.x(), v.y(), body->getAngularVelocity(), p.x(), p.y(),
+                       body->getGameObject()->getRotation()}));
     }
-    physics.forEachContactPair([&](const ColliderPair *pair) {
-        const auto &points = pair->getCollision()->getContactPoints();
+    physics.forEachContactPair([&](const ColliderPair* pair) {
+        const auto& points = pair->getCollision()->getContactPoints();
         require(points.count <= 2, "Each pair has at most two contact points");
         const auto a = pair->getObjectA()->getId(), b = pair->getObjectB()->getId();
-        std::array<uint32_t, 7> contact{uint32_t(std::min(a, b)), uint32_t(std::max(a, b)), uint32_t(points.count)};
-        for (size_t i = 0; i < points.count; ++i)
-        {
+        std::array<uint32_t, 7> contact{uint32_t(std::min(a, b)), uint32_t(std::max(a, b)),
+                                        uint32_t(points.count)};
+        for (size_t i = 0; i < points.count; ++i) {
             contact[3 + 2 * i] = std::bit_cast<uint32_t>(points.points[i].accumulatedNormalImpulse);
-            contact[4 + 2 * i] = std::bit_cast<uint32_t>(points.points[i].accumulatedTangentImpulse);
+            contact[4 + 2 * i] =
+                std::bit_cast<uint32_t>(points.points[i].accumulatedTangentImpulse);
         }
         result.contacts.push_back(contact);
     });
@@ -400,8 +397,8 @@ SolverResult captureSolverResult(const PhysicsManager &physics, const std::vecto
     return result;
 }
 
-Rigidbody *addSolverBox(platformator::Runtime &runtime, float x, float y, float width, BodyType type)
-{
+Rigidbody* addSolverBox(platformator::Runtime& runtime, float x, float y, float width,
+                        BodyType type) {
     return runtime.createGameObject()
         ->setPosition({x, y})
         ->addComponent<BoxCollider>(width, 10.f)
@@ -409,40 +406,44 @@ Rigidbody *addSolverBox(platformator::Runtime &runtime, float x, float y, float 
         ->getComponent<Rigidbody>();
 }
 
-SolverResult solveWithCancelledCaller(size_t workers, bool cancel)
-{
+SolverResult solveWithCancelledCaller(size_t workers, bool cancel) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     constexpr int count = 128;
-    for (float y : {-9.5f, 9.5f})
+    for (float y : {-9.5f, 9.5f}) {
         addSolverBox(runtime, count * 10.f, y, count * 20.f + 20, STATIC);
-    std::vector<Rigidbody *> bodies;
-    for (int i = 0; i < count; ++i)
+    }
+    std::vector<Rigidbody*> bodies;
+    for (int i = 0; i < count; ++i) {
         bodies.push_back(addSolverBox(runtime, i * 20.f, 0, 10, DYNAMIC)->setVelocity({0, 15}));
+    }
 
-    auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getActiveContactCount() == count * 2, "Cancellation fixture starts with 256 cached contacts");
-    require(physics.getGrid().getPendingNarrowPhasePairs()->empty(), "Narrow phase needs no worker batch");
+    require(physics.getActiveContactCount() == count * 2,
+            "Cancellation fixture starts with 256 cached contacts");
+    require(physics.getGrid().getPendingNarrowPhasePairs()->empty(),
+            "Narrow phase needs no worker batch");
 
     tbb::task_group caller;
     const auto status = caller.run_and_wait([&] {
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            if (cancel)
+            if (cancel) {
                 caller.cancel();
+            }
         });
     });
-    require(status == (cancel ? tbb::canceled : tbb::complete), "The outer task reports its own cancellation");
+    require(status == (cancel ? tbb::canceled : tbb::complete),
+            "The outer task reports its own cancellation");
     require(bodies.front()->getVelocity().y() < 0, "The simulation still applies contact impulses");
     return captureSolverResult(physics, bodies);
 }
 
 constexpr size_t cancellationTriggerPairs = 80;
 
-void addCancellationTriggerPairs(platformator::Runtime &runtime, size_t count = cancellationTriggerPairs)
-{
-    for (size_t i = 0; i < count; ++i)
-    {
+void addCancellationTriggerPairs(platformator::Runtime& runtime,
+                                 size_t count = cancellationTriggerPairs) {
+    for (size_t i = 0; i < count; ++i) {
         const float x = float(i * 40);
         runtime.createGameObject()->setPosition({x, 0})->addComponent<CircleCollider>(2.f);
         runtime.createGameObject()
@@ -453,162 +454,183 @@ void addCancellationTriggerPairs(platformator::Runtime &runtime, size_t count = 
     }
 }
 
-void simulateWithCancelledCaller(platformator::Runtime &runtime, const std::function<void()> &setup = {})
-{
+void simulateWithCancelledCaller(platformator::Runtime& runtime,
+                                 const std::function<void()>& setup = {}) {
     tbb::task_group caller;
     const auto status = caller.run_and_wait([&] {
-        auto *callerContext = tbb::task::current_context();
+        auto* callerContext = tbb::task::current_context();
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            require(tbb::task::current_context() == callerContext, "User hook keeps its caller's context");
-            if (setup)
+            require(tbb::task::current_context() == callerContext,
+                    "User hook keeps its caller's context");
+            if (setup) {
                 setup();
+            }
             caller.cancel();
         });
     });
     require(status == tbb::canceled, "The parent still reports cancellation");
 }
 
-void cancellationPreservesMotionAndPendingContacts(size_t workers)
-{
+void cancellationPreservesMotionAndPendingContacts(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    std::vector<Rigidbody *> bodies;
-    for (int i = 0; i < 300; ++i)
-        bodies.push_back(runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, true)->getComponent<Rigidbody>());
+    std::vector<Rigidbody*> bodies;
+    for (int i = 0; i < 300; ++i) {
+        bodies.push_back(runtime.createGameObject()
+                             ->addComponent<Rigidbody>(DYNAMIC, true)
+                             ->getComponent<Rigidbody>());
+    }
     addCancellationTriggerPairs(runtime);
 
-    const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
-    const auto &grid = physics.getGrid();
+    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics.getGrid();
     const auto queued = *grid.getPendingNarrowPhasePairs();
-    require(queued.size() == cancellationTriggerPairs, "Trigger contacts are queued before the cancelled step");
+    require(queued.size() == cancellationTriggerPairs,
+            "Trigger contacts are queued before the cancelled step");
     simulateWithCancelledCaller(runtime);
 
-    require(std::ranges::all_of(bodies, [](const auto *body) {
-                return body->getVelocity().y() > 0 && body->getGameObject()->getPosition().y() > 0;
-            }), "The physics phase integrates forces and movement for all bodies");
-    require(physics.getActiveContactCount() == cancellationTriggerPairs, "Narrow phase processes all pending pairs");
-    require(grid.getPendingNarrowPhasePairs()->empty() && std::ranges::none_of(queued, [](const auto *pair) {
-                return pair->getIsQueuedForNarrowPhase();
-            }), "The consumed queue and its per-pair markers agree");
+    require(std::ranges::all_of(bodies,
+                                [](const auto* body) {
+                                    return body->getVelocity().y() > 0 &&
+                                           body->getGameObject()->getPosition().y() > 0;
+                                }),
+            "The physics phase integrates forces and movement for all bodies");
+    require(physics.getActiveContactCount() == cancellationTriggerPairs,
+            "Narrow phase processes all pending pairs");
+    require(grid.getPendingNarrowPhasePairs()->empty() &&
+                std::ranges::none_of(
+                    queued, [](const auto* pair) { return pair->getIsQueuedForNarrowPhase(); }),
+            "The consumed queue and its per-pair markers agree");
     runtime.simulateFrame(dt);
-    require(physics.getActiveContactCount() == cancellationTriggerPairs, "The next step keeps all trigger contacts");
+    require(physics.getActiveContactCount() == cancellationTriggerPairs,
+            "The next step keeps all trigger contacts");
 }
 
-void cancellationPreservesDeferredGridFlush(size_t workers)
-{
-    constexpr size_t deferredPairCount = 600; // Two collider operations per pair exceed the parallel queue threshold.
+void cancellationPreservesDeferredGridFlush(size_t workers) {
+    constexpr size_t deferredPairCount =
+        600;  // Two collider operations per pair exceed the parallel queue threshold.
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    struct AddPairsOnUpdate : test_support::Behavior
-    {
-        void update(double) override
-        {
-            if (added)
+
+    struct AddPairsOnUpdate : test_support::Behavior {
+        void update(double) override {
+            if (added) {
                 return;
+            }
             added = true;
             addCancellationTriggerPairs(getRuntime(), deferredPairCount);
         }
+
         bool added = false;
     };
-    runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
-        new AddPairsOnUpdate);
+
+    runtime.createGameObject()
+        ->addComponent<ScriptComponent>()
+        ->getComponent<ScriptComponent>()
+        ->addBehavior(new AddPairsOnUpdate);
     simulateWithCancelledCaller(runtime);
-    const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
-    require(physics.getGrid().hasPendingOperations() && physics.getGrid().getPendingNarrowPhasePairs()->empty(),
-            "Retirement-only cleanup leaves newly added pairs queued for the next step's single broad-phase pass");
+    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    require(physics.getGrid().hasPendingOperations() &&
+                physics.getGrid().getPendingNarrowPhasePairs()->empty(),
+            "Retirement-only cleanup leaves newly added pairs queued for the next step's single "
+            "broad-phase pass");
     simulateWithCancelledCaller(runtime);
     require(physics.getActiveContactCount() == deferredPairCount,
-            "All deferred trigger pairs flush and reach narrow phase on the following step even under cancellation");
+            "All deferred trigger pairs flush and reach narrow phase on the following step even "
+            "under cancellation");
 }
 
 enum class ColumnPlatform { None, Distant, Touching };
 
-std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = false, bool solverOnly = false,
-                                               ColumnPlatform platform = ColumnPlatform::None)
-{
+std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = false,
+                                                bool solverOnly = false,
+                                                ColumnPlatform platform = ColumnPlatform::None) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     constexpr int columns = 144;
     addSolverBox(runtime, columns * 10.f, -9.5f, columns * 20.f + 20, STATIC);
-    std::vector<Rigidbody *> bodies;
-    for (int column = 0; column < columns; ++column)
-        for (int row = 0; row < 4; ++row)
+    std::vector<Rigidbody*> bodies;
+    for (int column = 0; column < columns; ++column) {
+        for (int row = 0; row < 4; ++row) {
             bodies.push_back(addSolverBox(runtime, column * 20.f, row * 9.5f, 10, DYNAMIC)
                                  ->setVelocity({float(column % 5), float(10 + row)}));
+        }
+    }
     // The cap connects all columns after their independent constraints have entered the solver.
     bodies.push_back(addSolverBox(runtime, columns * 10.f, 38.f, columns * 20.f + 20, DYNAMIC));
-    if (platform != ColumnPlatform::None)
-    {
+    if (platform != ColumnPlatform::None) {
         const float y = platform == ColumnPlatform::Touching ? 47.5f : 1000.f;
         addSolverBox(runtime, columns * 10.f, y, 10.f, KINEMATIC)->setVelocity({20.f, 0.f});
     }
-    if (sparse)
-        for (int i = 0; i < 3000; ++i)
+    if (sparse) {
+        for (int i = 0; i < 3000; ++i) {
             runtime.createGameObject()->addComponent<Rigidbody>(STATIC, false);
+        }
+    }
 
-    auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
-            "The cap connects all four-body columns and the platform contributes only when touching");
+    require(
+        physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
+        "The cap connects all four-body columns and the platform contributes only when touching");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     platformator_test::work.solverOrderedBatchDispatches = 0;
     platformator_test::work.solverColoredWideDispatches = 0;
     platformator_test::work.solverColoredEligibilityContactVisits = 0;
 #endif
     std::vector<SolverResult> results;
-    for (int step = 0; step < 2; ++step)
-    {
-        if (solverOnly)
-        {
+    for (int step = 0; step < 2; ++step) {
+        if (solverOnly) {
             // Cancel only around the solver to exercise the ordered-batch context in isolation.
             tbb::task_group caller;
             require(caller.run_and_wait([&] {
-                        caller.cancel();
-                        physics.solveDynamics(dt);
-                    }) == tbb::canceled,
+                caller.cancel();
+                physics.solveDynamics(dt);
+            }) == tbb::canceled,
                     "The enclosing task was cancelled");
-        }
-        else
-        {
+        } else {
             runtime.simulateFrame(dt);
         }
         results.push_back(captureSolverResult(physics, bodies));
     }
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1)
-        require(platformator_test::work.solverOrderedBatchDispatches == 2, "Both steps exercise ordered batches");
-    if (platformator_solver_simd::cpuSupportsAVX2())
-    {
-        require(platformator_test::work.solverColoredWideDispatches == (platform == ColumnPlatform::Touching ? 0 : 2),
+    if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1) {
+        require(platformator_test::work.solverOrderedBatchDispatches == 2,
+                "Both steps exercise ordered batches");
+    }
+    if (platformator_solver_simd::cpuSupportsAVX2()) {
+        require(platformator_test::work.solverColoredWideDispatches ==
+                    (platform == ColumnPlatform::Touching ? 0 : 2),
                 "A moving kinematic disables the wide solver only in its own contact island");
         const size_t visits = platformator_test::work.solverColoredEligibilityContactVisits;
-        require(platform == ColumnPlatform::None ? visits == 0 : visits > 0 && visits <= 2 * (columns * 5 + 1),
+        require(platform == ColumnPlatform::None ? visits == 0
+                                                 : visits > 0 && visits <= 2 * (columns * 5 + 1),
                 "Kinematic eligibility scans only the island contacts when needed");
-        if (workers == 1 && !solverOnly)
-            std::cout << "Colored pile platform=" << static_cast<int>(platform) << " eligibility visits=" << visits
-                      << " wide dispatches=" << platformator_test::work.solverColoredWideDispatches << '\n';
+        if (workers == 1 && !solverOnly) {
+            std::cout << "Colored pile platform=" << static_cast<int>(platform)
+                      << " eligibility visits=" << visits
+                      << " wide dispatches=" << platformator_test::work.solverColoredWideDispatches
+                      << '\n';
+        }
     }
 #endif
     return results;
 }
 
-void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot)
-{
+void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot) {
     platformator::Runtime runtime(physicsOnly());
-    for (int i = 0; i < 2048; ++i)
+    for (int i = 0; i < 2048; ++i) {
         runtime.createGameObject()->addComponent<Rigidbody>(STATIC, false);
+    }
     addSolverBox(runtime, 0.f, 9.5f, 10.f, STATIC);
-    auto *body = addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC);
+    auto* body = addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC);
     body->setVelocity({0.f, 15.f});
     runtime.simulateFrame(dt);
-    auto *object = body->getGameObject();
+    auto* object = body->getGameObject();
     object->setPosition({500.f, 0.f});
-    if (reuseRegistrationSlot)
-    {
+    if (reuseRegistrationSlot) {
         body = object->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
-    }
-    else
-    {
+    } else {
         // Publish the teleport and drop the prior contact on the single broad-phase pass.
         runtime.simulateFrame(dt);
         object->setPosition({500.f, 0.f});
@@ -627,51 +649,60 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot)
 #endif
 }
 
-void checkDetachedIslandBodyIntegration(size_t workers, bool colored)
-{
+void checkDetachedIslandBodyIntegration(size_t workers, bool colored) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     const int chainLength = colored ? 262 : 33;
     const int chainCount = colored ? 1 : 9;
-    GameObject *detached = nullptr;
-    GameObject *extraContact = nullptr;
+    GameObject* detached = nullptr;
+    GameObject* extraContact = nullptr;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-        for (int chain = 0; chain < chainCount; ++chain)
-        {
+        for (int chain = 0; chain < chainCount; ++chain) {
             const float y = 20.0f * chain;
-            for (int i = 0; i < chainLength; ++i)
-            {
-                auto *object = runtime.createGameObject()->setPosition({2.0f * i, y})
-                                   ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(DYNAMIC, false);
-                if (chain == 0 && i == chainLength - 1)
-                {
+            for (int i = 0; i < chainLength; ++i) {
+                auto* object = runtime.createGameObject()
+                                   ->setPosition({2.0f * i, y})
+                                   ->addComponent<CircleCollider>(1.0f)
+                                   ->addComponent<Rigidbody>(DYNAMIC, false);
+                if (chain == 0 && i == chainLength - 1) {
                     detached = object;
                 }
             }
         }
-        extraContact = runtime.createGameObject()->setPosition({-2.0f, 0.0f})
-                           ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(STATIC, false);
+        extraContact = runtime.createGameObject()
+                           ->setPosition({-2.0f, 0.0f})
+                           ->addComponent<CircleCollider>(1.0f)
+                           ->addComponent<Rigidbody>(STATIC, false);
     });
     runtime.simulateFrame(dt);
-    auto *physics = platformator_detail::RuntimeAccess::physicsManager();
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
     const auto chainContacts = static_cast<size_t>(chainCount * (chainLength - 1));
-    require(physics->getActiveContactCount() == chainContacts + 1, "All chain contacts must be established");
+    require(physics->getActiveContactCount() == chainContacts + 1,
+            "All chain contacts must be established");
     runtime.destroyGameObject(extraContact);
     // Removing a contact without disconnecting the first chain starts its split cooldown.
     runtime.simulateFrame(dt);
     require(physics->getActiveContactCount() == chainContacts, "The chains must remain connected");
 
-    auto *body = detached->getComponent<Rigidbody>();
-    auto *freeBody = runtime.createGameObject()->setPosition({0.0f, -600.0f})
-                         ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(DYNAMIC, false);
-    // Detach the body in step 1 (removing its last contact while the island remains in split cooldown),
-    // then verify in step 2 that the detached island member integrates identically to a free body.
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) { detached->setPosition({0.0f, -300.0f}); });
-    require(physics->getActiveContactCount() == chainContacts - 1, "The last contact must be removed");
+    auto* body = detached->getComponent<Rigidbody>();
+    auto* freeBody = runtime.createGameObject()
+                         ->setPosition({0.0f, -600.0f})
+                         ->addComponent<CircleCollider>(1.0f)
+                         ->addComponent<Rigidbody>(DYNAMIC, false);
+    // Detach the body in step 1 (removing its last contact while the island remains in split
+    // cooldown), then verify in step 2 that the detached island member integrates identically to a
+    // free body.
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { detached->setPosition({0.0f, -300.0f}); });
+    require(physics->getActiveContactCount() == chainContacts - 1,
+            "The last contact must be removed");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         detached->setPosition({0.0f, -300.0f})->setRotation(0.0f);
         freeBody->setPosition({0.0f, -600.0f})->setRotation(0.0f);
-        body->setVelocity(Eigen::Vector2f::Zero())->setAngularVelocity(0.0f)->setForce({120.0f, 0.0f})->setTorque(120.0f);
+        body->setVelocity(Eigen::Vector2f::Zero())
+            ->setAngularVelocity(0.0f)
+            ->setForce({120.0f, 0.0f})
+            ->setTorque(120.0f);
         freeBody->getComponent<Rigidbody>()
             ->setVelocity(Eigen::Vector2f::Zero())
             ->setAngularVelocity(0.0f)
@@ -684,61 +715,72 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool colored)
             "A detached body awaiting an island split must integrate like a free body");
 }
 
-void checkSleepAndWakeUseTheSameDisturbanceRule()
-{
+void checkSleepAndWakeUseTheSameDisturbanceRule() {
     platformator::Runtime runtime(physicsOnly());
-    auto *candidate = runtime.createGameObject()->addComponent<BoxCollider>(2, 2)
-                          ->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
-    auto *neighbor = runtime.createGameObject()->setPosition({2, 0})->addComponent<BoxCollider>(2, 2)
-                         ->addComponent<Rigidbody>(DYNAMIC, true)->getComponent<Rigidbody>();
+    auto* candidate = runtime.createGameObject()
+                          ->addComponent<BoxCollider>(2, 2)
+                          ->addComponent<Rigidbody>(DYNAMIC, false)
+                          ->getComponent<Rigidbody>();
+    auto* neighbor = runtime.createGameObject()
+                         ->setPosition({2, 0})
+                         ->addComponent<BoxCollider>(2, 2)
+                         ->addComponent<Rigidbody>(DYNAMIC, true)
+                         ->getComponent<Rigidbody>();
     candidate->setFriction(0);
     neighbor->setFriction(0);
-    for (int i = 0; i < 100; ++i)
-    {
+    for (int i = 0; i < 100; ++i) {
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
             neighbor->getGameObject()->setPosition({2, 0});
             neighbor->setVelocity(Eigen::Vector2f::Zero());
         });
-        require(!candidate->getIsSleeping(), "An unsupported neighbor must prevent repeated sleep and wake cycles");
+        require(!candidate->getIsSleeping(),
+                "An unsupported neighbor must prevent repeated sleep and wake cycles");
     }
 }
 
-void checkStationaryKinematicContact()
-{
+void checkStationaryKinematicContact() {
     platformator::Runtime runtime(physicsOnly());
-    auto *body = runtime.createGameObject()->addComponent<CircleCollider>(1)
-                     ->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
-    auto *platform = runtime.createGameObject()->setPosition({0, 2})->addComponent<CircleCollider>(1)
-                         ->addComponent<Rigidbody>(KINEMATIC, false)->getComponent<Rigidbody>();
+    auto* body = runtime.createGameObject()
+                     ->addComponent<CircleCollider>(1)
+                     ->addComponent<Rigidbody>(DYNAMIC, false)
+                     ->getComponent<Rigidbody>();
+    auto* platform = runtime.createGameObject()
+                         ->setPosition({0, 2})
+                         ->addComponent<CircleCollider>(1)
+                         ->addComponent<Rigidbody>(KINEMATIC, false)
+                         ->getComponent<Rigidbody>();
     body->setIsSleeping(true);
     runtime.simulateFrame(dt);
-    auto *pm = platformator_detail::RuntimeAccess::physicsManager();
-    const auto findSingleContact = [&]() -> ColliderPair * {
-        ColliderPair *found = nullptr;
-        pm->forEachContactPair([&](ColliderPair *pair) { found = pair; });
+    auto* pm = platformator_detail::RuntimeAccess::physicsManager();
+    const auto findSingleContact = [&]() -> ColliderPair* {
+        ColliderPair* found = nullptr;
+        pm->forEachContactPair([&](ColliderPair* pair) { found = pair; });
         return found;
     };
-    ColliderPair *contact = findSingleContact();
-    require(pm->getActiveContactCount() == 1 && contact != nullptr && !contact->isInSolver() && body->getIsSleeping(),
-            "A stationary kinematic may stay in contact without keeping its sleeping neighbor in the solver");
+    ColliderPair* contact = findSingleContact();
+    require(pm->getActiveContactCount() == 1 && contact != nullptr && !contact->isInSolver() &&
+                body->getIsSleeping(),
+            "A stationary kinematic may stay in contact without keeping its sleeping neighbor in "
+            "the solver");
     platform->setVelocity({0, -0.01f});
     runtime.simulateFrame(dt);
     contact = findSingleContact();
-    require(!body->getIsSleeping() && pm->getActiveContactCount() == 1 && contact != nullptr && contact->isInSolver(),
+    require(!body->getIsSleeping() && pm->getActiveContactCount() == 1 && contact != nullptr &&
+                contact->isInSolver(),
             "Restarting the kinematic must restore solver participation and wake its neighbor");
 }
 
-void gridSizingSampleBound()
-{
+void gridSizingSampleBound() {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    for (size_t population : {511, 512, 513, 1023})
-    {
+    for (size_t population : {511, 512, 513, 1023}) {
         platformator::Runtime runtime(physicsOnly());
         platformator_test::work.gridSizingSampleVisits = 0;
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            for (size_t index = 0; index < population; ++index)
-                runtime.createGameObject()->setPosition({static_cast<float>(index) * 100.f, 0.f})
+            for (size_t index = 0; index < population; ++index) {
+                runtime.createGameObject()
+                    ->setPosition({static_cast<float>(index) * 100.f, 0.f})
                     ->addComponent<BoxCollider>(1.f, 1.f);
+            }
         });
         require(platformator_test::work.gridSizingSampleVisits == std::min<size_t>(512, population),
                 "Initial sizing samples at most 512 representative entries");
@@ -746,59 +788,63 @@ void gridSizingSampleBound()
 #endif
 }
 
-void gridSizingRetriesAfterCooldown()
-{
+void gridSizingRetriesAfterCooldown() {
     platformator::Runtime runtime(physicsOnly());
-    std::vector<BoxCollider *> colliders;
+    std::vector<BoxCollider*> colliders;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-        for (int index = 0; index < 130; ++index)
-        {
-            auto *object = runtime.createGameObject()->setPosition({100.f, 100.f})->addComponent<BoxCollider>(25.f, 25.f);
-            auto *collider = object->getComponent<BoxCollider>();
+        for (int index = 0; index < 130; ++index) {
+            auto* object = runtime.createGameObject()
+                               ->setPosition({100.f, 100.f})
+                               ->addComponent<BoxCollider>(25.f, 25.f);
+            auto* collider = object->getComponent<BoxCollider>();
             collider->setCollisionMask(0);
             colliders.push_back(collider);
         }
     });
-    const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGridCellSize() == 200.f, "The dense grid begins with the same size after its density check");
+    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getGridCellSize() == 200.f,
+            "The dense grid begins with the same size after its density check");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-        for (auto *collider : colliders)
-        {
+        for (auto* collider : colliders) {
             collider->setWidth(1.f);
             collider->setHeight(1.f);
         }
     });
     require(physics->getGridCellSize() == 200.f, "An unchanged sizing check starts a cooldown");
-    for (int step = 0; step < 121 && physics->getGridCellSize() == 200.f; ++step)
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            colliders.front()->setOffset({step % 2 ? 0.25f : 0.5f, 0.f});
-        });
+    for (int step = 0; step < 121 && physics->getGridCellSize() == 200.f; ++step) {
+        runtime.simulateFrameWithCustomCallback(
+            dt, [&](double) { colliders.front()->setOffset({step % 2 ? 0.25f : 0.5f, 0.f}); });
+    }
     require(physics->getGridCellSize() == 12.5f, "A later flush must adapt to the new geometry");
 }
 
-std::vector<SolverResult> solveUnbalancedIslands(size_t workers)
-{
+std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    auto addStaticBody = [&] { return runtime.createGameObject()->addComponent<Rigidbody>(STATIC, false); };
-    auto *firstFiller = addStaticBody();
+    auto addStaticBody = [&] {
+        return runtime.createGameObject()->addComponent<Rigidbody>(STATIC, false);
+    };
+    auto* firstFiller = addStaticBody();
     addSolverBox(runtime, 0, 9.5f, 10, STATIC);
-    std::vector<Rigidbody *> bodies{addSolverBox(runtime, 0, 0, 10, DYNAMIC)};
-    for (int count : {128, 127})
-    {
+    std::vector<Rigidbody*> bodies{addSolverBox(runtime, 0, 0, 10, DYNAMIC)};
+    for (int count : {128, 127}) {
         const float origin = count == 128 ? 100.f : 4000.f;
-        for (int i = 0; i < count; ++i)
+        for (int i = 0; i < count; ++i) {
             bodies.push_back(addSolverBox(runtime, origin + i * 20.f, 0, 10, DYNAMIC));
-        bodies.push_back(addSolverBox(runtime, origin + count * 10.f, 9.5f, count * 20.f + 20, DYNAMIC));
+        }
+        bodies.push_back(
+            addSolverBox(runtime, origin + count * 10.f, 9.5f, count * 20.f + 20, DYNAMIC));
     }
 
-    auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     std::vector<SolverResult> results;
     const auto step = [&] {
-        for (auto *body : bodies)
+        for (auto* body : bodies) {
             body->setVelocity({0, body->getGameObject()->getY() == 0 ? 15.f : 0.f});
+        }
         physics.checkForCollisions();
-        require(physics.getActiveContactCount() == 256, "Expected islands with 1, 128, and 127 constraints");
+        require(physics.getActiveContactCount() == 256,
+                "Expected islands with 1, 128, and 127 constraints");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
         platformator_test::work.solverIslandJobs = 0;
         platformator_test::work.solverLargestIslandJob = 0;
@@ -813,36 +859,38 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers)
         results.push_back(captureSolverResult(physics, bodies));
     };
     step();
-    std::vector<GameObject *> fillers;
-    for (int i = 0; i < 1200; ++i)
+    std::vector<GameObject*> fillers;
+    for (int i = 0; i < 1200; ++i) {
         fillers.push_back(addStaticBody());
+    }
     step();
     // Swap removal can reassign a previously initialized registered-body slot.
-    auto *rail = bodies.back()->getGameObject();
+    auto* rail = bodies.back()->getGameObject();
     rail->removeComponent(RIGID_BODY);
     bodies.back() = rail->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
     firstFiller->destroy();
     step();
-    for (auto *filler : fillers)
+    for (auto* filler : fillers) {
         filler->destroy();
+    }
     step();
     return results;
 }
 
-SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers)
-{
+SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     constexpr int count = 144;
-    auto *floor = addSolverBox(runtime, count * 10.f, 9.5f, count * 20.f + 20.f, STATIC);
-    std::vector<Rigidbody *> bodies{floor};
-    for (int i = 0; i < count; ++i)
-    {
-        bodies.push_back(addSolverBox(runtime, i * 20.f, 0.f, 10.f, DYNAMIC)->setVelocity({float(i % 5), 15.f}));
+    auto* floor = addSolverBox(runtime, count * 10.f, 9.5f, count * 20.f + 20.f, STATIC);
+    std::vector<Rigidbody*> bodies{floor};
+    for (int i = 0; i < count; ++i) {
+        bodies.push_back(
+            addSolverBox(runtime, i * 20.f, 0.f, 10.f, DYNAMIC)->setVelocity({float(i % 5), 15.f}));
     }
-    auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getActiveContactCount() == count, "Fixture establishes a colored island on the static floor");
+    require(physics.getActiveContactCount() == count,
+            "Fixture establishes a colored island on the static floor");
     runtime.simulateFrame(dt);
 
     // Converting the shared static floor to DYNAMIC must re-color all existing contacts against it.
@@ -854,96 +902,101 @@ SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers)
     return captureSolverResult(physics, bodies);
 }
 
-void midStepLifecycleAndSleepRegressions()
-{
-    // 1. Mid-step Rigidbody add + same-step remove must not leave a dangling pointer in island.bodies.
+void midStepLifecycleAndSleepRegressions() {
+    // 1. Mid-step Rigidbody add + same-step remove must not leave a dangling pointer in
+    // island.bodies.
     {
         platformator::Runtime runtime(physicsOnly());
         addSolverBox(runtime, 0.f, 9.5f, 100.f, STATIC);
         addSolverBox(runtime, -20.f, 0.f, 10.f, DYNAMIC)->setVelocity({0.f, 5.f});
         addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC)->setVelocity({0.f, 5.f});
-        auto *transient = runtime.createGameObject()->setPosition({0.f, 0.f})->addComponent<BoxCollider>(10.f, 10.f);
-        struct RemoveBodyOnUpdate : test_support::Behavior
-        {
-            void update(double) override
-            {
-                if (getGameObject()->getComponent<Rigidbody>() != nullptr)
+        auto* transient = runtime.createGameObject()
+                              ->setPosition({0.f, 0.f})
+                              ->addComponent<BoxCollider>(10.f, 10.f);
+
+        struct RemoveBodyOnUpdate : test_support::Behavior {
+            void update(double) override {
+                if (getGameObject()->getComponent<Rigidbody>() != nullptr) {
                     getGameObject()->removeComponent(RIGID_BODY);
+                }
             }
         };
+
         transient->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
             new RemoveBodyOnUpdate());
         runtime.simulateFrame(dt);
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            transient->addComponent<Rigidbody>(DYNAMIC, false);
-        });
-        for (int step = 0; step < 5; ++step)
+        runtime.simulateFrameWithCustomCallback(
+            dt, [&](double) { transient->addComponent<Rigidbody>(DYNAMIC, false); });
+        for (int step = 0; step < 5; ++step) {
             runtime.simulateFrame(dt);
+        }
     }
 
     // 2. Removing a floor's collider mid-step must not solve phantom contacts in that same step.
     {
         platformator::Runtime runtime(physicsOnly());
-        auto *floor = runtime.createGameObject()
+        auto* floor = runtime.createGameObject()
                           ->setPosition({0.f, 9.5f})
                           ->addComponent<BoxCollider>(40.f, 10.f)
                           ->addComponent<Rigidbody>(STATIC, false);
-        auto *box = runtime.createGameObject()
+        auto* box = runtime.createGameObject()
                         ->setPosition({0.f, 0.f})
                         ->addComponent<BoxCollider>(10.f, 10.f)
                         ->addComponent<Rigidbody>(DYNAMIC, false);
-        auto *body = box->getComponent<Rigidbody>();
+        auto* body = box->getComponent<Rigidbody>();
         body->setVelocity({0.f, 60.f});
         runtime.simulateFrame(dt);
         body->setVelocity({0.f, 60.f});
         const float yBefore = box->getY();
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) { floor->removeComponent(COLLIDER); });
+        runtime.simulateFrameWithCustomCallback(dt,
+                                                [&](double) { floor->removeComponent(COLLIDER); });
         require(body->getVelocity().y() > 50.f && box->getY() > yBefore + 0.4f,
-                "Removing a floor collider in StepHook must not bounce the falling box off a phantom contact");
+                "Removing a floor collider in StepHook must not bounce the falling box off a "
+                "phantom contact");
     }
 
-    // 3. Non-dynamic bodies cannot be put to sleep, and a dynamic body riding a slow moving kinematic stays awake.
+    // 3. Non-dynamic bodies cannot be put to sleep, and a dynamic body riding a slow moving
+    // kinematic stays awake.
     {
         platformator::Runtime runtime(physicsOnly());
-        auto *platform = addSolverBox(runtime, 0.f, 10.f, 200.f, KINEMATIC);
-        auto *staticWall = addSolverBox(runtime, 500.f, 10.f, 20.f, STATIC);
+        auto* platform = addSolverBox(runtime, 0.f, 10.f, 200.f, KINEMATIC);
+        auto* staticWall = addSolverBox(runtime, 500.f, 10.f, 20.f, STATIC);
         platform->setIsSleeping(true);
         staticWall->setIsSleeping(true);
         require(!platform->getIsSleeping() && !staticWall->getIsSleeping(),
                 "STATIC and KINEMATIC bodies must reject setIsSleeping(true)");
 
-        platform->setVelocity({2.f, 0.f}); // Well below LINEAR_SLEEP_THRESHOLD (5.0)
-        auto *rider = addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC);
+        platform->setVelocity({2.f, 0.f});  // Well below LINEAR_SLEEP_THRESHOLD (5.0)
+        auto* rider = addSolverBox(runtime, 0.f, 0.f, 10.f, DYNAMIC);
         rider->setGravity(true);
-        for (int step = 0; step < 60; ++step)
+        for (int step = 0; step < 60; ++step) {
             runtime.simulateFrame(dt);
+        }
         require(!rider->getIsSleeping(),
                 "A dynamic body riding a slow moving kinematic platform must not be put to sleep");
     }
 }
 
-void heavyMassSoftComplianceAndWarmStartEquivalence()
-{
+void heavyMassSoftComplianceAndWarmStartEquivalence() {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, 1);
 
     auto runHeavyStackBatch = [](int stackCount) {
         platformator::Runtime runtime(physicsOnly());
-        std::vector<Rigidbody *> topBodies;
-        std::vector<Rigidbody *> bottomBodies;
-        for (int i = 0; i < stackCount; ++i)
-        {
+        std::vector<Rigidbody*> topBodies;
+        std::vector<Rigidbody*> bottomBodies;
+        for (int i = 0; i < stackCount; ++i) {
             const float x = static_cast<float>(i) * 400.0f;
             runtime.createGameObject()
                 ->setPosition({x, 100.0f})
                 ->addComponent<BoxCollider>(120.0f, 20.0f)
                 ->addComponent<Rigidbody>(STATIC, false);
-            auto *bottom = runtime.createGameObject()
+            auto* bottom = runtime.createGameObject()
                                ->setPosition({x, 80.0f})
                                ->addComponent<BoxCollider>(20.0f, 20.0f)
                                ->addComponent<Rigidbody>(DYNAMIC, true)
                                ->getComponent<Rigidbody>();
             bottom->setMass(25.0f)->setFriction(0.6f)->setRestitution(0.0f);
-            auto *top = runtime.createGameObject()
+            auto* top = runtime.createGameObject()
                             ->setPosition({x, 60.0f})
                             ->addComponent<BoxCollider>(20.0f, 20.0f)
                             ->addComponent<Rigidbody>(DYNAMIC, true)
@@ -953,8 +1006,9 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
             topBodies.push_back(top);
         }
 
-        for (int step = 0; step < 20; ++step)
+        for (int step = 0; step < 20; ++step) {
             runtime.simulateFrame(dt);
+        }
 
         const float h = static_cast<float>(dt) / static_cast<float>(COLLISION_SOLVER_SUBSTEPS);
         const float expectedTopImpulse = 25.0f * GRAVITY_VECTOR_Y * h;
@@ -965,13 +1019,13 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
         float firstTopVy = topBodies[0]->getVelocity().y();
         float firstBottomVy = bottomBodies[0]->getVelocity().y();
 
-        for (int i = 0; i < stackCount; ++i)
-        {
+        for (int i = 0; i < stackCount; ++i) {
             require(!topBodies[i]->getIsSleeping() && !bottomBodies[i]->getIsSleeping(),
                     "Heavy stack should still be actively solving before SLEEP_DELAY");
             require(std::abs(topBodies[i]->getVelocity().y()) < 0.25f &&
                         std::abs(bottomBodies[i]->getVelocity().y()) < 0.25f,
-                    "Heavy resting stack must settle without upward warm-start bounce or compliance collapse");
+                    "Heavy resting stack must settle without upward warm-start bounce or "
+                    "compliance collapse");
             require(std::abs(topBodies[i]->getGameObject()->getY() - 60.0f) < 0.5f &&
                         std::abs(bottomBodies[i]->getGameObject()->getY() - 80.0f) < 0.5f,
                     "Heavy resting stack must stay supported without sinking through the floor");
@@ -979,30 +1033,37 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
 
         float bottomFloorImpulse = 0.0f;
         float midStackImpulse = 0.0f;
-        platformator_detail::RuntimeAccess::physicsManager()->forEachContactPair([&](const ColliderPair *pair) {
-            const Collision *col = pair->getCollision();
-            if (col == nullptr)
-                return;
-            const auto *rbA = pair->getObjectA()->getAttachedRigidbody();
-            const auto *rbB = pair->getObjectB()->getAttachedRigidbody();
-            float sum = 0.0f;
-            for (uint32_t k = 0; k < col->getContactPoints().count; ++k)
-                sum += col->getContactPoints().points[k].accumulatedNormalImpulse;
-            if ((rbA == bottomBodies[0] && rbB == topBodies[0]) || (rbB == bottomBodies[0] && rbA == topBodies[0]))
-                midStackImpulse = sum;
-            else if ((rbA == bottomBodies[0] && rbB->getBodyType() == STATIC) ||
-                     (rbB == bottomBodies[0] && rbA->getBodyType() == STATIC))
-                bottomFloorImpulse = sum;
-        });
+        platformator_detail::RuntimeAccess::physicsManager()->forEachContactPair(
+            [&](const ColliderPair* pair) {
+                const Collision* col = pair->getCollision();
+                if (col == nullptr) {
+                    return;
+                }
+                const auto* rbA = pair->getObjectA()->getAttachedRigidbody();
+                const auto* rbB = pair->getObjectB()->getAttachedRigidbody();
+                float sum = 0.0f;
+                for (uint32_t k = 0; k < col->getContactPoints().count; ++k) {
+                    sum += col->getContactPoints().points[k].accumulatedNormalImpulse;
+                }
+                if ((rbA == bottomBodies[0] && rbB == topBodies[0]) ||
+                    (rbB == bottomBodies[0] && rbA == topBodies[0])) {
+                    midStackImpulse = sum;
+                } else if ((rbA == bottomBodies[0] && rbB->getBodyType() == STATIC) ||
+                           (rbB == bottomBodies[0] && rbA->getBodyType() == STATIC)) {
+                    bottomFloorImpulse = sum;
+                }
+            });
         require(std::abs(midStackImpulse - expectedTopImpulse) < expectedTopImpulse * 0.05f,
                 "Stored contact impulse on upper heavy box must match single-substep weight m*g*h");
-        require(std::abs(bottomFloorImpulse - expectedBottomImpulse) < expectedBottomImpulse * 0.05f,
-                "Stored contact impulse on lower heavy box must match single-substep total weight 2*m*g*h");
+        require(
+            std::abs(bottomFloorImpulse - expectedBottomImpulse) < expectedBottomImpulse * 0.05f,
+            "Stored contact impulse on lower heavy box must match single-substep total weight "
+            "2*m*g*h");
 
-        for (int step = 0; step < 20; ++step)
+        for (int step = 0; step < 20; ++step) {
             runtime.simulateFrame(dt);
-        for (int i = 0; i < stackCount; ++i)
-        {
+        }
+        for (int i = 0; i < stackCount; ++i) {
             require(topBodies[i]->getIsSleeping() && bottomBodies[i]->getIsSleeping(),
                     "Heavy resting stack must cleanly fall asleep after SLEEP_DELAY");
         }
@@ -1011,34 +1072,32 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
 
     const auto scalarResult = runHeavyStackBatch(1);
     const auto wideResult = runHeavyStackBatch(8);
-    for (size_t i = 0; i < scalarResult.size(); ++i)
-    {
+    for (size_t i = 0; i < scalarResult.size(); ++i) {
         require(std::abs(scalarResult[i] - wideResult[i]) < 1e-3f,
                 "Scalar and 8-wide AVX2 soft-step solver paths must agree on heavy resting stacks");
     }
 }
 
-void transitiveWakeAndLowSpeedImpact()
-{
+void transitiveWakeAndLowSpeedImpact() {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, 1);
     platformator::Runtime runtime(physicsOnly());
-    auto *mover = runtime.createGameObject()
+    auto* mover = runtime.createGameObject()
                       ->setPosition({0.0f, 0.0f})
                       ->addComponent<BoxCollider>(20.0f, 20.0f)
                       ->addComponent<Rigidbody>(DYNAMIC, false);
-    auto *sleeperB = runtime.createGameObject()
+    auto* sleeperB = runtime.createGameObject()
                          ->setPosition({19.99f, 0.0f})
                          ->addComponent<BoxCollider>(20.0f, 20.0f)
                          ->addComponent<Rigidbody>(DYNAMIC, false);
-    auto *sleeperC = runtime.createGameObject()
+    auto* sleeperC = runtime.createGameObject()
                          ->setPosition({39.98f, 0.0f})
                          ->addComponent<BoxCollider>(20.0f, 20.0f)
                          ->addComponent<Rigidbody>(DYNAMIC, false);
     runtime.simulateFrame(dt);
 
-    auto *rbA = mover->getComponent<Rigidbody>();
-    auto *rbB = sleeperB->getComponent<Rigidbody>();
-    auto *rbC = sleeperC->getComponent<Rigidbody>();
+    auto* rbA = mover->getComponent<Rigidbody>();
+    auto* rbB = sleeperB->getComponent<Rigidbody>();
+    auto* rbC = sleeperC->getComponent<Rigidbody>();
     rbB->setIsSleeping(true);
     rbC->setIsSleeping(true);
     // Deliberately slower than LINEAR_SLEEP_THRESHOLD (5.0f).
@@ -1046,19 +1105,20 @@ void transitiveWakeAndLowSpeedImpact()
 
     runtime.simulateFrame(dt);
     require(!rbB->getIsSleeping() && !rbC->getIsSleeping(),
-            "Low-speed dynamic contact must transitively wake connected sleeping chain in the same frame");
+            "Low-speed dynamic contact must transitively wake connected sleeping chain in the same "
+            "frame");
     require(rbC->getVelocity().x() > 0.1f,
-            "Downstream sleeper woken in the same frame must respond dynamically instead of acting as a static wall");
+            "Downstream sleeper woken in the same frame must respond dynamically instead of acting "
+            "as a static wall");
 }
 
-void referenceFaceChangeClearsWarmStart()
-{
+void referenceFaceChangeClearsWarmStart() {
     platformator::Runtime runtime(physicsOnly());
     runtime.createGameObject()
         ->setPosition({0.0f, 0.0f})
         ->addComponent<BoxCollider>(40.0f, 40.0f)
         ->addComponent<Rigidbody>(STATIC, false);
-    auto *incObj = runtime.createGameObject()
+    auto* incObj = runtime.createGameObject()
                        ->setPosition({0.0f, -26.5f})
                        ->setRotation(0.7853981634f)
                        ->addComponent<BoxCollider>(10.0f, 10.0f)
@@ -1066,12 +1126,13 @@ void referenceFaceChangeClearsWarmStart()
     incObj->getComponent<BoxCollider>()->setIsTrigger(true);
     runtime.simulateFrame(dt);
 
-    auto *pm = platformator_detail::RuntimeAccess::physicsManager();
-    require(pm->getActiveContactCount() == 1, "Rotated box overlapping top face should form 1 contact");
-    ColliderPair *pair = nullptr;
-    pm->forEachContactPair([&](ColliderPair *p) { pair = p; });
+    auto* pm = platformator_detail::RuntimeAccess::physicsManager();
+    require(pm->getActiveContactCount() == 1,
+            "Rotated box overlapping top face should form 1 contact");
+    ColliderPair* pair = nullptr;
+    pm->forEachContactPair([&](ColliderPair* p) { pair = p; });
     require(pair != nullptr, "Single contact pair must exist");
-    auto *collision = pair->getCollision();
+    auto* collision = pair->getCollision();
     require(collision != nullptr && collision->getContactPoints().count == 1,
             "45-degree corner contact against top face should have 1 unclipped contact point");
     collision->getContactPoints().points[0].accumulatedNormalImpulse = 42.0f;
@@ -1082,18 +1143,16 @@ void referenceFaceChangeClearsWarmStart()
     require(pm->getActiveContactCount() == 1 && pair->getCollision() != nullptr &&
                 pair->getCollision()->getContactPoints().count == 1,
             "Rotated box overlapping right face should still collide with 1 contact point");
-    require(pair->getCollision()->getContactPoints().points[0].accumulatedNormalImpulse == 0.0f,
-            "Switching reference faces on the same box must not carry over stale warm-start impulses");
+    require(
+        pair->getCollision()->getContactPoints().points[0].accumulatedNormalImpulse == 0.0f,
+        "Switching reference faces on the same box must not carry over stale warm-start impulses");
 }
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     headlessEnvironment();
-    try
-    {
-        for (size_t workers : {size_t(1), size_t(6)})
-        {
+    try {
+        for (size_t workers : {size_t(1), size_t(6)}) {
             baselineControls(workers);
             queueLifecycle(workers);
             contactMembershipRemoval(workers);
@@ -1112,35 +1171,39 @@ int main()
         require(solveWithCancelledCaller(1, false) == solveWithCancelledCaller(6, true),
                 "Caller cancellation preserves solver velocities and cached impulses");
         const auto connectedSerial = solveConnectedColumns(1);
-        require(connectedSerial == solveConnectedColumns(6) && connectedSerial == solveConnectedColumns(6, true),
+        require(connectedSerial == solveConnectedColumns(6) &&
+                    connectedSerial == solveConnectedColumns(6, true),
                 "Dense and sparse ordered batches preserve serial velocities and cached impulses");
         require(solveConnectedColumns(1, false, true) == solveConnectedColumns(6, false, true),
-                "The ordered solver is isolated from cancellation without the runtime's own task context");
-        require(connectedSerial == solveConnectedColumns(1, false, false, ColumnPlatform::Distant) &&
-                    connectedSerial == solveConnectedColumns(6, false, false, ColumnPlatform::Distant),
-                "A distant moving platform must leave the pile trajectory unchanged");
+                "The ordered solver is isolated from cancellation without the runtime's own task "
+                "context");
+        require(
+            connectedSerial == solveConnectedColumns(1, false, false, ColumnPlatform::Distant) &&
+                connectedSerial == solveConnectedColumns(6, false, false, ColumnPlatform::Distant),
+            "A distant moving platform must leave the pile trajectory unchanged");
         require(solveConnectedColumns(1, false, false, ColumnPlatform::Touching) ==
                     solveConnectedColumns(6, false, false, ColumnPlatform::Touching),
                 "The moving-platform fallback must remain deterministic");
-        require(solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
-                "Dense and sparse job setup preserve serial outputs across registered slot changes");
+        require(
+            solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
+            "Dense and sparse job setup preserve serial outputs across registered slot changes");
         checkSolverDeltasAfterContactLoss(false);
         checkSolverDeltasAfterContactLoss(true);
         checkSleepAndWakeUseTheSameDisturbanceRule();
         checkStationaryKinematicContact();
         gridSizingSampleBound();
         gridSizingRetriesAfterCooldown();
-        require(staticFloorBecomesDynamicInColoredIsland(1) == staticFloorBecomesDynamicInColoredIsland(6),
-                "Converting a shared static floor to dynamic must preserve deterministic colored solving");
+        require(staticFloorBecomesDynamicInColoredIsland(1) ==
+                    staticFloorBecomesDynamicInColoredIsland(6),
+                "Converting a shared static floor to dynamic must preserve deterministic colored "
+                "solving");
         midStepLifecycleAndSleepRegressions();
         heavyMassSoftComplianceAndWarmStartEquivalence();
         transitiveWakeAndLowSpeedImpact();
         referenceFaceChangeClearsWarmStart();
         std::cout << "[PASS] physics bookkeeping contracts\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

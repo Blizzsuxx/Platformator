@@ -1,8 +1,3 @@
-#include "test_support.h"
-#include <algorithm>
-#include <functional>
-#include <iostream>
-#include <limits>
 #include <platformator/animator.h>
 #include <platformator/assetreference.h>
 #include <platformator/camera.h>
@@ -12,95 +7,103 @@
 #include <platformator/scriptregistration.h>
 #include <platformator/sprite.h>
 
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <limits>
+
+#include "test_support.h"
+
 using namespace test_support;
-namespace
-{
+
+namespace {
 using Json = nlohmann::json;
-struct RequiredTarget : ::Behavior
-{
+
+struct RequiredTarget : ::Behavior {
     ObjectReference<GameObject> target;
     SERIALIZABLE_SCRIPT(RequiredTarget, target);
 };
-struct RequiredTexture : ::Behavior
-{
+
+struct RequiredTexture : ::Behavior {
     AssetReference<TextureWrapper> texture;
     SERIALIZABLE_SCRIPT(RequiredTexture, texture);
 };
-struct ThrowingResolver : test_support::Behavior
-{
+
+struct ThrowingResolver : test_support::Behavior {
     AssetReference<TextureWrapper> texture;
     inline static int destroyed = 0, callbacks = 0, attempts = 0, starts = 0, updates = 0;
     inline static bool published = false;
-    inline static TextureWrapper *shared = nullptr;
-    ~ThrowingResolver() override
-    {
+    inline static TextureWrapper* shared = nullptr;
+
+    ~ThrowingResolver() override {
         ++destroyed;
     }
-    void onDestroy() override
-    {
+
+    void onDestroy() override {
         ++callbacks;
     }
-    void start() override
-    {
+
+    void start() override {
         ++starts;
     }
-    void update(double) override
-    {
+
+    void update(double) override {
         ++updates;
     }
-    void resolveReferences(platformator::ReferenceResolver &resolver) override
-    {
+
+    void resolveReferences(platformator::ReferenceResolver& resolver) override {
         ++attempts;
-        auto *object = resolver.findObject(0, platformator_detail::ObjectKind::GameObject);
-        published = getRuntime().resolveHandle(object->getHandle(),
-                                               platformator_detail::ObjectKind::GameObject) != nullptr;
+        auto* object = resolver.findObject(0, platformator_detail::ObjectKind::GameObject);
+        published =
+            getRuntime().resolveHandle(object->getHandle(),
+                                       platformator_detail::ObjectKind::GameObject) != nullptr;
         require(resolver.loadTexture("assets/textures/ball.png") == shared,
                 "Startup must reuse a retained resource");
         texture.set(resolver.loadTexture("assets/textures/black_circle.png"));
         throw std::runtime_error("intentional resolver failure");
     }
 };
-void write(const std::filesystem::path &path, const Json &document)
-{
+
+void write(const std::filesystem::path& path, const Json& document) {
     std::ofstream file(path);
     file.exceptions(std::ios::badbit | std::ios::failbit);
     file << document;
 }
-std::string read(const std::filesystem::path &path)
-{
+
+std::string read(const std::filesystem::path& path) {
     std::ifstream file(path);
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
-std::string failure(const std::function<void()> &action)
-{
-    try
-    {
+
+std::string failure(const std::function<void()>& action) {
+    try {
         action();
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         return error.what();
     }
     throw std::runtime_error("Expected operation to fail");
 }
-} // namespace
-int main()
-{
+}  // namespace
+
+int main() {
     headlessEnvironment();
     const auto directory = std::filesystem::absolute("scene-io-fixtures");
     std::filesystem::create_directories(directory);
-    try
-    {
+    try {
         platformator::registerScriptFactory("ThrowingResolver",
-                                            []() -> ::Behavior * { return new ThrowingResolver(); });
+                                            []() -> ::Behavior* { return new ThrowingResolver(); });
         platformator::Runtime runtime;
-        const auto original = directory / "original.scene", candidate = directory / "candidate.scene";
+        const auto original = directory / "original.scene",
+                   candidate = directory / "candidate.scene";
         writeScene(original, "committed");
         runtime.loadScene(original.string());
-        auto *committed = runtime.getGameObject("committed");
-        auto *editedParent = runtime.createGameObject()->setName("unsynchronized-parent")->setPosition({10, 20});
-        auto *editedChild = runtime.createGameObject()->setName("unsynchronized-child")->setPosition({30, 40});
-        auto *editedGrandchild = runtime.createGameObject()->setName("unsynchronized-grandchild")->setPosition({35, 30});
+        auto* committed = runtime.getGameObject("committed");
+        auto* editedParent =
+            runtime.createGameObject()->setName("unsynchronized-parent")->setPosition({10, 20});
+        auto* editedChild =
+            runtime.createGameObject()->setName("unsynchronized-child")->setPosition({30, 40});
+        auto* editedGrandchild =
+            runtime.createGameObject()->setName("unsynchronized-grandchild")->setPosition({35, 30});
         editedParent->addChild(editedChild);
         editedChild->addChild(editedGrandchild);
         editedParent->setPosition({20, 30});
@@ -113,44 +116,57 @@ int main()
         const auto hierarchyPath = directory / "unsynchronized-hierarchy.scene";
         runtime.saveScene(hierarchyPath.string());
         const Json hierarchyDocument = Json::parse(read(hierarchyPath));
-        const auto parentRecord = std::find_if(hierarchyDocument.begin(), hierarchyDocument.end(), [](const Json &entry) {
-            return entry.value("name", "") == "unsynchronized-parent";
-        });
-        require(parentRecord != hierarchyDocument.end() && (*parentRecord)["children"].size() == 1 &&
+        const auto parentRecord = std::find_if(
+            hierarchyDocument.begin(), hierarchyDocument.end(),
+            [](const Json& entry) { return entry.value("name", "") == "unsynchronized-parent"; });
+        require(parentRecord != hierarchyDocument.end() &&
+                    (*parentRecord)["children"].size() == 1 &&
                     (*parentRecord)["children"][0]["position"]["x"] == 25 &&
                     (*parentRecord)["children"][0]["position"]["y"] == 35 &&
                     (*parentRecord)["children"][0]["children"].size() == 1 &&
                     (*parentRecord)["children"][0]["children"][0]["position"]["x"] == 5 &&
                     (*parentRecord)["children"][0]["children"][0]["position"]["y"] == -10,
-                "Scene serialization records the current descendant local position before frame synchronization");
+                "Scene serialization records the current descendant local position before frame "
+                "synchronization");
         Json document = Json::parse(read(original));
         const auto base = document[0];
-        const auto rejects = [&](const Json &bad) {
+        const auto rejects = [&](const Json& bad) {
             write(candidate, bad);
             const auto message = failure([&] { runtime.loadScene(candidate.string()); });
             require(message.find(candidate.string()) != std::string::npos,
                     "Load diagnostics must identify the scene path");
-            require(runtime.getGameObject("committed") == committed && runtime.getObjectById(0) == committed,
+            require(runtime.getGameObject("committed") == committed &&
+                        runtime.getObjectById(0) == committed,
                     "Failed preparation cannot alter committed ownership or lookup");
         };
-        const auto loadsWithStartupError = [&](const Json &bad) {
+        const auto loadsWithStartupError = [&](const Json& bad) {
             ObjectReference<GameObject> previous(committed);
             write(candidate, bad);
             runtime.loadScene(candidate.string());
-            auto *published = runtime.getObjectById(0);
-            require(!previous && published, "Behavior reference errors must not prevent scene replacement");
+            auto* published = runtime.getObjectById(0);
+            require(!previous && published,
+                    "Behavior reference errors must not prevent scene replacement");
             runtime.simulateFrame(dt);
             require(runtime.getObjectById(0) == published,
                     "Startup reference failure leaves the replacement scene committed");
             runtime.loadScene(original.string());
             committed = runtime.getGameObject("committed");
         };
-        for (const auto &asset : std::vector<std::pair<Json, std::string>>{
-                 {{{"id", 2}, {"type", AUDIO}, {"filePath", "assets/audio/not-present.wav"},
-                   {"gain", 1}, {"loopCount", 0}, {"autoPlay", false}}, "assets/audio/not-present.wav"},
-                 {{{"id", 2}, {"type", ANIMATOR}, {"animationClipFilePath", "assets/animations/not-present.animset"},
-                   {"currentFrameIndex", 0}, {"playbackSpeed", 1}, {"playing", false}}, "assets/animations/not-present.animset"}})
-        {
+        for (const auto& asset : std::vector<std::pair<Json, std::string>>{
+                 {{{"id", 2},
+                   {"type", AUDIO},
+                   {"filePath", "assets/audio/not-present.wav"},
+                   {"gain", 1},
+                   {"loopCount", 0},
+                   {"autoPlay", false}},
+                  "assets/audio/not-present.wav"},
+                 {{{"id", 2},
+                   {"type", ANIMATOR},
+                   {"animationClipFilePath", "assets/animations/not-present.animset"},
+                   {"currentFrameIndex", 0},
+                   {"playbackSpeed", 1},
+                   {"playing", false}},
+                  "assets/animations/not-present.animset"}}) {
             auto missingObject = base;
             missingObject["components"] = Json::array({asset.first});
             write(candidate, Json::array({missingObject}));
@@ -168,30 +184,32 @@ int main()
         bad["components"] = {{{"id", 0}, {"type", CAMERA}, {"width", 640}, {"height", 480}}};
         rejects(Json::array({bad}));
         bad = base;
-        bad["components"] = {{{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "UnknownType"}}}}}};
+        bad["components"] = {
+            {{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "UnknownType"}}}}}};
         rejects(Json::array({bad}));
         bad = base;
-        bad["components"] = {
-            {{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "RequiredTarget"}, {"target", 999}}}}}};
+        bad["components"] = {{{"id", 2},
+                              {"type", SCRIPT},
+                              {"behaviors", {{{"type", "RequiredTarget"}, {"target", 999}}}}}};
         auto parent = base;
         parent["id"] = 3;
         parent["children"] = Json::array({bad});
         loadsWithStartupError(Json::array({parent}));
         bad["components"][0]["behaviors"][0]["target"] = 2;
-        loadsWithStartupError(Json::array({bad})); // Script component is not a GameObject.
-        bad["components"][0]["behaviors"] = {{{"type", "RequiredTexture"},
-                                               {"texture", "assets/textures/missing-startup-resource.png"}}};
+        loadsWithStartupError(Json::array({bad}));  // Script component is not a GameObject.
+        bad["components"][0]["behaviors"] = {
+            {{"type", "RequiredTexture"},
+             {"texture", "assets/textures/missing-startup-resource.png"}}};
         loadsWithStartupError(Json::array({bad}));
         bad = base;
         bad["scale"]["x"] = 0;
         rejects(Json::array({bad}));
-        for (const auto &badCamera : std::vector<Json>{
+        for (const auto& badCamera : std::vector<Json>{
                  Json{{"id", 2}, {"type", CAMERA}, {"width", 0}, {"height", 480}},
                  Json{{"id", 2}, {"type", CAMERA}, {"width", -10}, {"height", 480}},
                  Json{{"id", 2}, {"type", CAMERA}, {"width", 640}, {"height", 0}},
                  Json{{"id", 2}, {"type", CAMERA}, {"width", 640}, {"height", -10}},
-             })
-        {
+             }) {
             bad = base;
             bad["components"] = Json::array({badCamera});
             rejects(Json::array({bad}));
@@ -200,28 +218,33 @@ int main()
         require(static_cast<bool>(retained), "Shared texture fixture must load");
         ThrowingResolver::shared = retained.get();
         bad = base;
-        bad["components"] = {{{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "ThrowingResolver"}}}}}};
-        for (int i = 0; i < 20; ++i)
-        {
+        bad["components"] = {
+            {{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "ThrowingResolver"}}}}}};
+        for (int i = 0; i < 20; ++i) {
             write(candidate, Json::array({bad}));
             runtime.loadScene(candidate.string());
-            require(ThrowingResolver::attempts == i, "Loading must not invoke the behavior resolver");
+            require(ThrowingResolver::attempts == i,
+                    "Loading must not invoke the behavior resolver");
             runtime.simulateFrame(dt);
             require(ThrowingResolver::attempts == i + 1 && ThrowingResolver::starts == 0 &&
                         ThrowingResolver::published && ThrowingResolver::destroyed == i &&
                         ThrowingResolver::updates == i * 2 + 1,
-                    "Resolver errors leave the published behavior alive and runnable without calling start");
+                    "Resolver errors leave the published behavior alive and runnable without "
+                    "calling start");
             runtime.simulateFrame(dt);
             require(ThrowingResolver::attempts == i + 1 && ThrowingResolver::updates == (i + 1) * 2,
                     "Resolver errors do not retry on the next step");
             runtime.clearScene();
         }
-        require(ThrowingResolver::destroyed == 20 && ThrowingResolver::callbacks == 20 && retained->getTexture(),
-                "Clearing a failed startup must reclaim behaviors/resources through normal retirement");
+        require(
+            ThrowingResolver::destroyed == 20 && ThrowingResolver::callbacks == 20 &&
+                retained->getTexture(),
+            "Clearing a failed startup must reclaim behaviors/resources through normal retirement");
         runtime.loadScene(original.string());
         committed = runtime.getGameObject("committed");
         // Fail after one fully constructed behavior, during the next deserialize.
-        bad["components"][0]["behaviors"].push_back({{"type", "RequiredTarget"}, {"target", "invalid integer"}});
+        bad["components"][0]["behaviors"].push_back(
+            {{"type", "RequiredTarget"}, {"target", "invalid integer"}});
         rejects(Json::array({bad}));
         runtime.createGameObject()->setName("unsaved");
         const auto oldContents = read(original);
@@ -237,36 +260,37 @@ int main()
                 "Direct scene save writes only the supplied roots");
         runtime.createGameObject()->setName("after-subset-save");
         runtime.saveScene();
-        require(read(original).find("after-subset-save") != std::string::npos && Json::parse(read(subsetPath)) == subset,
+        require(read(original).find("after-subset-save") != std::string::npos &&
+                    Json::parse(read(subsetPath)) == subset,
                 "Direct scene save preserves the runtime's current save destination");
         const auto blocked = directory / "blocked.scene";
         std::filesystem::create_directory(blocked);
         write(blocked / "marker", Json("keep"));
         failure([&] { runtime.saveScene(blocked.string()); });
-        require(read(blocked / "marker") == "\"keep\"", "Replace failure must preserve its prior destination");
+        require(read(blocked / "marker") == "\"keep\"",
+                "Replace failure must preserve its prior destination");
         auto longPathDirectory = directory;
 #if defined(_WIN32)
         // Allow the fixture to reach the component-length limit even under MAX_PATH.
         const std::wstring native = longPathDirectory.make_preferred().native();
-        if (!native.starts_with(LR"(\\?\)"))
-            longPathDirectory = native.starts_with(LR"(\\)")
-                ? LR"(\\?\UNC\)" + native.substr(2) : LR"(\\?\)" + native;
+        if (!native.starts_with(LR"(\\?\)")) {
+            longPathDirectory = native.starts_with(LR"(\\)") ? LR"(\\?\UNC\)" + native.substr(2)
+                                                             : LR"(\\?\)" + native;
+        }
 #endif
         const auto longPath = longPathDirectory / (std::string(249, 'a') + ".scene");
         write(longPath, Json("original"));
         const auto stageError = failure([&] { runtime.saveScene(longPath.string()); });
         require(stageError.find("Cannot create scene temporary file") != std::string::npos,
                 "The long filename fixture must reach temporary file creation");
-        require(read(longPath) == "\"original\"", "Temporary file creation failure must preserve the destination");
+        require(read(longPath) == "\"original\"",
+                "Temporary file creation failure must preserve the destination");
         std::filesystem::remove(longPath);
         bool callbackRejected = false;
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            try
-            {
+            try {
                 runtime.saveScene(original.string());
-            }
-            catch (const std::logic_error &)
-            {
+            } catch (const std::logic_error&) {
                 callbackRejected = true;
             }
         });
@@ -279,16 +303,18 @@ int main()
         runtime.loadScene(candidate.string());
         const auto count = runtime.getAllGameObjects().size();
         failure([&] { runtime.createGameObject(); });
-        require(runtime.getAllGameObjects().size() == count, "ID exhaustion cannot publish an allocation");
-        auto *last = runtime.getObjectById(std::numeric_limits<int>::max());
+        require(runtime.getAllGameObjects().size() == count,
+                "ID exhaustion cannot publish an allocation");
+        auto* last = runtime.getObjectById(std::numeric_limits<int>::max());
         failure([&] { last->setId(5); });
         runtime.clearScene();
-        require(runtime.createGameObject()->getId() == 0, "A new empty scene resets its file-ID allocator");
+        require(runtime.createGameObject()->getId() == 0,
+                "A new empty scene resets its file-ID allocator");
         runtime.loadScene(hierarchyPath.string());
         committed = runtime.getGameObject("committed");
-        auto *loadedParent = runtime.getGameObject("unsynchronized-parent");
-        auto *loadedChild = runtime.getGameObject("unsynchronized-child");
-        auto *loadedGrandchild = runtime.getGameObject("unsynchronized-grandchild");
+        auto* loadedParent = runtime.getGameObject("unsynchronized-parent");
+        auto* loadedChild = runtime.getGameObject("unsynchronized-child");
+        auto* loadedGrandchild = runtime.getGameObject("unsynchronized-grandchild");
         require(loadedParent && loadedChild && loadedGrandchild &&
                     loadedChild->getParent() == loadedParent &&
                     loadedGrandchild->getParent() == loadedChild &&
@@ -304,28 +330,24 @@ int main()
                     loadedChild->getPosition() == Eigen::Vector2f(45, 65) &&
                     loadedGrandchild->getPosition() == Eigen::Vector2f(50, 55),
                 "Loaded local child offsets remain consistent after transform synchronization");
-        for (const auto &entry : std::filesystem::directory_iterator(directory))
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
             require(entry.path().filename().string().find(".tmp.") == std::string::npos,
                     "Failed saves must clean temporary files");
+        }
 
         // Sprite zOrder serialization boundaries (T014).
         {
             Sprite directSprite;
             directSprite.setZOrder(42);
-            const Json legacyJson{{"id", 7},
-                                  {"type", SPRITE},
-                                  {"textureFilePath", ""},
-                                  {"flip", 0},
-                                  {"width", 16.0f},
-                                  {"height", 16.0f},
-                                  {"sourceRectEnabled", false}};
+            const Json legacyJson{
+                {"id", 7},        {"type", SPRITE},  {"textureFilePath", ""},     {"flip", 0},
+                {"width", 16.0f}, {"height", 16.0f}, {"sourceRectEnabled", false}};
             from_json(legacyJson, directSprite);
             require(directSprite.getZOrder() == 0,
                     "Omitted zOrder must reset an already nonzero Sprite to zero");
 
-            for (const std::int32_t endpoint :
-                 {std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()})
-            {
+            for (const std::int32_t endpoint : {std::numeric_limits<std::int32_t>::min(),
+                                                std::numeric_limits<std::int32_t>::max()}) {
                 Sprite outSprite;
                 outSprite.setId(8);
                 outSprite.setWidth(12.0f);
@@ -353,8 +375,7 @@ int main()
                 Json("10"),
                 Json::array({0}),
                 Json::object({{"value", 0}})};
-            for (const Json &badZ : invalidZValues)
-            {
+            for (const Json& badZ : invalidZValues) {
                 Sprite guardSprite;
                 guardSprite.setZOrder(19);
                 Json badSpriteJson = legacyJson;
@@ -370,34 +391,36 @@ int main()
 
             // Round-trip negative/extreme zOrder through scene save/load.
             runtime.loadScene(original.string());
-            auto *zObj = runtime.createGameObject()->setName("z-order-object");
-            zObj->addComponent<Sprite>(static_cast<TextureWrapper *>(nullptr), 8.0f, 8.0f);
+            auto* zObj = runtime.createGameObject()->setName("z-order-object");
+            zObj->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr), 8.0f, 8.0f);
             zObj->getComponent<Sprite>()->setZOrder(std::numeric_limits<std::int32_t>::min());
             const auto zScenePath = directory / "zorder-roundtrip.scene";
             runtime.saveScene(zScenePath.string());
             runtime.clearScene();
             runtime.loadScene(zScenePath.string());
-            auto *reloadedZ = runtime.getGameObject("z-order-object");
+            auto* reloadedZ = runtime.getGameObject("z-order-object");
             require(reloadedZ != nullptr && reloadedZ->getComponent<Sprite>() != nullptr &&
                         reloadedZ->getComponent<Sprite>()->getZOrder() ==
                             std::numeric_limits<std::int32_t>::min(),
                     "Scene save/load must preserve extreme signed zOrder");
 
-            // Round-trip Sprite color, omitted legacy default reset, and atomic rejection on invalid color.
-            auto *colorObj = runtime.createGameObject()->setName("color-object");
-            colorObj->addComponent<Sprite>(static_cast<TextureWrapper *>(nullptr), 8.0f, 8.0f);
-            auto *colorSprite = colorObj->getComponent<Sprite>();
+            // Round-trip Sprite color, omitted legacy default reset, and atomic rejection on
+            // invalid color.
+            auto* colorObj = runtime.createGameObject()->setName("color-object");
+            colorObj->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr), 8.0f, 8.0f);
+            auto* colorSprite = colorObj->getComponent<Sprite>();
             colorSprite->setColor(12, 34, 56, 78);
 
             const auto colorScenePath = directory / "color-roundtrip.scene";
             runtime.saveScene(colorScenePath.string());
             runtime.clearScene();
             runtime.loadScene(colorScenePath.string());
-            auto *reloadedColor = runtime.getGameObject("color-object");
+            auto* reloadedColor = runtime.getGameObject("color-object");
             require(reloadedColor != nullptr && reloadedColor->getComponent<Sprite>() != nullptr,
                     "Reloaded color object must have a Sprite");
             const SDL_Color loadedColor = reloadedColor->getComponent<Sprite>()->getColor();
-            require(loadedColor.r == 12 && loadedColor.g == 34 && loadedColor.b == 56 && loadedColor.a == 78,
+            require(loadedColor.r == 12 && loadedColor.g == 34 && loadedColor.b == 56 &&
+                        loadedColor.a == 78,
                     "Scene save/load must preserve Sprite color RGBA values");
 
             // Legacy omitted "color" resets an already-tinted Sprite to opaque white.
@@ -407,14 +430,17 @@ int main()
             Json serializedColorSprite;
             to_json(serializedColorSprite, directColorSprite);
             require(serializedColorSprite.contains("color") &&
-                        serializedColorSprite["color"] == Json{{"r", 12}, {"g", 34}, {"b", 56}, {"a", 78}},
+                        serializedColorSprite["color"] ==
+                            Json{{"r", 12}, {"g", 34}, {"b", 56}, {"a", 78}},
                     "Sprite to_json must serialize RGBA color fields");
             Json omittedColorJson = serializedColorSprite;
             omittedColorJson.erase("color");
             from_json(omittedColorJson, directColorSprite);
             const SDL_Color resetColor = directColorSprite.getColor();
-            require(resetColor.r == 255 && resetColor.g == 255 && resetColor.b == 255 && resetColor.a == 255,
-                    "Deserializing legacy JSON without \"color\" must reset tinted Sprite to white");
+            require(
+                resetColor.r == 255 && resetColor.g == 255 && resetColor.b == 255 &&
+                    resetColor.a == 255,
+                "Deserializing legacy JSON without \"color\" must reset tinted Sprite to white");
 
             // Invalid "color" payloads must reject cleanly and leave the target Sprite unmodified.
             directColorSprite.setColor(12, 34, 56, 78);
@@ -429,47 +455,53 @@ int main()
                 Json{{"r", 1}, {"g", 2}, {"b", 3}, {"a", -1}},
                 Json{{"r", 256}, {"g", 2}, {"b", 3}, {"a", 4}},
             };
-            for (const auto &badColor : invalidColorPayloads)
-            {
+            for (const auto& badColor : invalidColorPayloads) {
                 Json invalidJson = serializedColorSprite;
                 invalidJson["color"] = badColor;
                 const std::string err = failure([&] { from_json(invalidJson, directColorSprite); });
                 require(!err.empty(), "Invalid Sprite color payload must throw during from_json");
                 const SDL_Color preserved = directColorSprite.getColor();
-                require(preserved.r == 12 && preserved.g == 34 && preserved.b == 56 && preserved.a == 78,
+                require(preserved.r == 12 && preserved.g == 34 && preserved.b == 56 &&
+                            preserved.a == 78,
                         "Failed Sprite color deserialization must leave target Sprite unmodified");
             }
 
-            // Sol #4: deserializing into an already-populated Sprite must clear texture & crop when absent/disabled.
+            // Sol #4: deserializing into an already-populated Sprite must clear texture & crop when
+            // absent/disabled.
             {
                 Sprite populatedSprite;
                 populatedSprite.setTextureWrapper(retained.get());
                 populatedSprite.setSourceRect(SDL_FRect{2.0f, 3.0f, 8.0f, 8.0f});
-                require(populatedSprite.getTextureWrapper() == retained.get() && populatedSprite.hasSourceRect(),
+                require(populatedSprite.getTextureWrapper() == retained.get() &&
+                            populatedSprite.hasSourceRect(),
                         "Precondition: populated sprite must start with texture and source rect");
-                const Json emptySpriteJson{{"id", 9},
-                                           {"type", SPRITE},
-                                           {"textureFilePath", ""},
-                                           {"flip", 0},
-                                           {"width", 16.0f},
-                                           {"height", 16.0f},
-                                           {"sourceRectEnabled", false}};
+                const Json emptySpriteJson{
+                    {"id", 9},        {"type", SPRITE},  {"textureFilePath", ""},     {"flip", 0},
+                    {"width", 16.0f}, {"height", 16.0f}, {"sourceRectEnabled", false}};
                 from_json(emptySpriteJson, populatedSprite);
-                require(populatedSprite.getTextureWrapper() == nullptr && !populatedSprite.hasSourceRect(),
-                        "Deserializing empty texture and disabled sourceRect into existing Sprite must clear both");
+                require(populatedSprite.getTextureWrapper() == nullptr &&
+                            !populatedSprite.hasSourceRect(),
+                        "Deserializing empty texture and disabled sourceRect into existing Sprite "
+                        "must clear both");
             }
 
-            // Direct from_json(Camera) rejects non-positive dimensions and from_json(ScriptComponent) rejects non-arrays.
+            // Direct from_json(Camera) rejects non-positive dimensions and
+            // from_json(ScriptComponent) rejects non-arrays.
             {
                 Camera directCamera;
-                require(!failure([&] {
-                             from_json(Json{{"id", 11}, {"type", CAMERA}, {"width", 0.0f}, {"height", 100.0f}},
-                                       directCamera);
-                         }).empty(),
-                        "from_json(Camera) must reject non-positive width");
+                require(
+                    !failure([&] {
+                         from_json(
+                             Json{
+                                 {"id", 11}, {"type", CAMERA}, {"width", 0.0f}, {"height", 100.0f}},
+                             directCamera);
+                     }).empty(),
+                    "from_json(Camera) must reject non-positive width");
                 ScriptComponent directScript;
                 require(!failure([&] {
-                             from_json(Json{{"id", 12}, {"type", SCRIPT}, {"behaviors", Json::object()}}, directScript);
+                             from_json(
+                                 Json{{"id", 12}, {"type", SCRIPT}, {"behaviors", Json::object()}},
+                                 directScript);
                          }).empty(),
                         "from_json(ScriptComponent) must reject non-array behaviors");
             }
@@ -477,37 +509,39 @@ int main()
 
         runtime.clearScene();
         const auto deepPath = directory / "depth-boundary.scene";
-        auto *deepParent = runtime.createGameObject()->setName("depth-root");
-        for (int depth = 1; depth <= 256; ++depth)
-        {
-            auto *child = runtime.createGameObject();
+        auto* deepParent = runtime.createGameObject()->setName("depth-root");
+        for (int depth = 1; depth <= 256; ++depth) {
+            auto* child = runtime.createGameObject();
             deepParent->addChild(child);
             deepParent = child;
         }
         runtime.saveScene(deepPath.string());
         const auto deepContents = read(deepPath);
         deepParent->addChild(runtime.createGameObject());
-        require(failure([&] { runtime.saveScene(deepPath.string()); }).find("nesting depth") != std::string::npos &&
+        require(failure([&] { runtime.saveScene(deepPath.string()); }).find("nesting depth") !=
+                        std::string::npos &&
                     read(deepPath) == deepContents,
                 "An over-depth save must leave the prior scene file intact");
         runtime.loadScene(deepPath.string());
         deepParent = runtime.getGameObject("depth-root");
-        for (int depth = 1; depth <= 256; ++depth)
-        {
-            require(deepParent && deepParent->getChildren().size() == 1, "The maximum supported hierarchy must reload");
+        for (int depth = 1; depth <= 256; ++depth) {
+            require(deepParent && deepParent->getChildren().size() == 1,
+                    "The maximum supported hierarchy must reload");
             deepParent = deepParent->getChildren().front();
         }
-        require(deepParent->getChildren().empty(), "Saved hierarchy must have exactly the supported depth");
+        require(deepParent->getChildren().empty(),
+                "Saved hierarchy must have exactly the supported depth");
 
         // Strict integer validation for ObjectReference and SDL_FlipMode JSON deserialization.
-        for (const nlohmann::json badRef : {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(int64_t{1} << 40)})
-        {
+        for (const nlohmann::json badRef :
+             {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(int64_t{1} << 40)}) {
             ObjectReference<GameObject> ref;
-            require(!failure([&] { from_json(badRef, ref); }).empty(),
-                    "ObjectReference::from_json must reject non-integer or out-of-range JSON values");
+            require(
+                !failure([&] { from_json(badRef, ref); }).empty(),
+                "ObjectReference::from_json must reject non-integer or out-of-range JSON values");
         }
-        for (const nlohmann::json badFlip : {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(-1), nlohmann::json(99)})
-        {
+        for (const nlohmann::json badFlip :
+             {nlohmann::json(true), nlohmann::json(1.5), nlohmann::json(-1), nlohmann::json(99)}) {
             SDL_FlipMode flip = SDL_FLIP_NONE;
             require(!failure([&] { from_json(badFlip, flip); }).empty(),
                     "SDL_FlipMode::from_json must reject non-integer or out-of-range values");
@@ -520,18 +554,20 @@ int main()
             clip.frames.resize(2);
             clip.frames[0].duration = 0.05f;
             clip.frames[1].duration = 0.05f;
-            auto *obj = runtime.createGameObject();
-            auto *animator = obj->addComponent<Animator>()->getComponent<Animator>();
+            auto* obj = runtime.createGameObject();
+            auto* animator = obj->addComponent<Animator>()->getComponent<Animator>();
             int endCount = 0;
             animator->addOnClipEndCallback([&] { ++endCount; });
             animator->play(&clip);
             animator->update(0.15);
-            require(!animator->getIsPlaying() && endCount == 1 && animator->getCurrentFrameIndex() == 1,
-                    "Non-looping clip must finish on its last frame");
-            std::unique_ptr<Animator> cloned(static_cast<Animator *>(animator->clone()));
+            require(
+                !animator->getIsPlaying() && endCount == 1 && animator->getCurrentFrameIndex() == 1,
+                "Non-looping clip must finish on its last frame");
+            std::unique_ptr<Animator> cloned(static_cast<Animator*>(animator->clone()));
             cloned->play(&clip);
             require(cloned->getCurrentFrameIndex() == 0 && cloned->getIsPlaying(),
-                    "Cloning a finished non-looping animator must preserve finished state so play() restarts at frame 0");
+                    "Cloning a finished non-looping animator must preserve finished state so "
+                    "play() restarts at frame 0");
             animator->resume();
             require(animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
                     "Resuming a finished non-looping animator must restart at frame 0");
@@ -540,9 +576,7 @@ int main()
         std::filesystem::remove_all(directory);
         std::cout << "[PASS] scene I/O contracts\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

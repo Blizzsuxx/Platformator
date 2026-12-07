@@ -1,5 +1,3 @@
-#include "test_support.h"
-
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -10,61 +8,53 @@
 #include <string>
 #include <vector>
 
-#include "platformator/boxcollider.h"
 #include "core/constants.h"
-#include "platformator/runtime.h"
+#include "platformator/boxcollider.h"
 #include "platformator/rigidbody.h"
+#include "platformator/runtime.h"
 #include "platformator/scriptcomponent.h"
+#include "test_support.h"
 
-namespace
-{
+namespace {
 using platformator::Runtime;
 
 constexpr double kTimeStep = FRAME_TIME;
 
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
+void require(bool condition, const std::string& message) {
+    if (!condition) {
         throw std::runtime_error(message);
     }
 }
 
-bool containsGameObjectPointer(Runtime &gameManager, int id, const GameObject *gameObject)
-{
+bool containsGameObjectPointer(Runtime& gameManager, int id, const GameObject* gameObject) {
     return gameManager.getObjectById(id) == gameObject;
 }
 
-class SceneScope
-{
-  public:
-    explicit SceneScope(Runtime &gameManager) : gameManager(gameManager), objects()
-    {
-    }
+class SceneScope {
+   public:
+    explicit SceneScope(Runtime& gameManager) : gameManager(gameManager), objects() {}
 
-    ~SceneScope()
-    {
-        for (int id : objects)
-        {
-            if (auto *object = gameManager.getObjectById(id))
-                gameManager.destroyGameObject(static_cast<GameObject *>(object));
+    ~SceneScope() {
+        for (int id : objects) {
+            if (auto* object = gameManager.getObjectById(id)) {
+                gameManager.destroyGameObject(static_cast<GameObject*>(object));
+            }
         }
 
         gameManager.simulateFrame(kTimeStep);
     }
 
-    void add(GameObject *object)
-    {
+    void add(GameObject* object) {
         objects.push_back(object->getId());
     }
 
-  private:
-    Runtime &gameManager;
+   private:
+    Runtime& gameManager;
     std::vector<int> objects;
 };
 
-GameObject *createStaticBox(Runtime &gameManager, const std::string &name, float x, float y, float width, float height)
-{
+GameObject* createStaticBox(Runtime& gameManager, const std::string& name, float x, float y,
+                            float width, float height) {
     return gameManager.createGameObject()
         ->setName(name)
         ->addComponent<Rigidbody>(STATIC, false)
@@ -72,90 +62,68 @@ GameObject *createStaticBox(Runtime &gameManager, const std::string &name, float
         ->setPosition(Eigen::Vector2f(x, y));
 }
 
-class TestBehavior : public Behavior
-{
-  public:
-    std::string getTypeName() const override
-    {
+class TestBehavior : public Behavior {
+   public:
+    std::string getTypeName() const override {
         return "TestBehavior";
     }
 
-    void serialize(nlohmann::json &) const override
-    {
-    }
+    void serialize(nlohmann::json&) const override {}
 
-    void deserialize(const nlohmann::json &) override
-    {
-    }
+    void deserialize(const nlohmann::json&) override {}
 
-    void resolveReferences(platformator::ReferenceResolver &) override
-    {
-    }
+    void resolveReferences(platformator::ReferenceResolver&) override {}
 };
 
-class CreateThenDestroyBehavior : public TestBehavior
-{
-  public:
-    CreateThenDestroyBehavior() : ran(false)
-    {
-    }
+class CreateThenDestroyBehavior : public TestBehavior {
+   public:
+    CreateThenDestroyBehavior() : ran(false) {}
 
-    void update(double) override
-    {
-        if (ran)
-        {
+    void update(double) override {
+        if (ran) {
             return;
         }
 
         ran = true;
 
-        Runtime &gameManager = getRuntime();
-        GameObject *temporaryObject =
-            gameManager.createGameObject()->setName("Queued Add Victim")->addComponent<BoxCollider>(20.0f, 20.0f);
+        Runtime& gameManager = getRuntime();
+        GameObject* temporaryObject = gameManager.createGameObject()
+                                          ->setName("Queued Add Victim")
+                                          ->addComponent<BoxCollider>(20.0f, 20.0f);
 
         gameManager.destroyGameObject(temporaryObject);
     }
 
-  private:
+   private:
     bool ran;
 };
 
-class MoveThenDestroyBehavior : public TestBehavior
-{
-  public:
-    MoveThenDestroyBehavior() : ran(false)
-    {
-    }
+class MoveThenDestroyBehavior : public TestBehavior {
+   public:
+    MoveThenDestroyBehavior() : ran(false) {}
 
-    void update(double) override
-    {
-        if (ran)
-        {
+    void update(double) override {
+        if (ran) {
             return;
         }
 
         ran = true;
 
-        GameObject *gameObject = getGameObject();
+        GameObject* gameObject = getGameObject();
         gameObject->setPosition(gameObject->getPosition() + Eigen::Vector2f(15.0f, 0.0f));
         getRuntime().destroyGameObject(gameObject);
     }
 
-  private:
+   private:
     bool ran;
 };
 
-class DestroyOnUpdateBehavior : public TestBehavior
-{
-  public:
-    DestroyOnUpdateBehavior() : ran(false)
-    {
-    }
+class DestroyOnUpdateBehavior : public TestBehavior {
+   public:
+    DestroyOnUpdateBehavior() : ran(false) {}
 
-    void update(double) override
-    {
-        if (ran)
-        {
+    void update(double) override {
+        if (ran) {
             return;
         }
 
@@ -163,21 +131,16 @@ class DestroyOnUpdateBehavior : public TestBehavior
         getRuntime().destroyGameObject(getGameObject());
     }
 
-  private:
+   private:
     bool ran;
 };
 
-class DestroyViaGameObjectBehavior : public TestBehavior
-{
-  public:
-    DestroyViaGameObjectBehavior() : ran(false)
-    {
-    }
+class DestroyViaGameObjectBehavior : public TestBehavior {
+   public:
+    DestroyViaGameObjectBehavior() : ran(false) {}
 
-    void update(double) override
-    {
-        if (ran)
-        {
+    void update(double) override {
+        if (ran) {
             return;
         }
 
@@ -185,55 +148,44 @@ class DestroyViaGameObjectBehavior : public TestBehavior
         getGameObject()->destroy();
     }
 
-  private:
+   private:
     bool ran;
 };
 
-class DestroyTargetsBehavior : public TestBehavior
-{
-  public:
-    explicit DestroyTargetsBehavior(const std::vector<GameObject *> &targets) : ran(false), targets(targets)
-    {
-    }
+class DestroyTargetsBehavior : public TestBehavior {
+   public:
+    explicit DestroyTargetsBehavior(const std::vector<GameObject*>& targets)
+        : ran(false), targets(targets) {}
 
-    void update(double) override
-    {
-        if (ran)
-        {
+    void update(double) override {
+        if (ran) {
             return;
         }
 
         ran = true;
 
-        Runtime &gameManager = getRuntime();
-        for (GameObject *target : targets)
-        {
-            if (containsGameObjectPointer(gameManager, target->getId(), target))
-            {
+        Runtime& gameManager = getRuntime();
+        for (GameObject* target : targets) {
+            if (containsGameObjectPointer(gameManager, target->getId(), target)) {
                 gameManager.destroyGameObject(target);
             }
         }
     }
 
-  private:
+   private:
     bool ran;
-    std::vector<GameObject *> targets;
+    std::vector<GameObject*> targets;
 };
 
-class CollisionCounterBehavior : public TestBehavior
-{
-  public:
-    CollisionCounterBehavior() : enterCount(0), exitCount(0)
-    {
-    }
+class CollisionCounterBehavior : public TestBehavior {
+   public:
+    CollisionCounterBehavior() : enterCount(0), exitCount(0) {}
 
-    void onCollisionEnter(const Collision *, Collider *, double) override
-    {
+    void onCollisionEnter(const Collision*, Collider*, double) override {
         enterCount++;
     }
 
-    void onCollisionExit(Collider *, double) override
-    {
+    void onCollisionExit(Collider*, double) override {
         exitCount++;
     }
 
@@ -241,184 +193,191 @@ class CollisionCounterBehavior : public TestBehavior
     size_t exitCount;
 };
 
-void testQueuedAddDeletion()
-{
-    Runtime &gameManager = Runtime::current();
+void testQueuedAddDeletion() {
+    Runtime& gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *driver = gameManager.createGameObject()->setName("Queued Add Driver")->addComponent<ScriptComponent>();
+    GameObject* driver = gameManager.createGameObject()
+                             ->setName("Queued Add Driver")
+                             ->addComponent<ScriptComponent>();
     sceneScope.add(driver);
 
-    ScriptComponent *scriptComponent = driver->getComponent<ScriptComponent>();
-    require(scriptComponent != nullptr, "Queued add deletion regression failed to create the driver script component.");
+    ScriptComponent* scriptComponent = driver->getComponent<ScriptComponent>();
+    require(scriptComponent != nullptr,
+            "Queued add deletion regression failed to create the driver script component.");
     scriptComponent->addBehavior(new CreateThenDestroyBehavior());
 
     gameManager.simulateFrame(kTimeStep);
-    require(
-        gameManager.getGameObject("Queued Add Victim") == nullptr,
-        "Queued add deletion regression expected the temporary object to be removed from the GameManager immediately.");
+    require(gameManager.getGameObject("Queued Add Victim") == nullptr,
+            "Queued add deletion regression expected the temporary object to be removed from the "
+            "GameManager immediately.");
 
     gameManager.simulateFrame(kTimeStep);
 }
 
-void testQueuedSyncDeletion()
-{
-    Runtime &gameManager = Runtime::current();
+void testQueuedSyncDeletion() {
+    Runtime& gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *victim = createStaticBox(gameManager, "Queued Sync Victim", 120.0f, 120.0f, 40.0f, 40.0f)
-                             ->addComponent<ScriptComponent>();
+    GameObject* victim =
+        createStaticBox(gameManager, "Queued Sync Victim", 120.0f, 120.0f, 40.0f, 40.0f)
+            ->addComponent<ScriptComponent>();
     sceneScope.add(victim);
 
-    ScriptComponent *scriptComponent = victim->getComponent<ScriptComponent>();
+    ScriptComponent* scriptComponent = victim->getComponent<ScriptComponent>();
     require(scriptComponent != nullptr,
             "Queued sync deletion regression failed to create the victim script component.");
     scriptComponent->addBehavior(new MoveThenDestroyBehavior());
 
     gameManager.simulateFrame(kTimeStep);
-    require(
-        gameManager.getGameObject("Queued Sync Victim") == nullptr,
-        "Queued sync deletion regression expected the moved object to be removed from the GameManager immediately.");
+    require(gameManager.getGameObject("Queued Sync Victim") == nullptr,
+            "Queued sync deletion regression expected the moved object to be removed from the "
+            "GameManager immediately.");
 
     gameManager.simulateFrame(kTimeStep);
 }
 
-void testLateFrameExitEventDeletion()
-{
-    Runtime &gameManager = Runtime::current();
+void testLateFrameExitEventDeletion() {
+    Runtime& gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *survivor =
-        createStaticBox(gameManager, "Exit Survivor", 200.0f, 120.0f, 40.0f, 40.0f)->addComponent<ScriptComponent>();
-    GameObject *victim =
-        createStaticBox(gameManager, "Exit Victim", 210.0f, 120.0f, 40.0f, 40.0f)->addComponent<ScriptComponent>();
+    GameObject* survivor =
+        createStaticBox(gameManager, "Exit Survivor", 200.0f, 120.0f, 40.0f, 40.0f)
+            ->addComponent<ScriptComponent>();
+    GameObject* victim = createStaticBox(gameManager, "Exit Victim", 210.0f, 120.0f, 40.0f, 40.0f)
+                             ->addComponent<ScriptComponent>();
     sceneScope.add(survivor);
     sceneScope.add(victim);
 
-    ScriptComponent *survivorScriptComponent = survivor->getComponent<ScriptComponent>();
-    ScriptComponent *victimScriptComponent = victim->getComponent<ScriptComponent>();
+    ScriptComponent* survivorScriptComponent = survivor->getComponent<ScriptComponent>();
+    ScriptComponent* victimScriptComponent = victim->getComponent<ScriptComponent>();
     require(survivorScriptComponent != nullptr && victimScriptComponent != nullptr,
             "Late-frame exit regression failed to create the script components.");
 
-    auto *survivorCounter = new CollisionCounterBehavior();
+    auto* survivorCounter = new CollisionCounterBehavior();
     survivorScriptComponent->addBehavior(survivorCounter);
     victimScriptComponent->addBehavior(new DestroyOnUpdateBehavior());
 
     gameManager.simulateFrame(kTimeStep);
     require(survivorCounter->enterCount == 1,
-            "Late-frame exit regression expected an initial collision enter event before the victim was destroyed.");
-    require(
-        survivorCounter->exitCount == 1,
-        "Late-frame exit regression expected the survivor exit before the retired collider allocation is released.");
+            "Late-frame exit regression expected an initial collision enter event before the "
+            "victim was destroyed.");
+    require(survivorCounter->exitCount == 1,
+            "Late-frame exit regression expected the survivor exit before the retired collider "
+            "allocation is released.");
     require(gameManager.getGameObject("Exit Victim") == nullptr,
-            "Late-frame exit regression expected the destroyed victim to be removed from the GameManager immediately.");
+            "Late-frame exit regression expected the destroyed victim to be removed from the "
+            "GameManager immediately.");
 
     gameManager.simulateFrame(kTimeStep);
     require(survivorCounter->exitCount == 1,
             "Late-frame exit regression expected no duplicate exit on the following frame.");
 }
 
-void testGameObjectDestroyShortcut()
-{
-    Runtime &gameManager = Runtime::current();
+void testGameObjectDestroyShortcut() {
+    Runtime& gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *victim =
-        gameManager.createGameObject()->setName("Destroy Shortcut Victim")->addComponent<ScriptComponent>();
+    GameObject* victim = gameManager.createGameObject()
+                             ->setName("Destroy Shortcut Victim")
+                             ->addComponent<ScriptComponent>();
     sceneScope.add(victim);
     const int victimId = victim->getId();
 
-    ScriptComponent *scriptComponent = victim->getComponent<ScriptComponent>();
-    require(scriptComponent != nullptr, "Destroy shortcut regression failed to create the victim script component.");
+    ScriptComponent* scriptComponent = victim->getComponent<ScriptComponent>();
+    require(scriptComponent != nullptr,
+            "Destroy shortcut regression failed to create the victim script component.");
     scriptComponent->addBehavior(new DestroyViaGameObjectBehavior());
 
     gameManager.simulateFrame(kTimeStep);
     require(!containsGameObjectPointer(gameManager, victimId, victim),
-            "Destroy shortcut regression expected GameObject::destroy() to remove the object from the GameManager live "
+            "Destroy shortcut regression expected GameObject::destroy() to remove the object from "
+            "the GameManager live "
             "object list.");
 
     gameManager.simulateFrame(kTimeStep);
 }
 
-void testSharedAdjacencyDeletion()
-{
-    Runtime &gameManager = Runtime::current();
+void testSharedAdjacencyDeletion() {
+    Runtime& gameManager = Runtime::current();
 
     SceneScope sceneScope(gameManager);
-    GameObject *anchor = createStaticBox(gameManager, "Adjacency Anchor", 200.0f, 120.0f, 180.0f, 80.0f)
-                             ->addComponent<ScriptComponent>();
+    GameObject* anchor =
+        createStaticBox(gameManager, "Adjacency Anchor", 200.0f, 120.0f, 180.0f, 80.0f)
+            ->addComponent<ScriptComponent>();
     sceneScope.add(anchor);
 
-    ScriptComponent *anchorScriptComponent = anchor->getComponent<ScriptComponent>();
+    ScriptComponent* anchorScriptComponent = anchor->getComponent<ScriptComponent>();
     require(anchorScriptComponent != nullptr,
             "Shared adjacency deletion regression failed to create the anchor script component.");
 
-    auto *anchorCounter = new CollisionCounterBehavior();
+    auto* anchorCounter = new CollisionCounterBehavior();
     anchorScriptComponent->addBehavior(anchorCounter);
 
-    std::vector<GameObject *> victims;
+    std::vector<GameObject*> victims;
     std::vector<int> victimIds;
-    for (size_t victimIndex = 0; victimIndex < 4; ++victimIndex)
-    {
+    for (size_t victimIndex = 0; victimIndex < 4; ++victimIndex) {
         float victimX = 140.0f + static_cast<float>(victimIndex) * 40.0f;
-        GameObject *victim = createStaticBox(gameManager, "Adjacency Victim " + std::to_string(victimIndex), victimX,
-                                             120.0f, 20.0f, 20.0f);
+        GameObject* victim =
+            createStaticBox(gameManager, "Adjacency Victim " + std::to_string(victimIndex), victimX,
+                            120.0f, 20.0f, 20.0f);
         sceneScope.add(victim);
         victims.push_back(victim);
         victimIds.push_back(victim->getId());
     }
 
-    GameObject *driver =
-        gameManager.createGameObject()->setName("Adjacency Destroy Driver")->addComponent<ScriptComponent>();
+    GameObject* driver = gameManager.createGameObject()
+                             ->setName("Adjacency Destroy Driver")
+                             ->addComponent<ScriptComponent>();
     sceneScope.add(driver);
 
-    ScriptComponent *driverScriptComponent = driver->getComponent<ScriptComponent>();
+    ScriptComponent* driverScriptComponent = driver->getComponent<ScriptComponent>();
     require(driverScriptComponent != nullptr,
-            "Shared adjacency deletion regression failed to create the destroy driver script component.");
+            "Shared adjacency deletion regression failed to create the destroy driver script "
+            "component.");
     driverScriptComponent->addBehavior(new DestroyTargetsBehavior(victims));
 
     gameManager.simulateFrame(kTimeStep);
     require(anchorCounter->enterCount == victims.size(),
-            "Shared adjacency deletion regression expected one enter event per overlapping victim before destruction.");
-    for (size_t i = 0; i < victims.size(); ++i)
-    {
+            "Shared adjacency deletion regression expected one enter event per overlapping victim "
+            "before destruction.");
+    for (size_t i = 0; i < victims.size(); ++i) {
         require(!containsGameObjectPointer(gameManager, victimIds[i], victims[i]),
-                "Shared adjacency deletion regression expected every victim to be removed during late-frame deletion.");
+                "Shared adjacency deletion regression expected every victim to be removed during "
+                "late-frame deletion.");
     }
 
     gameManager.simulateFrame(kTimeStep);
-    require(
-        anchorCounter->exitCount == victims.size(),
-        "Shared adjacency deletion regression expected one exit event per destroyed victim on the following frame.");
+    require(anchorCounter->exitCount == victims.size(),
+            "Shared adjacency deletion regression expected one exit event per destroyed victim on "
+            "the following frame.");
 }
 
-void testRuntimeShutdownWithActiveCollision()
-{
+void testRuntimeShutdownWithActiveCollision() {
     Runtime runtime;
 
-    GameObject *left =
-        createStaticBox(runtime, "Shutdown Left", 200.0f, 120.0f, 40.0f, 40.0f)->addComponent<ScriptComponent>();
-    GameObject *right = createStaticBox(runtime, "Shutdown Right", 210.0f, 120.0f, 40.0f, 40.0f);
+    GameObject* left = createStaticBox(runtime, "Shutdown Left", 200.0f, 120.0f, 40.0f, 40.0f)
+                           ->addComponent<ScriptComponent>();
+    GameObject* right = createStaticBox(runtime, "Shutdown Right", 210.0f, 120.0f, 40.0f, 40.0f);
 
-    ScriptComponent *leftScriptComponent = left->getComponent<ScriptComponent>();
+    ScriptComponent* leftScriptComponent = left->getComponent<ScriptComponent>();
     require(leftScriptComponent != nullptr,
             "Shutdown regression failed to create the overlap listener script component.");
 
-    auto *counter = new CollisionCounterBehavior();
+    auto* counter = new CollisionCounterBehavior();
     leftScriptComponent->addBehavior(counter);
 
     runtime.simulateFrame(kTimeStep);
-    require(counter->enterCount == 1, "Shutdown regression expected an active collision before runtime teardown.");
+    require(counter->enterCount == 1,
+            "Shutdown regression expected an active collision before runtime teardown.");
 }
 
-} // namespace
+}  // namespace
 
-int main()
-{
+int main() {
     test_support::headlessEnvironment();
 
-    try
-    {
+    try {
         {
             platformator::Runtime runtime;
             testQueuedAddDeletion();
@@ -431,9 +390,7 @@ int main()
         testRuntimeShutdownWithActiveCollision();
         std::cout << "[PASS] queued_deletion_safety_test\n";
         return 0;
-    }
-    catch (const std::exception &exception)
-    {
+    } catch (const std::exception& exception) {
         std::cerr << "[FAIL] queued_deletion_safety_test: " << exception.what() << '\n';
         return 1;
     }

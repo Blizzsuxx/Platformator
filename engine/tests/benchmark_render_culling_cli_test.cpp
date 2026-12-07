@@ -1,11 +1,3 @@
-#include "benchmark/benchmark.h"
-#include "benchmark/benchmark_runner.h"
-
-#include "platformator/camera.h"
-#include "platformator/runtime.h"
-#include "platformator/sprite.h"
-#include "test_support.h"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -15,19 +7,24 @@
 #include <string>
 #include <vector>
 
-namespace
-{
+#include "benchmark/benchmark.h"
+#include "benchmark/benchmark_runner.h"
+#include "platformator/camera.h"
+#include "platformator/runtime.h"
+#include "platformator/sprite.h"
+#include "test_support.h"
+
+namespace {
 using platformator_benchmark::parseBenchmarkRunnerOptions;
 using platformator_benchmark::renderCullingMetadata;
 
-void checkPreviewPacing()
-{
-    std::array arguments{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "2",
-                         "--warmup-frames", "0", "--measure-frames", "24", "--workers", "1", "--render"};
-    std::array<char *, arguments.size()> argv;
-    std::transform(arguments.begin(), arguments.end(), argv.begin(), [](const char *arg) {
-        return const_cast<char *>(arg);
-    });
+void checkPreviewPacing() {
+    std::array arguments{
+        "benchmark", "--scenario",       "narrow_phase", "--narrow-count", "2", "--warmup-frames",
+        "0",         "--measure-frames", "24",           "--workers",      "1", "--render"};
+    std::array<char*, arguments.size()> argv;
+    std::transform(arguments.begin(), arguments.end(), argv.begin(),
+                   [](const char* arg) { return const_cast<char*>(arg); });
     auto options = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
     options.runtimeOptions.windowSettings.width = 320;
     options.runtimeOptions.windowSettings.height = 180;
@@ -35,41 +32,41 @@ void checkPreviewPacing()
     const auto start = std::chrono::steady_clock::now();
     platformator_benchmark::runBenchmark(options);
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    const auto &recorder = platformator_detail::BenchmarkRecorder::getInstance();
-    test_support::require(recorder.renderSampleCount() == static_cast<size_t>(options.measureFrameCount) &&
-                              elapsed >= std::chrono::duration<double>(options.measureFrameCount * FRAME_TIME),
-                          "Visible previews must pace rendered frames at the runtime frame cap");
+    const auto& recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    test_support::require(
+        recorder.renderSampleCount() == static_cast<size_t>(options.measureFrameCount) &&
+            elapsed >= std::chrono::duration<double>(options.measureFrameCount * FRAME_TIME),
+        "Visible previews must pace rendered frames at the runtime frame cap");
 
-    argv.back() = const_cast<char *>("--render-uncapped");
+    argv.back() = const_cast<char*>("--render-uncapped");
     const auto uncapped = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
     test_support::require(uncapped.renderFrames && uncapped.uncappedRendering &&
                               !uncapped.runtimeOptions.windowSettings.hidden,
                           "Visible timing runs must be able to opt out of frame pacing");
 }
 
-void checkRenderProfiles()
-{
+void checkRenderProfiles() {
     using namespace platformator_benchmark;
-    const struct
-    {
-        const char *name;
+
+    const struct {
+        const char* name;
         int visible;
         bool movingCamera;
         bool movingSprites;
-    } profiles[] = {{"all_visible", 20, false, false}, {"half_visible", 10, false, false},
+    } profiles[] = {{"all_visible", 20, false, false},        {"half_visible", 10, false, false},
                     {"ten_percent_visible", 2, false, false}, {"none_visible", 0, false, false},
-                    {"moving_camera", -1, true, false}, {"moving_sprites", -1, false, true},
+                    {"moving_camera", -1, true, false},       {"moving_sprites", -1, false, true},
                     {"moving_both", -1, true, true}};
 
-    for (const auto &profile : profiles)
-    {
-        std::array arguments{"benchmark", "--scenario", "render_culling", "--render-profile", profile.name,
-                             "--sprite-count", "20"};
-        std::array<char *, arguments.size()> argv;
-        std::transform(arguments.begin(), arguments.end(), argv.begin(), [](const char *arg) {
-            return const_cast<char *>(arg);
-        });
-        const auto options = parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
+    for (const auto& profile : profiles) {
+        std::array arguments{
+            "benchmark",      "--scenario", "render_culling", "--render-profile", profile.name,
+            "--sprite-count", "20"};
+        std::array<char*, arguments.size()> argv;
+        std::transform(arguments.begin(), arguments.end(), argv.begin(),
+                       [](const char* arg) { return const_cast<char*>(arg); });
+        const auto options =
+            parseBenchmarkRunnerOptions(static_cast<int>(argv.size()), argv.data());
         test_support::require(options.renderFrames && options.runtimeOptions.windowSettings.hidden,
                               "Render workloads must automatically enable a hidden renderer");
         platformator::Runtime runtime(options.runtimeOptions);
@@ -77,113 +74,128 @@ void checkRenderProfiles()
         buildScenario(runtime, options, scenario);
         configureScenarioCamera(runtime, options, scenario);
         const auto parameters = resolvedParameters(options, scenario);
-        test_support::require(scenario.expectedPopulation == 21 && parameters.at("profile") == profile.name &&
-                                  (scenario.render.movingCamera != nullptr) == profile.movingCamera &&
-                                  scenario.render.movingSprites.size() == (profile.movingSprites ? 20u : 0u),
-                              "Render workload resolution must match the requested population and motion");
+        test_support::require(
+            scenario.expectedPopulation == 21 && parameters.at("profile") == profile.name &&
+                (scenario.render.movingCamera != nullptr) == profile.movingCamera &&
+                scenario.render.movingSprites.size() == (profile.movingSprites ? 20u : 0u),
+            "Render workload resolution must match the requested population and motion");
 
-        std::vector<GameObject *> sprites;
-        for (auto *object : runtime.getAllGameObjects())
-            if (object->getComponent<Sprite>())
+        std::vector<GameObject*> sprites;
+        for (auto* object : runtime.getAllGameObjects()) {
+            if (object->getComponent<Sprite>()) {
                 sprites.push_back(object);
-        test_support::require(sprites.size() == 20, "Render fixture must use the requested number of textured sprites");
+            }
+        }
+        test_support::require(sprites.size() == 20,
+                              "Render fixture must use the requested number of textured sprites");
         std::array<bool, 20> previouslyVisible{};
         bool entered = false, exited = false;
-        for (int frame = 0; frame <= (profile.visible < 0 ? 360 : 0); ++frame)
-        {
-            if (frame != 0)
-                runtime.simulateFrameWithCustomCallback(1.0 / 120.0, [&](double) { advanceRenderScenario(scenario.render); });
+        for (int frame = 0; frame <= (profile.visible < 0 ? 360 : 0); ++frame) {
+            if (frame != 0) {
+                runtime.simulateFrameWithCustomCallback(
+                    1.0 / 120.0, [&](double) { advanceRenderScenario(scenario.render); });
+            }
             const auto view = runtime.getMainCamera()->getCamera();
             int visible = 0;
-            for (size_t i = 0; i < sprites.size(); ++i)
-            {
-                const auto *sprite = sprites[i]->getComponent<Sprite>();
+            for (size_t i = 0; i < sprites.size(); ++i) {
+                const auto* sprite = sprites[i]->getComponent<Sprite>();
                 const auto p = sprites[i]->getPosition();
                 const float halfWidth = sprite->getWidth() / 2.0f;
                 const float halfHeight = sprite->getHeight() / 2.0f;
-                const bool inView = p.x() + halfWidth > view.x && p.x() - halfWidth < view.x + view.w &&
-                                    p.y() + halfHeight > view.y && p.y() - halfHeight < view.y + view.h;
+                const bool inView =
+                    p.x() + halfWidth > view.x && p.x() - halfWidth < view.x + view.w &&
+                    p.y() + halfHeight > view.y && p.y() - halfHeight < view.y + view.h;
                 visible += inView;
                 entered |= frame > 0 && inView && !previouslyVisible[i];
                 exited |= frame > 0 && !inView && previouslyVisible[i];
                 previouslyVisible[i] = inView;
             }
-            if (profile.visible >= 0)
-                test_support::require(visible == profile.visible, "Stationary render workload has incorrect visibility");
+            if (profile.visible >= 0) {
+                test_support::require(visible == profile.visible,
+                                      "Stationary render workload has incorrect visibility");
+            }
         }
-        if (profile.visible < 0)
-            test_support::require(entered && exited, "Moving render workloads must cross the viewport in both directions");
+        if (profile.visible < 0) {
+            test_support::require(
+                entered && exited,
+                "Moving render workloads must cross the viewport in both directions");
+        }
     }
 }
 
-void checkNarrowPhaseParityAndBoundedMotion()
-{
+void checkNarrowPhaseParityAndBoundedMotion() {
     using namespace platformator_benchmark;
     std::array headlessArgs{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "4"};
-    std::array renderArgs{"benchmark", "--scenario", "narrow_phase", "--narrow-count", "4", "--render"};
-    auto toArgv = [](auto &args) {
-        std::vector<char *> out;
+    std::array renderArgs{"benchmark",      "--scenario", "narrow_phase",
+                          "--narrow-count", "4",          "--render"};
+    auto toArgv = [](auto& args) {
+        std::vector<char*> out;
         out.reserve(args.size());
-        for (const char *arg : args)
-            out.push_back(const_cast<char *>(arg));
+        for (const char* arg : args) {
+            out.push_back(const_cast<char*>(arg));
+        }
         return out;
     };
     auto headlessArgv = toArgv(headlessArgs);
     auto renderArgv = toArgv(renderArgs);
-    const auto headlessOpts = parseBenchmarkRunnerOptions(static_cast<int>(headlessArgv.size()), headlessArgv.data());
-    const auto renderOpts = parseBenchmarkRunnerOptions(static_cast<int>(renderArgv.size()), renderArgv.data());
+    const auto headlessOpts =
+        parseBenchmarkRunnerOptions(static_cast<int>(headlessArgv.size()), headlessArgv.data());
+    const auto renderOpts =
+        parseBenchmarkRunnerOptions(static_cast<int>(renderArgv.size()), renderArgv.data());
     const auto headlessScenario = resolveScenario(headlessOpts);
     const auto renderScenario = resolveScenario(renderOpts);
     test_support::require(
-        headlessScenario.narrowPhase.layout.lineWidth == renderScenario.narrowPhase.layout.lineWidth &&
-            headlessScenario.narrowPhase.layout.lineHeight == renderScenario.narrowPhase.layout.lineHeight &&
-            headlessScenario.narrowPhase.layout.columnPositions == renderScenario.narrowPhase.layout.columnPositions &&
-            headlessScenario.narrowPhase.layout.rowPositions == renderScenario.narrowPhase.layout.rowPositions,
+        headlessScenario.narrowPhase.layout.lineWidth ==
+                renderScenario.narrowPhase.layout.lineWidth &&
+            headlessScenario.narrowPhase.layout.lineHeight ==
+                renderScenario.narrowPhase.layout.lineHeight &&
+            headlessScenario.narrowPhase.layout.columnPositions ==
+                renderScenario.narrowPhase.layout.columnPositions &&
+            headlessScenario.narrowPhase.layout.rowPositions ==
+                renderScenario.narrowPhase.layout.rowPositions,
         "NarrowPhase physics geometry must match between headless and --render runs");
 
     platformator::Runtime runtime(headlessOpts.runtimeOptions);
     auto scenario = resolveScenario(headlessOpts);
     buildScenario(runtime, headlessOpts, scenario);
-    for (int frame = 0; frame < 1200; ++frame)
-    {
-        runtime.simulateFrameWithCustomCallback(headlessOpts.timeDelta,
-                                                [&](double) { applyNarrowPhaseScenarioMotion(scenario.narrowPhase); });
+    for (int frame = 0; frame < 1200; ++frame) {
+        runtime.simulateFrameWithCustomCallback(headlessOpts.timeDelta, [&](double) {
+            applyNarrowPhaseScenarioMotion(scenario.narrowPhase);
+        });
     }
-    for (GameObject *band : scenario.narrowPhase.horizontalBands)
-    {
-        test_support::require(std::abs(band->getPosition().y()) <= scenario.narrowPhase.bandBound + 5.0f,
-                              "NarrowPhase horizontal bands must stay bounded inside the arena over long runs");
+    for (GameObject* band : scenario.narrowPhase.horizontalBands) {
+        test_support::require(
+            std::abs(band->getPosition().y()) <= scenario.narrowPhase.bandBound + 5.0f,
+            "NarrowPhase horizontal bands must stay bounded inside the arena over long runs");
     }
-    for (GameObject *band : scenario.narrowPhase.verticalBands)
-    {
-        test_support::require(std::abs(band->getPosition().x()) <= scenario.narrowPhase.bandBound + 5.0f,
-                              "NarrowPhase vertical bands must stay bounded inside the arena over long runs");
+    for (GameObject* band : scenario.narrowPhase.verticalBands) {
+        test_support::require(
+            std::abs(band->getPosition().x()) <= scenario.narrowPhase.bandBound + 5.0f,
+            "NarrowPhase vertical bands must stay bounded inside the arena over long runs");
     }
 }
-} // namespace
+}  // namespace
 
-int main()
-{
-    try
-    {
+int main() {
+    try {
         checkRenderProfiles();
         checkNarrowPhaseParityAndBoundedMotion();
         checkPreviewPacing();
-        std::array<char *, 1> defaultArguments{const_cast<char *>("platformator_benchmark_runner")};
+        std::array<char*, 1> defaultArguments{const_cast<char*>("platformator_benchmark_runner")};
         const auto defaults = parseBenchmarkRunnerOptions(static_cast<int>(defaultArguments.size()),
-                                                           defaultArguments.data());
+                                                          defaultArguments.data());
         const auto defaultMetadata = renderCullingMetadata(defaults);
-        test_support::require(defaultMetadata.at("requested_mode") == "linear" &&
-                                  defaultMetadata.at("headless") == true &&
-                                  defaultMetadata.at("disabled") == false &&
-                                  defaultMetadata.at("effective_policy") == "headless-no-rendering" &&
-                                  defaultMetadata.at("effective_enabled") == false,
-                              "Headless benchmark metadata must report resolved policy separately");
+        test_support::require(
+            defaultMetadata.at("requested_mode") == "linear" &&
+                defaultMetadata.at("headless") == true && defaultMetadata.at("disabled") == false &&
+                defaultMetadata.at("effective_policy") == "headless-no-rendering" &&
+                defaultMetadata.at("effective_enabled") == false,
+            "Headless benchmark metadata must report resolved policy separately");
 
-        std::array<char *, 2> renderArguments{const_cast<char *>("platformator_benchmark_runner"),
-                                              const_cast<char *>("--render")};
+        std::array<char*, 2> renderArguments{const_cast<char*>("platformator_benchmark_runner"),
+                                             const_cast<char*>("--render")};
         const auto rendered = parseBenchmarkRunnerOptions(static_cast<int>(renderArguments.size()),
-                                                           renderArguments.data());
+                                                          renderArguments.data());
         const auto renderedMetadata = renderCullingMetadata(rendered);
         test_support::require(renderedMetadata.at("headless") == false &&
                                   renderedMetadata.at("disabled") == false &&
@@ -191,24 +203,20 @@ int main()
                                   renderedMetadata.at("effective_enabled") == true,
                               "Rendered default benchmark metadata must resolve linear");
 
-        std::array<char *, 2> disabledArguments{const_cast<char *>("platformator_benchmark_runner"),
-                                                const_cast<char *>("--no-render-culling")};
+        std::array<char*, 2> disabledArguments{const_cast<char*>("platformator_benchmark_runner"),
+                                               const_cast<char*>("--no-render-culling")};
         bool rejectedOptOut = false;
-        try
-        {
-            (void)parseBenchmarkRunnerOptions(static_cast<int>(disabledArguments.size()), disabledArguments.data());
-        }
-        catch (const std::runtime_error &)
-        {
+        try {
+            (void)parseBenchmarkRunnerOptions(static_cast<int>(disabledArguments.size()),
+                                              disabledArguments.data());
+        } catch (const std::runtime_error&) {
             rejectedOptOut = true;
         }
         test_support::require(rejectedOptOut, "--no-render-culling must be rejected");
 
         std::cout << "[PASS] benchmark render culling CLI and policy metadata\n";
         return 0;
-    }
-    catch (const std::exception &error)
-    {
+    } catch (const std::exception& error) {
         std::cerr << "[FAIL] benchmark render culling CLI: " << error.what() << '\n';
         return 1;
     }

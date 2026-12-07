@@ -12,46 +12,48 @@
 class Camera;
 class Sprite;
 
-namespace platformator_detail
-{
-class SpriteRenderer
-{
-  public:
+namespace platformator_detail {
+class SpriteRenderer {
+   public:
     void initialize();
     void shutdown() noexcept;
-    void add(Sprite *sprite);
-    void remove(Sprite *sprite);
+    void add(Sprite* sprite);
+    void remove(Sprite* sprite);
     void orderChanged() noexcept;
-    void invalidateVisibility() noexcept { visibilityDirty = true; }
-    bool isVisibilityDirty() const noexcept { return visibilityDirty; }
+
+    void invalidateVisibility() noexcept {
+        visibilityDirty = true;
+    }
+
+    bool isVisibilityDirty() const noexcept {
+        return visibilityDirty;
+    }
+
     void clear() noexcept;
 
     void publishCapacityObservation() const noexcept;
-    void render(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera, const SpriteRenderView &view);
+    void render(SDL_Renderer* renderer, bool isSoftwareRenderer, Camera& camera,
+                const SpriteRenderView& view);
 
-  private:
-    struct SpriteDrawEntry
-    {
-        Sprite *sprite = nullptr;
+   private:
+    struct SpriteDrawEntry {
+        Sprite* sprite = nullptr;
         std::int32_t zOrder = 0;
         uint64_t registrationSequence = 0;
     };
 
-    struct SpriteDrawOrder
-    {
+    struct SpriteDrawOrder {
         std::vector<uint64_t> sequenceBySlot;
         std::vector<SpriteDrawEntry> entries;
         uint64_t nextSequence = 1;
         bool orderDirty = false;
 
-        void invalidateForPopulationChange() noexcept
-        {
+        void invalidateForPopulationChange() noexcept {
             entries.clear();
             orderDirty = true;
         }
 
-        void releaseStorage() noexcept
-        {
+        void releaseStorage() noexcept {
             orderDirty = false;
             std::vector<uint64_t>().swap(sequenceBySlot);
             std::vector<SpriteDrawEntry>().swap(entries);
@@ -60,8 +62,8 @@ class SpriteRenderer
     };
 
     std::optional<SpriteDrawOrder> spriteDrawOrder;
-    std::vector<Sprite *> spriteComponents;
-    std::vector<Sprite *> visibleSprites;
+    std::vector<Sprite*> spriteComponents;
+    std::vector<Sprite*> visibleSprites;
     SpriteRenderView previousView;
     bool visibilityDirty = true;
     bool visibleSelectionValid = false;
@@ -69,7 +71,8 @@ class SpriteRenderer
     std::vector<int> spriteBatchIndices;
 
     void prepareDrawOrder();
-    void renderSpritesBatched(SDL_Renderer *renderer, bool isSoftwareRenderer, Camera &camera,
-                              const SpriteRenderView &view, bool reuseVisibility, bool recordVisibility);
+    void renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwareRenderer, Camera& camera,
+                              const SpriteRenderView& view, bool reuseVisibility,
+                              bool recordVisibility);
 };
-} // namespace platformator_detail
+}  // namespace platformator_detail

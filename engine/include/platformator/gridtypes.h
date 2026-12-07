@@ -6,25 +6,20 @@
 #include <cstdint>
 #include <utility>
 
-struct GridCellKey
-{
+struct GridCellKey {
     int x = 0;
     int y = 0;
 
     constexpr GridCellKey() noexcept = default;
-    constexpr GridCellKey(int x, int y) noexcept : x(x), y(y)
-    {
-    }
 
-    bool operator==(const GridCellKey &other) const
-    {
+    constexpr GridCellKey(int x, int y) noexcept : x(x), y(y) {}
+
+    bool operator==(const GridCellKey& other) const {
         return x == other.x && y == other.y;
     }
 
-    struct Hash
-    {
-        std::size_t operator()(const GridCellKey &key) const noexcept
-        {
+    struct Hash {
+        std::size_t operator()(const GridCellKey& key) const noexcept {
             uint64_t z = (static_cast<uint64_t>(static_cast<uint32_t>(key.x)) << 32) |
                          static_cast<uint64_t>(static_cast<uint32_t>(key.y));
             z ^= z >> 30;
@@ -37,84 +32,65 @@ struct GridCellKey
     };
 };
 
-struct GridCellRange
-{
-    GridCellRange(int minX, int maxX, int minY, int maxY) : minX(minX), maxX(maxX), minY(minY), maxY(maxY)
-    {
-    }
+struct GridCellRange {
+    GridCellRange(int minX, int maxX, int minY, int maxY)
+        : minX(minX), maxX(maxX), minY(minY), maxY(maxY) {}
 
-    GridCellRange() : minX(INT_MAX), maxX(INT_MIN), minY(INT_MAX), maxY(INT_MIN)
-    {
-    }
+    GridCellRange() : minX(INT_MAX), maxX(INT_MIN), minY(INT_MAX), maxY(INT_MIN) {}
 
     int minX;
     int maxX;
     int minY;
     int maxY;
 
-    bool getIsValid() const
-    {
-        return minX > INT_MIN && maxX < INT_MAX && minY > INT_MIN && maxY < INT_MAX && minX <= maxX && minY <= maxY;
+    bool getIsValid() const {
+        return minX > INT_MIN && maxX < INT_MAX && minY > INT_MIN && maxY < INT_MAX &&
+               minX <= maxX && minY <= maxY;
     }
 
-    bool contains(const GridCellKey &key) const noexcept
-    {
+    bool contains(const GridCellKey& key) const noexcept {
         return key.x >= minX && key.x <= maxX && key.y >= minY && key.y <= maxY;
     }
 
-    bool operator==(const GridCellRange &other) const
-    {
+    bool operator==(const GridCellRange& other) const {
         return minX == other.minX && maxX == other.maxX && minY == other.minY && maxY == other.maxY;
     }
 
-    bool intersects(const GridCellRange &other) const
-    {
-        if (!getIsValid() || !other.getIsValid())
-        {
+    bool intersects(const GridCellRange& other) const {
+        if (!getIsValid() || !other.getIsValid()) {
             return false;
         }
 
         return !(maxX < other.minX || other.maxX < minX || maxY < other.minY || other.maxY < minY);
     }
 
-    GridCellRange intersection(const GridCellRange &other) const
-    {
-        if (!intersects(other))
-        {
+    GridCellRange intersection(const GridCellRange& other) const {
+        if (!intersects(other)) {
             return GridCellRange();
         }
 
-        return GridCellRange(
-            std::max(minX, other.minX),
-            std::min(maxX, other.maxX),
-            std::max(minY, other.minY),
-            std::min(maxY, other.maxY));
+        return GridCellRange(std::max(minX, other.minX), std::min(maxX, other.maxX),
+                             std::max(minY, other.minY), std::min(maxY, other.maxY));
     }
 
     template <typename Fn>
-    void forEachCell(Fn &&fn) const
-    {
-        for (int x = minX; x <= maxX; ++x)
-        {
-            for (int y = minY; y <= maxY; ++y)
-            {
+    void forEachCell(Fn&& fn) const {
+        for (int x = minX; x <= maxX; ++x) {
+            for (int y = minY; y <= maxY; ++y) {
                 fn(GridCellKey(x, y));
             }
         }
     }
 
     template <typename Fn>
-    void forEachOutside(const GridCellRange &overlap, Fn &&fn) const
-    {
-        if (!overlap.getIsValid())
-        {
+    void forEachOutside(const GridCellRange& overlap, Fn&& fn) const {
+        if (!overlap.getIsValid()) {
             forEachCell(std::forward<Fn>(fn));
             return;
         }
 
         auto emitBand = [&](int bandMinX, int bandMaxX, int bandMinY, int bandMaxY) {
-            if (bandMinX > bandMaxX || bandMinY > bandMaxY)
-            {
+            if (bandMinX > bandMaxX || bandMinY > bandMaxY) {
                 return;
             }
             GridCellRange(bandMinX, bandMaxX, bandMinY, bandMaxY).forEachCell(fn);
@@ -127,8 +103,7 @@ struct GridCellRange
     }
 
     template <typename Fn>
-    void forEachDifference(const GridCellRange &other, Fn &&fn) const
-    {
+    void forEachDifference(const GridCellRange& other, Fn&& fn) const {
         forEachOutside(intersection(other), std::forward<Fn>(fn));
     }
 };

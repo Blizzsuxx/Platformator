@@ -52,7 +52,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
   BatchScratch &work = scratch != nullptr ? *scratch : localScratch;
   auto &added = work.added;
   auto &batchEndpoints = work.batchEndpoints;
-  auto &endpoints = work.endpoints;
 
   added.clear();
   if (added.capacity() < colliders.size())
@@ -85,13 +84,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
           {{&axis.maxProxy, maxCoord, true}, slot, collider});
     }
     std::sort(batchEndpoints.begin(), batchEndpoints.end());
-    endpoints.clear();
-    if (endpoints.capacity() < endpointCount)
-      endpoints.reserve(endpointCount);
-    for (const BatchScratch::Endpoint &entry : batchEndpoints) {
-      endpoints.push_back(entry.endpoint);
-    }
-    list.addBulkEmpty(endpoints);
+    list.addBulkEmpty(batchEndpoints, work.active);
   };
 
   sortAndLoad(intervalListX, true);

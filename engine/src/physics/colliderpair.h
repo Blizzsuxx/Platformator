@@ -14,6 +14,8 @@ class ColliderPair
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
     static constexpr int32_t INVALID_ISLAND_ID = -1;
     static constexpr uint8_t UNCOLORED = 0xFFu;
+    static constexpr uint8_t SUPPORT_BIT_A = 1u << 0;
+    static constexpr uint8_t SUPPORT_BIT_B = 1u << 1;
 
     ColliderPair(Collider *a, Collider *b);
     ~ColliderPair();
@@ -104,21 +106,19 @@ class ColliderPair
     Rigidbody *cachedRbA = nullptr;
     Rigidbody *cachedRbB = nullptr;
     uint32_t narrowPhaseQueueIndex;
-    uint32_t contactIndex = INVALID_INDEX;
     int32_t solverIslandId = INVALID_ISLAND_ID;
     uint32_t kinematicSolverIndex = INVALID_INDEX;
     uint32_t solverIslandContactIndex = INVALID_INDEX;
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
+    bool isActiveContact = false;
 
     // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).
     Collision collisionStorage;
-    // Exact recipients of this pair's applied-or-queued support credit, not current component caches.
-    Rigidbody *contributedSupportBodyA = nullptr;
-    Rigidbody *contributedSupportBodyB = nullptr;
     uint32_t adjacencyIndexA;
     uint32_t adjacencyIndexB;
     int32_t witnessCount;
     uint32_t solverColorSlot = INVALID_INDEX;
     uint8_t solverColoredMask = 0;
+    uint8_t contributedSupportMask = 0;
 };

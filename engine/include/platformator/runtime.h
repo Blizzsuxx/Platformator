@@ -109,16 +109,16 @@ class Runtime
     void setClearColor(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a = 255);
 
     // --- Physics queries ---------------------------------------------------
-    // Queries the synchronized physics world (Grid + AABB and published collider
-    // geometry from the latest step commit or scene load; raycast itself is
-    // read-only and does not flush pending idle transform/collider edits).
-    // Synced entry points: Behavior::fixedUpdate(double) (observes the prior step's
-    // committed physics/script state and supports normal mutations such as destroy()),
-    // run_with_owner_service(..., afterSimulationStep), or owner-thread callers after
-    // simulateFrame* / simulateAndRenderFrame* returns. The custom callback in
-    // simulate*WithCustomCallback runs before fixedUpdate/physics and also observes
-    // the previously committed sync state. Geometry edits queued outside or during a
-    // step become visible after the next sync point (broadPhase or end-of-step commit).
+    // Queries the last published Grid, AABB, and collider geometry (raycast
+    // itself is read-only and does not flush pending edits).
+    // Each simulation step performs one broad-phase Grid flush + narrow phase
+    // right after body solving/integration, so CollisionDispatch, Update,
+    // LateUpdate, afterSimulationStep, and owner-thread callers after
+    // simulateFrame* / simulateAndRenderFrame* all observe fresh post-solve
+    // geometry (including FixedUpdate edits). New or moved colliders written
+    // in Update/LateUpdate publish on the next step's single broad-phase pass;
+    // retired/deactivated colliders are unbound immediately at step cleanup.
+    // Idle scene loads and idle structural mutations publish immediately.
     // Thread-safe for concurrent read-only queries on a stable scene while no mutations occur.
     std::optional<RaycastHit> raycast(const Eigen::Vector2f &origin, const Eigen::Vector2f &direction,
                                       float maxDistance, uint64_t collisionMask = ~uint64_t{0},

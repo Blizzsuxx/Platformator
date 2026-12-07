@@ -26,9 +26,13 @@ bool isBodyQuiet(const Rigidbody *body) noexcept
 void advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &toSleep)
 {
     if (timer >= SLEEP_DELAY)
+    {
         toSleep.push_back(body);
+    }
     else
+    {
         body->setSleepTimer(timer);
+    }
 }
 } // namespace
 
@@ -255,15 +259,19 @@ void PhysicsManager::updateSleepingStates(double timeDelta)
             {
                 continue;
             }
-            advanceSleepTimer(body, isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0, bodiesToSleep);
+            advanceSleepTimer(body, isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0,
+                              bodiesToSleep);
         }
     }
 
     if (!bodiesToSleep.empty())
     {
-        std::sort(bodiesToSleep.begin(), bodiesToSleep.end(), [](const Rigidbody *a, const Rigidbody *b) {
-            return a->getPhysicsManagerIndex() < b->getPhysicsManagerIndex();
-        });
+        if (bodiesToSleep.size() > 1)
+        {
+            std::sort(bodiesToSleep.begin(), bodiesToSleep.end(), [](const Rigidbody *a, const Rigidbody *b) {
+                return a->getHandle().slot < b->getHandle().slot;
+            });
+        }
         for (Rigidbody *body : bodiesToSleep)
         {
             body->setIsSleeping(true);

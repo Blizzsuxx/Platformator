@@ -548,7 +548,13 @@ void Grid::syncColliderInternal(Collider *collider, const GridCellRange &newRang
     };
     if (filter)
     {
-        forEachCurrentCell(collider, oldRange, remove);
+        forEachCurrentCell(collider, oldRange, [&](GridCell &cell) {
+            if (!newRange.contains(cell.getCellKey()))
+            {
+                queueForEmptyCheck(&cell);
+            }
+            ensureCellPendingOps(cell).collidersToRemove.push_back(collider);
+        });
         newRange.forEachCell(add);
     }
     else if (collider->cachedCellCount > 0)
@@ -609,6 +615,39 @@ void Grid::flushPendingCellUpdates()
         return;
 
     platformator_detail::runPhysicsWork([&] { flushPendingWork(); });
+}
+
+void Grid::flushRetiredColliders()
+{
+    if (pendingRetiredColliders.empty())
+    {
+        return;
+    }
+
+    size_t removedFromGrid = 0;
+    for (Collider *collider : pendingRetiredColliders)
+    {
+        if (!collider->getIsRegisteredInPhysicsManager() && collider->getIsRegisteredInGrid())
+        {
+            removeColliderInternal(collider);
+            ++removedFromGrid;
+        }
+    }
+    pendingRetiredColliders.clear();
+
+    if (removedFromGrid == 0)
+    {
+        return;
+    }
+
+    platformator_detail::runPhysicsWork([&] {
+        flushDirtyCells(removedFromGrid);
+        if (pairDeltasPending)
+        {
+            applyCollectedPairDeltas();
+        }
+        reclaimEmptyCells();
+    });
 }
 
 // ============================================================================
@@ -706,7 +745,7 @@ void Grid::applyStructuralColliderOps(size_t prepChunkCount)
     }
 }
 
-void Grid::reclaimEmptyCellsAndMaybeResize()
+void Grid::reclaimEmptyCells()
 {
     for (auto *cell : potentiallyEmptyCells)
     {
@@ -720,7 +759,10 @@ void Grid::reclaimEmptyCellsAndMaybeResize()
         }
     }
     potentiallyEmptyCells.clear();
+}
 
+void Grid::maybeResizeGrid()
+{
     if (resizeCooldown > 0)
     {
         --resizeCooldown;
@@ -895,20 +937,40 @@ void Grid::publishNarrowPhasePairs()
 void Grid::flushPendingWork()
 {
     const size_t opCount = pendingColliderOperations.size();
+    const size_t retiredCount = pendingRetiredColliders.size();
     const bool hasWorkers = PhysicsManager::hasParallelPhysicsWorkers();
 
-    const size_t prepChunkCount = preparePendingColliders(hasWorkers);
-    applyStructuralColliderOps(prepChunkCount);
+    size_t prepChunkCount = 0;
+    if (opCount > 0)
+    {
+        prepChunkCount = preparePendingColliders(hasWorkers);
+    }
+    for (Collider *collider : pendingRetiredColliders)
+    {
+        if (!collider->getIsRegisteredInPhysicsManager() && collider->getIsRegisteredInGrid())
+        {
+            removeColliderInternal(collider);
+        }
+    }
+    pendingRetiredColliders.clear();
+    if (prepChunkCount > 0)
+    {
+        applyStructuralColliderOps(prepChunkCount);
+    }
 
-    flushDirtyCells(opCount);
+    flushDirtyCells(opCount + retiredCount);
     if (pairDeltasPending)
     {
         applyCollectedPairDeltas();
     }
-    reclaimEmptyCellsAndMaybeResize();
+    reclaimEmptyCells();
+    maybeResizeGrid();
 
-    queuePendingNarrowPhasePairs(opCount, hasWorkers);
-    pendingColliderOperations.clear();
+    if (opCount > 0)
+    {
+        queuePendingNarrowPhasePairs(opCount, hasWorkers);
+        pendingColliderOperations.clear();
+    }
 }
 
 void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers)
@@ -946,25 +1008,41 @@ void Grid::clearAll()
         collider->invalidateFatBounds();
         collider->dirty = 0;
         collider->cachedCellCount = 0;
+        collider->adjacentPairs.clear();
     };
     for (Collider *collider : pendingColliderOperations)
     {
         resetCollider(collider);
         collider->gridQueueIndex = Collider::INVALID_INDEX;
     }
-    cells.forEach([&](const GridCellKey &, GridCell &cell) {
-        cell.getAABB()->forEachRegisteredCollider(resetCollider);
-    });
-    candidateCollisions.forEach([](const ColliderPair &pair) {
-        pair.getObjectA()->adjacentPairs.clear();
-        pair.getObjectB()->adjacentPairs.clear();
-    });
+    for (Collider *collider : pendingRetiredColliders)
+    {
+        resetCollider(collider);
+    }
+    if (owner != nullptr)
+    {
+        for (Collider *collider : owner->getColliders())
+        {
+            resetCollider(collider);
+        }
+    }
+    else
+    {
+        cells.forEach([&](const GridCellKey &, GridCell &cell) {
+            cell.getAABB()->forEachRegisteredCollider(resetCollider);
+        });
+        candidateCollisions.forEach([](const ColliderPair &pair) {
+            pair.getObjectA()->adjacentPairs.clear();
+            pair.getObjectB()->adjacentPairs.clear();
+        });
+    }
     cells.clear();
     candidateCollisions.clear();
     pendingNarrowPhasePairs.clear();
     potentiallyEmptyCells.clear();
     cellsWithOperations.clear();
     pendingColliderOperations.clear();
+    pendingRetiredColliders.clear();
     scratch.clear();
     for (auto &local : activePairDeltaCollector.localPairDeltas)
     {
@@ -986,7 +1064,12 @@ void Grid::queueAddCollider(Collider *collider)
 
 void Grid::queueRemoveCollider(Collider *collider)
 {
-    queueCollider(collider);
+    membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, false);
+    collider->dirty = 0;
+    if (collider->getIsRegisteredInGrid())
+    {
+        pendingRetiredColliders.push_back(collider);
+    }
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
 }
 

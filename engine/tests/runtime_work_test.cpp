@@ -209,7 +209,6 @@ int main(int argc, char **argv)
         require(platformator_test::work.solverRefreshPairs > 0,
                 "Body sleep transitions still reconcile actual physical adjacency");
         auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-        std::pair<size_t, size_t> retained;
         auto *supported = runtime.createGameObject()
                               ->setPosition({40000, 0})
                               ->addComponent<BoxCollider>(20, 20)
@@ -222,7 +221,8 @@ int main(int argc, char **argv)
         runtime.simulateFrame(dt);
         require(supported->getComponent<Rigidbody>()->getSupportContactCount() == 1,
                 "Churn body-replacement control has a real physical support");
-        const auto originalContacts = physics->getContactPairs().size();
+        const auto originalContacts = physics->getActiveContactCount();
+        size_t retainedEventCapacity = 0;
         for (int cycle = 0; cycle < 5; ++cycle)
         {
             std::vector<GameObject *> churn;
@@ -248,18 +248,17 @@ int main(int argc, char **argv)
                 dt); // Components created in the hook register at cleanup; confirm geometry next step.
             require(supported->getComponent<Rigidbody>()->getSupportContactCount() == 1,
                     "Fixed-peak replacement restores exactly one physical support to the new recipient");
-            require(physics->getContactPairs().size() == originalContacts + 16,
+            require(physics->getActiveContactCount() == originalContacts + 16,
                     "Each churn cycle must add sixteen real confirmed contacts");
-            const auto capacity = std::pair{physics->getPendingPhysicsEvents().capacity(),
-                                            physics->getContactPairs().capacity()};
+            const size_t capacity = physics->getPendingPhysicsEvents().capacity();
             if (cycle == 0)
             {
-                retained = capacity;
+                retainedEventCapacity = capacity;
             }
             else
             {
-                require(capacity == retained,
-                        "Fixed-peak contact churn must reuse retained event/contact storage");
+                require(capacity == retainedEventCapacity,
+                        "Fixed-peak contact churn must reuse retained event storage");
             }
             runtime.simulateFrameWithCustomCallback(dt, [&](double) {
                 for (auto *object : churn)
@@ -267,11 +266,10 @@ int main(int argc, char **argv)
                     object->destroy();
                 }
             });
-            require(physics->getContactPairs().size() == originalContacts,
+            require(physics->getActiveContactCount() == originalContacts,
                     "Churn removals must restore contact membership");
         }
-        std::cout << "fixed-peak churn retained event_slots=" << retained.first
-                  << " contact_slots=" << retained.second << '\n';
+        std::cout << "fixed-peak churn retained event_slots=" << retainedEventCapacity << '\n';
         std::cout << "[PASS] affected-work counters workers=" << workers << "\n";
         return 0;
     }

@@ -160,14 +160,14 @@ void runEqualEndpointsAndMigration()
     auto *b = createStaticBox(runtime, "equal endpoints b", 0, 0, 4, 4);
     auto *physics = platformator_detail::RuntimeAccess::physicsManager();
     runtime.simulateFrame(kTimeStep);
-    require(physics->getContactPairs().size() == 1,
+    require(physics->getActiveContactCount() == 1,
             "Identical endpoint coordinates retain one confirmed overlap");
     b->setPosition({1000, 0});
     runtime.simulateFrame(kTimeStep);
-    require(physics->getContactPairs().empty(), "Migration removes the old equal-endpoint overlap");
+    require(physics->getActiveContactCount() == 0, "Migration removes the old equal-endpoint overlap");
     b->setPosition({0, 0});
     runtime.simulateFrame(kTimeStep);
-    require(physics->getContactPairs().size() == 1, "Migration back restores the equal-endpoint overlap");
+    require(physics->getActiveContactCount() == 1, "Migration back restores the equal-endpoint overlap");
 }
 
 void runDestroyedVictimCleanupScenario()
@@ -337,7 +337,7 @@ void runColliderParticipationBoundary()
             require(!collider->getIsRegisteredInPhysicsManager() && !collider->getIsRegisteredInGrid(),
                     "Pre-physics deactivation must remove both registrations before Update.");
         }
-        require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == 0 && physics.getContactPairs().empty(),
+        require(grid.getCells().size() == 1 && grid.getCandidatePairCount() == 0 && physics.getActiveContactCount() == 0,
                 "Deactivated movers must leave no bindings or contact candidates.");
         mover->setActive(true);
     };
@@ -348,12 +348,13 @@ void runColliderParticipationBoundary()
         leaving->removeComponent(COLLIDER);
     });
 
-    require(observed && moverCollider->getIsRegisteredInGrid() && leaving->getComponent<Collider>() == nullptr &&
-                grid.getCells().size() == 1,
-            "Reactivation during Update must be applied at mutation commit.");
+    require(observed && moverCollider->getIsRegisteredInPhysicsManager() && !moverCollider->getIsRegisteredInGrid() &&
+                leaving->getComponent<Collider>() == nullptr && grid.getCells().size() == 1,
+            "Reactivation during Update reconciles registration at cleanup without flushing adds to Grid.");
     runtime.simulateFrame(kTimeStep);
-    require(physics.getContactPairs().size() == 1 && grid.containsCellPair(targetCollider, moverCollider),
-            "Reactivation in the same frame must pick up the overlap on the next physics step.");
+    require(moverCollider->getIsRegisteredInGrid() && physics.getActiveContactCount() == 1 &&
+                grid.containsCellPair(targetCollider, moverCollider),
+            "Reactivation in the same frame must flush to Grid and pick up the overlap on the next physics step.");
 }
 
 void runMultiWitnessTransitions()

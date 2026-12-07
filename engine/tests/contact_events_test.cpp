@@ -9,6 +9,7 @@
 #include <oneapi/tbb/global_control.h>
 #include <functional>
 #include <iostream>
+#include <string_view>
 #include <vector>
 
 using namespace test_support;
@@ -102,7 +103,8 @@ std::vector<std::string> transitions(size_t workers, int recipients)
     platformator_detail::RuntimeAccess::gameManager().commitMutations();
     physics->checkForCollisions();
     auto enters = collect(physics);
-    require(enters.size() == 128, "Every absent-to-present contact generates Enter, even without scripts");
+    require(enters.size() == (recipients > 0 ? 128 : 0),
+            "Every observed absent-to-present contact generates Enter; unobserved pairs skip event recording");
     for (const auto &event : physics->getPendingPhysicsEvents())
         require(event.type == PhysicsEvent::COLLISION_ENTER, "Only entry edges");
     physics->handlePendingPhysicsEvents(dt);
@@ -111,7 +113,7 @@ std::vector<std::string> transitions(size_t workers, int recipients)
     for (int i = 0; i < 128; ++i)
         targets[i]->setPosition({float(i) * 20 + 1, 2});
     physics->checkForCollisions();
-    require(physics->getPendingPhysicsEvents().empty() && physics->getContactPairs().size() == 128,
+    require(physics->getPendingPhysicsEvents().empty() && physics->getActiveContactCount() == 128,
             "Recomputed trigger overlaps retain contact membership without transition events");
     // Movement leaves AABB candidates overlapping but separates circle geometry.
     for (int i = 0; i < 128; ++i)
@@ -119,7 +121,8 @@ std::vector<std::string> transitions(size_t workers, int recipients)
     platformator_detail::RuntimeAccess::gameManager().commitMutations();
     physics->checkForCollisions();
     auto exits = collect(physics);
-    require(exits.size() == 128, "Every geometric ending generates exactly one Exit");
+    require(exits.size() == (recipients > 0 ? 128 : 0),
+            "Every observed geometric ending generates exactly one Exit");
     for (const auto &event : physics->getPendingPhysicsEvents())
         require(event.type == PhysicsEvent::COLLISION_EXIT, "Only exit edges");
     physics->handlePendingPhysicsEvents(dt);
@@ -327,8 +330,12 @@ void cleanupCallbackGeometryWriteSettledImmediately()
     listener->exitAction = [&] { c->setPosition({200.0f, 0.0f}); };
     a->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(new RetireOnUpdate);
     runtime.simulateFrame(dt);
-    require(counts.exits == 1 && runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
-            "Transform write queued by cleanup collision exit must settle before the step returns");
+    require(counts.exits == 1 && c->getX() == 200.0f &&
+                !runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
+            "Cleanup exit must sync transform without running an extra Grid flush for moved colliders");
+    runtime.simulateFrame(dt);
+    require(runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
+            "Transform write queued by cleanup collision exit must publish on the next step's single broad-phase pass");
 }
 
 void postStepSeparationExitBeforeUpdateWithStepDt()
@@ -373,17 +380,187 @@ void postStepSeparationExitBeforeUpdateWithStepDt()
     require(probe->exits == 1 && probe->sawExitBeforeUpdate && std::abs(probe->exitDt - dt) < 1e-12,
             "Post-step witness-loss exit must fire before Update with the simulation step dt");
 }
+
+void retirementDrainsColliderResponses()
+{
+    struct InspectedBox : BoxCollider
+    {
+        InspectedBox(bool &destroyed, bool &responseQueued)
+            : destroyed(destroyed), responseQueued(responseQueued)
+        {
+        }
+        ~InspectedBox() override
+        {
+            destroyed = true;
+            responseQueued = (flags & RESPONSE_QUEUED) != 0;
+        }
+        bool &destroyed;
+        bool &responseQueued;
+    };
+    struct ChangeTriggerAndRetire : test_support::Behavior
+    {
+        void update(double) override
+        {
+            getGameObject()->getComponent<Collider>()->setIsTrigger(true);
+            getGameObject()->destroy();
+        }
+    };
+
+    bool destroyed = false;
+    bool responseQueued = false;
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<ScriptComponent>();
+    object->addComponent(new InspectedBox(destroyed, responseQueued));
+    object->getComponent<ScriptComponent>()->addBehavior(new ChangeTriggerAndRetire);
+    runtime.simulateFrame(dt);
+    require(destroyed && !responseQueued, "Retirement must drain pending collider responses before deletion");
+    runtime.simulateFrame(dt);
+}
+
+void sceneClearUnbindsBeforeOnDestroy()
+{
+    struct ObserveRemoval : test_support::Behavior
+    {
+        explicit ObserveRemoval(bool &sawUnbound) : sawUnbound(sawUnbound) {}
+        void onDestroy() override
+        {
+            sawUnbound = !getGameObject()->getComponent<Collider>()->getIsRegisteredInGrid();
+        }
+        bool &sawUnbound;
+    };
+
+    bool sawUnbound = false;
+    platformator::Runtime runtime(physicsOnly());
+    auto *object = runtime.createGameObject()->addComponent<BoxCollider>(10, 10)->addComponent<ScriptComponent>();
+    object->getComponent<ScriptComponent>()->addBehavior(new ObserveRemoval(sawUnbound));
+    runtime.simulateFrame(dt);
+    require(object->getComponent<Collider>()->getIsRegisteredInGrid(), "Fixture collider must be bound");
+    runtime.clearScene();
+    require(sawUnbound, "Scene teardown must unbind a stationary collider before onDestroy");
+}
+
+void sceneClearAfterRemovingSleepingIslandBody()
+{
+    struct RemoveSleepingBodyAndClear : test_support::Behavior
+    {
+        GameObject *sleepingObj = nullptr;
+        bool triggered = false;
+        void update(double) override
+        {
+            if (triggered || sleepingObj == nullptr)
+            {
+                return;
+            }
+            auto *rb = sleepingObj->getComponent<Rigidbody>();
+            if (rb != nullptr && rb->getIsSleeping() &&
+                platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount() == 1)
+            {
+                triggered = true;
+                sleepingObj->removeComponent(RIGID_BODY);
+                getRuntime().requestClearScene();
+            }
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto *sleeper = runtime.createGameObject()
+                        ->setName("Sleeper")
+                        ->setPosition({0.0f, 0.0f})
+                        ->addComponent<BoxCollider>(10.0f, 10.0f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+    sleeper->getComponent<Rigidbody>()->setIsSleeping(true);
+
+    auto *mover = runtime.createGameObject()
+                      ->setPosition({15.0f, 0.0f})
+                      ->addComponent<BoxCollider>(10.0f, 10.0f)
+                      ->addComponent<Rigidbody>(DYNAMIC, false);
+    mover->getComponent<Rigidbody>()->setVelocity({-720.0f, 0.0f});
+
+    auto *driver = new RemoveSleepingBodyAndClear;
+    driver->sleepingObj = sleeper;
+    runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(driver);
+
+    runtime.simulateFrame(dt);
+    require(driver->triggered && runtime.getGameObject("Sleeper") == nullptr,
+            "Clearing a scene after removing a sleeping island body must reset its island state cleanly");
+}
+
+void fixedUpdateRetirementPreventsGhostSolveAndUpdateMoveSkipsCleanupFlush()
+{
+    struct Driver : test_support::Behavior
+    {
+        GameObject *wall = nullptr;
+        GameObject *mover = nullptr;
+        int step = 0;
+
+        void fixedUpdate(double) override
+        {
+            ++step;
+            if (step == 2 && wall != nullptr)
+            {
+                wall->destroy();
+                wall = nullptr;
+            }
+        }
+
+        void update(double) override
+        {
+            if (step == 2 && mover != nullptr)
+            {
+                mover->setPosition({300.0f, 0.0f});
+            }
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto *box = runtime.createGameObject()
+                    ->setPosition({0.0f, 0.0f})
+                    ->addComponent<BoxCollider>(10.0f, 10.0f)
+                    ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto *wall = runtime.createGameObject()
+                     ->setPosition({8.0f, 0.0f})
+                     ->addComponent<BoxCollider>(10.0f, 10.0f)
+                     ->addComponent<Rigidbody>(STATIC, false);
+    auto *mover = runtime.createGameObject()
+                      ->setPosition({200.0f, 0.0f})
+                      ->addComponent<BoxCollider>(10.0f, 10.0f);
+    auto *driver = new Driver;
+    driver->wall = wall;
+    driver->mover = mover;
+    runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(driver);
+
+    // Step 1 establishes overlap; stop the box cleanly while still overlapping for step 2.
+    runtime.simulateFrame(dt);
+    box->setPosition({0.0f, 0.0f});
+    box->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+    // Ensure overlap manifold exists at (0, 0) vs wall at (8, 0) entering step 2.
+    const auto &grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+
+    runtime.simulateFrame(dt);
+    require(box->getX() == 0.0f && box->getComponent<Rigidbody>()->getVelocity().x() == 0.0f,
+            "A wall destroyed in FixedUpdate must unbind before Solve so it produces no ghost impulse");
+    require(mover->getX() == 300.0f && mover->getComponent<Collider>()->getCachedWorldPosition().x() == 200.0f &&
+                grid.getPendingNarrowPhasePairs()->empty(),
+            "An Update move must remain queued across retirement-only cleanup without triggering an extra Grid flush");
+
+    runtime.simulateFrame(dt);
+    require(mover->getComponent<Collider>()->getCachedWorldPosition().x() == 300.0f,
+            "The queued Update move must publish on the next step's single broad-phase pass");
+}
 } // namespace
 int main(int argc, char **argv)
 {
     headlessEnvironment();
     try
     {
-        const auto reference = transitions(1, 0);
+        const auto reference = transitions(1, 1);
         for (auto workers : {size_t(1), size_t(6)})
-            for (int recipients = 0; recipients <= 2; ++recipients)
+        {
+            require(transitions(workers, 0).empty(), "Unobserved pairs must skip event recording");
+            for (int recipients : {1, 2})
                 require(transitions(workers, recipients) == reference,
-                        "Generated histories depend on neither scripts nor workers");
+                        "Observed histories depend on neither recipient count nor workers");
+        }
         if (argc < 2 || std::string(argv[1]) != "--transitions-only")
         {
             mixedTransitionOrder();
@@ -396,6 +573,10 @@ int main(int argc, char **argv)
             mutationAndFailure();
             cleanupCallbackGeometryWriteSettledImmediately();
             postStepSeparationExitBeforeUpdateWithStepDt();
+            retirementDrainsColliderResponses();
+            sceneClearUnbindsBeforeOnDestroy();
+            sceneClearAfterRemovingSleepingIslandBody();
+            fixedUpdateRetirementPreventsGhostSolveAndUpdateMoveSkipsCleanupFlush();
         }
         std::cout << "[PASS] contact transitions, recipients, silence, script lifecycle\n";
         return 0;

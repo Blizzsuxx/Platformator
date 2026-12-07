@@ -104,8 +104,8 @@ class GameManager
             throwCannotMutate();
         }
     }
-    void commitLocalMutations();
-    void commitMutations();
+    void commitLocalMutations(bool flushGrid = true);
+    void commitMutations(bool flushGrid = true);
     void flushIfIdle();
     void shutdown();
     void clearObjects();
@@ -199,6 +199,8 @@ class GameManager
     std::vector<ScriptComponent *> pendingStartScripts;
     std::vector<GameObject *> dirtyTransforms;
     uint64_t transformStamp = 0;
+    std::vector<GameObject *> transformStack;
+    std::vector<GameObject *> destroySubtree;
 
     // AssetStore helpers
     void tagAssetRuntime(Asset &asset) const;
@@ -214,8 +216,8 @@ class GameManager
     void removeGameObject(GameObject *gameObject);
     void startDeletingGameObject(GameObject *gameObject);
     void clearAllSceneObjects(std::exception_ptr &error);
-    void commitSceneTransition(SceneRequest selected);
-    void reconcilePending(std::exception_ptr &error);
+    void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
+    void reconcilePending(std::exception_ptr &error, bool flushGrid = true);
     void reconcilePhysicsBeforeStep();
     void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
     bool hasRetiredScripts(const std::vector<GameObject *> *extraObjects = nullptr) const;
@@ -232,7 +234,7 @@ class GameManager
     void retireComponent(Component *component);
     void setScriptUpdateLists(ScriptComponent *script, uint8_t mask);
     void setComponentSystemsRegistration(Component *component, bool registered);
-    bool reconcilePhysicsRegistration(Component *component, bool registered);
+    bool reconcilePhysicsRegistration(Component *component);
 
     // Transform synchronization
     void queueTransform(GameObject *object);

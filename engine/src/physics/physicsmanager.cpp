@@ -39,7 +39,7 @@ bool PhysicsManager::hasParallelPhysicsWorkers() noexcept
 }
 
 PhysicsManager::PhysicsManager()
-    : registeredBodies(), colliderComponents(), pendingPhysicsEvents(),
+    : colliderComponents(), pendingPhysicsEvents(),
       scratch(std::make_unique<platformator_detail::PhysicsScratch>()), grid(this),
       gravityVector(GRAVITY_VECTOR_X, GRAVITY_VECTOR_Y), gravityVectorNormalized(gravityVector.normalized())
 {
@@ -141,7 +141,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         }
 
         GameObject *object = body->getGameObject();
-        if (object->parent == nullptr && object->children.empty() && object->transformQueueIndex == SIZE_MAX)
+        if (object->parent == nullptr && object->children.empty() &&
+            object->transformQueueIndex == SIZE_MAX)
         {
             const bool translated = (changes & MOVED_TRANSLATED) != 0;
             const bool rotated = (changes & MOVED_ROTATED) != 0;
@@ -228,7 +229,7 @@ const std::vector<Collider *> &PhysicsManager::getColliders() const
 
 void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
 {
-    if (rigidBodyComponent == nullptr || rigidBodyComponent->getIsRegisteredInPhysicsManager())
+    if (rigidBodyComponent == nullptr)
     {
         return;
     }
@@ -240,7 +241,6 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody *rigidBodyComponent)
     {
         collider->invalidateResponse();
     }
-    membership(registeredBodies, rigidBodyComponent, &Rigidbody::physicsManagerIndex, true);
 }
 
 void PhysicsManager::addColliderComponent(Collider *colliderComponent)
@@ -261,12 +261,24 @@ void PhysicsManager::queueColliderSync(Collider *colliderComponent)
 
 void PhysicsManager::removeRigidBodyComponent(Rigidbody *rigidBodyComponent)
 {
-    if (rigidBodyComponent == nullptr || !rigidBodyComponent->getIsRegisteredInPhysicsManager())
+    if (rigidBodyComponent == nullptr)
     {
         return;
     }
 
-    membership(registeredBodies, rigidBodyComponent, &Rigidbody::physicsManagerIndex, false);
+    if (auto *owner = rigidBodyComponent->getGameObject())
+    {
+        if (auto *collider = owner->getComponent<Collider>();
+            collider != nullptr && collider->getAttachedRigidbody() == rigidBodyComponent)
+        {
+            detachColliderSupport(collider, rigidBodyComponent);
+            if (collider->getIsRegisteredInPhysicsManager())
+            {
+                collider->invalidateResponse();
+            }
+        }
+    }
+    cancelSupportDelta(rigidBodyComponent);
     cancelBodyParticipationChange(rigidBodyComponent);
     reconcileBodyParticipation(rigidBodyComponent);
 }
@@ -284,6 +296,7 @@ void PhysicsManager::removeColliderComponent(Collider *colliderComponent)
 
 void PhysicsManager::flushPendingColliderOperations()
 {
+    if (grid.hasPendingOperations() || !pendingColliderResponses.empty())
     {
         PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
         grid.flushPendingCellUpdates();
@@ -292,9 +305,49 @@ void PhysicsManager::flushPendingColliderOperations()
     flushSupportDeltas();
 }
 
+void PhysicsManager::flushRetiredColliders()
+{
+    if (grid.hasPendingRetirements())
+    {
+        PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
+        grid.flushRetiredColliders();
+    }
+    if (!pendingColliderResponses.empty())
+    {
+        flushColliderResponses();
+    }
+    flushSupportDeltas();
+}
+
+void PhysicsManager::prepareForSolve()
+{
+    if (grid.hasPendingRetirements())
+    {
+        grid.flushRetiredColliders();
+    }
+    if (!pendingColliderResponses.empty())
+    {
+        flushColliderResponses();
+    }
+    flushSupportDeltas();
+    if (!grid.getPendingNarrowPhasePairs()->empty())
+    {
+        narrowPhase();
+    }
+    advanceEventStage();
+}
+
 void PhysicsManager::clearAll()
 {
-    const auto resetSupportAndIsland = [](Rigidbody *body) {
+    const auto resetBody = [](Rigidbody *body) {
+        if (body == nullptr)
+        {
+            return;
+        }
+        body->activeBodyIndex = Rigidbody::INVALID_INDEX;
+        body->activeBodyList = Rigidbody::ActiveList::NONE;
+        body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
+        body->participationQueueIndex = Rigidbody::INVALID_INDEX;
         body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
         body->supportDelta = 0;
         body->supportContactCount = 0;
@@ -302,43 +355,53 @@ void PhysicsManager::clearAll()
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
         body->solverColorMask = 0;
     };
-    for (Rigidbody *body : registeredBodies)
+    for (Rigidbody *body : awakeDynamicBodies)
     {
-        body->physicsManagerIndex = Rigidbody::INVALID_INDEX;
-        body->activeBodyIndex = Rigidbody::INVALID_INDEX;
-        body->activeBodyList = Rigidbody::ActiveList::NONE;
-        body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
-        body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-        resetSupportAndIsland(body);
+        resetBody(body);
+    }
+    for (Rigidbody *body : movingKinematicBodies)
+    {
+        resetBody(body);
+    }
+    for (Rigidbody *body : sleepCandidates)
+    {
+        resetBody(body);
     }
     for (Rigidbody *body : pendingBodyChanges)
     {
-        body->participationQueueIndex = Rigidbody::INVALID_INDEX;
+        resetBody(body);
     }
     for (Rigidbody *body : supportDeltaBodies)
     {
-        resetSupportAndIsland(body);
+        resetBody(body);
     }
     for (Collider *collider : colliderComponents)
     {
+        resetBody(collider->getAttachedRigidbody());
         collider->physicsManagerIndex = Collider::INVALID_INDEX;
+    }
+    for (const auto &island : scratch->persistentIslands)
+    {
+        for (Rigidbody *body : island.bodies)
+        {
+            resetBody(body);
+        }
     }
     for (Collider *collider : pendingColliderResponses)
     {
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
     }
 
-    registeredBodies.clear();
+    grid.clearAll();
     awakeDynamicBodies.clear();
     movingKinematicBodies.clear();
     sleepCandidates.clear();
     pendingBodyChanges.clear();
     colliderComponents.clear();
     pendingColliderResponses.clear();
-    contactPairs.clear();
+    activeContactCount = 0;
     supportDeltaBodies.clear();
-    pendingPhysicsEvents.clear();
-    currentEventStage = 0;
+    clearPendingPhysicsEvents();
 
     freeIslandIds.clear();
     activeIslandIds.clear();
@@ -347,19 +410,26 @@ void PhysicsManager::clearAll()
 
     scratch->clear();
     solverStep = 0;
-    grid.clearAll();
 }
 
 // ============================================================================
 // Physics Events & Gravity
 // ============================================================================
 
-void PhysicsManager::addPendingPhysicsEvent(const PhysicsEvent &event)
+bool PhysicsManager::hasPotentialEventListener(const Collider *collider) noexcept
 {
-    pendingPhysicsEvents.push_back(event);
-    pendingPhysicsEvents.back().stage = currentEventStage;
-    PLATFORMATOR_WORK_ADD(contactEventRecords, 1);
-    if (event.type == PhysicsEvent::COLLISION_ENTER)
+    if (collider == nullptr || !collider->getIsCallbackEligible())
+    {
+        return false;
+    }
+    const auto *owner = collider->getGameObject();
+    return owner != nullptr && owner->getComponent<ScriptComponent>() != nullptr;
+}
+
+void PhysicsManager::recordContactTransition(PhysicsEvent::EventType type, const ColliderPair *pair,
+                                             const Collision *collision)
+{
+    if (type == PhysicsEvent::COLLISION_ENTER)
     {
         PLATFORMATOR_BENCH_ADD_COUNTER(CollisionEnterEventCount, 1);
     }
@@ -367,6 +437,16 @@ void PhysicsManager::addPendingPhysicsEvent(const PhysicsEvent &event)
     {
         PLATFORMATOR_BENCH_ADD_COUNTER(CollisionExitEventCount, 1);
     }
+
+    if (!hasPotentialEventListener(pair->getObjectA()) && !hasPotentialEventListener(pair->getObjectB()))
+    {
+        return;
+    }
+
+    pendingPhysicsEvents.push_back(PhysicsEvent{
+        type, currentEventStage, pair->getObjectA(), pair->getObjectB(),
+        collision ? std::optional<Collision>(*collision) : std::nullopt});
+    PLATFORMATOR_WORK_ADD(contactEventRecords, 1);
 }
 
 const std::vector<PhysicsEvent> &PhysicsManager::getPendingPhysicsEvents() const
@@ -384,7 +464,6 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
 {
     if (pendingPhysicsEvents.empty())
     {
-        currentEventStage = 0;
         return;
     }
 
@@ -407,7 +486,7 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
         {
             continue;
         }
-        const uint16_t family = event.type == PhysicsEvent::COLLISION_EXIT ? uint16_t{0} : uint16_t{1};
+        const uint16_t family = event.type == PhysicsEvent::COLLISION_EXIT ? 0u : 1u;
         sortKeys.push_back(platformator_detail::EventSortKey{
             event.colliderA->getHandle().slot,
             event.colliderB->getHandle().slot,
@@ -488,11 +567,4 @@ const Eigen::Vector2f &PhysicsManager::getGravityVector() const
 const Eigen::Vector2f &PhysicsManager::getGravityVectorNormalized() const
 {
     return gravityVectorNormalized;
-}
-
-PhysicsEvent PhysicsManager::makePhysicsEvent(PhysicsEvent::EventType type, const ColliderPair *pair,
-                                              Collision *collision) noexcept
-{
-    return PhysicsEvent{type, 0, pair->getObjectA(), pair->getObjectB(),
-                        collision ? std::optional<Collision>(*collision) : std::nullopt};
 }

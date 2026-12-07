@@ -268,6 +268,8 @@ void changedShapeWakesBody(bool resize)
     else
         circle->setOffset({5, 0});
     runtime.simulateFrame(dt);
+    require(!body->getIsSleeping(), "A sleeping collider edited into an obstacle must wake immediately");
+    runtime.simulateFrame(dt);
     require(!body->getIsSleeping() && object->getX() < 0,
             "A sleeping collider edited into an obstacle must wake and resolve the overlap");
 }

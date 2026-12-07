@@ -51,10 +51,7 @@ class Rigidbody : public Component
         return torque;
     }
 
-    float getMomentOfInertia() const
-    {
-        return momentOfInertia;
-    }
+    float getMomentOfInertia() const;
     float getFriction() const
     {
         return friction;
@@ -121,11 +118,7 @@ class Rigidbody : public Component
 
     bool getIsRegisteredInPhysicsManager() const
     {
-        return physicsManagerIndex != INVALID_INDEX;
-    }
-    size_t getPhysicsManagerIndex() const
-    {
-        return physicsManagerIndex == INVALID_INDEX ? SIZE_MAX : static_cast<size_t>(physicsManagerIndex);
+        return isRegisteredWithSystems();
     }
 
     Rigidbody *refreshMomentOfInertiaCache();
@@ -166,12 +159,10 @@ class Rigidbody : public Component
     float torque;
     uint32_t supportContactCount;
 
-    // Cache Line 2 (bytes 128..159): cold mass, sleep timer, registration, and support-delta bookkeeping.
-    double sleepTimer;
+    // Cache Line 2 (bytes 128..151): cold mass, sleep timer, and support-delta bookkeeping.
     float mass;
-    float momentOfInertia;
-    uint32_t physicsManagerIndex = INVALID_INDEX;
     uint32_t participationQueueIndex = INVALID_INDEX;
+    double sleepTimer;
     int32_t supportDelta = 0;
     uint32_t supportDeltaIndex = INVALID_INDEX;
 

@@ -40,7 +40,8 @@ void SegmentedIntervalList::add(ProjectionAxisBinding &binding, float min,
 }
 
 void SegmentedIntervalList::addBulkEmpty(
-    const std::vector<ProjectionEndpoint> &sortedEndpoints) {
+    const std::vector<BulkEndpoint> &sortedEndpoints,
+    std::vector<Collider *> &active) {
   assert(getIsEmpty());
   if (sortedEndpoints.empty()) {
     return;
@@ -60,7 +61,7 @@ void SegmentedIntervalList::addBulkEmpty(
     chunk->chunkListIndex = static_cast<uint32_t>(c);
     const size_t end = std::min(total, cursor + BULK_CHUNK_FILL);
     for (; cursor < end; ++cursor) {
-      chunk->appendSorted(sortedEndpoints[cursor]);
+      chunk->appendSorted(sortedEndpoints[cursor].endpoint);
     }
   }
 
@@ -70,7 +71,7 @@ void SegmentedIntervalList::addBulkEmpty(
 
   // One linear sweep populates chunk checkpoints and emits all overlapping
   // intervals.
-  std::vector<Collider *> active;
+  active.clear();
   active.reserve(total / 2);
 
   for (const auto &chunk : chunks) {

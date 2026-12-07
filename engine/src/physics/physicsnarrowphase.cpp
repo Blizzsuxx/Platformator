@@ -42,14 +42,13 @@ bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair *pair, bool h
     {
         return true;
     }
-    if (!hasContact && !pair->isInSolver() && !pair->contributedSupportBodyA && !pair->contributedSupportBodyB &&
-        pair->contactIndex == ColliderPair::INVALID_INDEX)
+    if (!hasContact && !pair->isInSolver() && pair->contributedSupportMask == 0 && !pair->isActiveContact)
     {
         return false;
     }
-    if (hasContact && pair->contactIndex != ColliderPair::INVALID_INDEX)
+    if (hasContact && pair->isActiveContact)
     {
-        if (!pair->isInSolver() && !pair->contributedSupportBodyA && !pair->contributedSupportBodyB)
+        if (!pair->isInSolver() && pair->contributedSupportMask == 0)
         {
             const Collider *a = pair->getObjectA();
             const Collider *b = pair->getObjectB();
@@ -61,9 +60,7 @@ bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair *pair, bool h
         }
         if (noPendingBodyChanges && pair->isInSolver())
         {
-            const auto [supportsA, supportsB] = pairSupportFlags(pair, collision);
-            if ((pair->contributedSupportBodyA != nullptr) == supportsA &&
-                (pair->contributedSupportBodyB != nullptr) == supportsB)
+            if (pair->contributedSupportMask == pairSupportMask(pair, collision))
             {
                 return false;
             }
@@ -79,7 +76,7 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair *pair, bool hadCont
     if (hadContact != hasContact)
     {
         const auto type = hasContact ? PhysicsEvent::COLLISION_ENTER : PhysicsEvent::COLLISION_EXIT;
-        addPendingPhysicsEvent(makePhysicsEvent(type, pair, collision));
+        recordContactTransition(type, pair, collision);
     }
     reconcilePairSupport(pair);
     refreshContactParticipation(pair);
@@ -166,7 +163,7 @@ void PhysicsManager::narrowPhase()
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     PLATFORMATOR_BENCH_SET_COUNTER(PendingNarrowPhasePairCount, pairCount);
-    PLATFORMATOR_BENCH_SET_COUNTER(ActiveCollisionCount, contactPairs.size());
+    PLATFORMATOR_BENCH_SET_COUNTER(ActiveCollisionCount, activeContactCount);
 #endif
 
     grid.clearPendingNarrowPhasePairs();

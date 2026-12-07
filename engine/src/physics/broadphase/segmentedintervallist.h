@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cassert>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -10,14 +11,33 @@ class AABB;
 
 class SegmentedIntervalList {
 public:
+  struct BulkEndpoint {
+    platformator_detail::ProjectionEndpoint endpoint;
+    uint32_t handleSlot;
+    const Collider *collider;
+
+    bool operator<(const BulkEndpoint &other) const noexcept {
+      if (endpoint.position != other.endpoint.position) {
+        return endpoint.position < other.endpoint.position;
+      }
+      if (endpoint.maximum != other.endpoint.maximum) {
+        return !endpoint.maximum;
+      }
+      if (handleSlot != other.handleSlot) {
+        return handleSlot < other.handleSlot;
+      }
+      return std::less<const Collider *>{}(collider, other.collider);
+    }
+  };
+
   SegmentedIntervalList(AABB *owner, bool isPrimary);
   SegmentedIntervalList(const SegmentedIntervalList &) = delete;
   SegmentedIntervalList &operator=(const SegmentedIntervalList &) = delete;
 
   void add(platformator_detail::ProjectionAxisBinding &binding, float min,
            float max);
-  void addBulkEmpty(const std::vector<platformator_detail::ProjectionEndpoint>
-                        &sortedEndpoints);
+  void addBulkEmpty(const std::vector<BulkEndpoint> &sortedEndpoints,
+                    std::vector<Collider *> &active);
   void remove(platformator_detail::ProjectionAxisBinding &binding);
   void repair(platformator_detail::ProjectionAxisBinding &binding, float newMin,
               float newMax);

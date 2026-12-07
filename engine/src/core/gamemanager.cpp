@@ -173,30 +173,31 @@ void GameManager::removeGameObject(GameObject *gameObject)
         return;
     }
 
-    std::vector<GameObject *> subtree;
-    std::vector<GameObject *> stack;
-    stack.push_back(gameObject);
-    while (!stack.empty())
+    destroySubtree.clear();
+    transformStack.clear();
+    transformStack.push_back(gameObject);
+    while (!transformStack.empty())
     {
-        GameObject *node = stack.back();
-        stack.pop_back();
+        GameObject *node = transformStack.back();
+        transformStack.pop_back();
         if (!node->getIsRegisteredInGameManager())
         {
             continue;
         }
-        subtree.push_back(node);
+        destroySubtree.push_back(node);
         const auto &children = node->getChildren();
         for (auto it = children.rbegin(); it != children.rend(); ++it)
         {
-            stack.push_back(*it);
+            transformStack.push_back(*it);
         }
     }
 
     // Reverse pre-order detaches and retires every descendant before its parent.
-    for (auto it = subtree.rbegin(); it != subtree.rend(); ++it)
+    for (auto it = destroySubtree.rbegin(); it != destroySubtree.rend(); ++it)
     {
         retireNode(*it);
     }
+    destroySubtree.clear();
 }
 
 void GameManager::startDeletingGameObject(GameObject *gameObject)
@@ -297,10 +298,6 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
     {
         throw std::invalid_argument("Simulation timestep must be finite and positive");
     }
-    if (simulationStepNumber == std::numeric_limits<std::uint64_t>::max())
-    {
-        throw std::overflow_error("Simulation step number is exhausted");
-    }
 
     auto stage = [&](Phase next, auto &&work) {
         PhaseGuard guard(*this, next);
@@ -308,10 +305,7 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
     };
 
     std::exception_ptr error;
-    if (window)
-    {
-        window->clearDebugObjects();
-    }
+    window->clearDebugObjects();
     PLATFORMATOR_BENCH_FRAME_BEGIN();
     try
     {
@@ -328,15 +322,17 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
             PLATFORMATOR_BENCH_SCOPE(Physics);
             platformator_detail::runPhysicsWork([&] {
                 reconcilePhysicsBeforeStep();
-                if (!dirtyTransforms.empty())
+                if (!physicsManager->getGrid().getPendingNarrowPhasePairs()->empty() &&
+                    (!dirtyTransforms.empty() || physicsManager->getGrid().hasPendingOperations()))
                 {
+                    // Idle setup added overlapping colliders and then moved them before the first step.
                     synchronizeTransforms();
-                }
-                if (physicsManager->hasPendingColliderOperations() ||
-                    !physicsManager->getGrid().getPendingNarrowPhasePairs()->empty())
-                {
                     physicsManager->checkForCollisions();
                     physicsManager->advanceEventStage();
+                }
+                else
+                {
+                    physicsManager->prepareForSolve();
                 }
                 physicsManager->advanceBodies(timeDelta);
                 synchronizeTransforms();
@@ -358,7 +354,7 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
     {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
         audioManager->update(window->isSimulationPaused());
-        commitMutations();
+        commitMutations(/*flushGrid=*/false);
     }
     catch (...)
     {
@@ -613,23 +609,23 @@ void GameManager::startPendingScripts()
 
 void GameManager::queueScriptStart(ScriptComponent *script)
 {
-    if (script->pendingBehaviors.empty() || script->pendingStartIndex != SIZE_MAX)
+    if (script->pendingBehaviors.empty() || script->pendingStartIndex != ScriptComponent::INVALID_LIST_INDEX)
     {
         return;
     }
     pendingStartScripts.push_back(script);
-    script->pendingStartIndex = pendingStartScripts.size() - 1;
+    script->pendingStartIndex = static_cast<uint32_t>(pendingStartScripts.size() - 1);
 }
 
 void GameManager::cancelScriptStart(ScriptComponent *script)
 {
     // Do not swap-remove: this can be called while startPendingScripts() iterates by index.
     const auto index = script->pendingStartIndex;
-    if (index == SIZE_MAX)
+    if (index == ScriptComponent::INVALID_LIST_INDEX)
     {
         return;
     }
     pendingStartScripts[index] = nullptr;
-    script->pendingStartIndex = SIZE_MAX;
+    script->pendingStartIndex = ScriptComponent::INVALID_LIST_INDEX;
 }
 

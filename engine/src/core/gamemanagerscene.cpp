@@ -143,7 +143,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
     {
         if (script)
         {
-            script->pendingStartIndex = SIZE_MAX;
+            script->pendingStartIndex = ScriptComponent::INVALID_LIST_INDEX;
         }
     }
     pendingStartScripts.clear();
@@ -153,7 +153,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
     drainRetirements(error, &clearingObjects);
 }
 
-void GameManager::commitSceneTransition(SceneRequest selected)
+void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid)
 {
     PLATFORMATOR_BENCH_SCOPE(SceneTransition);
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
@@ -182,7 +182,7 @@ void GameManager::commitSceneTransition(SceneRequest selected)
     {
         // Preparation failed: preserve the current scene, but still drain ordinary mutations/retirements.
         // Any scene request queued by exit callbacks during retirement commits on the following step.
-        reconcilePending(error);
+        reconcilePending(error, flushGrid);
         drainRetirements(error);
         if (error)
         {
@@ -219,7 +219,7 @@ void GameManager::commitSceneTransition(SceneRequest selected)
             }
         }
         currentSceneFilePath = std::move(prepared->path);
-        reconcilePending(error);
+        reconcilePending(error, /*flushGrid=*/true);
     }
     if (error)
     {

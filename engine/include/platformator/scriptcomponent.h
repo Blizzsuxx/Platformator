@@ -52,6 +52,8 @@ class ScriptComponent : public Component
     bool canDispatch() const;
 
   private:
+    static constexpr uint32_t INVALID_LIST_INDEX = UINT32_MAX;
+
     void markPendingReferencesResolved()
     {
         resolvedPendingCount = pendingBehaviors.size();
@@ -61,10 +63,10 @@ class ScriptComponent : public Component
     std::vector<Behavior *> behaviors;
     std::vector<Behavior *> pendingBehaviors;
     size_t resolvedPendingCount = 0;
-    size_t pendingStartIndex = SIZE_MAX; // Global script startup queue.
-    size_t fixedUpdateListIndex = SIZE_MAX;
-    size_t updateListIndex = SIZE_MAX;
-    size_t lateUpdateListIndex = SIZE_MAX;
+    uint32_t pendingStartIndex = INVALID_LIST_INDEX; // Global script startup queue.
+    uint32_t fixedUpdateListIndex = INVALID_LIST_INDEX;
+    uint32_t updateListIndex = INVALID_LIST_INDEX;
+    uint32_t lateUpdateListIndex = INVALID_LIST_INDEX;
     uint8_t activeUpdateMask = BEHAVIOR_UPDATE_NONE;
     bool destructionDelivered = false;
 

@@ -26,7 +26,8 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
     const Rigidbody::ActiveList desiredList =
         awake ? Rigidbody::ActiveList::AWAKE_DYNAMIC
               : (movingKinematic ? Rigidbody::ActiveList::MOVING_KINEMATIC : Rigidbody::ActiveList::NONE);
-    if (body->activeBodyList != desiredList)
+    const bool activeListChanged = body->activeBodyList != desiredList;
+    if (activeListChanged)
     {
         if (body->activeBodyList == Rigidbody::ActiveList::AWAKE_DYNAMIC)
         {
@@ -49,9 +50,12 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody *body)
     membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
                awake && (body->hasSupportContact() || !body->getGravity()));
 
-    if (auto *collider = body->getGameObject()->getComponent<Collider>())
+    if (activeListChanged || !live || body->getBodyType() != DYNAMIC)
     {
-        refreshSolverPairs(collider);
+        if (auto *collider = body->getGameObject()->getComponent<Collider>())
+        {
+            refreshSolverPairs(collider);
+        }
     }
 
     if ((!live || body->getBodyType() != DYNAMIC) && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID)

@@ -295,11 +295,11 @@ nlohmann::json validatePhysicalState(const platformator::Runtime &runtime, const
         throw std::runtime_error("Benchmark population does not match the resolved workload");
     if (options.scenario == BenchmarkScenario::PersistentContacts)
     {
-        const auto &pairs = platformator_detail::RuntimeAccess::physicsManager()->getContactPairs();
+        const size_t pairCount = platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount();
         size_t scripts = 0;
         for (const auto *object : objects)
             scripts += object->getComponent<ScriptComponent>() != nullptr;
-        if ((contactsReady && pairs.size() != size_t(options.contactPairCount)) ||
+        if ((contactsReady && pairCount != size_t(options.contactPairCount)) ||
             scripts != size_t(options.contactPairCount) * options.scriptedEndpoints)
             throw std::runtime_error("Persistent-contact fixture has incorrect contact/script populations");
     }
@@ -317,8 +317,7 @@ nlohmann::json validatePhysicalState(const platformator::Runtime &runtime, const
     if (options.validateInvariants)
     {
         const auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-        for (const auto *pair : physics->getContactPairs())
-        {
+        physics->forEachContactPair([&](const ColliderPair *pair) {
             const auto *collision = pair->getCollision();
             if (collision == nullptr)
                 throw std::runtime_error("Active contact pair missing collision manifold");
@@ -355,7 +354,7 @@ nlohmann::json validatePhysicalState(const platformator::Runtime &runtime, const
                                     {"reference", a->getId()},
                                     {"normal", {normal.x(), normal.y()}},
                                     {"features", features}});
-        }
+        });
     }
     for (const auto *object : objects)
     {

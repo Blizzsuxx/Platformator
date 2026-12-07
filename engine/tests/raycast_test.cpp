@@ -736,8 +736,10 @@ void testFixedUpdateBehaviorRaycasts()
     {
         GameObject *bodyTarget = nullptr;
         GameObject *scriptTarget = nullptr;
+        GameObject *fixedTarget = nullptr;
         int step = 0;
-        bool sawSyncHit = false;
+        bool sawPriorBodyInFixed = false;
+        bool sawAllSyncedInUpdate = false;
         double observedDt = 0.0;
 
         void fixedUpdate(double timeDelta) override
@@ -746,14 +748,13 @@ void testFixedUpdateBehaviorRaycasts()
             ++step;
             if (step == 2)
             {
+                // FixedUpdate sees the prior step's published physics movement (x=50, near face x=45 -> distance 20).
                 const auto bodyHit = getRuntime().raycast({25.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
-                const auto scriptHit = getRuntime().raycast({70.0f, 100.0f}, {1.0f, 0.0f}, 50.0f);
-                sawSyncHit = bodyHit.has_value() && bodyHit->gameObject == bodyTarget &&
-                             scriptHit.has_value() && scriptHit->gameObject == scriptTarget;
-                if (scriptHit.has_value())
+                sawPriorBodyInFixed =
+                    bodyHit.has_value() && bodyHit->gameObject == bodyTarget && nearFloat(bodyHit->distance, 20.0f, 1e-2f);
+                if (fixedTarget != nullptr)
                 {
-                    scriptHit->gameObject->destroy();
-                    scriptTarget = nullptr;
+                    fixedTarget->setPosition({100.0f, 200.0f});
                 }
             }
         }
@@ -761,7 +762,24 @@ void testFixedUpdateBehaviorRaycasts()
         void update(double) override
         {
             if (step == 1 && scriptTarget != nullptr)
+            {
                 scriptTarget->setPosition({100.0f, 100.0f});
+            }
+            else if (step == 2)
+            {
+                const auto bodyHit = getRuntime().raycast({25.0f, 0.0f}, {1.0f, 0.0f}, 50.0f);
+                const auto scriptHit = getRuntime().raycast({70.0f, 100.0f}, {1.0f, 0.0f}, 50.0f);
+                const auto fixedHit = getRuntime().raycast({70.0f, 200.0f}, {1.0f, 0.0f}, 50.0f);
+                sawAllSyncedInUpdate = bodyHit.has_value() && bodyHit->gameObject == bodyTarget &&
+                                       nearFloat(bodyHit->distance, 30.0f, 1e-2f) &&
+                                       scriptHit.has_value() && scriptHit->gameObject == scriptTarget &&
+                                       fixedHit.has_value() && fixedHit->gameObject == fixedTarget;
+                if (scriptHit.has_value())
+                {
+                    scriptHit->gameObject->destroy();
+                    scriptTarget = nullptr;
+                }
+            }
         }
     };
 
@@ -770,25 +788,31 @@ void testFixedUpdateBehaviorRaycasts()
     bodyTarget->setPosition({40.0f, 0.0f});
     bodyTarget->addComponent<BoxCollider>(10.0f, 10.0f);
     bodyTarget->addComponent<Rigidbody>(KINEMATIC, false);
-    bodyTarget->getComponent<Rigidbody>()->setVelocity({600.0f, 0.0f}); // moves +10 in dt=1/60 to x=50
+    bodyTarget->getComponent<Rigidbody>()->setVelocity({1200.0f, 0.0f}); // moves +10 in dt=1/120 to x=50
 
     GameObject *scriptTarget = runtime.createGameObject()->setName("ScriptTarget");
     scriptTarget->setPosition({500.0f, 500.0f});
     scriptTarget->addComponent<BoxCollider>(10.0f, 10.0f);
 
+    GameObject *fixedTarget = runtime.createGameObject()->setName("FixedTarget");
+    fixedTarget->setPosition({500.0f, 600.0f});
+    fixedTarget->addComponent<BoxCollider>(10.0f, 10.0f);
+
     GameObject *observer = runtime.createGameObject()->setName("Observer");
     auto *driver = new ScriptDriver();
     driver->bodyTarget = bodyTarget;
     driver->scriptTarget = scriptTarget;
+    driver->fixedTarget = fixedTarget;
     observer->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(driver);
 
     runtime.simulateFrame(dt);
     runtime.simulateFrame(dt);
-    require(driver->sawSyncHit && nearFloat(static_cast<float>(driver->observedDt), static_cast<float>(dt), 1e-6f),
-            "fixedUpdate must observe both published physics movement and prior Update script transforms");
+    require(driver->sawPriorBodyInFixed && driver->sawAllSyncedInUpdate &&
+                nearFloat(static_cast<float>(driver->observedDt), static_cast<float>(dt), 1e-6f),
+            "Single-flush Update must observe post-solve movement and coalesced prior Update and FixedUpdate edits");
     require(runtime.getGameObject("ScriptTarget") == nullptr &&
                 !runtime.raycast({70.0f, 100.0f}, {1.0f, 0.0f}, 50.0f).has_value(),
-            "Destroying a raycast hit inside fixedUpdate must retire and remove it cleanly");
+            "Destroying a raycast hit inside Update must retire and remove it cleanly");
 }
 
 void testSimultaneousGridCornerCrossings()
@@ -993,8 +1017,8 @@ void testRaycastAfterGridPreparationFailure(size_t workers)
     const auto hit = runtime.raycast({990.0f, 0.0f}, {1.0f, 0.0f}, 25.0f);
     require(hit && hit->gameObject == moved && nearFloat(hit->distance, 8.0f),
             "A valid collider move must reach its new cells after a failed grid preparation");
-    const auto &contacts = platformator_detail::RuntimeAccess::physicsManager()->getContactPairs();
-    require(contacts.size() == 1, "The recovered grid update must generate the new contact");
+    require(platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount() == 1,
+            "The recovered grid update must generate the new contact");
 }
 
 void testLargeCoordinateParallelAndSparseRaycast()
@@ -1016,41 +1040,36 @@ void testLargeCoordinateParallelAndSparseRaycast()
 
 void testUpdateRaycastObservesPostStepPhysicsMovement()
 {
-    struct UpdateObserver final : test_support::Behavior
+    struct Observer final : test_support::Behavior
     {
         GameObject *target = nullptr;
-        bool observedPostStepHit = false;
-        bool observedNoStaleHit = false;
+        bool sawUpdate = false;
 
-        void update(double) override
+        bool seesPostStepPosition()
         {
-            if (target == nullptr)
-                return;
-            // Target starts at x=40 with vx=1200, dt=1/120 -> moves to x=50 (box width=10 -> [45, 55]).
-            require(nearFloat(target->getX(), 50.0f, 1e-3f), "Target transform must reflect stepDynamics() movement");
-            const auto postHit = getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
-            observedPostStepHit =
-                postHit.has_value() && postHit->gameObject == target && nearFloat(postHit->distance, 25.0f, 1e-2f);
-            observedNoStaleHit = !getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 20.0f).has_value();
-            target = nullptr;
+            const auto hit = getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
+            return nearFloat(target->getX(), 50.0f, 1e-3f) && hit && hit->gameObject == target &&
+                   nearFloat(hit->distance, 25.0f, 1e-2f) &&
+                   !getRuntime().raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 20.0f);
         }
+
+        void update(double) override { sawUpdate = seesPostStepPosition(); }
     };
 
     platformator::Runtime runtime(physicsOnly());
-    GameObject *mover = runtime.createGameObject()
-                            ->setName("PostStepMover")
-                            ->setPosition({40.0f, 0.0f})
-                            ->addComponent<BoxCollider>(10.0f, 10.0f)
-                            ->addComponent<Rigidbody>(KINEMATIC, false);
+    auto *mover = runtime.createGameObject()
+                      ->setPosition({40.0f, 0.0f})
+                      ->addComponent<BoxCollider>(10.0f, 10.0f)
+                      ->addComponent<Rigidbody>(KINEMATIC, false);
     mover->getComponent<Rigidbody>()->setVelocity({1200.0f, 0.0f});
 
-    auto *observer = new UpdateObserver();
+    auto *observer = new Observer;
     observer->target = mover;
     runtime.createGameObject()->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(observer);
-
     runtime.simulateFrame(dt);
-    require(observer->observedPostStepHit && observer->observedNoStaleHit,
-            "Update raycast must observe post-step collider geometry without stale pre-step hits");
+    const auto hit = runtime.raycast({20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f);
+    require(observer->sawUpdate && hit && hit->gameObject == mover && nearFloat(hit->distance, 25.0f, 1e-2f),
+            "Update and the owner after the step must observe integrated geometry");
 }
 
 void testLargeWorldInitialCellSizeSelection()

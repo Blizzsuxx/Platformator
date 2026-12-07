@@ -49,20 +49,19 @@ void GameManager::synchronizeSubtree(GameObject *object)
         return;
     }
 
-    std::vector<GameObject *> stack;
-    stack.reserve(object->children.size());
+    transformStack.clear();
     for (auto it = object->children.rbegin(); it != object->children.rend(); ++it)
     {
-        stack.push_back(*it);
+        transformStack.push_back(*it);
     }
-    while (!stack.empty())
+    while (!transformStack.empty())
     {
-        GameObject *node = stack.back();
-        stack.pop_back();
+        GameObject *node = transformStack.back();
+        transformStack.pop_back();
         synchronizeNode(node);
         for (auto it = node->children.rbegin(); it != node->children.rend(); ++it)
         {
-            stack.push_back(*it);
+            transformStack.push_back(*it);
         }
     }
 }
@@ -151,51 +150,74 @@ void GameManager::queueReconciliation(Component *component)
     }
 }
 
-bool GameManager::reconcilePhysicsRegistration(Component *component, bool registered)
+bool GameManager::reconcilePhysicsRegistration(Component *component)
 {
     const ComponentType type = component->getType();
     if (type != COLLIDER && type != RIGID_BODY)
     {
         return false;
     }
+    const bool registered = wantsSystemRegistration(*component);
     if (registered != component->systemsRegistered)
     {
-        if (type == COLLIDER)
-        {
-            if (registered)
-                physicsManager->addColliderComponent(static_cast<Collider *>(component));
-            else
-                physicsManager->removeColliderComponent(static_cast<Collider *>(component));
-        }
-        else
-        {
-            if (registered)
-                physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
-            else
-                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
-        }
         component->systemsRegistered = registered;
+        try
+        {
+            if (type == COLLIDER)
+            {
+                if (registered)
+                    physicsManager->addColliderComponent(static_cast<Collider *>(component));
+                else
+                    physicsManager->removeColliderComponent(static_cast<Collider *>(component));
+            }
+            else
+            {
+                if (registered)
+                    physicsManager->addRigidBodyComponent(static_cast<Rigidbody *>(component));
+                else
+                    physicsManager->removeRigidBodyComponent(static_cast<Rigidbody *>(component));
+            }
+        }
+        catch (...)
+        {
+            component->systemsRegistered = !registered;
+            throw;
+        }
     }
-    if (type == COLLIDER)
-    {
-        // Collision dispatch can use the new binding. The receiving script keeps its own eligibility.
-        component->callbackEligible = registered;
-    }
+    component->callbackEligible = registered;
     return true;
 }
 
 void GameManager::reconcilePhysicsBeforeStep()
 {
-    const auto reconcile = [this](const auto &pending) {
-        for (auto *component : pending)
+    const auto drainPhysics = [this](std::vector<Component *> &pending) {
+        size_t keep = 0;
+        size_t current = 0;
+        try
         {
-            if (component->getType() == COLLIDER || component->getType() == RIGID_BODY)
-                reconcilePhysicsRegistration(component, wantsSystemRegistration(*component));
+            for (; current < pending.size(); ++current)
+            {
+                Component *component = pending[current];
+                if (reconcilePhysicsRegistration(component))
+                {
+                    PLATFORMATOR_WORK_ADD(reconciliations, 1);
+                    component->reconcileQueued = false;
+                }
+                else
+                {
+                    pending[keep++] = component;
+                }
+            }
         }
+        catch (...)
+        {
+            pending.erase(pending.begin() + keep, pending.begin() + current);
+            throw;
+        }
+        pending.resize(keep);
     };
-    // Keep these entries queued for the other systems and end-of-frame retirement.
-    reconcile(reconciliationDrain);
-    reconcile(reconciliations);
+    drainPhysics(reconciliationDrain);
+    drainPhysics(reconciliations);
 }
 
 void GameManager::retireComponent(Component *component)
@@ -248,14 +270,16 @@ void GameManager::runDestructionCallbacks(ScriptComponent *script, std::exceptio
     }
 }
 
-void GameManager::reconcilePending(std::exception_ptr &error)
+void GameManager::reconcilePending(std::exception_ptr &error, bool flushGrid)
 {
     do
     {
         while (!reconciliationDrain.empty() || !reconciliations.empty())
         {
             if (reconciliationDrain.empty())
+            {
                 reconciliationDrain.swap(reconciliations);
+            }
             auto current = reconciliationDrain.begin();
             try
             {
@@ -263,9 +287,9 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                 {
                     auto *component = *current;
                     PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                    const bool desired = wantsSystemRegistration(*component);
-                    if (!reconcilePhysicsRegistration(component, desired))
+                    if (!reconcilePhysicsRegistration(component))
                     {
+                        const bool desired = wantsSystemRegistration(*component);
                         if (desired != component->systemsRegistered)
                         {
                             setComponentSystemsRegistration(component, desired);
@@ -275,8 +299,8 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                         {
                             queueScriptStart(static_cast<ScriptComponent *>(component));
                         }
+                        component->callbackEligible = desired;
                     }
-                    component->callbackEligible = desired;
                     component->reconcileQueued = false;
                 }
             }
@@ -294,8 +318,19 @@ void GameManager::reconcilePending(std::exception_ptr &error)
             synchronizeTransforms();
         }
 
-        // Old support recipients remain allocated until this grid/support flush and notification drain.
-        physicsManager->flushPendingColliderOperations();
+        // Advance stage so any retirement-triggered exits sort after earlier step enters on failure.
+        physicsManager->advanceEventStage();
+
+        // Pending physics work may still refer to components awaiting retirement.
+        if (flushGrid)
+        {
+            physicsManager->flushPendingColliderOperations();
+        }
+        else
+        {
+            physicsManager->flushRetiredColliders();
+        }
+
         if (!physicsManager->getPendingPhysicsEvents().empty())
         {
             try
@@ -311,11 +346,8 @@ void GameManager::reconcilePending(std::exception_ptr &error)
                 }
             }
         }
-        else
-        {
-            physicsManager->clearPendingPhysicsEvents();
-        }
-    } while (!reconciliations.empty() || !dirtyTransforms.empty() || physicsManager->hasPendingColliderOperations());
+    } while (!reconciliations.empty() || !dirtyTransforms.empty() ||
+             (flushGrid ? physicsManager->hasPendingColliderOperations() : physicsManager->hasPendingRetirements()));
 }
 
 namespace
@@ -418,18 +450,20 @@ void GameManager::drainRetirements(std::exception_ptr &error, const std::vector<
     deleteRetiredEntities(extraObjects);
 }
 
-void GameManager::commitLocalMutations()
+void GameManager::commitLocalMutations(bool flushGrid)
 {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try
     {
-        reconcilePending(error);
+        reconcilePending(error, flushGrid);
     }
     catch (...)
     {
         if (error)
+        {
             std::rethrow_exception(error);
+        }
         throw;
     }
     drainRetirements(error);
@@ -439,17 +473,17 @@ void GameManager::commitLocalMutations()
     }
 }
 
-void GameManager::commitMutations()
+void GameManager::commitMutations(bool flushGrid)
 {
     if (!pendingSceneRequest)
     {
-        commitLocalMutations();
+        commitLocalMutations(flushGrid);
     }
     if (pendingSceneRequest)
     {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
-        commitSceneTransition(std::move(selected));
+        commitSceneTransition(std::move(selected), flushGrid);
     }
 }
 

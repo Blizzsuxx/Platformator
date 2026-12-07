@@ -59,6 +59,7 @@ class Grid
     {
         return candidateCollisions.find(colliderA, colliderB) != nullptr;
     }
+    const FlatCandidatePairPool &getCandidatePairPool() const noexcept { return candidateCollisions; }
     size_t getCandidatePairCount() const noexcept { return candidateCollisions.size(); }
 
     void clearPendingNarrowPhasePairs();
@@ -66,10 +67,15 @@ class Grid
 
     void flushDeferredPairDeltas();
     void flushPendingCellUpdates();
+    void flushRetiredColliders();
+    bool hasPendingRetirements() const noexcept
+    {
+        return !pendingRetiredColliders.empty();
+    }
     bool hasPendingOperations() const noexcept
     {
-        return !pendingColliderOperations.empty() || !cellsWithOperations.empty() ||
-               !potentiallyEmptyCells.empty() || pairDeltasPending;
+        return !pendingColliderOperations.empty() || !pendingRetiredColliders.empty() ||
+               !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() || pairDeltasPending;
     }
     void clearAll();
 
@@ -123,7 +129,8 @@ class Grid
     void flushPendingWork();
     size_t preparePendingColliders(bool hasWorkers);
     void applyStructuralColliderOps(size_t prepChunkCount);
-    void reclaimEmptyCellsAndMaybeResize();
+    void reclaimEmptyCells();
+    void maybeResizeGrid();
     void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
     void queueNarrowPhasePairsSerial();
     void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
@@ -195,6 +202,7 @@ class Grid
     std::vector<GridCell *> potentiallyEmptyCells;
     std::vector<GridCell *> cellsWithOperations;
     std::vector<Collider *> pendingColliderOperations;
+    std::vector<Collider *> pendingRetiredColliders;
     FlushScratch scratch;
     PairDeltaCollector activePairDeltaCollector;
     float cellSize;

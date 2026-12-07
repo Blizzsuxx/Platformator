@@ -122,6 +122,22 @@ void validateDescendantPositions()
     require(root->getPosition() == priorRoot && child->getPosition() == priorChild,
             "Later synchronization must preserve the last valid hierarchy");
 }
+
+void hierarchyReadsUsePublishedAdditionOrder()
+{
+    platformator::Runtime runtime(physicsOnly());
+    auto *root = runtime.createGameObject();
+    auto *middle = runtime.createGameObject();
+    auto *leaf = runtime.createGameObject();
+    root->addChild(middle);
+    middle->addChild(leaf);
+    root->setLocalPosition({100000000.0f, 0});
+    middle->setLocalPosition({-100000000.0f, 0});
+    leaf->setLocalPosition({10, 0})->addComponent<BoxCollider>(2, 2);
+    runtime.simulateFrame(dt);
+    require(leaf->getX() == 10.0f && leaf->getComponent<Collider>()->getCachedWorldPosition().x() == leaf->getX(),
+            "A hierarchy read must use the same floating-point addition order as collider publication");
+}
 } // namespace
 int main()
 {
@@ -134,6 +150,7 @@ int main()
         integratedHierarchy(6);
         immediateHierarchy();
         validateDescendantPositions();
+        hierarchyReadsUsePublishedAdditionOrder();
         std::cout << "[PASS] hierarchy transforms\n";
         return 0;
     }

@@ -156,7 +156,7 @@ void test_filter_only_change_skips_surviving_narrowphase()
     colB->setCollisionMask(kLayer0);
 
     runtime.simulateFrame(dt);
-    require(platformator_detail::RuntimeAccess::physicsManager()->getContactPairs().size() == 1,
+    require(platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount() == 1,
             "Initial overlapping trigger pair must be established");
 
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -165,7 +165,7 @@ void test_filter_only_change_skips_surviving_narrowphase()
     // Widen A's mask so the existing (A, B) pair survives with unchanged geometry.
     colA->setCollisionMask(kLayer0 | kLayer1);
     runtime.simulateFrame(dt);
-    require(platformator_detail::RuntimeAccess::physicsManager()->getContactPairs().size() == 1,
+    require(platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount() == 1,
             "Surviving trigger pair must remain active after a non-breaking mask update");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     require(platformator_test::work.geometryPairs == 0,

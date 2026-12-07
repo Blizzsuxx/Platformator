@@ -20,8 +20,8 @@ Rigidbody::Rigidbody(GameObject *gameObject) : Rigidbody(gameObject, BodyType::D
 Rigidbody::Rigidbody(GameObject *gameObject, BodyType bodyType, bool gravity)
     : Component(gameObject, ComponentType::RIGID_BODY), velocity(0.0f, 0.0f), angularVelocity(0.0f),
       inverseMass(1.0f), inverseMomentOfInertia(1.0f), friction(1.0f), restitution(0.0f), bodyType(bodyType),
-      gravity(gravity), sleeping(false), force(0.0f, 0.0f), torque(0.0f), supportContactCount(0), sleepTimer(0.0),
-      mass(1.0f), momentOfInertia(1.0f), physicsManagerIndex(INVALID_INDEX)
+      gravity(gravity), sleeping(false), force(0.0f, 0.0f), torque(0.0f), supportContactCount(0), mass(1.0f),
+      sleepTimer(0.0)
 {
     initialize();
 }
@@ -30,7 +30,7 @@ Rigidbody::~Rigidbody()
 {
 }
 
-static_assert(sizeof(Rigidbody) <= 160, "Rigidbody layout regressed past compact CL1/CL2 packing");
+static_assert(sizeof(Rigidbody) <= 152, "Rigidbody layout regressed past compact CL1/CL2 packing");
 
 Component *Rigidbody::clone() const
 {
@@ -70,6 +70,11 @@ void Rigidbody::initialize()
     }
 }
 
+float Rigidbody::getMomentOfInertia() const
+{
+    return calculateAutomaticMomentOfInertia();
+}
+
 float Rigidbody::calculateAutomaticMomentOfInertia() const
 {
     if (mass <= 0.0f)
@@ -103,14 +108,14 @@ float Rigidbody::calculateAutomaticMomentOfInertia() const
         return 0.5f * mass * radius * radius;
     }
     default:
-        return momentOfInertia;
+        return 1.0f;
     }
 }
 
 Rigidbody *Rigidbody::refreshMomentOfInertiaCache()
 {
-    momentOfInertia = calculateAutomaticMomentOfInertia();
-    inverseMomentOfInertia = (bodyType == BodyType::DYNAMIC && momentOfInertia > 0.0f) ? 1.0f / momentOfInertia : 0.0f;
+    const float inertia = calculateAutomaticMomentOfInertia();
+    inverseMomentOfInertia = (bodyType == BodyType::DYNAMIC && inertia > 0.0f) ? 1.0f / inertia : 0.0f;
 
     return this;
 }

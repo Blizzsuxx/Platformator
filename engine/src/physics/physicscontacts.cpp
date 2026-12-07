@@ -17,7 +17,9 @@ bool isLiveContact(const ColliderPair *pair) noexcept
 void PhysicsManager::queueSupportDelta(Rigidbody *body, int delta)
 {
     if (!delta)
+    {
         return;
+    }
     if (body->supportDeltaIndex == Rigidbody::INVALID_INDEX)
     {
         body->supportDeltaIndex = static_cast<uint32_t>(supportDeltaBodies.size());
@@ -26,31 +28,78 @@ void PhysicsManager::queueSupportDelta(Rigidbody *body, int delta)
     body->supportDelta += delta;
 }
 
+void PhysicsManager::cancelSupportDelta(Rigidbody *body) noexcept
+{
+    membership(supportDeltaBodies, body, &Rigidbody::supportDeltaIndex, false);
+    body->supportDelta = 0;
+    body->supportContactCount = 0;
+}
+
 void PhysicsManager::reconcilePairSupport(ColliderPair *pair)
 {
-    auto *collision = pair->getCollision();
     auto *a = pair->getObjectA()->getAttachedRigidbody();
     auto *b = pair->getObjectB()->getAttachedRigidbody();
     if (!isActiveSolverBody(a))
+    {
         a = nullptr;
+    }
     if (!isActiveSolverBody(b))
+    {
         b = nullptr;
+    }
     const bool bothActive = a != nullptr && b != nullptr;
-    const auto [supportsA, supportsB] = pairSupportFlags(pair, collision);
-    reconcileSupportContribution(pair->contributedSupportBodyA, (bothActive && supportsA) ? a : nullptr);
-    reconcileSupportContribution(pair->contributedSupportBodyB, (bothActive && supportsB) ? b : nullptr);
+    const uint8_t supportMask = bothActive ? pairSupportMask(pair, pair->getCollision()) : 0u;
+    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_A, a,
+                             (supportMask & ColliderPair::SUPPORT_BIT_A) != 0);
+    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_B, b,
+                             (supportMask & ColliderPair::SUPPORT_BIT_B) != 0);
 }
 
-void PhysicsManager::reconcileSupportContribution(Rigidbody *&contributor, Rigidbody *desired)
+void PhysicsManager::reconcileEndpointSupport(ColliderPair *pair, uint8_t bit, Rigidbody *currentBody, bool desired)
 {
-    if (contributor == desired)
+    const bool hadSupport = (pair->contributedSupportMask & bit) != 0;
+    if (hadSupport == desired)
+    {
         return;
-    // The old component survives until the queued credit transfer is flushed, even after replacement.
-    if (contributor)
-        queueSupportDelta(contributor, -1);
+    }
     if (desired)
-        queueSupportDelta(desired, 1);
-    contributor = desired;
+    {
+        assert(currentBody != nullptr);
+        pair->contributedSupportMask |= bit;
+        queueSupportDelta(currentBody, 1);
+    }
+    else
+    {
+        pair->contributedSupportMask &= static_cast<uint8_t>(~bit);
+        if (currentBody != nullptr && currentBody->getIsRegisteredInPhysicsManager())
+        {
+            queueSupportDelta(currentBody, -1);
+        }
+    }
+}
+
+void PhysicsManager::detachColliderSupport(Collider *collider, Rigidbody *departingBody)
+{
+    if (collider == nullptr || departingBody == nullptr)
+    {
+        return;
+    }
+    if (auto *pairs = grid.getTouchingPairs(collider))
+    {
+        for (ColliderPair *pair : *pairs)
+        {
+            const bool isA = pair->getObjectA() == collider;
+            const uint8_t selfBit = isA ? ColliderPair::SUPPORT_BIT_A : ColliderPair::SUPPORT_BIT_B;
+            if ((pair->contributedSupportMask & selfBit) != 0)
+            {
+                pair->contributedSupportMask &= static_cast<uint8_t>(~selfBit);
+                if (departingBody->getIsRegisteredInPhysicsManager())
+                {
+                    queueSupportDelta(departingBody, -1);
+                }
+            }
+        }
+    }
 }
 
 void PhysicsManager::flushSupportDeltas()
@@ -78,7 +127,19 @@ void PhysicsManager::flushSupportDeltas()
 void PhysicsManager::refreshContactParticipation(ColliderPair *pair)
 {
     const bool live = isLiveContact(pair);
-    membership(contactPairs, pair, &ColliderPair::contactIndex, live);
+    if (pair->isActiveContact != live)
+    {
+        pair->isActiveContact = live;
+        if (live)
+        {
+            ++activeContactCount;
+        }
+        else
+        {
+            assert(activeContactCount > 0);
+            --activeContactCount;
+        }
+    }
     refreshSolverParticipation(pair, live);
 }
 
@@ -176,9 +237,16 @@ void PhysicsManager::removePair(ColliderPair *pair)
 {
     // This is the explicit end boundary for contacts lost with their final cell witness.
     if (pair->getCollision())
-        addPendingPhysicsEvent(makePhysicsEvent(PhysicsEvent::COLLISION_EXIT, pair, nullptr));
-    reconcileSupportContribution(pair->contributedSupportBodyA, nullptr);
-    reconcileSupportContribution(pair->contributedSupportBodyB, nullptr);
-    membership(contactPairs, pair, &ColliderPair::contactIndex, false);
+    {
+        recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);
+    }
+    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_A, pair->getObjectA()->getAttachedRigidbody(), false);
+    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_B, pair->getObjectB()->getAttachedRigidbody(), false);
+    if (pair->isActiveContact)
+    {
+        pair->isActiveContact = false;
+        assert(activeContactCount > 0);
+        --activeContactCount;
+    }
     updatePersistentIslandContact(pair, false, Collision::NONE_COLLISIONS, nullptr, nullptr);
 }

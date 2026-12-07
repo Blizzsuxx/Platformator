@@ -16,8 +16,16 @@ struct Trace
 };
 struct RetiredWork : test_support::Behavior
 {
-    explicit RetiredWork(Trace &trace) : trace(trace)
+    explicit RetiredWork(Trace &trace, bool destroyOnUpdate = false)
+        : trace(trace), destroyOnUpdate(destroyOnUpdate)
     {
+    }
+    void update(double) override
+    {
+        if (destroyOnUpdate)
+        {
+            getGameObject()->destroy();
+        }
     }
     void onDestroy() override
     {
@@ -36,6 +44,7 @@ struct RetiredWork : test_support::Behavior
         ++trace.destroyed;
     }
     Trace &trace;
+    bool destroyOnUpdate = false;
 };
 void generatedEventCounters()
 {
@@ -108,10 +117,9 @@ int main()
                                     {"rendering", false}});
             const auto capacity = recorder.sampleCapacity();
             auto *object = runtime.createGameObject()->addComponent<ScriptComponent>()->addComponent<BoxCollider>(20, 20);
-            object->getComponent<ScriptComponent>()->addBehavior(new RetiredWork(trace));
+            object->getComponent<ScriptComponent>()->addBehavior(new RetiredWork(trace, true));
             runtime.simulateFrameWithCustomCallback(dt, [&](double) {
                 require(recorder.scopeActive(BenchmarkScopeId::StepHook), "The custom callback is timed as step hook");
-                object->destroy();
             });
             const auto &firstStep = recorder.samples().front().scopeDurationsNanoseconds;
             const auto duration = [&firstStep](BenchmarkScopeId scope) { return firstStep[static_cast<size_t>(scope)]; };
@@ -131,8 +139,9 @@ int main()
                 runtime.simulateFrame(dt);
             const auto &idleStep = recorder.samples().back().scopeDurationsNanoseconds;
             require(idleStep[static_cast<size_t>(BenchmarkScopeId::StepHook)] == 0 &&
-                        idleStep[static_cast<size_t>(BenchmarkScopeId::Retirement)] == 0,
-                    "An idle step has no custom callback or retirement time");
+                        idleStep[static_cast<size_t>(BenchmarkScopeId::Retirement)] == 0 &&
+                        idleStep[static_cast<size_t>(BenchmarkScopeId::DeferredGridFlush)] == 0,
+                    "An idle step has no custom callback, retirement, or deferred flush time");
             require(recorder.samples().size() == 64 && recorder.sampleCapacity() == capacity,
                     "Measured steps must reuse reserved sample storage");
             const auto path = std::filesystem::absolute("benchmark-contract.csv");

@@ -52,39 +52,15 @@ class AABB
 
     struct BatchScratch
     {
-        struct Endpoint
-        {
-            platformator_detail::ProjectionEndpoint endpoint;
-            uint32_t handleSlot;
-            const Collider *collider;
-
-            bool operator<(const Endpoint &other) const noexcept
-            {
-                if (endpoint.position != other.endpoint.position)
-                {
-                    return endpoint.position < other.endpoint.position;
-                }
-                if (endpoint.maximum != other.endpoint.maximum)
-                {
-                    return !endpoint.maximum;
-                }
-                if (handleSlot != other.handleSlot)
-                {
-                    return handleSlot < other.handleSlot;
-                }
-                return std::less<const Collider *>{}(collider, other.collider);
-            }
-        };
-
         std::vector<ColliderBinding *> added;
-        std::vector<Endpoint> batchEndpoints;
-        std::vector<platformator_detail::ProjectionEndpoint> endpoints;
+        std::vector<SegmentedIntervalList::BulkEndpoint> batchEndpoints;
+        std::vector<Collider *> active;
 
         void clear() noexcept
         {
             added.clear();
             batchEndpoints.clear();
-            endpoints.clear();
+            active.clear();
         }
     };
 

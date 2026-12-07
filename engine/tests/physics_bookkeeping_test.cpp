@@ -90,16 +90,15 @@ void queueLifecycle(size_t workers)
     }
     require(pending().size() == 128, "Parallel-path fixture retains 128 actual changed pairs");
     physics->checkForCollisions();
-    require(pending().empty() && physics->getPendingPhysicsEvents().size() == 128,
-            "Cancellation removes unconfirmed work and each surviving pair enters once");
+    require(pending().empty() && physics->getActiveContactCount() == 128 && physics->getPendingPhysicsEvents().empty(),
+            "Cancellation removes unconfirmed work and unobserved surviving pairs skip event recording");
     physics->handlePendingPhysicsEvents(dt);
     std::vector<GameObject *> endpoints;
-    for (const auto *pair : physics->getContactPairs())
-    {
+    physics->forEachContactPair([&](const ColliderPair *pair) {
         require(!pair->getIsQueuedForNarrowPhase() && pair->getNarrowPhaseQueueIndex() == SIZE_MAX,
                 "Consumed entries retain no live queue membership");
         endpoints.push_back(pair->getObjectB()->getGameObject());
-    }
+    });
     for (auto *endpoint : endpoints)
     {
         endpoint->setPosition(endpoint->getPosition() + Eigen::Vector2f(0.25f, 0));
@@ -128,16 +127,17 @@ void contactMembershipRemoval(size_t workers)
     }
     manager.commitMutations();
     physics->checkForCollisions();
-    require(physics->getContactPairs().size() == 5, "Fixture starts with five independent contacts");
+    require(physics->getActiveContactCount() == 5, "Fixture starts with five independent contacts");
     for (int removal = 0; removal < 3; ++removal)
     {
-        const auto &pairs = physics->getContactPairs();
+        std::vector<ColliderPair *> pairs;
+        physics->forEachContactPair([&](ColliderPair *pair) { pairs.push_back(pair); });
         const size_t before = pairs.size();
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pairs[index]->getObjectA()->setCollisionMask(0);
         manager.commitMutations();
         physics->checkForCollisions();
-        require(physics->getContactPairs().size() == before - 1,
+        require(physics->getActiveContactCount() == before - 1,
                 "Removing first, middle and last contacts preserves all other memberships");
     }
 }
@@ -294,7 +294,7 @@ void sleepTransitionsAndGroups(size_t workers)
         bodies.push_back(object->getComponent<Rigidbody>());
     }
     runtime.simulateFrame(dt);
-    require(platformator_detail::RuntimeAccess::physicsManager()->getContactPairs().size() == 2,
+    require(platformator_detail::RuntimeAccess::physicsManager()->getActiveContactCount() == 2,
             "Timer fixture establishes a real connected chain");
 
     bodies[0]->setSleepTimer(0.20);
@@ -355,7 +355,7 @@ std::vector<std::array<uint32_t, 3>> solveAgainstSharedKinematicFloor(size_t wor
     runtime.simulateFrame(dt);
 
     auto *physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getContactPairs().size() == bodyCount, "Each dynamic body contacts the shared kinematic floor");
+    require(physics->getActiveContactCount() == bodyCount, "Each dynamic body contacts the shared kinematic floor");
     std::vector<std::array<uint32_t, 3>> state;
     for (const auto *body : bodies)
     {
@@ -384,8 +384,7 @@ SolverResult captureSolverResult(const PhysicsManager &physics, const std::vecto
         result.motion.push_back(std::bit_cast<std::array<uint32_t, 6>>(
             std::array{v.x(), v.y(), body->getAngularVelocity(), p.x(), p.y(), body->getGameObject()->getRotation()}));
     }
-    for (const auto *pair : physics.getContactPairs())
-    {
+    physics.forEachContactPair([&](const ColliderPair *pair) {
         const auto &points = pair->getCollision()->getContactPoints();
         require(points.count <= 2, "Each pair has at most two contact points");
         const auto a = pair->getObjectA()->getId(), b = pair->getObjectB()->getId();
@@ -396,7 +395,7 @@ SolverResult captureSolverResult(const PhysicsManager &physics, const std::vecto
             contact[4 + 2 * i] = std::bit_cast<uint32_t>(points.points[i].accumulatedTangentImpulse);
         }
         result.contacts.push_back(contact);
-    }
+    });
     std::sort(result.contacts.begin(), result.contacts.end());
     return result;
 }
@@ -423,7 +422,7 @@ SolverResult solveWithCancelledCaller(size_t workers, bool cancel)
 
     auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getContactPairs().size() == count * 2, "Cancellation fixture starts with 256 cached contacts");
+    require(physics.getActiveContactCount() == count * 2, "Cancellation fixture starts with 256 cached contacts");
     require(physics.getGrid().getPendingNarrowPhasePairs()->empty(), "Narrow phase needs no worker batch");
 
     tbb::task_group caller;
@@ -487,12 +486,12 @@ void cancellationPreservesMotionAndPendingContacts(size_t workers)
     require(std::ranges::all_of(bodies, [](const auto *body) {
                 return body->getVelocity().y() > 0 && body->getGameObject()->getPosition().y() > 0;
             }), "The physics phase integrates forces and movement for all bodies");
-    require(physics.getContactPairs().size() == cancellationTriggerPairs, "Narrow phase processes all pending pairs");
+    require(physics.getActiveContactCount() == cancellationTriggerPairs, "Narrow phase processes all pending pairs");
     require(grid.getPendingNarrowPhasePairs()->empty() && std::ranges::none_of(queued, [](const auto *pair) {
                 return pair->getIsQueuedForNarrowPhase();
             }), "The consumed queue and its per-pair markers agree");
     runtime.simulateFrame(dt);
-    require(physics.getContactPairs().size() == cancellationTriggerPairs, "The next step keeps all trigger contacts");
+    require(physics.getActiveContactCount() == cancellationTriggerPairs, "The next step keeps all trigger contacts");
 }
 
 void cancellationPreservesDeferredGridFlush(size_t workers)
@@ -515,11 +514,11 @@ void cancellationPreservesDeferredGridFlush(size_t workers)
         new AddPairsOnUpdate);
     simulateWithCancelledCaller(runtime);
     const auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
-    require(physics.getGrid().getPendingNarrowPhasePairs()->size() == deferredPairCount,
-            "The cancelled caller's cleanup still publishes all deferred collider pairs");
-    runtime.simulateFrame(dt);
-    require(physics.getContactPairs().size() == deferredPairCount,
-            "All deferred trigger pairs reach narrow phase on the following step");
+    require(physics.getGrid().hasPendingOperations() && physics.getGrid().getPendingNarrowPhasePairs()->empty(),
+            "Retirement-only cleanup leaves newly added pairs queued for the next step's single broad-phase pass");
+    simulateWithCancelledCaller(runtime);
+    require(physics.getActiveContactCount() == deferredPairCount,
+            "All deferred trigger pairs flush and reach narrow phase on the following step even under cancellation");
 }
 
 enum class ColumnPlatform { None, Distant, Touching };
@@ -549,7 +548,7 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
 
     auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getContactPairs().size() == columns * 5 + (platform == ColumnPlatform::Touching),
+    require(physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
             "The cap connects all four-body columns and the platform contributes only when touching");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     platformator_test::work.solverOrderedBatchDispatches = 0;
@@ -605,7 +604,15 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot)
     auto *object = body->getGameObject();
     object->setPosition({500.f, 0.f});
     if (reuseRegistrationSlot)
+    {
         body = object->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+    }
+    else
+    {
+        // Publish the teleport and drop the prior contact on the single broad-phase pass.
+        runtime.simulateFrame(dt);
+        object->setPosition({500.f, 0.f});
+    }
     body->setVelocity({0.f, 0.f})->setForce({120.f, 0.f});
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     platformator_test::work.solverDeltaSlotsInitialized = 0;
@@ -648,21 +655,29 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool colored)
     runtime.simulateFrame(dt);
     auto *physics = platformator_detail::RuntimeAccess::physicsManager();
     const auto chainContacts = static_cast<size_t>(chainCount * (chainLength - 1));
-    require(physics->getContactPairs().size() == chainContacts + 1, "All chain contacts must be established");
+    require(physics->getActiveContactCount() == chainContacts + 1, "All chain contacts must be established");
     runtime.destroyGameObject(extraContact);
     // Removing a contact without disconnecting the first chain starts its split cooldown.
     runtime.simulateFrame(dt);
-    require(physics->getContactPairs().size() == chainContacts, "The chains must remain connected");
+    require(physics->getActiveContactCount() == chainContacts, "The chains must remain connected");
 
     auto *body = detached->getComponent<Rigidbody>();
     auto *freeBody = runtime.createGameObject()->setPosition({0.0f, -600.0f})
                          ->addComponent<CircleCollider>(1.0f)->addComponent<Rigidbody>(DYNAMIC, false);
+    // Detach the body in step 1 (removing its last contact while the island remains in split cooldown),
+    // then verify in step 2 that the detached island member integrates identically to a free body.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { detached->setPosition({0.0f, -300.0f}); });
+    require(physics->getActiveContactCount() == chainContacts - 1, "The last contact must be removed");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-        detached->setPosition({0.0f, -300.0f});
-        body->setVelocity(Eigen::Vector2f::Zero())->setForce({120.0f, 0.0f})->setTorque(120.0f);
-        freeBody->getComponent<Rigidbody>()->setForce({120.0f, 0.0f})->setTorque(120.0f);
+        detached->setPosition({0.0f, -300.0f})->setRotation(0.0f);
+        freeBody->setPosition({0.0f, -600.0f})->setRotation(0.0f);
+        body->setVelocity(Eigen::Vector2f::Zero())->setAngularVelocity(0.0f)->setForce({120.0f, 0.0f})->setTorque(120.0f);
+        freeBody->getComponent<Rigidbody>()
+            ->setVelocity(Eigen::Vector2f::Zero())
+            ->setAngularVelocity(0.0f)
+            ->setForce({120.0f, 0.0f})
+            ->setTorque(120.0f);
     });
-    require(physics->getContactPairs().size() == chainContacts - 1, "The last contact must be removed");
     require(std::abs(body->getVelocity().x() - 1.0f) < 1e-6f &&
                 std::abs(detached->getX() - freeBody->getX()) < 1e-6f &&
                 std::abs(detached->getRotation() - freeBody->getRotation()) < 1e-6f,
@@ -697,12 +712,19 @@ void checkStationaryKinematicContact()
                          ->addComponent<Rigidbody>(KINEMATIC, false)->getComponent<Rigidbody>();
     body->setIsSleeping(true);
     runtime.simulateFrame(dt);
-    const auto &contacts = platformator_detail::RuntimeAccess::physicsManager()->getContactPairs();
-    require(contacts.size() == 1 && !contacts.front()->isInSolver() && body->getIsSleeping(),
+    auto *pm = platformator_detail::RuntimeAccess::physicsManager();
+    const auto findSingleContact = [&]() -> ColliderPair * {
+        ColliderPair *found = nullptr;
+        pm->forEachContactPair([&](ColliderPair *pair) { found = pair; });
+        return found;
+    };
+    ColliderPair *contact = findSingleContact();
+    require(pm->getActiveContactCount() == 1 && contact != nullptr && !contact->isInSolver() && body->getIsSleeping(),
             "A stationary kinematic may stay in contact without keeping its sleeping neighbor in the solver");
     platform->setVelocity({0, -0.01f});
     runtime.simulateFrame(dt);
-    require(!body->getIsSleeping() && contacts.size() == 1 && contacts.front()->isInSolver(),
+    contact = findSingleContact();
+    require(!body->getIsSleeping() && pm->getActiveContactCount() == 1 && contact != nullptr && contact->isInSolver(),
             "Restarting the kinematic must restore solver participation and wake its neighbor");
 }
 
@@ -776,7 +798,7 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers)
         for (auto *body : bodies)
             body->setVelocity({0, body->getGameObject()->getY() == 0 ? 15.f : 0.f});
         physics.checkForCollisions();
-        require(physics.getContactPairs().size() == 256, "Expected islands with 1, 128, and 127 constraints");
+        require(physics.getActiveContactCount() == 256, "Expected islands with 1, 128, and 127 constraints");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
         platformator_test::work.solverIslandJobs = 0;
         platformator_test::work.solverLargestIslandJob = 0;
@@ -820,7 +842,7 @@ SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers)
     }
     auto &physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
-    require(physics.getContactPairs().size() == count, "Fixture establishes a colored island on the static floor");
+    require(physics.getActiveContactCount() == count, "Fixture establishes a colored island on the static floor");
     runtime.simulateFrame(dt);
 
     // Converting the shared static floor to DYNAMIC must re-color all existing contacts against it.
@@ -957,11 +979,10 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
 
         float bottomFloorImpulse = 0.0f;
         float midStackImpulse = 0.0f;
-        for (const ColliderPair *pair : platformator_detail::RuntimeAccess::physicsManager()->getContactPairs())
-        {
+        platformator_detail::RuntimeAccess::physicsManager()->forEachContactPair([&](const ColliderPair *pair) {
             const Collision *col = pair->getCollision();
             if (col == nullptr)
-                continue;
+                return;
             const auto *rbA = pair->getObjectA()->getAttachedRigidbody();
             const auto *rbB = pair->getObjectB()->getAttachedRigidbody();
             float sum = 0.0f;
@@ -972,7 +993,7 @@ void heavyMassSoftComplianceAndWarmStartEquivalence()
             else if ((rbA == bottomBodies[0] && rbB->getBodyType() == STATIC) ||
                      (rbB == bottomBodies[0] && rbA->getBodyType() == STATIC))
                 bottomFloorImpulse = sum;
-        }
+        });
         require(std::abs(midStackImpulse - expectedTopImpulse) < expectedTopImpulse * 0.05f,
                 "Stored contact impulse on upper heavy box must match single-substep weight m*g*h");
         require(std::abs(bottomFloorImpulse - expectedBottomImpulse) < expectedBottomImpulse * 0.05f,
@@ -1046,8 +1067,10 @@ void referenceFaceChangeClearsWarmStart()
     runtime.simulateFrame(dt);
 
     auto *pm = platformator_detail::RuntimeAccess::physicsManager();
-    require(pm->getContactPairs().size() == 1, "Rotated box overlapping top face should form 1 contact");
-    auto *pair = pm->getContactPairs().front();
+    require(pm->getActiveContactCount() == 1, "Rotated box overlapping top face should form 1 contact");
+    ColliderPair *pair = nullptr;
+    pm->forEachContactPair([&](ColliderPair *p) { pair = p; });
+    require(pair != nullptr, "Single contact pair must exist");
     auto *collision = pair->getCollision();
     require(collision != nullptr && collision->getContactPoints().count == 1,
             "45-degree corner contact against top face should have 1 unclipped contact point");
@@ -1056,7 +1079,7 @@ void referenceFaceChangeClearsWarmStart()
     // Move directly onto the right face of the same reference box without separating.
     incObj->setPosition({26.5f, 0.0f});
     runtime.simulateFrame(dt);
-    require(pm->getContactPairs().size() == 1 && pair->getCollision() != nullptr &&
+    require(pm->getActiveContactCount() == 1 && pair->getCollision() != nullptr &&
                 pair->getCollision()->getContactPoints().count == 1,
             "Rotated box overlapping right face should still collide with 1 contact point");
     require(pair->getCollision()->getContactPoints().points[0].accumulatedNormalImpulse == 0.0f,

@@ -73,6 +73,7 @@ public:
 
     void advanceBodies(double timeDelta);
     void finishStep(double timeDelta);
+
     void advanceEventStage() noexcept
     {
         if (!pendingPhysicsEvents.empty())
@@ -91,14 +92,25 @@ public:
     }
     const std::vector<Collider *> &getColliders() const;
 
-    const std::vector<ColliderPair *> &getContactPairs() const
+    size_t getActiveContactCount() const noexcept
     {
-        return contactPairs;
+        return activeContactCount;
+    }
+    template <typename Fn>
+    void forEachContactPair(Fn &&fn) const
+    {
+        grid.getCandidatePairPool().forEach([&](ColliderPair &pair) {
+            if (pair.isActiveContact)
+            {
+                fn(&pair);
+            }
+        });
     }
 
     void queueColliderSync(Collider *colliderComponent);
 
-    void addPendingPhysicsEvent(const PhysicsEvent &event);
+    void recordContactTransition(PhysicsEvent::EventType type, const ColliderPair *pair,
+                                 const Collision *collision);
     const std::vector<PhysicsEvent> &getPendingPhysicsEvents() const;
     void clearPendingPhysicsEvents();
     void handlePendingPhysicsEvents(double timeDelta);
@@ -178,8 +190,14 @@ private:
     void removeRigidBodyComponent(Rigidbody *rigidBodyComponent);
     void removeColliderComponent(Collider *colliderComponent);
     void flushPendingColliderOperations();
+    void flushRetiredColliders();
+    void prepareForSolve();
     void queueColliderResponse(Collider *collider);
     void flushColliderResponses();
+    bool hasPendingRetirements() const noexcept
+    {
+        return grid.hasPendingRetirements() || !pendingColliderResponses.empty() || !supportDeltaBodies.empty();
+    }
     bool hasPendingColliderOperations() const noexcept
     {
         return grid.hasPendingOperations() || !pendingColliderResponses.empty() || !supportDeltaBodies.empty();
@@ -199,11 +217,11 @@ private:
         return {pair->getObjectA()->getAttachedRigidbody(), pair->getObjectB()->getAttachedRigidbody()};
     }
 
-    static std::pair<bool, bool> pairSupportFlags(const ColliderPair *pair, const Collision *collision) noexcept
+    static uint8_t pairSupportMask(const ColliderPair *pair, const Collision *collision) noexcept
     {
         if (collision == nullptr)
         {
-            return {false, false};
+            return 0;
         }
         const bool referenceIsA = collision->getReferenceObject() == pair->getObjectA();
         const bool supportsA =
@@ -212,7 +230,8 @@ private:
         const bool supportsB =
             (collision->supportState &
              (referenceIsA ? Collision::SUPPORTS_INCIDENT : Collision::SUPPORTS_REFERENCE)) != 0;
-        return {supportsA, supportsB};
+        return (supportsA ? ColliderPair::SUPPORT_BIT_A : 0u) |
+               (supportsB ? ColliderPair::SUPPORT_BIT_B : 0u);
     }
 
     static bool isActiveSolverBody(const Rigidbody *rb) noexcept
@@ -261,8 +280,10 @@ private:
     void refreshSolverParticipation(ColliderPair *pair, bool live);
     void removePair(ColliderPair *pair);
     void reconcilePairSupport(ColliderPair *pair);
-    void reconcileSupportContribution(Rigidbody *&contributor, Rigidbody *desired);
+    void reconcileEndpointSupport(ColliderPair *pair, uint8_t bit, Rigidbody *currentBody, bool desired);
+    void detachColliderSupport(Collider *collider, Rigidbody *departingBody);
     void queueSupportDelta(Rigidbody *body, int delta);
+    void cancelSupportDelta(Rigidbody *body) noexcept;
     void flushSupportDeltas();
     void queueBodyParticipationChange(Rigidbody *body);
     void cancelBodyParticipationChange(Rigidbody *body);
@@ -347,22 +368,20 @@ private:
     void solveConstraintIterations(const SoftStepParams &params);
     void solveConstraintsSerial(const SoftStepParams &params);
     void solveIslands(const SoftStepParams &params, size_t totalContacts);
+    static bool hasPotentialEventListener(const Collider *collider) noexcept;
     void resolveKinematicPairs();
     void resolveKinematicCollision(const Collision *collision, Rigidbody *refBody, Rigidbody *incBody);
-    static PhysicsEvent makePhysicsEvent(PhysicsEvent::EventType type, const ColliderPair *pair,
-                                         Collision *collision) noexcept;
 
     // ------------------------------------------------------------------------
     // Registered Entities & Persistent World State
     // ------------------------------------------------------------------------
-    std::vector<Rigidbody *> registeredBodies;
     std::vector<Rigidbody *> awakeDynamicBodies;
     std::vector<Rigidbody *> movingKinematicBodies;
     std::vector<Rigidbody *> sleepCandidates;
     std::vector<Rigidbody *> pendingBodyChanges;
     std::vector<Collider *> colliderComponents;
     std::vector<Collider *> pendingColliderResponses;
-    std::vector<ColliderPair *> contactPairs;
+    size_t activeContactCount = 0;
     std::vector<Rigidbody *> supportDeltaBodies;
     std::vector<PhysicsEvent> pendingPhysicsEvents;
     uint8_t currentEventStage = 0;

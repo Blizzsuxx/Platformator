@@ -79,31 +79,33 @@ void GameManager::requestScene(std::optional<std::string> path)
     pendingSceneRequest = SceneRequest{std::move(path)};
 }
 
+void GameManager::silenceComponent(Component *component)
+{
+    component->callbackEligible = false;
+    component->reconcileQueued = false;
+    component->systemsRegistered = false;
+    if (component->getType() == ComponentType::AUDIO)
+    {
+        static_cast<Audio *>(component)->stop();
+    }
+}
+
+void GameManager::silenceObjectComponents(GameObject *object, bool retire)
+{
+    for (Component *component : object->components)
+    {
+        if (!component)
+            continue;
+        if (retire)
+            registry.retire(*component);
+        silenceComponent(component);
+    }
+}
+
 void GameManager::clearAllSceneObjects(std::exception_ptr &error)
 {
     // Bulk whole-scene teardown: zero live survivors exist, so skip per-collider
     // broadphase removal, exit-event sorting, and per-sprite culling updates.
-    auto silenceComponent = [](Component *component) {
-        component->callbackEligible = false;
-        component->reconcileQueued = false;
-        component->systemsRegistered = false;
-        if (component->getType() == ComponentType::AUDIO)
-        {
-            static_cast<Audio *>(component)->stop();
-        }
-    };
-
-    auto silenceObjectComponents = [&](GameObject *object, bool retire) {
-        for (Component *component : object->components)
-        {
-            if (!component)
-                continue;
-            if (retire)
-                registry.retire(*component);
-            silenceComponent(component);
-        }
-    };
-
     for (Component *component : retiredComponents)
         silenceComponent(component);
     for (GameObject *object : gameObjectsToDelete)

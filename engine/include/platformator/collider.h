@@ -222,6 +222,9 @@ class Collider : public Component
         Filter = 2
     };
 
+    static int computeCellIndex(float projection, float cellSize);
+    static GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY, float cellSize);
+    Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen::Vector2f &basePosition) const noexcept;
     void markDirty(Dirty change);
     void updateAttachedRigidbody(Rigidbody *rb);
     void setFlag(ColliderFlags bit, bool enabled) noexcept

@@ -6,6 +6,7 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
+#include "physics/physicsraycast.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "platformator/scriptcomponent.h"
@@ -51,6 +52,106 @@ PhysicsManager::~PhysicsManager() = default;
 // Body Movement Commit & Transform Publication
 // ============================================================================
 
+uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody *body, bool isDynamic, double timeDelta,
+                                                 bool hasSolverDeltas, Collider *&outFastCollider) const
+{
+    outFastCollider = nullptr;
+    uint8_t changes = 0;
+    if (isDynamic)
+    {
+        const auto &solverBodyDeltas = scratch->solverBodyDeltas;
+        const uint32_t awakeIndex = body->activeBodyIndex;
+        if (hasSolverDeltas && awakeIndex < solverBodyDeltas.size() &&
+            solverBodyDeltas[awakeIndex].step == solverStep)
+        {
+            const SolverBodyDelta &delta = solverBodyDeltas[awakeIndex];
+            changes = body->integrateDelta(delta.dx, delta.dy, delta.dAngle);
+        }
+        else
+        {
+            body->integrateForces(timeDelta, gravityVector);
+            changes = body->integrateLocal(timeDelta);
+        }
+    }
+    else
+    {
+        changes = body->integrateLocal(timeDelta);
+    }
+    if (changes == 0)
+    {
+        return 0;
+    }
+
+    GameObject *object = body->getGameObject();
+    if (object->parent == nullptr && object->children.empty() && object->transformQueueIndex == SIZE_MAX)
+    {
+        const bool translated = (changes & MOVED_TRANSLATED) != 0;
+        const bool rotated = (changes & MOVED_ROTATED) != 0;
+        bool worldChanged = false;
+        if (translated)
+        {
+            worldChanged = object->worldPosition != object->position;
+            object->worldPosition = object->position;
+            object->immediateWorldPosition = object->position;
+        }
+        uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
+        if (worldChanged || rotated)
+        {
+            flags |= MOVED_NEED_PUBLISH;
+            if (auto *collider = object->getComponent<Collider>())
+            {
+                collider->dirty |= Collider::Geometry;
+                if (collider->getIsRegisteredInPhysicsManager())
+                {
+                    outFastCollider = collider;
+                }
+            }
+        }
+        return flags;
+    }
+    return changes;
+}
+
+void PhysicsManager::finishMovedBody(Rigidbody *body, uint8_t flags, Collider *fastCollider, GameManager &manager,
+                                     bool &checkSpriteMovement)
+{
+    if (flags == 0)
+    {
+        return;
+    }
+    GameObject *object = body->getGameObject();
+    if (checkSpriteMovement)
+    {
+        manager.invalidateSpriteVisibility(*object);
+        checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
+    }
+    const bool translated = (flags & MOVED_TRANSLATED) != 0;
+    const bool rotated = (flags & MOVED_ROTATED) != 0;
+    if ((flags & MOVED_FAST_ROOT_LEAF) != 0)
+    {
+        if (translated)
+        {
+            PLATFORMATOR_WORK_ADD(transformVisits, 1);
+        }
+        if ((flags & MOVED_NEED_PUBLISH) != 0 && fastCollider != nullptr)
+        {
+            PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+            grid.queueSyncCollider(fastCollider);
+        }
+        return;
+    }
+    const bool handledBySubtreeSync = translated && object->parent == nullptr && object->position != object->worldPosition;
+    if (rotated && !handledBySubtreeSync)
+    {
+        object->updateCollider();
+    }
+    if (translated)
+    {
+        // The manager synchronizes this batch before any callbacks or reads.
+        manager.queueTransform(object);
+    }
+}
+
 void PhysicsManager::commitMovedBodies(double timeDelta)
 {
     const size_t totalMoving = awakeDynamicBodies.size() + movingKinematicBodies.size();
@@ -60,131 +161,23 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         return;
     }
 
-    enum MovedBodyFlags : uint8_t
-    {
-        MOVED_TRANSLATED = Rigidbody::INTEGRATE_TRANSLATED,
-        MOVED_ROTATED = Rigidbody::INTEGRATE_ROTATED,
-        MOVED_FAST_ROOT_LEAF = 1u << 2,
-        MOVED_NEED_PUBLISH = 1u << 3,
-    };
-
     auto &manager = platformator_detail::RuntimeAccess::gameManager();
-    const auto *window = manager.getWindow();
-    bool checkSpriteMovement = !window->isSpriteVisibilityDirty();
-    const auto publishMoved = [&](GameObject *object, bool translated, bool rotated) {
-        const bool handledBySubtreeSync =
-            translated && object->parent == nullptr && object->position != object->worldPosition;
-        if (rotated && !handledBySubtreeSync)
-        {
-            object->updateCollider();
-        }
-        if (translated)
-        {
-            // The manager synchronizes this batch before any callbacks or reads.
-            manager.queueTransform(object);
-        }
-    };
-
-    const auto finishMoved = [&](Rigidbody *body, uint8_t flags, Collider *fastCollider) {
-        if (flags == 0)
-        {
-            return;
-        }
-        if (checkSpriteMovement)
-        {
-            manager.invalidateSpriteVisibility(*body->getGameObject());
-            checkSpriteMovement = !window->isSpriteVisibilityDirty();
-        }
-        if ((flags & MOVED_FAST_ROOT_LEAF) != 0)
-        {
-            if ((flags & MOVED_TRANSLATED) != 0)
-            {
-                PLATFORMATOR_WORK_ADD(transformVisits, 1);
-            }
-            if ((flags & MOVED_NEED_PUBLISH) != 0 && fastCollider != nullptr)
-            {
-                PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
-                grid.queueSyncCollider(fastCollider);
-            }
-            return;
-        }
-        publishMoved(body->getGameObject(), (flags & MOVED_TRANSLATED) != 0, (flags & MOVED_ROTATED) != 0);
-    };
-
+    bool checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
     const bool hasSolverDeltas = !activeIslandIds.empty();
-    const auto &solverBodyDeltas = scratch->solverBodyDeltas;
-    const auto integrateAndClassify = [&](Rigidbody *body, bool isDynamic, Collider *&outFastCollider) -> uint8_t {
-        outFastCollider = nullptr;
-        uint8_t changes = 0;
-        if (isDynamic)
-        {
-            const uint32_t awakeIndex = body->activeBodyIndex;
-            if (hasSolverDeltas && awakeIndex < solverBodyDeltas.size() &&
-                solverBodyDeltas[awakeIndex].step == solverStep)
-            {
-                const SolverBodyDelta &delta = solverBodyDeltas[awakeIndex];
-                changes = body->integrateDelta(delta.dx, delta.dy, delta.dAngle);
-            }
-            else
-            {
-                body->integrateForces(timeDelta, gravityVector);
-                changes = body->integrateLocal(timeDelta);
-            }
-        }
-        else
-        {
-            changes = body->integrateLocal(timeDelta);
-        }
-        if (changes == 0)
-        {
-            return 0;
-        }
-
-        GameObject *object = body->getGameObject();
-        if (object->parent == nullptr && object->children.empty() &&
-            object->transformQueueIndex == SIZE_MAX)
-        {
-            const bool translated = (changes & MOVED_TRANSLATED) != 0;
-            const bool rotated = (changes & MOVED_ROTATED) != 0;
-            bool worldChanged = false;
-            if (translated)
-            {
-                worldChanged = object->worldPosition != object->position;
-                object->worldPosition = object->position;
-                object->immediateWorldPosition = object->position;
-            }
-            uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
-            if (worldChanged || rotated)
-            {
-                flags |= MOVED_NEED_PUBLISH;
-                if (auto *collider = object->getComponent<Collider>())
-                {
-                    collider->dirty |= Collider::Geometry;
-                    if (collider->getIsRegisteredInPhysicsManager())
-                    {
-                        outFastCollider = collider;
-                    }
-                }
-            }
-            return flags;
-        }
-        return changes;
-    };
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers())
     {
-        const auto processOne = [&](Rigidbody *body, bool isDynamic) {
-            Collider *fastCollider = nullptr;
-            const uint8_t flags = integrateAndClassify(body, isDynamic, fastCollider);
-            finishMoved(body, flags, fastCollider);
-        };
         for (auto *body : awakeDynamicBodies)
         {
-            processOne(body, true);
+            Collider *fastCollider = nullptr;
+            const uint8_t flags = integrateAndClassifyBody(body, true, timeDelta, hasSolverDeltas, fastCollider);
+            finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
         }
         for (auto *body : movingKinematicBodies)
         {
-            processOne(body, false);
+            Collider *fastCollider = nullptr;
+            const uint8_t flags = integrateAndClassifyBody(body, false, timeDelta, hasSolverDeltas, fastCollider);
+            finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
         }
         return;
     }
@@ -198,7 +191,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
         {
             const bool isDynamic = i < awakeCount;
             auto *body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-            moveScratch.bodyChanges[i] = integrateAndClassify(body, isDynamic, moveScratch.fastColliders[i]);
+            moveScratch.bodyChanges[i] =
+                integrateAndClassifyBody(body, isDynamic, timeDelta, hasSolverDeltas, moveScratch.fastColliders[i]);
         }
     });
 
@@ -209,7 +203,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta)
             continue;
         }
         auto *body = i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-        finishMoved(body, moveScratch.bodyChanges[i], moveScratch.fastColliders[i]);
+        finishMovedBody(body, moveScratch.bodyChanges[i], moveScratch.fastColliders[i], manager, checkSpriteMovement);
     }
 }
 
@@ -347,41 +341,43 @@ void PhysicsManager::prepareForSolve()
     advanceEventStage();
 }
 
+void PhysicsManager::resetBodyState(Rigidbody *body) noexcept
+{
+    if (body == nullptr)
+    {
+        return;
+    }
+    body->activeBodyIndex = Rigidbody::INVALID_INDEX;
+    body->activeBodyList = Rigidbody::ActiveList::NONE;
+    body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
+    body->participationQueueIndex = Rigidbody::INVALID_INDEX;
+    body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
+    body->supportDelta = 0;
+    body->supportContactCount = 0;
+    body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
+    body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+    body->solverColorMask = 0;
+}
+
 void PhysicsManager::clearAll()
 {
-    const auto resetBody = [](Rigidbody *body) {
-        if (body == nullptr)
-        {
-            return;
-        }
-        body->activeBodyIndex = Rigidbody::INVALID_INDEX;
-        body->activeBodyList = Rigidbody::ActiveList::NONE;
-        body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
-        body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-        body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-        body->supportDelta = 0;
-        body->supportContactCount = 0;
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-        body->solverColorMask = 0;
-    };
     for (const auto *list : {&awakeDynamicBodies, &movingKinematicBodies, &pendingBodyChanges, &supportDeltaBodies})
     {
         for (Rigidbody *body : *list)
         {
-            resetBody(body);
+            resetBodyState(body);
         }
     }
     for (Collider *collider : colliderComponents)
     {
-        resetBody(collider->getAttachedRigidbody());
+        resetBodyState(collider->getAttachedRigidbody());
         collider->physicsManagerIndex = Collider::INVALID_INDEX;
     }
     for (const auto &island : scratch->persistentIslands)
     {
         for (Rigidbody *body : island.bodies)
         {
-            resetBody(body);
+            resetBodyState(body);
         }
     }
     for (Collider *collider : pendingColliderResponses)
@@ -457,21 +453,45 @@ void PhysicsManager::clearPendingPhysicsEvents()
     currentEventStage = 0;
 }
 
+bool PhysicsManager::hasEligibleListener(const Collider *collider) noexcept
+{
+    if (!collider->getIsCallbackEligible())
+    {
+        return false;
+    }
+    const auto *script = collider->getGameObject()->getComponent<ScriptComponent>();
+    return script != nullptr && script->getIsCallbackEligible();
+}
+
+void PhysicsManager::deliverPhysicsEvent(const PhysicsEvent &event, Collider *receiver, Collider *other,
+                                         double timeDelta, std::exception_ptr &error)
+{
+    try
+    {
+        if (event.type == PhysicsEvent::COLLISION_ENTER)
+        {
+            receiver->triggerCollisionEnter(event.collision ? &*event.collision : nullptr, other, timeDelta);
+        }
+        else
+        {
+            receiver->triggerCollisionExit(other, timeDelta);
+        }
+    }
+    catch (...)
+    {
+        if (!error)
+        {
+            error = std::current_exception();
+        }
+    }
+}
+
 void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
 {
     if (pendingPhysicsEvents.empty())
     {
         return;
     }
-
-    const auto hasEligibleListener = [](const Collider *collider) noexcept {
-        if (!collider->getIsCallbackEligible())
-        {
-            return false;
-        }
-        const auto *script = collider->getGameObject()->getComponent<ScriptComponent>();
-        return script != nullptr && script->getIsCallbackEligible();
-    };
 
     auto &sortKeys = scratch->eventSortKeys;
     sortKeys.clear();
@@ -525,28 +545,8 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta)
     for (const auto &entry : sortKeys)
     {
         const PhysicsEvent &event = pendingPhysicsEvents[entry.index];
-        auto deliver = [&](Collider *receiver, Collider *other) {
-            try
-            {
-                if (event.type == PhysicsEvent::COLLISION_ENTER)
-                {
-                    receiver->triggerCollisionEnter(event.collision ? &*event.collision : nullptr, other, timeDelta);
-                }
-                else
-                {
-                    receiver->triggerCollisionExit(other, timeDelta);
-                }
-            }
-            catch (...)
-            {
-                if (!error)
-                {
-                    error = std::current_exception();
-                }
-            }
-        };
-        deliver(event.colliderA, event.colliderB);
-        deliver(event.colliderB, event.colliderA);
+        deliverPhysicsEvent(event, event.colliderA, event.colliderB, timeDelta, error);
+        deliverPhysicsEvent(event, event.colliderB, event.colliderA, timeDelta, error);
     }
     sortKeys.clear();
     clearPendingPhysicsEvents();
@@ -564,4 +564,30 @@ const Eigen::Vector2f &PhysicsManager::getGravityVector() const
 const Eigen::Vector2f &PhysicsManager::getGravityVectorNormalized() const
 {
     return gravityVectorNormalized;
+}
+
+std::optional<platformator::RaycastHit> PhysicsManager::raycast(const Eigen::Vector2f &origin,
+                                                                const Eigen::Vector2f &direction, float maxDistance,
+                                                                uint64_t collisionMask, bool includeTriggers) const
+{
+    platformator::RaycastHit hit;
+    if (!raycast(origin, direction, maxDistance, hit, collisionMask, includeTriggers))
+    {
+        return std::nullopt;
+    }
+    return hit;
+}
+
+bool PhysicsManager::raycast(const Eigen::Vector2f &origin, const Eigen::Vector2f &direction, float maxDistance,
+                             platformator::RaycastHit &outHit, uint64_t collisionMask, bool includeTriggers) const
+{
+    return physics_raycast::raycastClosest(grid, origin, direction, maxDistance, outHit, collisionMask,
+                                           includeTriggers);
+}
+
+std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Vector2f &origin,
+                                                                 const Eigen::Vector2f &direction, float maxDistance,
+                                                                 uint64_t collisionMask, bool includeTriggers) const
+{
+    return physics_raycast::raycastAll(grid, origin, direction, maxDistance, collisionMask, includeTriggers);
 }

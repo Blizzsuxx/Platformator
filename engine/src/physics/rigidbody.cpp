@@ -120,34 +120,31 @@ Rigidbody *Rigidbody::refreshMomentOfInertiaCache()
     return this;
 }
 
-namespace
+bool Rigidbody::wakeOrIgnore(const Eigen::Vector2f &linear)
 {
-bool wakeOrIgnore(Rigidbody &body, const Eigen::Vector2f &linear)
-{
-    if (!body.getIsSleeping())
+    if (!sleeping)
         return false;
     if (linear.squaredNorm() <= WAKE_LINEAR_EPSILON_SQUARED)
         return true;
-    body.wakeUp();
+    wakeUp();
     return false;
 }
 
-bool wakeOrIgnore(Rigidbody &body, float angular)
+bool Rigidbody::wakeOrIgnore(float angular)
 {
-    if (!body.getIsSleeping())
+    if (!sleeping)
         return false;
     if (std::abs(angular) <= WAKE_ANGULAR_EPSILON)
         return true;
-    body.wakeUp();
+    wakeUp();
     return false;
 }
-} // namespace
 
 // Setters
 Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 {
     platformator_detail::finite(velocity, "body.velocity");
-    if (bodyType == BodyType::STATIC || wakeOrIgnore(*this, velocity) || this->velocity == velocity)
+    if (bodyType == BodyType::STATIC || wakeOrIgnore(velocity) || this->velocity == velocity)
     {
         return this;
     }
@@ -162,7 +159,7 @@ Rigidbody *Rigidbody::setVelocity(const Eigen::Vector2f &velocity)
 Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (wakeOrIgnore(*this, force))
+    if (wakeOrIgnore(force))
     {
         return this;
     }
@@ -173,7 +170,7 @@ Rigidbody *Rigidbody::setForce(const Eigen::Vector2f &force)
 Rigidbody *Rigidbody::addForce(const Eigen::Vector2f &force)
 {
     platformator_detail::finite(force, "body.force");
-    if (wakeOrIgnore(*this, force))
+    if (wakeOrIgnore(force))
     {
         return this;
     }
@@ -199,8 +196,7 @@ Rigidbody *Rigidbody::setMass(const float mass)
 Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 {
     platformator_detail::finite(angularVelocity, "body.angularVelocity");
-    if (bodyType == BodyType::STATIC || wakeOrIgnore(*this, angularVelocity) ||
-        this->angularVelocity == angularVelocity)
+    if (bodyType == BodyType::STATIC || wakeOrIgnore(angularVelocity) || this->angularVelocity == angularVelocity)
     {
         return this;
     }
@@ -215,7 +211,7 @@ Rigidbody *Rigidbody::setAngularVelocity(const float angularVelocity)
 Rigidbody *Rigidbody::setTorque(const float torque)
 {
     platformator_detail::finite(torque, "body.torque");
-    if (wakeOrIgnore(*this, torque))
+    if (wakeOrIgnore(torque))
     {
         return this;
     }

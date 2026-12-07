@@ -371,11 +371,6 @@ void SegmentedIntervalList::processProjectionCollisions(
   // Filter out intervals that start after the target's maximum.
   Collider *openMinimaAfterUpper[MAX_CHUNK_SIZE];
   size_t openCount = 0;
-  const auto findOpenMinimum = [&](Collider *other) -> Collider ** {
-    auto *end = openMinimaAfterUpper + openCount;
-    auto *minimum = std::find(openMinimaAfterUpper, end, other);
-    return minimum == end ? nullptr : minimum;
-  };
 
   const size_t chunkSize = upperChunk.getSize();
   for (size_t i = upperIndex + 1; i < chunkSize; ++i) {
@@ -383,7 +378,8 @@ void SegmentedIntervalList::processProjectionCollisions(
     Collider *other = endpoint.proxy->getCollider();
     if (!endpoint.maximum) {
       openMinimaAfterUpper[openCount++] = other;
-    } else if (auto *minimum = findOpenMinimum(other)) {
+    } else if (auto *minimum =
+                   findOpenMinimum(openMinimaAfterUpper, openCount, other)) {
       *minimum = openMinimaAfterUpper[--openCount];
     } else {
       emit(collider, other);
@@ -391,8 +387,18 @@ void SegmentedIntervalList::processProjectionCollisions(
   }
 
   for (Collider *checkpoint : upperChunk.checkpoints) {
-    if (checkpoint != collider && findOpenMinimum(checkpoint) == nullptr) {
+    if (checkpoint != collider &&
+        findOpenMinimum(openMinimaAfterUpper, openCount, checkpoint) ==
+            nullptr) {
       emit(collider, checkpoint);
     }
   }
+}
+
+Collider **SegmentedIntervalList::findOpenMinimum(Collider **begin,
+                                                  size_t count,
+                                                  Collider *other) noexcept {
+  Collider **end = begin + count;
+  Collider **minimum = std::find(begin, end, other);
+  return minimum == end ? nullptr : minimum;
 }

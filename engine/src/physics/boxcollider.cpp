@@ -75,23 +75,7 @@ void BoxCollider::setHeight(const float height)
     notifyShapeChanged();
 }
 
-namespace
-{
-struct RotatedBoxFrame
-{
-    float halfWidth;
-    float halfHeight;
-    float c;
-    float s;
-    float hxX;
-    float hxY;
-    float hyX;
-    float hyY;
-    float extentX;
-    float extentY;
-};
-
-RotatedBoxFrame computeRotatedBoxFrame(const GameObject &object, float width, float height) noexcept
+BoxCollider::RotatedFrame BoxCollider::computeRotatedFrame(const GameObject &object) const noexcept
 {
     const Eigen::Vector2f &scale = object.getScale();
     const float halfWidth = width * scale.x() * 0.5f;
@@ -105,11 +89,10 @@ RotatedBoxFrame computeRotatedBoxFrame(const GameObject &object, float width, fl
     return {halfWidth, halfHeight, c, s, hxX, hxY, hyX, hyY, std::abs(hxX) + std::abs(hyX),
             std::abs(hxY) + std::abs(hyY)};
 }
-} // namespace
 
 GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f &center, float cellSize)
 {
-    const RotatedBoxFrame f = computeRotatedBoxFrame(*getGameObject(), width, height);
+    const RotatedFrame f = computeRotatedFrame(*getGameObject());
     const GridCellRange nextRange = publishTightBounds(center.x() - f.extentX, center.x() + f.extentX,
                                                        center.y() - f.extentY, center.y() + f.extentY, cellSize);
 
@@ -131,6 +114,6 @@ float BoxCollider::computeTightExtent() const noexcept
     {
         return 0.0f;
     }
-    const RotatedBoxFrame f = computeRotatedBoxFrame(*object, width, height);
+    const RotatedFrame f = computeRotatedFrame(*object);
     return 2.0f * std::max(f.extentX, f.extentY);
 }

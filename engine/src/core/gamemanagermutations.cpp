@@ -25,25 +25,26 @@ void GameManager::cancelTransform(GameObject *object)
     membership(dirtyTransforms, object, &GameObject::transformQueueIndex, false);
 }
 
+void GameManager::synchronizeNode(GameObject *node)
+{
+    const Eigen::Vector2f nextPosition =
+        node->parent ? (node->parent->worldPosition + node->position).eval() : node->position;
+    if (node->worldPosition != nextPosition)
+    {
+        node->updateCollider();
+        if (auto *body = node->getComponent<Rigidbody>())
+        {
+            body->wakeUp();
+        }
+        invalidateSpriteVisibility(*node);
+        node->worldPosition = nextPosition;
+    }
+    node->immediateWorldPosition = nextPosition;
+    PLATFORMATOR_WORK_ADD(transformVisits, 1);
+}
+
 void GameManager::synchronizeSubtree(GameObject *object)
 {
-    const auto synchronizeNode = [this](GameObject *node) {
-        const Eigen::Vector2f nextPosition = node->parent ? (node->parent->worldPosition + node->position).eval()
-                                                          : node->position;
-        if (node->worldPosition != nextPosition)
-        {
-            node->updateCollider();
-            if (auto *body = node->getComponent<Rigidbody>())
-            {
-                body->wakeUp();
-            }
-            invalidateSpriteVisibility(*node);
-            node->worldPosition = nextPosition;
-        }
-        node->immediateWorldPosition = nextPosition;
-        PLATFORMATOR_WORK_ADD(transformVisits, 1);
-    };
-
     synchronizeNode(object);
     if (object->children.empty())
     {
@@ -77,6 +78,29 @@ void GameManager::invalidateSpriteVisibility(const GameObject &object) noexcept
         window->invalidateSpriteVisibility();
 }
 
+bool GameManager::hasDirtyAncestor(GameObject *object, uint64_t cleanStamp) noexcept
+{
+    GameObject *ancestor = object->parent;
+    while (ancestor != nullptr)
+    {
+        if (ancestor->transformQueueIndex != SIZE_MAX)
+        {
+            return true;
+        }
+        if (ancestor->transformStamp == cleanStamp)
+        {
+            return false;
+        }
+        ancestor = ancestor->parent;
+    }
+    for (ancestor = object->parent; ancestor != nullptr && ancestor->transformStamp != cleanStamp;
+         ancestor = ancestor->parent)
+    {
+        ancestor->transformStamp = cleanStamp;
+    }
+    return false;
+}
+
 void GameManager::synchronizeTransforms()
 {
     if (dirtyTransforms.empty())
@@ -85,33 +109,11 @@ void GameManager::synchronizeTransforms()
     }
 
     const uint64_t cleanStamp = ++transformStamp;
-    auto hasDirtyAncestor = [cleanStamp](GameObject *object) -> bool {
-        GameObject *ancestor = object->parent;
-        while (ancestor != nullptr)
-        {
-            if (ancestor->transformQueueIndex != SIZE_MAX)
-            {
-                return true;
-            }
-            if (ancestor->transformStamp == cleanStamp)
-            {
-                return false;
-            }
-            ancestor = ancestor->parent;
-        }
-        for (ancestor = object->parent; ancestor != nullptr && ancestor->transformStamp != cleanStamp;
-             ancestor = ancestor->parent)
-        {
-            ancestor->transformStamp = cleanStamp;
-        }
-        return false;
-    };
-
     // Keep transformQueueIndex intact during filtering so ancestor checks see every dirty node.
     // Top-most dirty roots have strictly disjoint subtrees, so every affected node is visited once.
     for (auto *object : dirtyTransforms)
     {
-        if (!hasDirtyAncestor(object))
+        if (!hasDirtyAncestor(object, cleanStamp))
         {
             synchronizeSubtree(object);
         }
@@ -127,13 +129,10 @@ void GameManager::synchronizeTransforms()
 // Mutation Reconciliation, Retirement & Scene Transitions
 // ============================================================================
 
-namespace
-{
-bool wantsSystemRegistration(const Component &component)
+bool GameManager::wantsSystemRegistration(const Component &component)
 {
     const auto *owner = component.getGameObject();
     return !component.isRetired() && owner->getActive() && !owner->isRetired();
-}
 }
 
 void GameManager::queueReconciliation(Component *component)
@@ -189,36 +188,38 @@ bool GameManager::reconcilePhysicsRegistration(Component *component)
     return true;
 }
 
-void GameManager::reconcilePhysicsBeforeStep()
+void GameManager::drainPhysicsReconciliations(std::vector<Component *> &pending)
 {
-    const auto drainPhysics = [this](std::vector<Component *> &pending) {
-        size_t keep = 0;
-        size_t current = 0;
-        try
+    size_t keep = 0;
+    size_t current = 0;
+    try
+    {
+        for (; current < pending.size(); ++current)
         {
-            for (; current < pending.size(); ++current)
+            Component *component = pending[current];
+            if (reconcilePhysicsRegistration(component))
             {
-                Component *component = pending[current];
-                if (reconcilePhysicsRegistration(component))
-                {
-                    PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                    component->reconcileQueued = false;
-                }
-                else
-                {
-                    pending[keep++] = component;
-                }
+                PLATFORMATOR_WORK_ADD(reconciliations, 1);
+                component->reconcileQueued = false;
+            }
+            else
+            {
+                pending[keep++] = component;
             }
         }
-        catch (...)
-        {
-            pending.erase(pending.begin() + keep, pending.begin() + current);
-            throw;
-        }
-        pending.resize(keep);
-    };
-    drainPhysics(reconciliationDrain);
-    drainPhysics(reconciliations);
+    }
+    catch (...)
+    {
+        pending.erase(pending.begin() + keep, pending.begin() + current);
+        throw;
+    }
+    pending.resize(keep);
+}
+
+void GameManager::reconcilePhysicsBeforeStep()
+{
+    drainPhysicsReconciliations(reconciliationDrain);
+    drainPhysicsReconciliations(reconciliations);
 }
 
 void GameManager::retireComponent(Component *component)
@@ -238,6 +239,21 @@ void GameManager::flushIfIdle()
     }
 }
 
+void GameManager::destroyBehavior(Behavior *behavior, std::exception_ptr &error)
+{
+    try
+    {
+        behavior->onDestroy();
+    }
+    catch (...)
+    {
+        if (!error)
+        {
+            error = std::current_exception();
+        }
+    }
+}
+
 void GameManager::runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error)
 {
     if (script->destructionDelivered)
@@ -248,26 +264,13 @@ void GameManager::runDestructionCallbacks(ScriptComponent *script, std::exceptio
     script->lifecycle = ObjectLifecycle::DestroyCallbacks;
     PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
     cancelScriptStart(script);
-    const auto destroy = [&](Behavior *behavior) {
-        try
-        {
-            behavior->onDestroy();
-        }
-        catch (...)
-        {
-            if (!error)
-            {
-                error = std::current_exception();
-            }
-        }
-    };
     for (auto *behavior : script->behaviors)
     {
-        destroy(behavior);
+        destroyBehavior(behavior, error);
     }
     for (auto *behavior : script->pendingBehaviors)
     {
-        destroy(behavior);
+        destroyBehavior(behavior, error);
     }
 }
 
@@ -351,13 +354,10 @@ void GameManager::reconcilePending(std::exception_ptr &error, bool flushGrid)
              (flushGrid ? physicsManager->hasPendingColliderOperations() : physicsManager->hasPendingRetirements()));
 }
 
-namespace
-{
 template <typename Fn>
-void forEachRetiredObject(const std::vector<GameObject *> &queued, const std::vector<GameObject *> *extraObjects,
-                          Fn &&fn)
+void GameManager::forEachRetiredObject(const std::vector<GameObject *> *extraObjects, Fn &&fn) const
 {
-    for (auto *object : queued)
+    for (auto *object : gameObjectsToDelete)
         fn(object);
     if (extraObjects != nullptr)
     {
@@ -365,7 +365,6 @@ void forEachRetiredObject(const std::vector<GameObject *> &queued, const std::ve
             fn(object);
     }
 }
-} // namespace
 
 void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &error,
                                                         const std::vector<GameObject *> *extraObjects)
@@ -375,7 +374,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
     });
     if (!anyScripts)
     {
-        forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](const GameObject *object) {
+        forEachRetiredObject(extraObjects, [&](const GameObject *object) {
             anyScripts |= object->components[ComponentType::SCRIPT] != nullptr;
         });
     }
@@ -387,7 +386,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
     // Move the whole batch into the callback phase before invoking any script.
     for (auto *component : retiredComponents)
         component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-    forEachRetiredObject(gameObjectsToDelete, extraObjects, [](GameObject *object) {
+    forEachRetiredObject(extraObjects, [](GameObject *object) {
         object->lifecycle = ObjectLifecycle::DestroyCallbacks;
         for (auto *component : object->components)
         {
@@ -401,20 +400,21 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
         if (component->getType() == ComponentType::SCRIPT)
             runDestructionCallbacks(static_cast<ScriptComponent *>(component), error);
     }
-    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
+    forEachRetiredObject(extraObjects, [&](GameObject *object) {
         if (auto *script = object->getComponent<ScriptComponent>())
             runDestructionCallbacks(script, error);
     });
 }
 
+void GameManager::detachAndEraseComponent(Component *component)
+{
+    if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+        physicsManager->detachBodyFromPersistentIsland(static_cast<Rigidbody *>(component));
+    registry.erase(*component);
+}
+
 void GameManager::deleteRetiredEntities(const std::vector<GameObject *> *extraObjects)
 {
-    const auto detachAndEraseComponent = [this](Component *component) {
-        if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
-            physicsManager->detachBodyFromPersistentIsland(static_cast<Rigidbody *>(component));
-        registry.erase(*component);
-    };
-
     for (auto *component : retiredComponents)
     {
         detachAndEraseComponent(component);
@@ -422,7 +422,7 @@ void GameManager::deleteRetiredEntities(const std::vector<GameObject *> *extraOb
     }
     retiredComponents.clear();
 
-    forEachRetiredObject(gameObjectsToDelete, extraObjects, [&](GameObject *object) {
+    forEachRetiredObject(extraObjects, [&](GameObject *object) {
         for (auto *component : object->components)
         {
             if (component)

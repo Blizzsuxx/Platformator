@@ -8,11 +8,8 @@
 #include "physics/physicssolvertypes.h"
 #include "physics/solvercontactmath.h"
 
-namespace
-{
-inline void applyLinearImpulsePair(platformator_detail::SolverBodyState &bodyA,
-                                   platformator_detail::SolverBodyState &bodyB, float impX, float impY, float wA,
-                                   float wB) noexcept
+void PhysicsManager::applyLinearImpulsePair(SolverBodyState &bodyA, SolverBodyState &bodyB, float impX, float impY,
+                                            float wA, float wB) noexcept
 {
     if (bodyA.inverseMass != 0.0f || bodyA.inverseMomentOfInertia != 0.0f)
     {
@@ -27,7 +24,6 @@ inline void applyLinearImpulsePair(platformator_detail::SolverBodyState &bodyA,
         bodyB.w = wB;
     }
 }
-} // namespace
 
 // ============================================================================
 // Scalar Single-Island Soft-Step Solver

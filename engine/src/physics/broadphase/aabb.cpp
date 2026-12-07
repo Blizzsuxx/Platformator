@@ -47,7 +47,6 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
   BatchScratch localScratch;
   BatchScratch &work = scratch != nullptr ? *scratch : localScratch;
   auto &added = work.added;
-  auto &batchEndpoints = work.batchEndpoints;
 
   added.clear();
   added.reserve(colliders.size());
@@ -60,29 +59,28 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
   if (added.empty())
     return;
 
-  const auto sortAndLoad = [&](SegmentedIntervalList &list, bool isX) {
-    const size_t endpointCount = added.size() * 2;
-    batchEndpoints.clear();
-    batchEndpoints.reserve(endpointCount);
-    for (ColliderBinding *binding : added) {
-      const Collider *collider = binding->getCollider();
-      const uint32_t slot = collider->getHandle().slot;
-      auto &axis = isX ? binding->xBinding : binding->yBinding;
-      const float minCoord =
-          isX ? collider->getFatMinX() : collider->getFatMinY();
-      const float maxCoord =
-          isX ? collider->getFatMaxX() : collider->getFatMaxY();
-      batchEndpoints.push_back(
-          {{&axis.minProxy, minCoord, false}, slot, collider});
-      batchEndpoints.push_back(
-          {{&axis.maxProxy, maxCoord, true}, slot, collider});
-    }
-    std::sort(batchEndpoints.begin(), batchEndpoints.end());
-    list.addBulkEmpty(batchEndpoints, work.active);
-  };
+  sortAndLoadAxis(intervalListX, true, work);
+  sortAndLoadAxis(intervalListY, false, work);
+}
 
-  sortAndLoad(intervalListX, true);
-  sortAndLoad(intervalListY, false);
+void AABB::sortAndLoadAxis(SegmentedIntervalList &list, bool isX,
+                           BatchScratch &work) {
+  auto &batchEndpoints = work.batchEndpoints;
+  batchEndpoints.clear();
+  batchEndpoints.reserve(work.added.size() * 2);
+  for (ColliderBinding *binding : work.added) {
+    const Collider *collider = binding->getCollider();
+    const uint32_t slot = collider->getHandle().slot;
+    auto &axis = isX ? binding->xBinding : binding->yBinding;
+    const float minCoord = isX ? collider->getFatMinX() : collider->getFatMinY();
+    const float maxCoord = isX ? collider->getFatMaxX() : collider->getFatMaxY();
+    batchEndpoints.push_back(
+        {{&axis.minProxy, minCoord, false}, slot, collider});
+    batchEndpoints.push_back(
+        {{&axis.maxProxy, maxCoord, true}, slot, collider});
+  }
+  std::sort(batchEndpoints.begin(), batchEndpoints.end());
+  list.addBulkEmpty(batchEndpoints, work.active);
 }
 
 void AABB::beginDeltaBatch() {

@@ -1,7 +1,8 @@
-#include "physics/physicsmanager.h"
+#include "physics/physicsraycast.h"
 
 #include "benchmark/workprobe.h"
 #include "core/flatset.h"
+#include "physics/broadphase/grid.h"
 #include "platformator/boxcollider.h"
 #include "platformator/circlecollider.h"
 
@@ -13,6 +14,8 @@
 #include <limits>
 #include <stdexcept>
 
+namespace physics_raycast
+{
 namespace
 {
 // ============================================================================
@@ -582,7 +585,7 @@ struct SeenMultiCellSet
 
 template <typename HitVisitor>
 void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2d &dir, float maxDistance,
-                  const double &limit, uint64_t collisionMask, bool includeTriggers, const HitVisitor &onHit)
+                  const double &limit, uint64_t collisionMask, bool includeTriggers, HitVisitor &&onHit)
 {
     platformator::RaycastHit candidate;
     SeenMultiCellSet seenMultiCell;
@@ -624,7 +627,7 @@ void visitRayHits(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::
     });
 }
 
-constexpr auto rayHitLess = [](const platformator::RaycastHit &left, const platformator::RaycastHit &right)
+bool rayHitLess(const platformator::RaycastHit &left, const platformator::RaycastHit &right) noexcept
 {
     if (left.distance != right.distance)
     {
@@ -643,31 +646,17 @@ constexpr auto rayHitLess = [](const platformator::RaycastHit &left, const platf
         return leftHandle < rightHandle;
     }
     return left.collider < right.collider;
-};
-} // namespace
-
-std::optional<platformator::RaycastHit> PhysicsManager::raycast(const Eigen::Vector2f &origin,
-                                                                const Eigen::Vector2f &direction, float maxDistance,
-                                                                uint64_t collisionMask, bool includeTriggers) const
-{
-    platformator::RaycastHit hit;
-    if (!raycast(origin, direction, maxDistance, hit, collisionMask, includeTriggers))
-    {
-        return std::nullopt;
-    }
-    return hit;
 }
 
-bool PhysicsManager::raycast(const Eigen::Vector2f &origin, const Eigen::Vector2f &direction, float maxDistance,
-                             platformator::RaycastHit &outHit, uint64_t collisionMask, bool includeTriggers) const
+struct ClosestRayHitCollector
 {
-    const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
-
+    float maxDistance;
+    double limit;
     bool hasHit = false;
-    double limit = static_cast<double>(maxDistance);
     platformator::RaycastHit best;
 
-    const auto keepClosest = [&](const platformator::RaycastHit &candidate) {
+    void operator()(const platformator::RaycastHit &candidate) noexcept
+    {
         if (hasHit && !rayHitLess(candidate, best))
         {
             return;
@@ -678,19 +667,26 @@ bool PhysicsManager::raycast(const Eigen::Vector2f &origin, const Eigen::Vector2
         const float nextDistance = std::nextafter(best.distance, std::numeric_limits<float>::infinity());
         const double roundingLimit = 0.5 * (static_cast<double>(best.distance) + static_cast<double>(nextDistance));
         limit = std::min(static_cast<double>(maxDistance), roundingLimit);
-    };
-    visitRayHits(grid, origin, dir, maxDistance, limit, collisionMask, includeTriggers, keepClosest);
-
-    if (hasHit)
-    {
-        outHit = best;
     }
-    return hasHit;
+};
+} // namespace
+
+bool raycastClosest(const Grid &grid, const Eigen::Vector2f &origin, const Eigen::Vector2f &direction,
+                    float maxDistance, platformator::RaycastHit &outHit, uint64_t collisionMask, bool includeTriggers)
+{
+    const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
+    ClosestRayHitCollector collector{maxDistance, static_cast<double>(maxDistance)};
+    visitRayHits(grid, origin, dir, maxDistance, collector.limit, collisionMask, includeTriggers, collector);
+    if (collector.hasHit)
+    {
+        outHit = collector.best;
+    }
+    return collector.hasHit;
 }
 
-std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Vector2f &origin,
-                                                                 const Eigen::Vector2f &direction, float maxDistance,
-                                                                 uint64_t collisionMask, bool includeTriggers) const
+std::vector<platformator::RaycastHit> raycastAll(const Grid &grid, const Eigen::Vector2f &origin,
+                                                 const Eigen::Vector2f &direction, float maxDistance,
+                                                 uint64_t collisionMask, bool includeTriggers)
 {
     const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
 
@@ -705,3 +701,4 @@ std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Ve
            }) == hits.end());
     return hits;
 }
+} // namespace physics_raycast

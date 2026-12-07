@@ -13,6 +13,15 @@ struct PairDelta
     Collider *colliderA;
     Collider *colliderB;
     int delta;
+
+    bool operator<(const PairDelta &other) const noexcept
+    {
+        if (sortKey != other.sortKey)
+            return sortKey < other.sortKey;
+        if (colliderA != other.colliderA)
+            return colliderA < other.colliderA;
+        return colliderB < other.colliderB;
+    }
 };
 
 struct PairDeltaCollector
@@ -125,6 +134,9 @@ class Grid
     // Deferred flush pipeline stages
     void flushPendingWork();
     size_t preparePendingColliders(bool hasWorkers);
+    void preparePendingRange(size_t start, size_t end, float activeCellSize,
+                             std::vector<StructuralWorkItem> &structuralOut) const;
+    void runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCount);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCells();
     void maybeResizeGrid();
@@ -161,6 +173,9 @@ class Grid
             }
         });
     }
+    void queueColliderCellAdd(Collider *collider, const GridCellKey &key, GridCell **cached, uint8_t &cachedCount,
+                              bool canCache);
+    static void resetColliderState(Collider *collider) noexcept;
     void addColliderInternal(Collider *collider, const GridCellRange &range);
     void syncColliderInternal(Collider *collider, const GridCellRange &newRange);
     void removeColliderInternal(Collider *collider);
@@ -169,6 +184,7 @@ class Grid
                               uint8_t cachedCount) noexcept;
 
     // Pair tracking & narrow-phase queueing
+    static bool pairNeedsNarrowPhaseCheck(const ColliderPair *pair) noexcept;
     void queuePairsForCollider(Collider *collider);
     const std::vector<ColliderPair *> *getTouchingPairs(Collider *collider) const;
     void recordPairDelta(Collider *colliderA, Collider *colliderB, int delta);

@@ -25,13 +25,10 @@ bool PhysicsManager::hasWakeMotion(const Rigidbody *other) noexcept
            other->getTorque() != 0.0f || (other->getGravity() && !other->hasSupportContact());
 }
 
-namespace
-{
-bool hasSleepingBody(const Rigidbody *rbA, const Rigidbody *rbB) noexcept
+bool PhysicsManager::hasSleepingBody(const Rigidbody *rbA, const Rigidbody *rbB) noexcept
 {
     return (rbA != nullptr && rbA->getIsSleeping()) || (rbB != nullptr && rbB->getIsSleeping());
 }
-} // namespace
 
 // ============================================================================
 // Persistent Island Lifecycle & Color-Graph Management
@@ -328,6 +325,17 @@ void PhysicsManager::removeContactFromPersistentIsland(ColliderPair *pair)
     }
 }
 
+int32_t PhysicsManager::ensurePersistentIsland(Rigidbody *body)
+{
+    if (body->solverIslandId == ColliderPair::INVALID_ISLAND_ID)
+    {
+        const int32_t id = acquirePersistentIsland();
+        addBodyToPersistentIsland(scratch->persistentIslands[static_cast<size_t>(id)], body);
+        return id;
+    }
+    return body->solverIslandId;
+}
+
 void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solve,
                                                    Collision::CollisionType response, Rigidbody *rbA, Rigidbody *rbB)
 {
@@ -383,16 +391,6 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
         removeContactFromPersistentIsland(pair);
     }
 
-    const auto ensureIsland = [&](Rigidbody *body) -> int32_t {
-        if (body->solverIslandId == ColliderPair::INVALID_ISLAND_ID)
-        {
-            const int32_t id = acquirePersistentIsland();
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(id)], body);
-            return id;
-        }
-        return body->solverIslandId;
-    };
-
     int32_t targetId = ColliderPair::INVALID_ISLAND_ID;
     if (dynA && dynB)
     {
@@ -409,13 +407,13 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
         }
         else
         {
-            targetId = ensureIsland(rbA);
+            targetId = ensurePersistentIsland(rbA);
             addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbB);
         }
     }
     else
     {
-        targetId = ensureIsland(dynA ? rbA : rbB);
+        targetId = ensurePersistentIsland(dynA ? rbA : rbB);
     }
 
     PersistentIsland &island = persistentIslands[static_cast<size_t>(targetId)];
@@ -698,18 +696,20 @@ void PhysicsManager::splitDirtyIslands()
     dirtySplitIslandIds.resize(keepCount);
 }
 
+void PhysicsManager::enqueueWakeBody(Rigidbody *body)
+{
+    if (body != nullptr && body->getBodyType() == BodyType::DYNAMIC && body->getIsSleeping())
+    {
+        body->wakeUp();
+        scratch->wakeQueue.push_back(body);
+    }
+}
+
 void PhysicsManager::wakePersistentIslandEndpoints()
 {
     auto &persistentIslands = scratch->persistentIslands;
     auto &wakeQueue = scratch->wakeQueue;
     wakeQueue.clear();
-    const auto enqueueWake = [&](Rigidbody *body) {
-        if (body != nullptr && body->getBodyType() == BodyType::DYNAMIC && body->getIsSleeping())
-        {
-            body->wakeUp();
-            wakeQueue.push_back(body);
-        }
-    };
 
     for (int32_t islandId : activeIslandIds)
     {
@@ -732,11 +732,11 @@ void PhysicsManager::wakePersistentIslandEndpoints()
             }
             if (rbA->getIsSleeping() && hasWakeMotion(rbB))
             {
-                enqueueWake(rbA);
+                enqueueWakeBody(rbA);
             }
             if (rbB->getIsSleeping() && hasWakeMotion(rbA))
             {
-                enqueueWake(rbB);
+                enqueueWakeBody(rbB);
             }
             stillHasSleeping |= rbA->getIsSleeping() || rbB->getIsSleeping();
         }
@@ -767,7 +767,7 @@ void PhysicsManager::wakePersistentIslandEndpoints()
                 continue;
             }
             const Collider *otherCollider = pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-            enqueueWake(otherCollider->getAttachedRigidbody());
+            enqueueWakeBody(otherCollider->getAttachedRigidbody());
         }
     }
 }

@@ -14,23 +14,23 @@
 #include "platformator/rigidbody.h"
 #include "platformator/scriptcomponent.h"
 
-namespace
+int Collider::computeCellIndex(float projection, float cellSize)
 {
-GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY, float cellSize)
-{
-    const auto cellIndex = [cellSize](float projection) {
-        const double index = std::floor(projection / static_cast<double>(cellSize));
-        // GridCellRange reserves both integer limits and steps past inclusive endpoints.
-        if (!(index > std::numeric_limits<int>::min() && index < std::numeric_limits<int>::max()))
-            throw std::out_of_range("Collider projection is outside the supported grid range");
-        return static_cast<int>(index);
-    };
-
-    return GridCellRange(cellIndex(minX), cellIndex(maxX), cellIndex(minY), cellIndex(maxY));
+    const double index = std::floor(projection / static_cast<double>(cellSize));
+    // GridCellRange reserves both integer limits and steps past inclusive endpoints.
+    if (!(index > std::numeric_limits<int>::min() && index < std::numeric_limits<int>::max()))
+        throw std::out_of_range("Collider projection is outside the supported grid range");
+    return static_cast<int>(index);
 }
 
-Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen::Vector2f &basePosition,
-                                           const Eigen::Vector2f &offset) noexcept
+GridCellRange Collider::computeGridCellRange(float minX, float maxX, float minY, float maxY, float cellSize)
+{
+    return GridCellRange(computeCellIndex(minX, cellSize), computeCellIndex(maxX, cellSize),
+                         computeCellIndex(minY, cellSize), computeCellIndex(maxY, cellSize));
+}
+
+Eigen::Vector2f Collider::computeOffsetWorldPosition(const GameObject *object,
+                                                     const Eigen::Vector2f &basePosition) const noexcept
 {
     if (offset.x() == 0.0f && offset.y() == 0.0f)
     {
@@ -40,7 +40,6 @@ Eigen::Vector2f computeOffsetWorldPosition(const GameObject *object, const Eigen
     const float s = object->getSinRotation();
     return basePosition + Eigen::Vector2f(offset.x() * c - offset.y() * s, offset.x() * s + offset.y() * c);
 }
-} // namespace
 
 Collider::Collider(GameObject *gameObject, ComponentType type, ColliderType colliderType)
     : Component(gameObject, type), physicsManagerIndex(INVALID_INDEX),
@@ -99,7 +98,7 @@ Eigen::Vector2f Collider::getWorldPosition() const
     {
         return offset;
     }
-    return computeOffsetWorldPosition(gameObject, gameObject->getPosition(), offset);
+    return computeOffsetWorldPosition(gameObject, gameObject->getPosition());
 }
 
 void Collider::setIsTrigger(const bool isTrigger)
@@ -137,7 +136,7 @@ GridCellRange Collider::prepareSyncFromCache(float cellSize)
     {
         return gridCellRange;
     }
-    const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition, offset);
+    const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition);
     if (!nextCachedPos.allFinite())
     {
         throw std::out_of_range("Collider world position must be finite");

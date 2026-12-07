@@ -5,22 +5,22 @@
 #include <stdexcept>
 
 namespace fs = std::filesystem;
-namespace
-{
-std::string normalizeSeparators(std::string path)
+
+std::string PathManager::normalizeSeparators(std::string path)
 {
     std::replace(path.begin(), path.end(), '\\', '/');
     return path;
 }
-bool isLogicalAssetPath(const fs::path &path)
+
+bool PathManager::isLogicalAssetPath(const fs::path &path)
 {
     return !path.empty() && *path.begin() == "assets";
 }
-bool isPathBeneathRoot(const fs::path &root, const fs::path &path)
+
+bool PathManager::isPathBeneathRoot(const fs::path &root, const fs::path &path)
 {
     return std::mismatch(root.begin(), root.end(), path.begin(), path.end()).first == root.end();
 }
-} // namespace
 
 PathManager::PathManager(const std::string &configuredRoot) : startupBase(fs::current_path())
 {

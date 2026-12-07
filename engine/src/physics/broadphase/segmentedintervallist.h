@@ -115,6 +115,8 @@ private:
 
   void repairProjection(platformator_detail::ProjectionProxy &proxy, float pos,
                         bool moveRight);
+  static Collider **findOpenMinimum(Collider **begin, size_t count,
+                                    Collider *other) noexcept;
   void swap(LocalSortArray *leftChunk, size_t leftIndex,
             LocalSortArray *rightChunk, size_t rightIndex);
 

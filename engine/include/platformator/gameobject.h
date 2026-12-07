@@ -188,6 +188,9 @@ class GameObject : public BaseObject
     bool active;
 
     void validateMutation() const;
+    static void stageChildPositions(const GameObject &node, const Eigen::Vector2f &world,
+                                    std::vector<std::pair<GameObject *, Eigen::Vector2f>> &descendants);
+    void publishWorldPosition(const Eigen::Vector2f &world, bool staged) noexcept;
     GameObject *applyLocalPosition(const Eigen::Vector2f &localPosition);
     void detachFromParent();
     void updateCollider();

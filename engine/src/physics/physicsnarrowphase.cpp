@@ -105,6 +105,21 @@ void PhysicsManager::emitNarrowPhaseDebugDraw() const
 #endif
 }
 
+template <typename OnTransition>
+void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair *> &pendingPairs, size_t start, size_t end,
+                                             bool noPendingBodyChanges, OnTransition &&onTransition)
+{
+    for (size_t i = start; i < end; ++i)
+    {
+        ColliderPair *pair = pendingPairs[i];
+        const bool hadContact = processNarrowPhasePair(pair);
+        if (needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges))
+        {
+            onTransition(pair, hadContact);
+        }
+    }
+}
+
 void PhysicsManager::narrowPhase()
 {
     PLATFORMATOR_BENCH_SCOPE(NarrowPhase);
@@ -112,23 +127,13 @@ void PhysicsManager::narrowPhase()
     const auto &pendingPairs = *grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();
     const bool noPendingBodyChanges = pendingBodyChanges.empty();
-    const auto processRange = [&](size_t start, size_t end, auto &&onTransition) {
-        for (size_t i = start; i < end; ++i)
-        {
-            ColliderPair *pair = pendingPairs[i];
-            const bool hadContact = processNarrowPhasePair(pair);
-            if (needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges))
-            {
-                onTransition(pair, hadContact);
-            }
-        }
-    };
 
     if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers())
     {
-        processRange(0, pairCount, [&](ColliderPair *pair, bool hadContact) {
-            applyNarrowPhaseTransition(pair, hadContact);
-        });
+        processNarrowPhaseRange(pendingPairs, 0, pairCount, noPendingBodyChanges,
+                                [this](ColliderPair *pair, bool hadContact) {
+                                    applyNarrowPhaseTransition(pair, hadContact);
+                                });
     }
     else
     {
@@ -142,9 +147,10 @@ void PhysicsManager::narrowPhase()
             auto &transitions = narrowScratch.transitionChunks[chunkIdx];
             transitions.clear();
             const auto [start, end] = platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
-            processRange(start, end, [&](ColliderPair *pair, bool hadContact) {
-                transitions.push_back(platformator_detail::NarrowPhaseTransition{pair, hadContact});
-            });
+            processNarrowPhaseRange(pendingPairs, start, end, noPendingBodyChanges,
+                                    [&](ColliderPair *pair, bool hadContact) {
+                                        transitions.push_back(platformator_detail::NarrowPhaseTransition{pair, hadContact});
+                                    });
         });
 
         for (size_t c = 0; c < chunkCount; ++c)

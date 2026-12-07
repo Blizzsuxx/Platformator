@@ -24,5 +24,9 @@ class PathManager
     ResolvedAssetPath resolveAssetPath(const std::string &rawPath) const;
 
   private:
+    static std::string normalizeSeparators(std::string path);
+    static bool isLogicalAssetPath(const std::filesystem::path &path);
+    static bool isPathBeneathRoot(const std::filesystem::path &root, const std::filesystem::path &path);
+
     std::filesystem::path root, startupBase;
 };

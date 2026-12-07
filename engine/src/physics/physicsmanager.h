@@ -6,11 +6,14 @@
 #include "platformator/collision.h"
 #include "platformator/collisiontypes.h"
 #include "platformator/rigidbody.h"
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <memory>
+#include <oneapi/tbb/task_group.h>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -258,13 +261,25 @@ private:
     // ------------------------------------------------------------------------
     // Narrow-Phase, Support & Body Participation
     // ------------------------------------------------------------------------
+    enum MovedBodyFlags : uint8_t
+    {
+        MOVED_TRANSLATED = Rigidbody::INTEGRATE_TRANSLATED,
+        MOVED_ROTATED = Rigidbody::INTEGRATE_ROTATED,
+        MOVED_FAST_ROOT_LEAF = 1u << 2,
+        MOVED_NEED_PUBLISH = 1u << 3,
+    };
+
     void broadPhase();
     void narrowPhase();
+    template <typename OnTransition>
+    void processNarrowPhaseRange(const std::vector<ColliderPair *> &pendingPairs, size_t start, size_t end,
+                                 bool noPendingBodyChanges, OnTransition &&onTransition);
     bool processNarrowPhasePair(ColliderPair *pair);
     bool needsNarrowPhaseTransition(const ColliderPair *pair, bool hadContact,
                                     bool noPendingBodyChanges) const noexcept;
     void applyNarrowPhaseTransition(ColliderPair *pair, bool hadContact);
     void emitNarrowPhaseDebugDraw() const;
+    static bool isLiveContact(const ColliderPair *pair) noexcept;
     void refreshContactParticipation(ColliderPair *pair);
     void refreshSolverParticipation(ColliderPair *pair, bool live);
     void removePair(ColliderPair *pair);
@@ -279,13 +294,23 @@ private:
     void reconcileBodyParticipation(Rigidbody *body);
     void reconcileChangedBodies();
 
+    uint8_t integrateAndClassifyBody(Rigidbody *body, bool isDynamic, double timeDelta, bool hasSolverDeltas,
+                                     Collider *&outFastCollider) const;
+    void finishMovedBody(Rigidbody *body, uint8_t flags, Collider *fastCollider, GameManager &manager,
+                         bool &checkSpriteMovement);
+    static void resetBodyState(Rigidbody *body) noexcept;
+    static bool hasEligibleListener(const Collider *collider) noexcept;
+    static void deliverPhysicsEvent(const PhysicsEvent &event, Collider *receiver, Collider *other, double timeDelta,
+                                    std::exception_ptr &error);
     void commitMovedBodies(double timeDelta);
     void updateSleepingStates(double timeDelta);
 
     // ------------------------------------------------------------------------
     // Persistent Island & Color-Graph Management
     // ------------------------------------------------------------------------
+    static bool hasSleepingBody(const Rigidbody *rbA, const Rigidbody *rbB) noexcept;
     int32_t acquirePersistentIsland();
+    int32_t ensurePersistentIsland(Rigidbody *body);
     void recyclePersistentIsland(int32_t islandId);
     void setPersistentIslandActive(PersistentIsland &island, bool active);
     void queuePersistentIslandSplit(PersistentIsland &island);
@@ -299,6 +324,7 @@ private:
     void partitionIslandByComponents(int32_t islandId, int32_t componentCount);
     void splitPersistentIsland(int32_t islandId);
     void splitDirtyIslands();
+    void enqueueWakeBody(Rigidbody *body);
     void wakePersistentIslandEndpoints();
     static void clearIslandColorGraph(PersistentIsland &island);
     static void insertContactIntoColorGraph(IslandColorGraph &graph, ColliderPair *pair);
@@ -308,6 +334,8 @@ private:
     // ------------------------------------------------------------------------
     // Sleeping Evaluation
     // ------------------------------------------------------------------------
+    static bool isBodyQuiet(const Rigidbody *body) noexcept;
+    static void advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &toSleep);
     static size_t evaluateIslandSleep(const PersistentIsland &island, double timeDelta, bool hasMovingKinematics,
                                       SleepScratch &scratch, std::vector<Rigidbody *> &toSleep);
     static bool hasWakeMotion(const Rigidbody *body) noexcept;
@@ -327,16 +355,42 @@ private:
     static void integrateSolverPositions(SolverBodyState *states, size_t begin, size_t end, float h) noexcept;
     uint32_t mapSolverBody(const PersistentIsland &island, platformator_detail::SolverBodyBuffers &buffers,
                            Rigidbody *body, size_t bodyOffset, bool withPrep, bool allowKinematic = true);
+    static void markSolverBodyTouched(uint8_t *touchedData, uint32_t slot) noexcept;
+    static uint32_t lookupAwakeDynamicBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
+                                               const uint32_t *islandLocalIndices) noexcept;
+    void emitColoredWideOrTailBatch(const SolverPreStepJob *batch, size_t count, const SoftStepParams &params,
+                                    std::vector<platformator_solver_simd::WideConstraint8> &wideOut,
+                                    std::vector<platformator_solver_simd::WideConstraint8Cold> &coldOut,
+                                    std::vector<SolverConstraint> &tailOut, size_t &wideCount, bool &localRestitution);
+    void packColoredWideBucket(const PersistentIsland &island, uint8_t color, const SoftStepParams &params,
+                               std::atomic<bool> &allMapped, std::atomic<uint32_t> &restitutionColorMask,
+                               uint8_t *touchedData);
+    void storeColoredWideBucket(uint8_t color);
+    template <typename Fn>
+    static void runColoredActiveBuckets(const uint8_t *activeColors, size_t activeColorCount, bool allowParallel,
+                                        tbb::task_group_context &context, Fn &&fn);
+    template <typename WideRangeFn, typename ScalarFn>
+    void runColoredWidePass(const uint8_t *activeColors, size_t activeColorCount, uint32_t colorFilterMask,
+                            bool allowParallel, tbb::task_group_context &context, WideRangeFn &&wideRangeFn,
+                            ScalarFn &&scalarFn);
+    template <typename ScalarFn>
+    void runColoredScalarPass(const size_t *colorBegin, const size_t *colorEnd, bool allowParallel,
+                              bool parallelBuckets, tbb::task_group_context &context, ScalarFn &&fn);
     bool solveColoredIslandWideAVX2(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
     bool solveColoredIslandScalar(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel,
                                   bool hasMovingKinematic);
     bool solveColoredIsland(PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
 
+    static void packWideContactPoint(platformator_solver_simd::WideConstraint8 &wide, size_t lane, size_t pointIndex,
+                                     const ClipPointWithData &cp, uint32_t idxA, uint32_t idxB, float posAx,
+                                     float posAy, float posBx, float posBy, float nX, float nY) noexcept;
     static bool packWideContactLane(platformator_solver_simd::WideConstraint8 &wide,
                                     platformator_solver_simd::WideConstraint8Cold &cold, size_t lane,
                                     Collision *collision, const Rigidbody *rbA, const Rigidbody *rbB, uint32_t idxA,
                                     uint32_t idxB, const SolverBodyState *bodies, const SolverBodyForce *bodyForces,
                                     const BodyPrepCache *bodyPrep, const SoftStepParams &params) noexcept;
+    static void applyLinearImpulsePair(SolverBodyState &bodyA, SolverBodyState &bodyB, float impX, float impY,
+                                       float wA, float wB) noexcept;
     static bool prepareSolverConstraint(const SolverPreStepJob &job, const SolverBodyState *bodies,
                                         const SolverBodyForce *bodyForces, const SoftStepParams &params,
                                         SolverConstraint &outConstraint) noexcept;

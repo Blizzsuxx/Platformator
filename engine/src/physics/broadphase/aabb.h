@@ -106,6 +106,7 @@ class AABB
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
     // Grid queues only existing bindings for removal, at most once per collider.
+    static void sortAndLoadAxis(SegmentedIntervalList &list, bool isX, BatchScratch &work);
     void removeBatch(const std::vector<Collider *> &colliders);
     void addBinding(ColliderBinding &binding);
     void removeBinding(ColliderBinding &binding);

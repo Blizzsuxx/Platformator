@@ -21,27 +21,6 @@
 #include "platformator/sprite.h"
 #include "scene/referenceresolver.h"
 
-namespace
-{
-struct ClearAdvanceRequest
-{
-    SDLWindow &window;
-    ~ClearAdvanceRequest() { window.clearAdvanceFrameRequest(); }
-};
-
-template <typename MemberFn>
-void dispatchScriptUpdate(const std::vector<ScriptComponent *> &scripts, MemberFn fn, double timeDelta)
-{
-    for (ScriptComponent *scriptComponent : scripts)
-    {
-        if (scriptComponent->canDispatch())
-        {
-            (scriptComponent->*fn)(timeDelta);
-        }
-    }
-}
-} // namespace
-
 GameManager::GameManager(const WindowSettings &windowSettings, const DebugSettings &debugSettings)
     : window(std::make_unique<SDLWindow>(windowSettings, debugSettings)),
       audioManager(std::make_unique<AudioManager>(windowSettings.headless)),
@@ -106,10 +85,17 @@ void GameManager::registerGameObject(GameObject &object)
 GameObject *GameManager::createGameObject()
 {
     assertCanMutate();
-    auto cleanup = [](GameObject *object) { delete object; };
-    std::unique_ptr<GameObject, decltype(cleanup)> gameObject(new GameObject(), cleanup);
-    registerGameObject(*gameObject);
-    return gameObject.release();
+    GameObject *gameObject = new GameObject();
+    try
+    {
+        registerGameObject(*gameObject);
+    }
+    catch (...)
+    {
+        delete gameObject;
+        throw;
+    }
+    return gameObject;
 }
 
 void GameManager::destroyGameObject(GameObject *gameObject)
@@ -143,6 +129,18 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree
     }
 }
 
+void GameManager::retireGameObjectNode(GameObject *node)
+{
+    if (node->getParent() != nullptr)
+    {
+        node->detachFromParent();
+    }
+    membership(gameObjects, node, &GameObject::gameManagerIteratorIndex, false);
+    cancelTransform(node);
+    idToObjectMap.erase(node->getId());
+    startDeletingGameObject(node);
+}
+
 void GameManager::removeGameObject(GameObject *gameObject)
 {
     if (!gameObject->getIsRegisteredInGameManager())
@@ -150,20 +148,9 @@ void GameManager::removeGameObject(GameObject *gameObject)
         return;
     }
 
-    const auto retireNode = [&](GameObject *node) {
-        if (node->getParent() != nullptr)
-        {
-            node->detachFromParent();
-        }
-        membership(gameObjects, node, &GameObject::gameManagerIteratorIndex, false);
-        cancelTransform(node);
-        idToObjectMap.erase(node->getId());
-        startDeletingGameObject(node);
-    };
-
     if (gameObject->getChildren().empty())
     {
-        retireNode(gameObject);
+        retireGameObjectNode(gameObject);
         return;
     }
 
@@ -189,7 +176,7 @@ void GameManager::removeGameObject(GameObject *gameObject)
     // Reverse pre-order detaches and retires every descendant before its parent.
     for (auto it = destroySubtree.rbegin(); it != destroySubtree.rend(); ++it)
     {
-        retireNode(*it);
+        retireGameObjectNode(*it);
     }
     destroySubtree.clear();
 }
@@ -285,6 +272,19 @@ void GameManager::assignFileId(BaseObject &object)
 // Simulation Loop & Frame Stepping
 // ============================================================================
 
+void GameManager::runPhysicsStep(double timeDelta)
+{
+    PLATFORMATOR_BENCH_SCOPE(Physics);
+    platformator_detail::runPhysicsWork([&] {
+        reconcilePhysicsBeforeStep();
+        physicsManager->prepareForSolve();
+        physicsManager->advanceBodies(timeDelta);
+        synchronizeTransforms();
+        physicsManager->checkForCollisions();
+        physicsManager->finishStep(timeDelta);
+    });
+}
+
 void GameManager::runSimulationStep(double timeDelta, const std::function<void(double)> &customCallback)
 {
     assertIdleMainThread();
@@ -293,40 +293,45 @@ void GameManager::runSimulationStep(double timeDelta, const std::function<void(d
         throw std::invalid_argument("Simulation timestep must be finite and positive");
     }
 
-    auto stage = [&](Phase next, auto &&work) {
-        PhaseGuard guard(*this, next);
-        work();
-    };
-
     std::exception_ptr error;
     window->clearDebugObjects();
     PLATFORMATOR_BENCH_FRAME_BEGIN();
     try
     {
-        stage(Phase::Starting, [&] { startPendingScripts(); });
-        stage(Phase::StepHook, [&] {
-            if (customCallback)
-            {
-                PLATFORMATOR_BENCH_SCOPE(StepHook);
-                customCallback(timeDelta);
-            }
-        });
-        stage(Phase::FixedUpdate, [&] { fixedUpdateScriptComponents(timeDelta); });
-        stage(Phase::Physics, [&] {
-            PLATFORMATOR_BENCH_SCOPE(Physics);
-            platformator_detail::runPhysicsWork([&] {
-                reconcilePhysicsBeforeStep();
-                physicsManager->prepareForSolve();
-                physicsManager->advanceBodies(timeDelta);
-                synchronizeTransforms();
-                physicsManager->checkForCollisions();
-                physicsManager->finishStep(timeDelta);
-            });
-        });
-        stage(Phase::CollisionDispatch, [&] { physicsManager->handlePendingPhysicsEvents(timeDelta); });
-        stage(Phase::Update, [&] { updateScriptComponents(timeDelta); });
-        stage(Phase::Animation, [&] { updateAnimatorComponents(timeDelta); });
-        stage(Phase::LateUpdate, [&] { lateUpdateScriptComponents(timeDelta); });
+        {
+            PhaseGuard guard(*this, Phase::Starting);
+            startPendingScripts();
+        }
+        if (customCallback)
+        {
+            PhaseGuard guard(*this, Phase::StepHook);
+            PLATFORMATOR_BENCH_SCOPE(StepHook);
+            customCallback(timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::FixedUpdate);
+            dispatchScriptUpdate(fixedUpdateScripts, &ScriptComponent::fixedUpdate, timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::Physics);
+            runPhysicsStep(timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::CollisionDispatch);
+            physicsManager->handlePendingPhysicsEvents(timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::Update);
+            dispatchScriptUpdate(updateScripts, &ScriptComponent::update, timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::Animation);
+            updateAnimatorComponents(timeDelta);
+        }
+        {
+            PhaseGuard guard(*this, Phase::LateUpdate);
+            dispatchScriptUpdate(lateUpdateScripts, &ScriptComponent::lateUpdate, timeDelta);
+        }
     }
     catch (...)
     {
@@ -385,7 +390,7 @@ void GameManager::loop(const std::function<bool(SDLWindow &)> &ownerThreadServic
         {
             break;
         }
-        const ClearAdvanceRequest clearAdvance{*window};
+        const AdvanceRequestGuard clearAdvance{*window};
         const bool paused = window->isSimulationPaused();
         const auto steps = clock.advance(elapsed, paused, paused && window->shouldSimulateFrame());
         for (unsigned i = 0; i < steps && window->isRunning(); ++i)
@@ -420,7 +425,7 @@ bool GameManager::simulateAndRenderFrame(double timeDelta, const std::function<v
         return false;
     }
 
-    const ClearAdvanceRequest clearAdvance{*window};
+    const AdvanceRequestGuard clearAdvance{*window};
 
     const bool shouldSimulate = window->shouldSimulateFrame();
     if (shouldSimulate)
@@ -537,19 +542,16 @@ void GameManager::setScriptUpdateLists(ScriptComponent *script, uint8_t mask)
     membership(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex, (mask & BEHAVIOR_UPDATE_LATE) != 0);
 }
 
-void GameManager::fixedUpdateScriptComponents(double timeDelta)
+template <typename MemberFn>
+void GameManager::dispatchScriptUpdate(const std::vector<ScriptComponent *> &scripts, MemberFn fn, double timeDelta)
 {
-    dispatchScriptUpdate(fixedUpdateScripts, &ScriptComponent::fixedUpdate, timeDelta);
-}
-
-void GameManager::updateScriptComponents(double timeDelta)
-{
-    dispatchScriptUpdate(updateScripts, &ScriptComponent::update, timeDelta);
-}
-
-void GameManager::lateUpdateScriptComponents(double timeDelta)
-{
-    dispatchScriptUpdate(lateUpdateScripts, &ScriptComponent::lateUpdate, timeDelta);
+    for (ScriptComponent *scriptComponent : scripts)
+    {
+        if (scriptComponent->canDispatch())
+        {
+            (scriptComponent->*fn)(timeDelta);
+        }
+    }
 }
 
 void GameManager::updateAnimatorComponents(double timeDelta)

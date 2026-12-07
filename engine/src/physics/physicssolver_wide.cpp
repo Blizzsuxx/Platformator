@@ -12,6 +12,29 @@
 // 8-Wide AVX2 Independent Island-Group Soft-Step Solver
 // ============================================================================
 
+void PhysicsManager::packWideContactPoint(platformator_solver_simd::WideConstraint8 &wide, size_t lane,
+                                          size_t pointIndex, const ClipPointWithData &cp, uint32_t idxA, uint32_t idxB,
+                                          float posAx, float posAy, float posBx, float posBy, float nX,
+                                          float nY) noexcept
+{
+    const float px = cp.point.point.x();
+    const float py = cp.point.point.y();
+    const float rAx = idxA != STATIC_SOLVER_BODY_SLOT ? (px - posAx) : 0.0f;
+    const float rAy = idxA != STATIC_SOLVER_BODY_SLOT ? (py - posAy) : 0.0f;
+    const float rBx = idxB != STATIC_SOLVER_BODY_SLOT ? (px - posBx) : 0.0f;
+    const float rBy = idxB != STATIC_SOLVER_BODY_SLOT ? (py - posBy) : 0.0f;
+    const auto armA = platformator_detail::projectContactOffset(rAx, rAy, nX, nY);
+    const auto armB = platformator_detail::projectContactOffset(rBx, rBy, nX, nY);
+    auto &pt = wide.points[pointIndex];
+    pt.rnA[lane] = armA.normal;
+    pt.rnB[lane] = armB.normal;
+    pt.rtA[lane] = armA.tangent;
+    pt.rtB[lane] = armB.tangent;
+    pt.baseSep[lane] = cp.separation;
+    pt.accumNormal[lane] = cp.accumulatedNormalImpulse;
+    pt.accumTangent[lane] = cp.accumulatedTangentImpulse;
+}
+
 bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstraint8 &wide,
                                          platformator_solver_simd::WideConstraint8Cold &cold, size_t lane,
                                          Collision *collision, const Rigidbody *rbA, const Rigidbody *rbB,
@@ -68,29 +91,10 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     cold.pointCount[lane] = pointCount;
     cold.restitution[lane] = material.restitution;
 
-    const auto packPoint = [&](size_t pointIndex, const ClipPointWithData &cp) noexcept {
-        const float px = cp.point.point.x();
-        const float py = cp.point.point.y();
-        const float rAx = idxA != STATIC_SOLVER_BODY_SLOT ? (px - posAx) : 0.0f;
-        const float rAy = idxA != STATIC_SOLVER_BODY_SLOT ? (py - posAy) : 0.0f;
-        const float rBx = idxB != STATIC_SOLVER_BODY_SLOT ? (px - posBx) : 0.0f;
-        const float rBy = idxB != STATIC_SOLVER_BODY_SLOT ? (py - posBy) : 0.0f;
-        const auto armA = platformator_detail::projectContactOffset(rAx, rAy, nX, nY);
-        const auto armB = platformator_detail::projectContactOffset(rBx, rBy, nX, nY);
-        auto &pt = wide.points[pointIndex];
-        pt.rnA[lane] = armA.normal;
-        pt.rnB[lane] = armB.normal;
-        pt.rtA[lane] = armA.tangent;
-        pt.rtB[lane] = armB.tangent;
-        pt.baseSep[lane] = cp.separation;
-        pt.accumNormal[lane] = cp.accumulatedNormalImpulse;
-        pt.accumTangent[lane] = cp.accumulatedTangentImpulse;
-    };
-
-    packPoint(0, contactPoints.points[0]);
+    packWideContactPoint(wide, lane, 0, contactPoints.points[0], idxA, idxB, posAx, posAy, posBx, posBy, nX, nY);
     if (pointCount == 2)
     {
-        packPoint(1, contactPoints.points[1]);
+        packWideContactPoint(wide, lane, 1, contactPoints.points[1], idxA, idxB, posAx, posAy, posBx, posBy, nX, nY);
         wide.twoPointMask |= laneBit;
     }
     else

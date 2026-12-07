@@ -3,16 +3,13 @@
 #include "core/membership.h"
 #include <cassert>
 
-namespace
-{
-bool isLiveContact(const ColliderPair *pair) noexcept
+bool PhysicsManager::isLiveContact(const ColliderPair *pair) noexcept
 {
     const Collider *a = pair->getObjectA();
     const Collider *b = pair->getObjectB();
     return pair->getCollision() != nullptr && a->getIsRegisteredInPhysicsManager() &&
            b->getIsRegisteredInPhysicsManager();
 }
-} // namespace
 
 void PhysicsManager::queueSupportDelta(Rigidbody *body, int delta)
 {

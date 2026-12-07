@@ -22,6 +22,7 @@
 
 class Animator;
 class Asset;
+class Behavior;
 class ScriptComponent;
 
 namespace platformator
@@ -163,6 +164,12 @@ class GameManager
         std::optional<std::string> path;
     };
 
+    struct AdvanceRequestGuard
+    {
+        SDLWindow &window;
+        ~AdvanceRequestGuard() { window.clearAdvanceFrameRequest(); }
+    };
+
     // ------------------------------------------------------------------------
     // Runtime State
     // ------------------------------------------------------------------------
@@ -215,18 +222,26 @@ class GameManager
     void registerGameObject(GameObject &object);
     void registerGameObjectSubtree(std::span<GameObject *const> subtree);
     void removeGameObject(GameObject *gameObject);
+    void retireGameObjectNode(GameObject *node);
     void startDeletingGameObject(GameObject *gameObject);
     void clearAllSceneObjects(std::exception_ptr &error);
+    static void silenceComponent(Component *component);
+    void silenceObjectComponents(GameObject *object, bool retire);
     void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
     void reconcilePending(std::exception_ptr &error, bool flushGrid = true);
     void reconcilePhysicsBeforeStep();
+    void drainPhysicsReconciliations(std::vector<Component *> &pending);
     void drainRetirements(std::exception_ptr &error, const std::vector<GameObject *> *extraObjects = nullptr);
     void deliverRetirementDestructionCallbacks(std::exception_ptr &error,
                                                const std::vector<GameObject *> *extraObjects = nullptr);
     void deleteRetiredEntities(const std::vector<GameObject *> *extraObjects = nullptr);
+    void detachAndEraseComponent(Component *component);
     void runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error);
+    static void destroyBehavior(Behavior *behavior, std::exception_ptr &error);
+    template <typename Fn> void forEachRetiredObject(const std::vector<GameObject *> *extraObjects, Fn &&fn) const;
 
     // Component subsystem registration
+    static bool wantsSystemRegistration(const Component &component);
     void notifyComponentAdded(Component *component);
     void registerComponentIdentity(Component *component);
     void prepareComponentAttachment(GameObject &object, Component &component, Component *old);
@@ -240,15 +255,17 @@ class GameManager
     void queueTransform(GameObject *object);
     void cancelTransform(GameObject *object);
     void synchronizeTransforms();
+    static bool hasDirtyAncestor(GameObject *object, uint64_t cleanStamp) noexcept;
     void synchronizeSubtree(GameObject *object);
+    void synchronizeNode(GameObject *node);
     void invalidateSpriteVisibility(const GameObject &object) noexcept;
 
     // Simulation step & script dispatch
+    void runPhysicsStep(double timeDelta);
     void finishRenderedFrame(bool ranSimulationStep);
     PhysicsManager *getPhysicsManager() const;
-    void fixedUpdateScriptComponents(double timeDelta);
-    void updateScriptComponents(double timeDelta);
-    void lateUpdateScriptComponents(double timeDelta);
+    template <typename MemberFn>
+    static void dispatchScriptUpdate(const std::vector<ScriptComponent *> &scripts, MemberFn fn, double timeDelta);
     void updateAnimatorComponents(double timeDelta);
     void startPendingScripts();
     void queueScriptStart(ScriptComponent *script);

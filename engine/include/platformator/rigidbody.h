@@ -180,6 +180,8 @@ class Rigidbody : public Component
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
     void initialize();
+    bool wakeOrIgnore(const Eigen::Vector2f &linear);
+    bool wakeOrIgnore(float angular);
     uint8_t integrateLocal(double timeDelta);
     uint8_t integrateDelta(float dx, float dy, float dAngle);
     void integrateForces(double timeDelta, const Eigen::Vector2f &gravityVector);

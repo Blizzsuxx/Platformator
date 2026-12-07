@@ -14,16 +14,14 @@
 #include <cstdint>
 #include <limits>
 
-namespace
-{
-bool isBodyQuiet(const Rigidbody *body) noexcept
+bool PhysicsManager::isBodyQuiet(const Rigidbody *body) noexcept
 {
     constexpr float linearThresholdSq = LINEAR_SLEEP_THRESHOLD * LINEAR_SLEEP_THRESHOLD;
     return body->getVelocity().squaredNorm() <= linearThresholdSq &&
            std::abs(body->getAngularVelocity()) <= ANGULAR_SLEEP_THRESHOLD;
 }
 
-void advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &toSleep)
+void PhysicsManager::advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &toSleep)
 {
     if (timer >= SLEEP_DELAY)
     {
@@ -34,7 +32,6 @@ void advanceSleepTimer(Rigidbody *body, double timer, std::vector<Rigidbody *> &
         body->setSleepTimer(timer);
     }
 }
-} // namespace
 
 // ============================================================================
 // Island & Isolated Body Sleep Evaluation

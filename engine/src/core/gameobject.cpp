@@ -124,6 +124,24 @@ GameObject *GameObject::setLocalPosition(const Eigen::Vector2f &localPosition)
     return applyLocalPosition(localPosition);
 }
 
+void GameObject::stageChildPositions(const GameObject &node, const Eigen::Vector2f &world,
+                                     std::vector<std::pair<GameObject *, Eigen::Vector2f>> &descendants)
+{
+    for (GameObject *child : node.children)
+    {
+        const Eigen::Vector2f nextChild = child->position + world;
+        platformator_detail::finite(nextChild, "position");
+        descendants.emplace_back(child, nextChild);
+    }
+}
+
+void GameObject::publishWorldPosition(const Eigen::Vector2f &world, bool staged) noexcept
+{
+    immediateWorldPosition = world;
+    if (staged)
+        worldPosition = world;
+}
+
 GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 {
     if (this->position == localPosition)
@@ -136,9 +154,7 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
     {
         queueTransform();
         position = localPosition;
-        immediateWorldPosition = nextWorld;
-        if (staged)
-            worldPosition = nextWorld;
+        publishWorldPosition(nextWorld, staged);
         PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
         if (auto *body = getComponent<Rigidbody>())
             body->wakeUp();
@@ -147,31 +163,18 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 
     // Use each parent's prospective position to validate and stage its children before publishing.
     std::vector<std::pair<GameObject *, Eigen::Vector2f>> descendants;
-    const auto stageChildren = [&](const GameObject &node, const Eigen::Vector2f &world) {
-        for (GameObject *child : node.children)
-        {
-            const Eigen::Vector2f nextChild = child->position + world;
-            platformator_detail::finite(nextChild, "position");
-            descendants.emplace_back(child, nextChild);
-        }
-    };
-    stageChildren(*this, nextWorld);
+    stageChildPositions(*this, nextWorld, descendants);
     for (size_t i = 0; i < descendants.size(); ++i)
     {
         const auto [node, world] = descendants[i];
-        stageChildren(*node, world);
+        stageChildPositions(*node, world, descendants);
     }
 
     queueTransform();
     position = localPosition;
-    const auto publish = [staged](GameObject &node, const Eigen::Vector2f &world) {
-        node.immediateWorldPosition = world;
-        if (staged)
-            node.worldPosition = world;
-    };
-    publish(*this, nextWorld);
+    publishWorldPosition(nextWorld, staged);
     for (const auto &[node, world] : descendants)
-        publish(*node, world);
+        node->publishWorldPosition(world, staged);
     PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1 + descendants.size());
     if (auto *body = getComponent<Rigidbody>())
         body->wakeUp();

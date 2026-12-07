@@ -1,0 +1,21 @@
+BasedOnStyle: Google
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+BreakBeforeBraces: Attach
+
+# Vertical spacing & empty lines
+SeparateDefinitionBlocks: Always           # Forces an empty line between functions, classes, and structs
+EmptyLineBeforeAccessModifier: Always      # Forces an empty line before public:, private:, protected:
+MaxEmptyLinesToKeep: 1                     # Trims multiple blank lines down to 1, while keeping your manual spacing
+
+# Control flow (if, for, while) readability
+AllowShortIfStatementsOnASingleLine: Never # Stops "if (x) return;" from staying on one line
+AllowShortLoopsOnASingleLine: false        # Stops single-line for/while loops
+AllowShortFunctionsOnASingleLine: Empty    # Only allows empty functions like "void foo() {}" on one line
+InsertBraces: true                         # Automatically adds {} to single-line if/for/while statements
+
+# Cleanliness extras
+PointerAlignment: Left                     # Formats as "int* ptr" instead of "int *ptr"
+FixNamespaceComments: true                 # Adds "// namespace foo" at the end of namespace blocks

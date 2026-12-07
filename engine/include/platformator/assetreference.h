@@ -191,36 +191,35 @@ template <typename T> class AssetReference
 
     T *resolve(platformator::Runtime &runtime)
     {
+        assertLifetime();
         if (object != nullptr)
         {
-            return get();
+            return object;
         }
-        const std::optional<std::string> resolvedFilePath = getFilePath();
-        if (!resolvedFilePath.has_value())
+        if (!filePath.has_value())
         {
-            releaseObject();
             return nullptr;
         }
 
-        set(loadFrom(runtime, *resolvedFilePath));
+        set(loadFrom(runtime, *filePath));
         return object;
     }
 
     T *resolve(platformator::ReferenceResolver &resolver)
     {
+        assertLifetime();
         if (object != nullptr)
-            return get();
-        const auto path = getFilePath();
-        if (!path)
+            return object;
+        if (!filePath.has_value())
             return nullptr;
-        T *asset = loadFrom(resolver, *path);
+        T *asset = loadFrom(resolver, *filePath);
         if constexpr (std::is_same_v<T, Template>)
         {
-            if (!asset && resolver.allowDeferredTemplate(*path))
+            if (!asset && resolver.allowDeferredTemplate(*filePath))
                 return nullptr;
         }
         if (!asset)
-            throw std::runtime_error("Required asset failed to load: " + *path);
+            throw std::runtime_error("Required asset failed to load: " + *filePath);
         set(asset);
         return object;
     }

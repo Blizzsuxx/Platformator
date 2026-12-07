@@ -71,7 +71,9 @@ template <typename Resource>
 Resource *AssetStore::Cache<Resource>::publish(const std::string &request, const std::string &canonical,
                                                std::unique_ptr<Resource> resource)
 {
-    return publishAsset(entries, aliases, request, canonical, std::move(resource));
+    auto [it, inserted] = entries.emplace(canonical, std::move(resource));
+    aliases.add(request, canonical);
+    return it->second.get();
 }
 
 template <typename Resource>
@@ -81,7 +83,9 @@ Resource *AssetStore::Cache<Resource>::replace(const std::string &request, const
     const auto found = entries.find(canonical);
     if (found == entries.end())
     {
-        return publishAsset(entries, aliases, request, canonical, std::move(replacement), AssetAliasUpdate::Rebind);
+        auto [it, inserted] = entries.emplace(canonical, std::move(replacement));
+        aliases.rebind(request, canonical);
+        return it->second.get();
     }
     if (found->second->getReferenceCount() != 0)
     {
@@ -100,10 +104,6 @@ Resource *AssetStore::Cache<Resource>::replace(const std::string &request, const
 
 template <typename Resource> void AssetStore::Cache<Resource>::free(Resource *resource)
 {
-    if (resource == nullptr)
-    {
-        return;
-    }
     const auto it = entries.find(resource->getFilePath());
     if (it != entries.end() && it->second.get() == resource)
     {
@@ -245,13 +245,9 @@ std::uint64_t AssetStore::textureCacheBytes() const noexcept
 {
     std::uint64_t total = 0;
     const auto account = [&](const TextureWrapper *wrapper) noexcept {
-        if (wrapper == nullptr || wrapper->getTexture() == nullptr)
-        {
-            return true;
-        }
-        float width = 0.0f;
-        float height = 0.0f;
-        if (!SDL_GetTextureSize(wrapper->getTexture(), &width, &height) || width <= 0.0f || height <= 0.0f)
+        const float width = wrapper->getWidth();
+        const float height = wrapper->getHeight();
+        if (width <= 0.0f || height <= 0.0f)
         {
             return true;
         }

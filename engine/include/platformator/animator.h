@@ -30,7 +30,6 @@ class Animator : public Component
     void update(double timeDelta);
     void setGameObject(GameObject *gameObject) override;
 
-    size_t getGameManagerIndex() const;
     const AnimationClip *getCurrentClip() const;
     void setCurrentClip(const AnimationClip *clip);
     void setCurrentFrameIndex(size_t frameIndex);
@@ -38,7 +37,6 @@ class Animator : public Component
 
   private:
     friend class GameManager;
-    void setGameManagerIndex(size_t index);
 
     Asset::Reference<AnimationClip> currentAnimationClip;
     size_t currentFrameIndex;

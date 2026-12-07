@@ -62,25 +62,15 @@ bool Animator::play(const AnimationClip *animationClip)
 
     if (currentAnimationClip.get() == animationClip)
     {
-        if (playing)
+        if (!playing)
         {
-            return true;
+            resume();
         }
-
-        if (!animationClip->getLoop() && finished)
-        {
-            currentFrameIndex = 0;
-            accumulatedTime = 0.0;
-            finished = false;
-            applyCurrentFrame();
-        }
-        playing = true;
         return true;
     }
 
     setCurrentClip(animationClip);
     playing = true;
-    finished = false;
     return true;
 }
 
@@ -207,19 +197,15 @@ double Animator::getCurrentFrameDuration() const
 void Animator::advanceFrame()
 {
     const AnimationClip *clip = getCurrentClip();
-    if (clip == nullptr || clip->getFrames().empty())
-    {
-        return;
-    }
+    assert(clip != nullptr && !clip->getFrames().empty());
 
     if (currentFrameIndex + 1 < clip->getFrames().size())
     {
         currentFrameIndex++;
         applyCurrentFrame();
-
         return;
     }
-    else if (clip->getLoop())
+    if (clip->getLoop())
     {
         currentFrameIndex = 0;
         applyCurrentFrame();
@@ -236,16 +222,6 @@ void Animator::advanceFrame()
         assert(!isRetired() && getGameObject()->getActive());
         onClipEndCallbacks[i]();
     }
-}
-
-size_t Animator::getGameManagerIndex() const
-{
-    return gameManagerIndex;
-}
-
-void Animator::setGameManagerIndex(size_t index)
-{
-    gameManagerIndex = index;
 }
 
 void Animator::setCurrentClip(const AnimationClip *clip)

@@ -64,8 +64,6 @@ void Audio::ensureTrack() const
 Audio::~Audio()
 {
     cancelPendingReplay();
-    track.reset();
-    audioWrapper.reset();
 }
 
 Component *Audio::clone() const

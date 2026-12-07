@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -63,24 +62,4 @@ struct AssetRequestAliases
         reverse.clear();
     }
 };
-
-enum class AssetAliasUpdate
-{
-    Add,
-    Rebind
-};
-
-template <typename Resource>
-Resource *publishAsset(std::unordered_map<std::string, std::unique_ptr<Resource>> &cache,
-                       AssetRequestAliases &aliases, const std::string &request,
-                       const std::string &canonical, std::unique_ptr<Resource> resource,
-                       AssetAliasUpdate update = AssetAliasUpdate::Add)
-{
-    auto [it, inserted] = cache.emplace(canonical, std::move(resource));
-    if (update == AssetAliasUpdate::Rebind)
-        aliases.rebind(request, canonical);
-    else
-        aliases.add(request, canonical);
-    return it->second.get();
-}
 } // namespace platformator_detail

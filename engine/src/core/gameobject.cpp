@@ -130,6 +130,21 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
         return this;
     const Eigen::Vector2f nextWorld = parent ? (localPosition + parent->immediateWorldPosition).eval() : localPosition;
     platformator_detail::finite(nextWorld, "position");
+
+    const bool staged = !getIsRegisteredInGameManager();
+    if (children.empty())
+    {
+        queueTransform();
+        position = localPosition;
+        immediateWorldPosition = nextWorld;
+        if (staged)
+            worldPosition = nextWorld;
+        PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
+        if (auto *body = getComponent<Rigidbody>())
+            body->wakeUp();
+        return this;
+    }
+
     // Use each parent's prospective position to validate and stage its children before publishing.
     std::vector<std::pair<GameObject *, Eigen::Vector2f>> descendants;
     const auto stageChildren = [&](const GameObject &node, const Eigen::Vector2f &world) {
@@ -149,7 +164,6 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
 
     queueTransform();
     position = localPosition;
-    const bool staged = !getIsRegisteredInGameManager();
     const auto publish = [staged](GameObject &node, const Eigen::Vector2f &world) {
         node.immediateWorldPosition = world;
         if (staged)

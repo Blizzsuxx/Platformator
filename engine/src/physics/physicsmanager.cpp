@@ -365,21 +365,12 @@ void PhysicsManager::clearAll()
         body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
         body->solverColorMask = 0;
     };
-    for (Rigidbody *body : awakeDynamicBodies)
+    for (const auto *list : {&awakeDynamicBodies, &movingKinematicBodies, &pendingBodyChanges, &supportDeltaBodies})
     {
-        resetBody(body);
-    }
-    for (Rigidbody *body : movingKinematicBodies)
-    {
-        resetBody(body);
-    }
-    for (Rigidbody *body : pendingBodyChanges)
-    {
-        resetBody(body);
-    }
-    for (Rigidbody *body : supportDeltaBodies)
-    {
-        resetBody(body);
+        for (Rigidbody *body : *list)
+        {
+            resetBody(body);
+        }
     }
     for (Collider *collider : colliderComponents)
     {

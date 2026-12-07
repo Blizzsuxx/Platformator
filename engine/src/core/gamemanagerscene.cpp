@@ -93,20 +93,21 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
         }
     };
 
-    for (Component *component : retiredComponents)
-    {
-        silenceComponent(component);
-    }
-    for (GameObject *object : gameObjectsToDelete)
-    {
+    auto silenceObjectComponents = [&](GameObject *object, bool retire) {
         for (Component *component : object->components)
         {
-            if (component)
-            {
-                silenceComponent(component);
-            }
+            if (!component)
+                continue;
+            if (retire)
+                registry.retire(*component);
+            silenceComponent(component);
         }
-    }
+    };
+
+    for (Component *component : retiredComponents)
+        silenceComponent(component);
+    for (GameObject *object : gameObjectsToDelete)
+        silenceObjectComponents(object, false);
 
     // Swap out gameObjects without allocating so shutdown/destructor teardown stays noexcept.
     std::vector<GameObject *> clearingObjects;
@@ -116,15 +117,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
         registry.retire(*object);
         object->setGameManagerIteratorIndex(SIZE_MAX);
         object->transformQueueIndex = SIZE_MAX;
-        for (Component *component : object->components)
-        {
-            if (!component)
-            {
-                continue;
-            }
-            registry.retire(*component);
-            silenceComponent(component);
-        }
+        silenceObjectComponents(object, true);
     }
     idToObjectMap.clear();
     dirtyTransforms.clear();

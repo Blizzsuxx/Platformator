@@ -4,6 +4,7 @@
 #include "physics/solvercontactmath.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -20,11 +21,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
 {
     ClipPointsWithData &contactPoints = collision->getContactPoints();
     const uint8_t pointCount = static_cast<uint8_t>(std::min<size_t>(contactPoints.count, 2));
-    if (pointCount == 0)
-    {
-        platformator_solver_simd::clearWideLane(wide, cold, lane);
-        return false;
-    }
+    assert(pointCount > 0);
 
     const uint8_t laneBit = static_cast<uint8_t>(1u << lane);
     const SolverBodyState &bA = bodies[idxA];
@@ -154,21 +151,6 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
 
     buf.reset(totalLaneBodies, totalLaneBodies, true);
 
-    bool allIndexed = true;
-    const auto mapBody = [&](const PersistentIsland &island, size_t bodyBase, Rigidbody *rb) -> uint32_t {
-        if (!rb->isAwakeDynamic())
-        {
-            return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, true) : STATIC_SOLVER_BODY_SLOT;
-        }
-        const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, bodyBase, true);
-        if (mapped == UNMAPPED_SOLVER_BODY)
-        {
-            allIndexed = false;
-            return STATIC_SOLVER_BODY_SLOT;
-        }
-        return mapped;
-    };
-
     wideSteps.resize(maxPossibleSteps);
     wideCold.resize(maxPossibleSteps);
 
@@ -189,7 +171,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
     const float h = params.h;
 
     // Step-major packing keeps WideConstraint8 (832 B) hot in L1D across all 8 lanes and fuses AVX2 mass finalization.
-    while (true)
+    while (stepCount < maxPossibleSteps)
     {
         WideConstraint8 &wide = wideSteps[stepCount];
         WideConstraint8Cold &cold = wideCold[stepCount];
@@ -229,9 +211,9 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
 
             anyLaneActive = true;
             const size_t bodyBase = laneBodyOffset[lane];
-            const uint32_t idxA = mapBody(island, bodyBase, contact.refBody);
-            const uint32_t idxB = mapBody(island, bodyBase, contact.incBody);
-            if (!allIndexed)
+            const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, bodyBase, true);
+            const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, bodyBase, true);
+            if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY)
             {
                 return false;
             }
@@ -247,10 +229,6 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
         }
         finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
         ++stepCount;
-        if (stepCount == maxPossibleSteps)
-        {
-            break;
-        }
     }
 
     if (stepCount == 0)

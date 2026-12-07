@@ -380,18 +380,6 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
     cs.preStepJobs.clear();
     cs.preStepJobs.reserve(expectedContacts);
 
-    const auto resolveBodySlot = [&](Rigidbody *rb) -> uint32_t {
-        if (rb->isAwakeDynamic())
-        {
-            return mapIslandDynamicBody(island, buf, rb, 0, false);
-        }
-        if (hasMovingKinematic && rb->isMovingKinematic())
-        {
-            return buf.findOrAddKinematic(rb, false);
-        }
-        return STATIC_SOLVER_BODY_SLOT;
-    };
-
     std::array<size_t, IslandColorGraph::TOTAL_BUCKETS> colorBegin{};
     std::array<size_t, IslandColorGraph::TOTAL_BUCKETS> colorEnd{};
     for (size_t c = 0; c < IslandColorGraph::TOTAL_BUCKETS; ++c)
@@ -404,8 +392,8 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
             {
                 continue;
             }
-            const uint32_t idxA = resolveBodySlot(contact.refBody);
-            const uint32_t idxB = resolveBodySlot(contact.incBody);
+            const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, 0, false, hasMovingKinematic);
+            const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, 0, false, hasMovingKinematic);
             if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY)
             {
                 return false;

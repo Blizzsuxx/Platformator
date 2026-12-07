@@ -53,13 +53,6 @@ int32_t PhysicsManager::acquirePersistentIsland()
     }
     PersistentIsland &island = persistentIslands[static_cast<size_t>(id)];
     island.id = id;
-    island.activeListIndex = SIZE_MAX;
-    island.bodies.clear();
-    island.contacts.clear();
-    island.colorGraph.reset();
-    island.splitCooldownUntilStep = 0;
-    island.maySplit = false;
-    island.hasSleepingEndpoint = false;
     return id;
 }
 
@@ -224,26 +217,15 @@ void PhysicsManager::addBodyToPersistentIsland(PersistentIsland &island, Rigidbo
     island.bodies.push_back(body);
 }
 
-void PhysicsManager::detachRetiredBody(Rigidbody *body)
-{
-    if (body != nullptr && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID)
-    {
-        detachBodyFromPersistentIsland(body);
-    }
-}
-
 void PhysicsManager::detachBodyFromPersistentIsland(Rigidbody *body)
 {
-    const int32_t islandId = body->solverIslandId;
-    if (islandId == ColliderPair::INVALID_ISLAND_ID)
+    if (body == nullptr || body->solverIslandId == ColliderPair::INVALID_ISLAND_ID)
     {
         return;
     }
+    const int32_t islandId = body->solverIslandId;
     PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
-    if (island.colorGraph)
-    {
-        clearIslandColorGraph(island);
-    }
+    clearIslandColorGraph(island);
     membership(island.bodies, body, &Rigidbody::solverIslandBodyIndex, false);
     body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
     body->solverColorMask = 0;
@@ -286,10 +268,9 @@ int32_t PhysicsManager::mergePersistentIslands(int32_t islandIdA, int32_t island
     keep.bodies.reserve(keep.bodies.size() + drop.bodies.size());
     for (Rigidbody *body : drop.bodies)
     {
-        body->solverIslandId = keepId;
-        body->solverIslandBodyIndex = static_cast<uint32_t>(keep.bodies.size());
+        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
         body->solverColorMask = 0;
-        keep.bodies.push_back(body);
+        addBodyToPersistentIsland(keep, body);
     }
     keep.contacts.reserve(keep.contacts.size() + drop.contacts.size());
     for (ColliderPair *pair : drop.contacts)

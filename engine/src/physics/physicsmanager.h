@@ -168,16 +168,6 @@ private:
     static constexpr uint32_t STATIC_SOLVER_BODY_SLOT = platformator_detail::STATIC_SOLVER_BODY_SLOT;
     static constexpr uint32_t UNMAPPED_SOLVER_BODY = platformator_detail::UNMAPPED_SOLVER_BODY;
 
-    static uint32_t *findIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
-                                        uint32_t *islandLocalIndices) noexcept
-    {
-        if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
-        {
-            return &islandLocalIndices[rb->solverIslandBodyIndex];
-        }
-        return nullptr;
-    }
-
     static uint32_t lookupIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
                                          const uint32_t *islandLocalIndices) noexcept
     {
@@ -209,7 +199,6 @@ private:
         return grid.hasPendingOperations() || !pendingColliderResponses.empty() || !supportDeltaBodies.empty();
     }
     void clearAll();
-    void detachRetiredBody(Rigidbody *body);
 
     // Pair-ordered (handle order) endpoint rigidbodies using cached island pointers when valid.
     static std::pair<Rigidbody *, Rigidbody *> pairRigidbodies(const ColliderPair *pair) noexcept
@@ -336,8 +325,8 @@ private:
     static void integrateSolverVelocities(SolverBodyState *states, const SolverBodyForce *forces,
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState *states, size_t begin, size_t end, float h) noexcept;
-    uint32_t mapIslandDynamicBody(const PersistentIsland &island, platformator_detail::SolverBodyBuffers &buffers,
-                                  Rigidbody *body, size_t bodyOffset, bool withPrep);
+    uint32_t mapSolverBody(const PersistentIsland &island, platformator_detail::SolverBodyBuffers &buffers,
+                           Rigidbody *body, size_t bodyOffset, bool withPrep, bool allowKinematic = true);
     bool solveColoredIslandWideAVX2(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
     bool solveColoredIslandScalar(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel,
                                   bool hasMovingKinematic);

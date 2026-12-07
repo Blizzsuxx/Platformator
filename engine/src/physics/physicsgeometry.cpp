@@ -1,6 +1,7 @@
 #include "physics/physicsgeometry.h"
 
 #include <cmath>
+#include <limits>
 
 #include "physics/colliderpair.h"
 #include "platformator/boxcollider.h"
@@ -155,68 +156,44 @@ void boxBoxCollision(ColliderPair &pair, const BoxCollider *boxA, const BoxColli
         const float r01 = axesA[0].dot(axesB[1]);
         const float absR00 = std::abs(r00);
         const float absR01 = std::abs(r01);
-        const float distA0 = delta.dot(axesA[0]);
-        const float overlapA0 = (hAx + hBx * absR00 + hBy * absR01) - std::abs(distA0);
-        if (overlapA0 < 0.0f)
-        {
-            pair.clearCollisionNoEvent();
-            return;
-        }
 
         // Both box frames are 2D orthonormal: A1·B0 == -A0·B1 and A1·B1 == A0·B0.
-        const float distA1 = delta.dot(axesA[1]);
-        const float overlapA1 = (hAy + hBx * absR01 + hBy * absR00) - std::abs(distA1);
-        if (overlapA1 < 0.0f)
+        struct SatAxis
         {
-            pair.clearCollisionNoEvent();
-            return;
-        }
+            const Eigen::Vector2f *axis;
+            float extent;
+            bool isB;
+            int idx;
+        };
+        const SatAxis axes[4] = {
+            {&axesA[0], hAx + hBx * absR00 + hBy * absR01, false, 0},
+            {&axesA[1], hAy + hBx * absR01 + hBy * absR00, false, 1},
+            {&axesB[0], hBx + hAx * absR00 + hAy * absR01, true, 0},
+            {&axesB[1], hBy + hAx * absR01 + hAy * absR00, true, 1},
+        };
 
-        const float distB0 = delta.dot(axesB[0]);
-        const float overlapB0 = (hBx + hAx * absR00 + hAy * absR01) - std::abs(distB0);
-        if (overlapB0 < 0.0f)
-        {
-            pair.clearCollisionNoEvent();
-            return;
-        }
-
-        const float distB1 = delta.dot(axesB[1]);
-        const float overlapB1 = (hBy + hAx * absR01 + hAy * absR00) - std::abs(distB1);
-        if (overlapB1 < 0.0f)
-        {
-            pair.clearCollisionNoEvent();
-            return;
-        }
-
-        float minOverlap = overlapA0;
-        minNormal = distA0 < 0.0f ? (-axesA[0]).eval() : axesA[0];
+        float minOverlap = std::numeric_limits<float>::infinity();
         bool swapped = false;
-        refAxis = 0;
-        refPositive = distA0 >= 0.0f;
-
-        if (overlapA1 < minOverlap)
+        for (const SatAxis &a : axes)
         {
-            minOverlap = overlapA1;
-            minNormal = distA1 < 0.0f ? (-axesA[1]).eval() : axesA[1];
-            refAxis = 1;
-            refPositive = distA1 >= 0.0f;
-        }
-
-        if (overlapB0 < minOverlap * SAT_RELATIVE_AXIS_BIAS - SAT_ABSOLUTE_AXIS_SLOP)
-        {
-            minOverlap = overlapB0;
-            minNormal = distB0 > 0.0f ? (-axesB[0]).eval() : axesB[0];
-            swapped = true;
-            refAxis = 0;
-            refPositive = distB0 <= 0.0f;
-        }
-
-        if (overlapB1 < minOverlap && (swapped || overlapB1 < minOverlap * SAT_RELATIVE_AXIS_BIAS - SAT_ABSOLUTE_AXIS_SLOP))
-        {
-            minNormal = distB1 > 0.0f ? (-axesB[1]).eval() : axesB[1];
-            swapped = true;
-            refAxis = 1;
-            refPositive = distB1 <= 0.0f;
+            const float dist = delta.dot(*a.axis);
+            const float overlap = a.extent - std::abs(dist);
+            if (overlap < 0.0f)
+            {
+                pair.clearCollisionNoEvent();
+                return;
+            }
+            const bool better = (!a.isB || swapped)
+                                    ? (overlap < minOverlap)
+                                    : (overlap < minOverlap * SAT_RELATIVE_AXIS_BIAS - SAT_ABSOLUTE_AXIS_SLOP);
+            if (better)
+            {
+                minOverlap = overlap;
+                swapped = a.isB;
+                refAxis = a.idx;
+                refPositive = a.isB ? (dist <= 0.0f) : (dist >= 0.0f);
+                minNormal = refPositive ? *a.axis : (-(*a.axis)).eval();
+            }
         }
 
         referenceBox = swapped ? boxB : boxA;

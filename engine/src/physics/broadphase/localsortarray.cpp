@@ -1,6 +1,7 @@
 #include "physics/broadphase/localsortarray.h"
 
 #include <algorithm>
+#include <cassert>
 
 void LocalSortArray::initFromSplit(LocalSortArray *other, bool isPrimary)
 {
@@ -55,11 +56,7 @@ size_t LocalSortArray::add(platformator_detail::ProjectionEndpoint endpoint)
 
 platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
 {
-    if (index >= size)
-    {
-        return nullptr;
-    }
-
+    assert(index < size);
     platformator_detail::ProjectionProxy *removed = endpoints[index].proxy;
     removed->setChunkLocation(nullptr, 0);
 
@@ -68,7 +65,6 @@ platformator_detail::ProjectionProxy *LocalSortArray::remove(size_t index)
         writeSlot(i, endpoints[i + 1]);
     }
     size--;
-
     return removed;
 }
 

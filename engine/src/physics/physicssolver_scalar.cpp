@@ -42,16 +42,6 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
     local.reserve(island.contacts.size());
     buf.reset(island.bodies.size(), island.bodies.size(), false);
 
-    const auto mapBody = [&](Rigidbody *rb) -> uint32_t {
-        if (!rb->isAwakeDynamic())
-        {
-            return rb->isMovingKinematic() ? buf.findOrAddKinematic(rb, false) : STATIC_SOLVER_BODY_SLOT;
-        }
-        const uint32_t mapped = mapIslandDynamicBody(island, buf, rb, 0, false);
-        assert(mapped != UNMAPPED_SOLVER_BODY);
-        return mapped;
-    };
-
     bool anyRestitution = false;
     for (ColliderPair *pair : island.contacts)
     {
@@ -60,8 +50,9 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland &island, const
         {
             continue;
         }
-        const uint32_t idxA = mapBody(contact.refBody);
-        const uint32_t idxB = mapBody(contact.incBody);
+        const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, 0, false);
+        const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, 0, false);
+        assert(idxA != UNMAPPED_SOLVER_BODY && idxB != UNMAPPED_SOLVER_BODY);
         local.emplace_back();
         anyRestitution |= prepareSolverConstraint(
             SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB}, buf.states.data(),

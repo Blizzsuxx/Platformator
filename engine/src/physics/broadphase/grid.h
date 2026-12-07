@@ -167,7 +167,6 @@ class Grid
     GridCellPendingOps &ensureCellPendingOps(GridCell &cell);
     void publishColliderRange(Collider *collider, const GridCellRange &range, GridCell *const *cached,
                               uint8_t cachedCount) noexcept;
-    bool removeGridCellIfEmpty(GridCell *cell);
 
     // Pair tracking & narrow-phase queueing
     void queuePairsForCollider(Collider *collider);
@@ -179,7 +178,6 @@ class Grid
     void unregisterCandidatePair(ColliderPair *pair);
 
     // Cell lookup & internal queues
-    GridCell &getOrCreateCell(const GridCellKey &key);
     void queueForEmptyCheck(GridCell *cell);
     std::vector<PairDelta> &getLocalPairDeltaSink()
     {

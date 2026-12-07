@@ -163,14 +163,11 @@ struct SolverBodyBuffers
         writable.clear();
         kinematics.clear();
 
-        if (expectedDynamicBodies > 0 && states.capacity() < expectedDynamicBodies + 1)
-        {
-            states.reserve(expectedDynamicBodies + 1);
-            forces.reserve(expectedDynamicBodies + 1);
-            writable.reserve(expectedDynamicBodies);
-            if (withPrep)
-                prep.reserve(expectedDynamicBodies + 1);
-        }
+        states.reserve(expectedDynamicBodies + 1);
+        forces.reserve(expectedDynamicBodies + 1);
+        writable.reserve(expectedDynamicBodies);
+        if (withPrep)
+            prep.reserve(expectedDynamicBodies + 1);
 
         // STATIC_SOLVER_BODY_SLOT (0): shared read-only zero-velocity body for static/sleeping endpoints.
         states.push_back(SolverBodyState{});

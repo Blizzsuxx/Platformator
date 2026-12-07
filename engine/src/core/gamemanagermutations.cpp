@@ -411,7 +411,7 @@ void GameManager::deleteRetiredEntities(const std::vector<GameObject *> *extraOb
 {
     const auto detachAndEraseComponent = [this](Component *component) {
         if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
-            physicsManager->detachRetiredBody(static_cast<Rigidbody *>(component));
+            physicsManager->detachBodyFromPersistentIsland(static_cast<Rigidbody *>(component));
         registry.erase(*component);
     };
 

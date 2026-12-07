@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <oneapi/tbb/parallel_for.h>
 
@@ -201,21 +202,6 @@ void Grid::rebuildGridForCellSize(float newCellSize)
     applyCollectedPairDeltas();
 }
 
-bool Grid::removeGridCellIfEmpty(GridCell *cell)
-{
-    if (!cell->getAABB()->getIsEmpty())
-    {
-        return false;
-    }
-
-    return cells.eraseAndMaybeRecycle(cell->getCellKey(), MAX_RECYCLED_GRID_CELLS);
-}
-
-GridCell &Grid::getOrCreateCell(const GridCellKey &key)
-{
-    return cells.getOrCreate(key, this);
-}
-
 GridCellPendingOps &Grid::ensureCellPendingOps(GridCell &cell)
 {
     if (cell.pendingOpIndex == GridCell::INVALID_OP_INDEX)
@@ -251,7 +237,7 @@ void Grid::addColliderInternal(Collider *collider, const GridCellRange &range)
     uint8_t cachedCount = 0;
     const bool canCache = rangeFitsCellCache(range);
     range.forEachCell([&](const GridCellKey &key) {
-        auto &cell = getOrCreateCell(key);
+        auto &cell = cells.getOrCreate(key, this);
         ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
         if (canCache)
             cached[cachedCount++] = &cell;
@@ -516,7 +502,7 @@ void Grid::syncColliderInternal(Collider *collider, const GridCellRange &newRang
     const bool canCache = rangeFitsCellCache(newRange);
 
     const auto add = [&](const GridCellKey &key) {
-        auto &cell = getOrCreateCell(key);
+        auto &cell = cells.getOrCreate(key, this);
         ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
         if (canCache)
             cached[cachedCount++] = &cell;
@@ -630,15 +616,14 @@ size_t Grid::preparePendingColliders(bool hasWorkers)
             for (size_t i = start; i < end; ++i)
             {
                 Collider *collider = pendingColliderOperations[i];
+                assert(collider->getIsRegisteredInPhysicsManager());
                 const bool registered = collider->getIsRegisteredInGrid();
                 GridCellRange nextRange = collider->getGridCellRange();
-                if (collider->getIsRegisteredInPhysicsManager() &&
-                    (!registered || (collider->dirty & Collider::Geometry) || collider->isBroadPhaseSyncNeeded()))
+                if (!registered || (collider->dirty & Collider::Geometry) || collider->isBroadPhaseSyncNeeded())
                 {
                     nextRange = collider->prepareSyncFromCache(activeCellSize);
                 }
-                if (!collider->getIsRegisteredInPhysicsManager() || !registered || collider->isBroadPhaseSyncNeeded() ||
-                    (collider->dirty & Collider::Filter) != 0)
+                if (!registered || collider->isBroadPhaseSyncNeeded() || (collider->dirty & Collider::Filter) != 0)
                 {
                     structuralOut.push_back(StructuralWorkItem{collider, nextRange});
                 }
@@ -685,12 +670,7 @@ void Grid::applyStructuralColliderOps(size_t prepChunkCount)
         for (const StructuralWorkItem &item : scratch.structuralWorkChunks[c])
         {
             Collider *collider = item.collider;
-            if (!collider->getIsRegisteredInPhysicsManager())
-            {
-                if (collider->getIsRegisteredInGrid())
-                    removeColliderInternal(collider);
-                continue;
-            }
+            assert(collider->getIsRegisteredInPhysicsManager());
             if (!collider->getIsRegisteredInGrid())
                 addColliderInternal(collider, item.nextRange);
             else if (collider->isBroadPhaseSyncNeeded() || (collider->dirty & Collider::Filter))
@@ -705,7 +685,8 @@ void Grid::reclaimEmptyCells()
     {
         const GridCellKey key = cell->getCellKey();
         cell->queuedForEmpty = false;
-        if (removeGridCellIfEmpty(cell) && !activeCellBoundsDirty &&
+        if (cell->getAABB()->getIsEmpty() && cells.eraseAndMaybeRecycle(key, MAX_RECYCLED_GRID_CELLS) &&
+            !activeCellBoundsDirty &&
             (key.x <= activeCellBounds.minX || key.x >= activeCellBounds.maxX ||
              key.y <= activeCellBounds.minY || key.y >= activeCellBounds.maxY))
         {
@@ -743,7 +724,8 @@ void Grid::queueNarrowPhasePairsSerial()
     for (size_t i = 0; i < opCount; ++i)
     {
         Collider *collider = pendingColliderOperations[i];
-        if (collider->getIsRegisteredInPhysicsManager() && (collider->dirty & Collider::Geometry) != 0)
+        assert(collider->getIsRegisteredInPhysicsManager());
+        if ((collider->dirty & Collider::Geometry) != 0)
         {
             queuePairsForCollider(collider);
         }
@@ -781,7 +763,8 @@ void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs
         for (size_t idx = 0; idx < opCount; ++idx)
         {
             Collider *collider = pendingColliderOperations[idx];
-            if (collider->getIsRegisteredInPhysicsManager() && (collider->dirty & Collider::Geometry) != 0)
+            assert(collider->getIsRegisteredInPhysicsManager());
+            if ((collider->dirty & Collider::Geometry) != 0)
             {
                 chunkWeight += collider->adjacentPairs.size();
             }
@@ -815,8 +798,8 @@ void Grid::collectNarrowPhasePairs()
         for (size_t idx = start; idx < end; ++idx)
         {
             Collider *collider = pendingColliderOperations[idx];
-            if (!collider->getIsRegisteredInPhysicsManager() || (collider->dirty & Collider::Geometry) == 0 ||
-                collider->adjacentPairs.empty())
+            assert(collider->getIsRegisteredInPhysicsManager());
+            if ((collider->dirty & Collider::Geometry) == 0 || collider->adjacentPairs.empty())
             {
                 continue;
             }
@@ -943,7 +926,8 @@ void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers)
     size_t totalAdjacentPairs = 0;
     for (auto *collider : pendingColliderOperations)
     {
-        if (collider->getIsRegisteredInPhysicsManager() && (collider->dirty & Collider::Geometry) != 0)
+        assert(collider->getIsRegisteredInPhysicsManager());
+        if ((collider->dirty & Collider::Geometry) != 0)
         {
             totalAdjacentPairs += collider->adjacentPairs.size();
         }

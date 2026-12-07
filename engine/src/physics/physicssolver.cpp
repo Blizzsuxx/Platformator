@@ -9,6 +9,7 @@
 #include "physics/physicstaskcontext.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <numbers>
 
@@ -24,25 +25,17 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
 {
     SoftStepParams params;
     params.subSteps = COLLISION_SOLVER_SUBSTEPS;
-    const float dt = timeDelta > 0.0 ? static_cast<float>(timeDelta) : 0.0f;
-    params.h = dt > 0.0f ? dt / static_cast<float>(params.subSteps) : 0.0f;
-    params.invH = params.h > 0.0f ? 1.0f / params.h : 0.0f;
-
-    if (params.h > 0.0f)
+    if (timeDelta > 0.0)
     {
+        params.h = static_cast<float>(timeDelta) / static_cast<float>(params.subSteps);
+        params.invH = 1.0f / params.h;
         const float contactHertz = std::min(CONTACT_HERTZ, 0.25f * params.invH);
         const float omega = 2.0f * static_cast<float>(std::numbers::pi) * contactHertz;
         const float a1 = 2.0f * CONTACT_DAMPING_RATIO + params.h * omega;
         const float a2 = params.h * omega * a1;
-        params.biasRate = a1 > 0.0f ? (omega / a1) : 0.0f;
+        params.biasRate = omega / a1;
         params.impulseScale = 1.0f / (1.0f + a2);
         params.massScale = a2 / (1.0f + a2);
-    }
-    else
-    {
-        params.biasRate = 0.0f;
-        params.impulseScale = 0.0f;
-        params.massScale = 1.0f;
     }
 
     params.negMaxPushSpeed = -std::max(30.0f, gravityVector.norm() * 0.35f);
@@ -51,20 +44,24 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
     return params;
 }
 
-uint32_t PhysicsManager::mapIslandDynamicBody(const PersistentIsland &island,
-                                             platformator_detail::SolverBodyBuffers &buffers, Rigidbody *body,
-                                             size_t bodyOffset, bool withPrep)
+uint32_t PhysicsManager::mapSolverBody(const PersistentIsland &island, platformator_detail::SolverBodyBuffers &buffers,
+                                       Rigidbody *body, size_t bodyOffset, bool withPrep, bool allowKinematic)
 {
-    auto *slot = findIslandBodySlot(body, island.id, island.bodies.size(), buffers.localIndices.data() + bodyOffset);
-    if (slot == nullptr)
+    if (!body->isAwakeDynamic())
+    {
+        return (allowKinematic && body->isMovingKinematic()) ? buffers.findOrAddKinematic(body, withPrep)
+                                                             : STATIC_SOLVER_BODY_SLOT;
+    }
+    if (body->solverIslandId != island.id || body->solverIslandBodyIndex >= island.bodies.size())
     {
         return UNMAPPED_SOLVER_BODY;
     }
-    if (*slot == UNMAPPED_SOLVER_BODY)
+    uint32_t &slot = buffers.localIndices[bodyOffset + body->solverIslandBodyIndex];
+    if (slot == UNMAPPED_SOLVER_BODY)
     {
-        *slot = buffers.appendDynamic(body, gravityVector, withPrep);
+        slot = buffers.appendDynamic(body, gravityVector, withPrep);
     }
-    return *slot;
+    return slot;
 }
 
 void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> &writable,
@@ -81,10 +78,8 @@ void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody> 
         const SolverBodyState &state = states[entry.localIndex];
         entry.body->velocity = Eigen::Vector2f(state.vx, state.vy);
         entry.body->angularVelocity = state.w;
-        if (entry.body->isInAwakeDynamicList())
-        {
-            solverBodyDeltas[entry.body->activeBodyIndex] = SolverBodyDelta{state.dpX, state.dpY, state.dAngle, solverStep};
-        }
+        assert(entry.body->isInAwakeDynamicList());
+        solverBodyDeltas[entry.body->activeBodyIndex] = SolverBodyDelta{state.dpX, state.dpY, state.dAngle, solverStep};
     }
 }
 

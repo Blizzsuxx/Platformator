@@ -181,55 +181,38 @@ void SegmentedIntervalList::repair(ProjectionAxisBinding &binding, float newMin,
 void SegmentedIntervalList::repairProjection(ProjectionProxy &proxy, float pos,
                                              bool moveRight) {
   LocalSortArray *chunk = proxy.getChunk();
-  size_t arrayIndex = proxy.getChunkIndex();
-  const ProjectionEndpoint moved{&proxy, pos,
-                                 chunk->getEndpoint(arrayIndex).maximum};
-  chunk->setPosition(arrayIndex, pos);
+  size_t index = proxy.getChunkIndex();
+  const ProjectionEndpoint moved{&proxy, pos, chunk->getEndpoint(index).maximum};
+  chunk->setPosition(index, pos);
 
-  if (!moveRight) {
-    while (true) {
-      LocalSortArray *prevChunk = chunk;
-      size_t prevIndex = arrayIndex;
-      if (prevIndex > 0) {
-        --prevIndex;
+  while (true) {
+    LocalSortArray *neighborChunk = chunk;
+    size_t neighborIndex = index;
+    if (moveRight) {
+      if (++neighborIndex >= chunk->getSize()) {
+        if (chunk->chunkListIndex + 1 >= chunks.size())
+          break;
+        neighborChunk = chunks[chunk->chunkListIndex + 1].get();
+        neighborIndex = 0;
+      }
+      if (!(neighborChunk->getEndpoint(neighborIndex) < moved))
+        break;
+      swap(chunk, index, neighborChunk, neighborIndex);
+    } else {
+      if (neighborIndex > 0) {
+        --neighborIndex;
       } else if (chunk->chunkListIndex > 0) {
-        prevChunk = chunks[chunk->chunkListIndex - 1].get();
-        prevIndex = prevChunk->getSize() - 1;
+        neighborChunk = chunks[chunk->chunkListIndex - 1].get();
+        neighborIndex = neighborChunk->getSize() - 1;
       } else {
         break;
       }
-
-      const auto &prev = prevChunk->getEndpoint(prevIndex);
-      if (!(moved < prev)) {
+      if (!(moved < neighborChunk->getEndpoint(neighborIndex)))
         break;
-      }
-
-      swap(prevChunk, prevIndex, chunk, arrayIndex);
-      chunk = prevChunk;
-      arrayIndex = prevIndex;
+      swap(neighborChunk, neighborIndex, chunk, index);
     }
-    return;
-  }
-
-  while (true) {
-    LocalSortArray *nextChunk = chunk;
-    size_t nextIndex = arrayIndex + 1;
-    if (nextIndex >= chunk->getSize()) {
-      if (chunk->chunkListIndex + 1 >= chunks.size()) {
-        break;
-      }
-      nextChunk = chunks[chunk->chunkListIndex + 1].get();
-      nextIndex = 0;
-    }
-
-    const auto &next = nextChunk->getEndpoint(nextIndex);
-    if (!(next < moved)) {
-      break;
-    }
-
-    swap(chunk, arrayIndex, nextChunk, nextIndex);
-    chunk = nextChunk;
-    arrayIndex = nextIndex;
+    chunk = neighborChunk;
+    index = neighborIndex;
   }
 }
 

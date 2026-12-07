@@ -29,8 +29,6 @@ GameManager::GameManager(const WindowSettings &windowSettings, const DebugSettin
     if (!window->attachAudioManager(audioManager.get()))
     {
         window->attachAudioManager(nullptr);
-        audioManager.reset();
-        window.reset();
         throw std::runtime_error("Failed to attach audio manager to SDLWindow");
     }
     PLATFORMATOR_BENCH_RESET();
@@ -123,7 +121,8 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree
             if (component != nullptr)
             {
                 assignFileId(*component);
-                notifyComponentAdded(component);
+                registerIdentity(*component, platformator_detail::componentObjectKind(*component));
+                queueReconciliation(component);
             }
         }
     }
@@ -131,14 +130,22 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject *const> subtree
 
 void GameManager::retireGameObjectNode(GameObject *node)
 {
-    if (node->getParent() != nullptr)
-    {
-        node->detachFromParent();
-    }
+    node->detachFromParent();
     membership(gameObjects, node, &GameObject::gameManagerIteratorIndex, false);
-    cancelTransform(node);
+    membership(dirtyTransforms, node, &GameObject::transformQueueIndex, false);
     idToObjectMap.erase(node->getId());
-    startDeletingGameObject(node);
+    registry.retire(*node);
+    for (Component *component : node->components)
+    {
+        if (!component)
+        {
+            continue;
+        }
+        registry.retire(*component);
+        idToObjectMap.erase(component->getId());
+        queueReconciliation(component);
+    }
+    gameObjectsToDelete.push_back(node);
 }
 
 void GameManager::removeGameObject(GameObject *gameObject)
@@ -161,10 +168,7 @@ void GameManager::removeGameObject(GameObject *gameObject)
     {
         GameObject *node = transformStack.back();
         transformStack.pop_back();
-        if (!node->getIsRegisteredInGameManager())
-        {
-            continue;
-        }
+        assert(node->getIsRegisteredInGameManager());
         destroySubtree.push_back(node);
         const auto &children = node->getChildren();
         for (auto it = children.rbegin(); it != children.rend(); ++it)
@@ -179,22 +183,6 @@ void GameManager::removeGameObject(GameObject *gameObject)
         retireGameObjectNode(*it);
     }
     destroySubtree.clear();
-}
-
-void GameManager::startDeletingGameObject(GameObject *gameObject)
-{
-    registry.retire(*gameObject);
-    for (Component *component : gameObject->components)
-    {
-        if (!component)
-        {
-            continue;
-        }
-        registry.retire(*component);
-        idToObjectMap.erase(component->getId());
-        queueReconciliation(component);
-    }
-    gameObjectsToDelete.push_back(gameObject);
 }
 
 GameObject *GameManager::getGameObject(const std::string &name) const
@@ -442,10 +430,7 @@ void GameManager::finishRenderedFrame(bool ranSimulationStep)
     // Frames without a step still publish queued transform edits and update audio.
     if (!ranSimulationStep)
     {
-        if (!dirtyTransforms.empty())
-        {
-            synchronizeTransforms();
-        }
+        synchronizeTransforms();
         audioManager->update(window->isSimulationPaused());
     }
     {
@@ -458,25 +443,11 @@ void GameManager::finishRenderedFrame(bool ranSimulationStep)
 // Component Subsystem Registration & Script Dispatch
 // ============================================================================
 
-void GameManager::registerComponentIdentity(Component *component)
-{
-    registerIdentity(*component, platformator_detail::componentObjectKind(*component));
-}
-
 void GameManager::prepareComponentAttachment(GameObject &object, Component &component)
 {
     assignFileId(component);
-    registerComponentIdentity(&component);
+    registerIdentity(component, platformator_detail::componentObjectKind(component));
     component.setGameObject(&object);
-}
-
-void GameManager::notifyComponentAdded(Component *component)
-{
-    if (!component->getHandle())
-    {
-        registerComponentIdentity(component);
-    }
-    queueReconciliation(component);
 }
 
 void GameManager::setComponentSystemsRegistration(Component *component, bool registered)

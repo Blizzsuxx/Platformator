@@ -150,24 +150,16 @@ GameObject *GameObject::applyLocalPosition(const Eigen::Vector2f &localPosition)
     platformator_detail::finite(nextWorld, "position");
 
     const bool staged = !getIsRegisteredInGameManager();
-    if (children.empty())
-    {
-        queueTransform();
-        position = localPosition;
-        publishWorldPosition(nextWorld, staged);
-        PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1);
-        if (auto *body = getComponent<Rigidbody>())
-            body->wakeUp();
-        return this;
-    }
-
-    // Use each parent's prospective position to validate and stage its children before publishing.
     std::vector<std::pair<GameObject *, Eigen::Vector2f>> descendants;
-    stageChildPositions(*this, nextWorld, descendants);
-    for (size_t i = 0; i < descendants.size(); ++i)
+    if (!children.empty())
     {
-        const auto [node, world] = descendants[i];
-        stageChildPositions(*node, world, descendants);
+        // Use each parent's prospective position to validate and stage its children before publishing.
+        stageChildPositions(*this, nextWorld, descendants);
+        for (size_t i = 0; i < descendants.size(); ++i)
+        {
+            const auto [node, world] = descendants[i];
+            stageChildPositions(*node, world, descendants);
+        }
     }
 
     queueTransform();
@@ -301,7 +293,7 @@ void GameObject::attachComponent(Component *component)
         rigidbodyComponent->refreshMomentOfInertiaCache();
     }
     if (manager)
-        manager->notifyComponentAdded(component);
+        manager->queueReconciliation(component);
 }
 
 void GameObject::flushMutations()

@@ -223,7 +223,6 @@ class GameManager
     void registerGameObjectSubtree(std::span<GameObject *const> subtree);
     void removeGameObject(GameObject *gameObject);
     void retireGameObjectNode(GameObject *node);
-    void startDeletingGameObject(GameObject *gameObject);
     void clearAllSceneObjects(std::exception_ptr &error);
     static void silenceComponent(Component *component);
     void silenceObjectComponents(GameObject *object, bool retire);
@@ -237,13 +236,10 @@ class GameManager
     void deleteRetiredEntities(const std::vector<GameObject *> *extraObjects = nullptr);
     void detachAndEraseComponent(Component *component);
     void runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error);
-    static void destroyBehavior(Behavior *behavior, std::exception_ptr &error);
     template <typename Fn> void forEachRetiredObject(const std::vector<GameObject *> *extraObjects, Fn &&fn) const;
 
     // Component subsystem registration
     static bool wantsSystemRegistration(const Component &component);
-    void notifyComponentAdded(Component *component);
-    void registerComponentIdentity(Component *component);
     void prepareComponentAttachment(GameObject &object, Component &component);
     void queueReconciliation(Component *component);
     void retireComponent(Component *component);
@@ -253,7 +249,6 @@ class GameManager
 
     // Transform synchronization
     void queueTransform(GameObject *object);
-    void cancelTransform(GameObject *object);
     void synchronizeTransforms();
     static bool hasDirtyAncestor(GameObject *object, uint64_t cleanStamp) noexcept;
     void synchronizeSubtree(GameObject *object);

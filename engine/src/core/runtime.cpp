@@ -54,18 +54,11 @@ Runtime::Runtime(const RuntimeOptions &runtimeOptions)
         }
         catch (...)
         {
-            struct ResetActiveRuntime
-            {
-                Runtime *self;
-                ~ResetActiveRuntime()
-                {
-                    Runtime *current = self;
-                    activeRuntime().compare_exchange_strong(current, nullptr, std::memory_order_acq_rel,
-                                                            std::memory_order_acquire);
-                }
-            } resetGuard{this};
             gameManager->shutdown();
             gameManager.reset();
+            Runtime *current = this;
+            activeRuntime().compare_exchange_strong(current, nullptr, std::memory_order_acq_rel,
+                                                    std::memory_order_acquire);
             throw;
         }
     }

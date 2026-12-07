@@ -128,10 +128,6 @@ void GameManager::clearAllSceneObjects(std::exception_ptr &error)
     fixedUpdateScripts.clear();
     updateScripts.clear();
     lateUpdateScripts.clear();
-    for (Animator *animator : animatorComponents)
-    {
-        animator->setGameManagerIndex(SIZE_MAX);
-    }
     animatorComponents.clear();
     // Clear pendingStartIndex before drainRetirements() because onDestroy() calls cancelScriptStart().
     for (ScriptComponent *script : pendingStartScripts)
@@ -162,8 +158,8 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid)
         {
             auto candidate = std::make_unique<SceneBuildContext>(*this);
             candidate->prepare(*selected.path);
-            reconciliations.reserve(std::max(reconciliations.size(), candidate->componentCount));
-            animatorComponents.reserve(std::max(animatorComponents.size(), candidate->animatorCount));
+            reconciliations.reserve(candidate->componentCount);
+            animatorComponents.reserve(candidate->animatorCount);
             prepared = std::move(candidate);
         }
         catch (...)

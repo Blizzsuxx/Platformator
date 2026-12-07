@@ -20,11 +20,6 @@ void GameManager::queueTransform(GameObject *object)
     membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
 }
 
-void GameManager::cancelTransform(GameObject *object)
-{
-    membership(dirtyTransforms, object, &GameObject::transformQueueIndex, false);
-}
-
 void GameManager::synchronizeNode(GameObject *node)
 {
     const Eigen::Vector2f nextPosition =
@@ -239,21 +234,6 @@ void GameManager::flushIfIdle()
     }
 }
 
-void GameManager::destroyBehavior(Behavior *behavior, std::exception_ptr &error)
-{
-    try
-    {
-        behavior->onDestroy();
-    }
-    catch (...)
-    {
-        if (!error)
-        {
-            error = std::current_exception();
-        }
-    }
-}
-
 void GameManager::runDestructionCallbacks(ScriptComponent *script, std::exception_ptr &error)
 {
     if (script->destructionDelivered)
@@ -261,16 +241,28 @@ void GameManager::runDestructionCallbacks(ScriptComponent *script, std::exceptio
         return;
     }
     script->destructionDelivered = true;
-    script->lifecycle = ObjectLifecycle::DestroyCallbacks;
     PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
     cancelScriptStart(script);
+    const auto invokeDestroy = [&](Behavior *behavior) {
+        try
+        {
+            behavior->onDestroy();
+        }
+        catch (...)
+        {
+            if (!error)
+            {
+                error = std::current_exception();
+            }
+        }
+    };
     for (auto *behavior : script->behaviors)
     {
-        destroyBehavior(behavior, error);
+        invokeDestroy(behavior);
     }
     for (auto *behavior : script->pendingBehaviors)
     {
-        destroyBehavior(behavior, error);
+        invokeDestroy(behavior);
     }
 }
 
@@ -317,10 +309,7 @@ void GameManager::reconcilePending(std::exception_ptr &error, bool flushGrid)
             reconciliationDrain.clear();
         }
 
-        if (!dirtyTransforms.empty())
-        {
-            synchronizeTransforms();
-        }
+        synchronizeTransforms();
 
         // Advance stage so any retirement-triggered exits sort after earlier step enters on failure.
         physicsManager->advanceEventStage();
@@ -408,7 +397,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr &erro
 
 void GameManager::detachAndEraseComponent(Component *component)
 {
-    if (physicsManager && component->getType() == ComponentType::RIGID_BODY)
+    if (component->getType() == ComponentType::RIGID_BODY)
         physicsManager->detachBodyFromPersistentIsland(static_cast<Rigidbody *>(component));
     registry.erase(*component);
 }

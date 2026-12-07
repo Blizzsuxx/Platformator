@@ -141,23 +141,6 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
     size_t maxPossibleSteps = 0;
     size_t laneBodyOffset[8] = {};
     size_t totalLaneBodies = 0;
-    for (size_t lane = 0; lane < groupSize; ++lane)
-    {
-        const PersistentIsland &island = persistentIslands[static_cast<size_t>(islandIds[lane])];
-        maxPossibleSteps = std::max(maxPossibleSteps, island.contacts.size());
-        laneBodyOffset[lane] = totalLaneBodies;
-        totalLaneBodies += island.bodies.size();
-    }
-    if (maxPossibleSteps == 0)
-    {
-        return true;
-    }
-
-    buf.reset(totalLaneBodies, totalLaneBodies, true);
-
-    wideSteps.resize(maxPossibleSteps);
-    wideCold.resize(maxPossibleSteps);
-
     const PersistentIsland *laneIslands[8] = {};
     ColliderPair *const *laneContacts[8] = {};
     size_t laneContactSizes[8] = {};
@@ -165,10 +148,19 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t *islandIds, size_
     for (size_t lane = 0; lane < groupSize; ++lane)
     {
         const PersistentIsland &island = persistentIslands[static_cast<size_t>(islandIds[lane])];
+        maxPossibleSteps = std::max(maxPossibleSteps, island.contacts.size());
+        laneBodyOffset[lane] = totalLaneBodies;
+        totalLaneBodies += island.bodies.size();
         laneIslands[lane] = &island;
         laneContacts[lane] = island.contacts.data();
         laneContactSizes[lane] = island.contacts.size();
     }
+    assert(maxPossibleSteps > 0);
+
+    buf.reset(totalLaneBodies, totalLaneBodies, true);
+
+    wideSteps.resize(maxPossibleSteps);
+    wideCold.resize(maxPossibleSteps);
 
     size_t stepCount = 0;
     bool anyRestitution = false;

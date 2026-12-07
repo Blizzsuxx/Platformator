@@ -133,6 +133,7 @@ class Grid
 
     // Deferred flush pipeline stages
     void flushPendingWork();
+    size_t drainRetiredColliders();
     size_t preparePendingColliders(bool hasWorkers);
     void preparePendingRange(size_t start, size_t end, float activeCellSize,
                              std::vector<StructuralWorkItem> &structuralOut) const;

@@ -94,10 +94,9 @@ uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody *body, bool isDynamic
             object->worldPosition = object->position;
             object->immediateWorldPosition = object->position;
         }
-        uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
+        const uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
         if (worldChanged || rotated)
         {
-            flags |= MOVED_NEED_PUBLISH;
             if (auto *collider = object->getComponent<Collider>())
             {
                 collider->dirty |= Collider::Geometry;
@@ -133,7 +132,7 @@ void PhysicsManager::finishMovedBody(Rigidbody *body, uint8_t flags, Collider *f
         {
             PLATFORMATOR_WORK_ADD(transformVisits, 1);
         }
-        if ((flags & MOVED_NEED_PUBLISH) != 0 && fastCollider != nullptr)
+        if (fastCollider != nullptr)
         {
             PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
             grid.queueSyncCollider(fastCollider);

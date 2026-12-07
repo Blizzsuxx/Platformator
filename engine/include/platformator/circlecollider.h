@@ -1,7 +1,5 @@
 #pragma once
 
-#include <new>
-
 #include <json.hpp>
 
 #include "platformator/collider.h"

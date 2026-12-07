@@ -132,11 +132,7 @@ void SegmentedIntervalList::remove(ProjectionAxisBinding &binding) {
 }
 
 void SegmentedIntervalList::resetToEmpty() {
-  if (chunks.empty()) {
-    chunks.push_back(std::make_unique<LocalSortArray>());
-    chunks.front()->chunkListIndex = 0;
-    return;
-  }
+  assert(!chunks.empty());
   chunks.resize(1);
   chunks[0]->clear();
   chunks[0]->chunkListIndex = 0;
@@ -266,7 +262,8 @@ void SegmentedIntervalList::removeEndpoint(ProjectionProxy &proxy) {
 }
 
 void SegmentedIntervalList::removeAt(LocalSortArray *chunk, size_t index) {
-  if (chunk == nullptr || index >= chunk->getSize()) {
+  assert(chunk != nullptr);
+  if (index >= chunk->getSize()) {
     return;
   }
 

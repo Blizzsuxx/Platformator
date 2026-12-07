@@ -49,7 +49,7 @@ Component *Rigidbody::clone() const
 
 void Rigidbody::initialize()
 {
-    if (bodyType < DYNAMIC || bodyType > KINEMATIC)
+    if (bodyType > KINEMATIC)
     {
         throw std::invalid_argument("Unknown body type");
     }
@@ -71,11 +71,6 @@ void Rigidbody::initialize()
 }
 
 float Rigidbody::getMomentOfInertia() const
-{
-    return calculateAutomaticMomentOfInertia();
-}
-
-float Rigidbody::calculateAutomaticMomentOfInertia() const
 {
     if (mass <= 0.0f)
     {
@@ -114,7 +109,7 @@ float Rigidbody::calculateAutomaticMomentOfInertia() const
 
 Rigidbody *Rigidbody::refreshMomentOfInertiaCache()
 {
-    const float inertia = calculateAutomaticMomentOfInertia();
+    const float inertia = getMomentOfInertia();
     inverseMomentOfInertia = (bodyType == BodyType::DYNAMIC && inertia > 0.0f) ? 1.0f / inertia : 0.0f;
 
     return this;
@@ -245,7 +240,7 @@ Rigidbody *Rigidbody::setRestitution(const float restitution)
 
 Rigidbody *Rigidbody::setBodyType(const BodyType bodyType)
 {
-    if (bodyType < DYNAMIC || bodyType > KINEMATIC)
+    if (bodyType > KINEMATIC)
     {
         throw std::invalid_argument("Unknown body type");
     }

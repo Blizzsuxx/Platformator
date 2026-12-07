@@ -42,9 +42,8 @@ public:
   void repair(platformator_detail::ProjectionAxisBinding &binding, float newMin,
               float newMax);
 
-  bool getIsPrimary() const { return isPrimary; }
   bool getIsEmpty() const {
-    return chunks.empty() || (chunks.size() == 1 && chunks[0]->getSize() == 0);
+    return chunks.size() == 1 && chunks[0]->getSize() == 0;
   }
   size_t getChunkCount() const { return chunks.size(); }
 

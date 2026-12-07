@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cmath>
-#include <new>
 
 #include <json.hpp>
 

@@ -186,12 +186,9 @@ void PhysicsManager::buildIslandWorkUnits()
     auto &bucketed = scratch->schedule.bucketedIslandIds;
     auto &workUnits = scratch->schedule.islandWorkUnits;
     const size_t n = activeIslandIds.size();
+    assert(n > 0);
     bucketed.resize(n);
     workUnits.clear();
-    if (n == 0)
-    {
-        return;
-    }
 
     const bool useAVX2 = platformator_solver_simd::cpuSupportsAVX2();
     if (!useAVX2 || n < 4)

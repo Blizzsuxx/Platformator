@@ -526,13 +526,8 @@ void Grid::flushPendingCellUpdates()
     platformator_detail::runPhysicsWork([&] { flushPendingWork(); });
 }
 
-void Grid::flushRetiredColliders()
+size_t Grid::drainRetiredColliders()
 {
-    if (pendingRetiredColliders.empty())
-    {
-        return;
-    }
-
     size_t removedFromGrid = 0;
     for (Collider *collider : pendingRetiredColliders)
     {
@@ -543,7 +538,17 @@ void Grid::flushRetiredColliders()
         }
     }
     pendingRetiredColliders.clear();
+    return removedFromGrid;
+}
 
+void Grid::flushRetiredColliders()
+{
+    if (pendingRetiredColliders.empty())
+    {
+        return;
+    }
+
+    const size_t removedFromGrid = drainRetiredColliders();
     if (removedFromGrid == 0)
     {
         return;
@@ -643,9 +648,14 @@ void Grid::applyStructuralColliderOps(size_t prepChunkCount)
             Collider *collider = item.collider;
             assert(collider->getIsRegisteredInPhysicsManager());
             if (!collider->getIsRegisteredInGrid())
+            {
                 addColliderInternal(collider, item.nextRange);
-            else if (collider->isBroadPhaseSyncNeeded() || (collider->dirty & Collider::Filter))
+            }
+            else
+            {
+                assert(collider->isBroadPhaseSyncNeeded() || (collider->dirty & Collider::Filter));
                 syncColliderInternal(collider, item.nextRange);
+            }
         }
     }
 }
@@ -853,14 +863,7 @@ void Grid::flushPendingWork()
     {
         prepChunkCount = preparePendingColliders(hasWorkers);
     }
-    for (Collider *collider : pendingRetiredColliders)
-    {
-        if (!collider->getIsRegisteredInPhysicsManager() && collider->getIsRegisteredInGrid())
-        {
-            removeColliderInternal(collider);
-        }
-    }
-    pendingRetiredColliders.clear();
+    drainRetiredColliders();
     if (prepChunkCount > 0)
     {
         applyStructuralColliderOps(prepChunkCount);

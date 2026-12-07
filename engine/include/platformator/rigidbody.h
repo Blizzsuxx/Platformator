@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <new>
 
 #include <Eigen/Dense>
 #include <json.hpp>
@@ -186,7 +185,6 @@ class Rigidbody : public Component
     uint8_t integrateDelta(float dx, float dy, float dAngle);
     void integrateForces(double timeDelta, const Eigen::Vector2f &gravityVector);
     void queueParticipationChange();
-    float calculateAutomaticMomentOfInertia() const;
 };
 
 template <> struct ComponentTypeFor<Rigidbody>

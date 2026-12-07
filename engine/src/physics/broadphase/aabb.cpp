@@ -51,8 +51,7 @@ void AABB::addBatch(const std::vector<Collider *> &colliders,
     if (binding)
       added.push_back(binding);
   }
-  if (added.empty())
-    return;
+  assert(!added.empty());
 
   sortAndLoadAxis(intervalListX, true, work);
   sortAndLoadAxis(intervalListY, false, work);

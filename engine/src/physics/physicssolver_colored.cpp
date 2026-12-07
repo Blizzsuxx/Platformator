@@ -30,7 +30,11 @@ uint32_t PhysicsManager::lookupAwakeDynamicBodySlot(const Rigidbody *rb, int32_t
     {
         return STATIC_SOLVER_BODY_SLOT;
     }
-    return lookupIslandBodySlot(rb, islandId, islandBodyCount, islandLocalIndices);
+    if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
+    {
+        return islandLocalIndices[rb->solverIslandBodyIndex];
+    }
+    return UNMAPPED_SOLVER_BODY;
 }
 
 void PhysicsManager::markSolverBodyTouched(uint8_t *touchedData, uint32_t slot) noexcept
@@ -375,13 +379,13 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland &island, 
 
 template <typename ScalarFn>
 void PhysicsManager::runColoredScalarPass(const size_t *colorBegin, const size_t *colorEnd, bool allowParallel,
-                                          bool parallelBuckets, tbb::task_group_context &context, ScalarFn &&fn)
+                                          tbb::task_group_context &context, ScalarFn &&fn)
 {
     auto &constraints = scratch->colored.constraints;
     for (uint8_t c = 0; c < IslandColorGraph::MAX_PARALLEL_COLORS; ++c)
     {
         platformator_detail::parallelOrSerialRange(
-            colorBegin[c], colorEnd[c], PARALLEL_SOLVER_BATCH_SIZE, 32, allowParallel && parallelBuckets, context,
+            colorBegin[c], colorEnd[c], PARALLEL_SOLVER_BATCH_SIZE, 32, allowParallel, context,
             [&](size_t begin, size_t end) {
                 for (size_t i = begin; i < end; ++i)
                 {
@@ -481,11 +485,11 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
         },
         [&] {
             runColoredScalarPass(
-                colorBegin.data(), colorEnd.data(), allowParallel, true, context,
+                colorBegin.data(), colorEnd.data(), allowParallel, context,
                 [&](SolverConstraint &sc) { applyWarmStart(sc, bodyData[sc.bodyIndexA], bodyData[sc.bodyIndexB]); });
         },
         [&](auto useBias) {
-            runColoredScalarPass(colorBegin.data(), colorEnd.data(), allowParallel, true, context,
+            runColoredScalarPass(colorBegin.data(), colorEnd.data(), allowParallel, context,
                                  [&](SolverConstraint &sc) {
                                      solveConstraintSoft<decltype(useBias)::value>(
                                          sc, bodyData[sc.bodyIndexA], bodyData[sc.bodyIndexB], params);
@@ -498,7 +502,7 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland &island, co
         },
         [&] {
             runColoredScalarPass(
-                colorBegin.data(), colorEnd.data(), allowParallel, false, context,
+                colorBegin.data(), colorEnd.data(), false, context,
                 [&](SolverConstraint &sc) {
                     applyRestitutionSoft(sc, bodyData[sc.bodyIndexA], bodyData[sc.bodyIndexB], params);
                 });

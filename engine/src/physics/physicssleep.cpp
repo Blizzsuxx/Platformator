@@ -158,8 +158,8 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland &island, doubl
 
     if (candidateCount == island.bodies.size())
     {
-        bool quiet = allQuiet;
-        if (quiet && hasMovingKinematics)
+        bool quiet = true;
+        if (hasMovingKinematics)
         {
             for (const ColliderPair *pair : island.contacts)
             {

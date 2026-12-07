@@ -40,7 +40,6 @@ public:
   }
   void addCheckpoint(Collider *collider) { checkpoints.insert(collider); }
   void removeCheckpoint(Collider *collider) { checkpoints.erase(collider); }
-  FlatPointerSet<Collider> *getCheckpoints() noexcept { return &checkpoints; }
   const FlatPointerSet<Collider> *getCheckpoints() const noexcept {
     return &checkpoints;
   }

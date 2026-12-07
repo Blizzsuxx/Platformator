@@ -112,7 +112,10 @@ void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair *> &
     for (size_t i = start; i < end; ++i)
     {
         ColliderPair *pair = pendingPairs[i];
-        const bool hadContact = processNarrowPhasePair(pair);
+        // Structural queue mutation/erasure cannot overlap this distinct-pair worker batch.
+        pair->setNarrowPhaseQueueIndex(SIZE_MAX);
+        const bool hadContact = pair->getCollision() != nullptr;
+        physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
         if (needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges))
         {
             onTransition(pair, hadContact);
@@ -173,13 +176,4 @@ void PhysicsManager::narrowPhase()
 #endif
 
     grid.clearPendingNarrowPhasePairs();
-}
-
-bool PhysicsManager::processNarrowPhasePair(ColliderPair *pair)
-{
-    // Structural queue mutation/erasure cannot overlap this distinct-pair worker batch.
-    pair->setNarrowPhaseQueueIndex(SIZE_MAX);
-    const bool hadContact = pair->getCollision() != nullptr;
-    physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
-    return hadContact;
 }

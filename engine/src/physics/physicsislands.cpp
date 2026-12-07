@@ -359,15 +359,9 @@ void PhysicsManager::updatePersistentIslandContact(ColliderPair *pair, bool solv
 
     membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, false);
 
-    const bool dynA = rbA != nullptr && rbA->getBodyType() == BodyType::DYNAMIC;
-    const bool dynB = rbB != nullptr && rbB->getBodyType() == BodyType::DYNAMIC;
-    if (!dynA && !dynB)
-    {
-        removeContactFromPersistentIsland(pair);
-        pair->cachedRbA = nullptr;
-        pair->cachedRbB = nullptr;
-        return;
-    }
+    const bool dynA = rbA->getBodyType() == BodyType::DYNAMIC;
+    const bool dynB = rbB->getBodyType() == BodyType::DYNAMIC;
+    assert(rbA != nullptr && rbB != nullptr && (dynA || dynB));
 
     auto &persistentIslands = scratch->persistentIslands;
     const int32_t existingId = pair->solverIslandId;
@@ -642,32 +636,6 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
     }
 }
 
-void PhysicsManager::splitPersistentIsland(int32_t islandId)
-{
-    PersistentIsland &island = scratch->persistentIslands[static_cast<size_t>(islandId)];
-    island.splitQueued = false;
-    if (island.id == ColliderPair::INVALID_ISLAND_ID || !island.maySplit)
-    {
-        return;
-    }
-    island.maySplit = false;
-
-    if (island.bodies.size() <= 1 || island.contacts.empty())
-    {
-        if (island.contacts.empty())
-        {
-            recyclePersistentIsland(islandId);
-        }
-        return;
-    }
-
-    const int32_t componentCount = findIslandComponents(island);
-    if (componentCount > 1)
-    {
-        partitionIslandByComponents(islandId, componentCount);
-    }
-}
-
 void PhysicsManager::splitDirtyIslands()
 {
     if (dirtySplitIslandIds.empty())
@@ -691,7 +659,17 @@ void PhysicsManager::splitDirtyIslands()
             dirtySplitIslandIds[keepCount++] = islandId;
             continue;
         }
-        splitPersistentIsland(islandId);
+        island.splitQueued = false;
+        island.maySplit = false;
+        assert(!island.contacts.empty());
+        if (island.bodies.size() > 1)
+        {
+            const int32_t componentCount = findIslandComponents(island);
+            if (componentCount > 1)
+            {
+                partitionIslandByComponents(islandId, componentCount);
+            }
+        }
     }
     dirtySplitIslandIds.resize(keepCount);
 }

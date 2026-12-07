@@ -162,11 +162,6 @@ void PhysicsManager::refreshSolverParticipation(ColliderPair *pair, bool live)
                     solve = true;
                 }
             }
-            else
-            {
-                rbA = nullptr;
-                rbB = nullptr;
-            }
         }
     }
 

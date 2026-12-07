@@ -168,16 +168,6 @@ private:
     static constexpr uint32_t STATIC_SOLVER_BODY_SLOT = platformator_detail::STATIC_SOLVER_BODY_SLOT;
     static constexpr uint32_t UNMAPPED_SOLVER_BODY = platformator_detail::UNMAPPED_SOLVER_BODY;
 
-    static uint32_t lookupIslandBodySlot(const Rigidbody *rb, int32_t islandId, size_t islandBodyCount,
-                                         const uint32_t *islandLocalIndices) noexcept
-    {
-        if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount)
-        {
-            return islandLocalIndices[rb->solverIslandBodyIndex];
-        }
-        return UNMAPPED_SOLVER_BODY;
-    }
-
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     bool benchmarkSleepingDisabled = false;
 #endif
@@ -263,7 +253,6 @@ private:
         MOVED_TRANSLATED = Rigidbody::INTEGRATE_TRANSLATED,
         MOVED_ROTATED = Rigidbody::INTEGRATE_ROTATED,
         MOVED_FAST_ROOT_LEAF = 1u << 2,
-        MOVED_NEED_PUBLISH = 1u << 3,
     };
 
     void broadPhase();
@@ -271,7 +260,6 @@ private:
     template <typename OnTransition>
     void processNarrowPhaseRange(const std::vector<ColliderPair *> &pendingPairs, size_t start, size_t end,
                                  bool noPendingBodyChanges, OnTransition &&onTransition);
-    bool processNarrowPhasePair(ColliderPair *pair);
     bool needsNarrowPhaseTransition(const ColliderPair *pair, bool hadContact,
                                     bool noPendingBodyChanges) const noexcept;
     void applyNarrowPhaseTransition(ColliderPair *pair, bool hadContact);
@@ -322,7 +310,6 @@ private:
                                        Rigidbody *rbA, Rigidbody *rbB);
     int32_t findIslandComponents(PersistentIsland &island);
     void partitionIslandByComponents(int32_t islandId, int32_t componentCount);
-    void splitPersistentIsland(int32_t islandId);
     void splitDirtyIslands();
     void enqueueWakeBody(Rigidbody *body);
     void wakePersistentIslandEndpoints();
@@ -375,7 +362,7 @@ private:
                             ScalarFn &&scalarFn);
     template <typename ScalarFn>
     void runColoredScalarPass(const size_t *colorBegin, const size_t *colorEnd, bool allowParallel,
-                              bool parallelBuckets, tbb::task_group_context &context, ScalarFn &&fn);
+                              tbb::task_group_context &context, ScalarFn &&fn);
     bool solveColoredIslandWideAVX2(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel);
     bool solveColoredIslandScalar(const PersistentIsland &island, const SoftStepParams &params, bool allowParallel,
                                   bool hasMovingKinematic);

@@ -50,7 +50,7 @@ void GameManager::createMainCameraIfNoMainCameraExists() {
     if (window->getMainCamera()) {
         return;
     }
-    createGameObject()->setName("Main Camera")->addComponent<Camera>();
+    createGameObjectUnchecked()->setName("Main Camera")->addComponent<Camera>();
 }
 
 void GameManager::registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind) {
@@ -59,7 +59,7 @@ void GameManager::registerIdentity(BaseObject& object, platformator_detail::Obje
 }
 
 void GameManager::assertIdleMainThread() const {
-    if (!isIdle() || std::this_thread::get_id() != mainThread) {
+    if (std::this_thread::get_id() != mainThread || shuttingDown || !isIdle()) {
         throw std::logic_error("Simulation steps require an idle runtime on its main thread");
     }
 }
@@ -73,6 +73,10 @@ void GameManager::registerGameObject(GameObject& object) {
 
 GameObject* GameManager::createGameObject() {
     assertCanMutate();
+    return createGameObjectUnchecked();
+}
+
+GameObject* GameManager::createGameObjectUnchecked() {
     GameObject* gameObject = new GameObject();
     try {
         registerGameObject(*gameObject);
@@ -230,13 +234,14 @@ void GameManager::runPhysicsStep(double timeDelta) {
     });
 }
 
-void GameManager::runSimulationStep(double timeDelta,
-                                    const std::function<void(double)>& customCallback) {
-    assertIdleMainThread();
+void GameManager::assertValidTimeDelta(double timeDelta) {
     if (!std::isfinite(timeDelta) || timeDelta <= 0) {
         throw std::invalid_argument("Simulation timestep must be finite and positive");
     }
+}
 
+void GameManager::runSimulationStep(double timeDelta,
+                                    const std::function<void(double)>& customCallback) {
     std::exception_ptr error;
     window->clearDebugObjects();
     PLATFORMATOR_BENCH_FRAME_BEGIN();
@@ -302,10 +307,7 @@ void GameManager::runSimulationStep(double timeDelta,
 
 void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService,
                        const std::function<void(std::uint64_t)>& afterSimulationStep) {
-    assertCanMutate();
-    if (!isIdle()) {
-        throw std::logic_error("Interactive run requires an idle runtime");
-    }
+    assertIdleMainThread();
     platformator_detail::SimulationClock clock(FIXED_TIME_STEP, MAXIMUM_CATCH_UP_STEPS);
     auto previous = std::chrono::steady_clock::now();
     while (window->isRunning()) {
@@ -338,6 +340,13 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
     }
 }
 
+void GameManager::simulateFrame(double timeDelta,
+                                const std::function<void(double)>& customCallback) {
+    assertIdleMainThread();
+    assertValidTimeDelta(timeDelta);
+    runSimulationStep(timeDelta, customCallback);
+}
+
 bool GameManager::simulateAndRenderFrame(double timeDelta,
                                          const std::function<void(double)>& customCallback) {
     assertIdleMainThread();
@@ -354,6 +363,7 @@ bool GameManager::simulateAndRenderFrame(double timeDelta,
 
     const bool shouldSimulate = window->shouldSimulateFrame();
     if (shouldSimulate) {
+        assertValidTimeDelta(timeDelta);
         runSimulationStep(timeDelta, customCallback);
     }
     finishRenderedFrame(shouldSimulate);

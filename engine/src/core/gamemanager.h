@@ -68,21 +68,6 @@ class GameManager {
         Shutdown
     };
 
-    class PhaseGuard {
-       public:
-        PhaseGuard(GameManager& manager, Phase next) : manager(manager), previous(manager.phase) {
-            manager.phase = next;
-        }
-
-        ~PhaseGuard() {
-            manager.phase = previous;
-        }
-
-       private:
-        GameManager& manager;
-        Phase previous;
-    };
-
     GameManager(const GameManager&) = delete;
     GameManager& operator=(const GameManager&) = delete;
 
@@ -97,7 +82,6 @@ class GameManager {
         }
     }
 
-    void commitLocalMutations(bool flushGrid = true);
     void commitMutations(bool flushGrid = true);
     void flushIfIdle();
     void shutdown();
@@ -126,8 +110,7 @@ class GameManager {
     // ------------------------------------------------------------------------
     void loop(const std::function<bool(SDLWindow&)>& ownerThreadService = {},
               const std::function<void(std::uint64_t)>& afterSimulationStep = {});
-    void runSimulationStep(double timeDelta,
-                           const std::function<void(double)>& customCallback = {});
+    void simulateFrame(double timeDelta, const std::function<void(double)>& customCallback = {});
     bool simulateAndRenderFrame(double timeDelta,
                                 const std::function<void(double)>& customCallback = {});
 
@@ -151,6 +134,21 @@ class GameManager {
                                     const std::vector<GameObject*>* roots = nullptr);
 
    private:
+    class PhaseGuard {
+       public:
+        PhaseGuard(GameManager& manager, Phase next) : manager(manager), previous(manager.phase) {
+            manager.phase = next;
+        }
+
+        ~PhaseGuard() {
+            manager.phase = previous;
+        }
+
+       private:
+        GameManager& manager;
+        Phase previous;
+    };
+
     struct SceneRequest {
         // A null path requests clearing; no pending request means no scene work.
         std::optional<std::string> path;
@@ -212,6 +210,7 @@ class GameManager {
     void registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind);
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
+    GameObject* createGameObjectUnchecked();
     [[noreturn]] void throwCannotMutate() const;
     void registerGameObject(GameObject& object);
     void registerGameObjectSubtree(std::span<GameObject* const> subtree);
@@ -220,6 +219,7 @@ class GameManager {
     void clearAllSceneObjects(std::exception_ptr& error);
     static void silenceComponent(Component* component);
     void silenceObjectComponents(GameObject* object, bool retire);
+    void commitLocalMutations(bool flushGrid = true);
     void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
     void reconcilePending(std::exception_ptr& error, bool flushGrid = true);
     void reconcilePhysicsBeforeStep();
@@ -252,6 +252,9 @@ class GameManager {
     void invalidateSpriteVisibility(const GameObject& object) noexcept;
 
     // Simulation step & script dispatch
+    static void assertValidTimeDelta(double timeDelta);
+    void runSimulationStep(double timeDelta,
+                           const std::function<void(double)>& customCallback = {});
     void runPhysicsStep(double timeDelta);
     void finishRenderedFrame(bool ranSimulationStep);
     PhysicsManager* getPhysicsManager() const;

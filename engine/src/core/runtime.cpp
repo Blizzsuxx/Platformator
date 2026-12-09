@@ -214,12 +214,12 @@ void Runtime::run_with_owner_service(
 }
 
 void Runtime::simulateFrame(double timeDelta) {
-    gameManager->runSimulationStep(timeDelta);
+    gameManager->simulateFrame(timeDelta);
 }
 
 void Runtime::simulateFrameWithCustomCallback(
     double timeDelta, const std::function<void(double)>& prePhysicsStepHook) {
-    gameManager->runSimulationStep(timeDelta, prePhysicsStepHook);
+    gameManager->simulateFrame(timeDelta, prePhysicsStepHook);
 }
 
 bool Runtime::simulateAndRenderFrame(double timeDelta) {

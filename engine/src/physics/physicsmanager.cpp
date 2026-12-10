@@ -219,14 +219,14 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
     assert(rigidBodyComponent != nullptr && rigidBodyComponent->getGameObject() != nullptr);
     if (auto* collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
         collider != nullptr && collider->getAttachedRigidbody() == rigidBodyComponent) {
-        detachColliderSupport(collider, rigidBodyComponent);
+        // Clear the pair's support bits. The departing body's counters are reset below.
+        detachColliderSupport(collider, nullptr);
         if (collider->getIsRegisteredInPhysicsManager()) {
             collider->invalidateResponse();
         }
     }
     cancelSupportDelta(rigidBodyComponent);
     cancelBodyParticipationChange(rigidBodyComponent);
-    reconcileBodyParticipation(rigidBodyComponent);
 }
 
 void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {

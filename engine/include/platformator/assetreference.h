@@ -125,21 +125,12 @@ class AssetReference {
             return;
         }
 
-        // Retain first so a failed path copy cannot leave an unowned pointer or
-        // strand a freshly loaded, zero-reference resource in the cache.
+        std::optional<std::string> newPath;
+        if (value && !value->getFilePath().empty()) {
+            newPath = value->getFilePath();
+        }
         if (value) {
             value->addReference();
-        }
-        std::optional<std::string> newPath;
-        try {
-            if (value && !value->getFilePath().empty()) {
-                newPath = value->getFilePath();
-            }
-        } catch (...) {
-            if (value) {
-                value->removeReferenceAndFreeIfNoReferences();
-            }
-            throw;
         }
         const auto newSerial = value ? value->getRuntimeSerial() : 0;
         releaseObject();

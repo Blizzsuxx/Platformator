@@ -53,13 +53,8 @@ Behavior* ScriptComponent::addBehavior(Behavior* behavior) {
         throw std::invalid_argument("Behavior already has an owner");
     }
     pendingBehaviors.push_back(behavior);
-    try {
-        if (isRegisteredWithSystems() && getIsCallbackEligible()) {
-            platformator_detail::RuntimeAccess::gameManager().queueScriptStart(this);
-        }
-    } catch (...) {
-        pendingBehaviors.pop_back();
-        throw;
+    if (isRegisteredWithSystems() && getIsCallbackEligible()) {
+        platformator_detail::RuntimeAccess::gameManager().queueScriptStart(this);
     }
     behavior->scriptComponent = this;
     behavior->setGameObject(getGameObject());

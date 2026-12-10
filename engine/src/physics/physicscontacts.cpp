@@ -62,7 +62,7 @@ void PhysicsManager::reconcileEndpointSupport(ColliderPair* pair, uint8_t bit,
 }
 
 void PhysicsManager::detachColliderSupport(Collider* collider, Rigidbody* departingBody) {
-    if (collider == nullptr || departingBody == nullptr) {
+    if (collider == nullptr) {
         return;
     }
     if (auto* pairs = grid.getTouchingPairs(collider)) {

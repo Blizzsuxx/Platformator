@@ -129,24 +129,22 @@ bool GameManager::reconcilePhysicsRegistration(Component* component) {
     }
     const bool registered = wantsSystemRegistration(*component);
     if (registered != component->systemsRegistered) {
-        component->systemsRegistered = registered;
-        try {
-            if (type == COLLIDER) {
-                if (registered) {
-                    physicsManager->addColliderComponent(static_cast<Collider*>(component));
-                } else {
-                    physicsManager->removeColliderComponent(static_cast<Collider*>(component));
-                }
+        if (type == COLLIDER) {
+            if (registered) {
+                physicsManager->addColliderComponent(static_cast<Collider*>(component));
             } else {
-                if (registered) {
-                    physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
-                } else {
-                    physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
-                }
+                physicsManager->removeColliderComponent(static_cast<Collider*>(component));
             }
-        } catch (...) {
-            component->systemsRegistered = !registered;
-            throw;
+        } else {
+            if (registered) {
+                physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
+            } else {
+                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
+            }
+        }
+        component->systemsRegistered = registered;
+        if (type == RIGID_BODY && !registered) {
+            physicsManager->reconcileBodyParticipation(static_cast<Rigidbody*>(component));
         }
     }
     component->callbackEligible = registered;
@@ -155,20 +153,14 @@ bool GameManager::reconcilePhysicsRegistration(Component* component) {
 
 void GameManager::drainPhysicsReconciliations(std::vector<Component*>& pending) {
     size_t keep = 0;
-    size_t current = 0;
-    try {
-        for (; current < pending.size(); ++current) {
-            Component* component = pending[current];
-            if (reconcilePhysicsRegistration(component)) {
-                PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                component->reconcileQueued = false;
-            } else {
-                pending[keep++] = component;
-            }
+    for (size_t current = 0; current < pending.size(); ++current) {
+        Component* component = pending[current];
+        if (reconcilePhysicsRegistration(component)) {
+            PLATFORMATOR_WORK_ADD(reconciliations, 1);
+            component->reconcileQueued = false;
+        } else {
+            pending[keep++] = component;
         }
-    } catch (...) {
-        pending.erase(pending.begin() + keep, pending.begin() + current);
-        throw;
     }
     pending.resize(keep);
 }
@@ -222,27 +214,32 @@ void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
             if (reconciliationDrain.empty()) {
                 reconciliationDrain.swap(reconciliations);
             }
-            auto current = reconciliationDrain.begin();
-            try {
-                for (; current != reconciliationDrain.end(); ++current) {
-                    auto* component = *current;
-                    PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                    if (!reconcilePhysicsRegistration(component)) {
-                        const bool desired = wantsSystemRegistration(*component);
-                        if (desired != component->systemsRegistered) {
+            for (auto current = reconciliationDrain.begin(); current != reconciliationDrain.end();
+                 ++current) {
+                auto* component = *current;
+                PLATFORMATOR_WORK_ADD(reconciliations, 1);
+                if (!reconcilePhysicsRegistration(component)) {
+                    const bool desired = wantsSystemRegistration(*component);
+                    if (desired != component->systemsRegistered) {
+                        if (component->getType() == ComponentType::AUDIO) {
+                            try {
+                                setComponentSystemsRegistration(component, desired);
+                            } catch (...) {
+                                // Audio registration can fail in SDL. Keep the rest of the batch
+                                // queued.
+                                reconciliationDrain.erase(reconciliationDrain.begin(), current);
+                                throw;
+                            }
+                        } else {
                             setComponentSystemsRegistration(component, desired);
-                            component->systemsRegistered = desired;
-                        } else if (desired && component->getType() == ComponentType::SCRIPT) {
-                            queueScriptStart(static_cast<ScriptComponent*>(component));
                         }
-                        component->callbackEligible = desired;
+                        component->systemsRegistered = desired;
+                    } else if (desired && component->getType() == ComponentType::SCRIPT) {
+                        queueScriptStart(static_cast<ScriptComponent*>(component));
                     }
-                    component->reconcileQueued = false;
+                    component->callbackEligible = desired;
                 }
-            } catch (...) {
-                // Keep this entry and the remaining batch queued ahead of newly requested work.
-                reconciliationDrain.erase(reconciliationDrain.begin(), current);
-                throw;
+                component->reconcileQueued = false;
             }
             reconciliationDrain.clear();
         }

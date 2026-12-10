@@ -135,7 +135,7 @@ bool SDLWindow::init() {
         PLATFORMATOR_LOG("Renderer could not be created! SDL_Error: %s\n", SDL_GetError());
         return false;
     }
-    SDL_SetRenderVSync(renderer, 1);
+    const bool vsyncSet = SDL_SetRenderVSync(renderer, 1);
 
     if (windowSettings.fullscreen) {
         SDL_SetWindowFullscreen(window, true);
@@ -152,6 +152,7 @@ bool SDLWindow::init() {
         rendererName = "Unknown Renderer";
     }
     isSoftwareRenderer = (std::string_view(rendererName) == "software");
+    vsyncEnabled = !isSoftwareRenderer && vsyncSet;
 
     PLATFORMATOR_LOG("Renderer Used: %s\n", rendererName);
     SDL_SetWindowTitle(window, ("Platformator: " + std::string(rendererName)).c_str());
@@ -167,6 +168,7 @@ void SDLWindow::close() {
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
     }
+    vsyncEnabled = false;
 
     if (window != nullptr) {
         SDL_DestroyWindow(window);

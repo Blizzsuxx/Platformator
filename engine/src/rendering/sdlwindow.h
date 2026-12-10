@@ -81,6 +81,10 @@ class SDLWindow {
     bool requestScreenshot(std::string path);
     bool isRunning() const;
 
+    bool isVSyncEnabled() const noexcept {
+        return vsyncEnabled;
+    }
+
     void setMainCamera(Camera* mainCamera);
 
     SDL_Window* getWindow() const;
@@ -145,6 +149,7 @@ class SDLWindow {
     bool paused;
     bool advanceFrameRequested;
     bool isSoftwareRenderer = false;
+    bool vsyncEnabled = false;
     bool editorSessionControlsEnabled = false;
     SDL_InitFlags initializedSubsystems = 0;
     std::function<void(SDL_Renderer*, int, int)> editorSessionFrameCapture;

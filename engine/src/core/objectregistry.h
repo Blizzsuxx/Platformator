@@ -53,11 +53,9 @@ class ObjectRegistry {
         auto& slot = slots[index];
         assert(slot.object == &object);
         slot.object = nullptr;
-        if (slot.generation != std::numeric_limits<uint64_t>::max()) {
-            ++slot.generation;
-            slot.nextFree = freeHead;
-            freeHead = index;
-        }
+        ++slot.generation;
+        slot.nextFree = freeHead;
+        freeHead = index;
         object.handle = {};
     }
 

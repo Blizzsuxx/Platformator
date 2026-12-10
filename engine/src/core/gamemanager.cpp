@@ -330,9 +330,11 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
             break;
         }
         finishRenderedFrame(steps != 0);
-        std::this_thread::sleep_until(
-            now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                      std::chrono::duration<double>(FRAME_TIME)));
+        if (!window->isVSyncEnabled()) {
+            std::this_thread::sleep_until(
+                now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                          std::chrono::duration<double>(FRAME_TIME)));
+        }
     }
 }
 

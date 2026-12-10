@@ -101,9 +101,11 @@ class FlatHashTable {
         if (expected == 0) {
             return;
         }
+
         const size_t minSlots =
-            (expected * LOAD_FACTOR_DEN + LOAD_FACTOR_NUM - 1) / LOAD_FACTOR_NUM;
+            ((expected + 1) * LOAD_FACTOR_DEN + LOAD_FACTOR_NUM - 1) / LOAD_FACTOR_NUM;
         const size_t targetCapacity = std::max(InitialCapacity, std::bit_ceil(minSlots));
+
         if (targetCapacity > slots.size()) {
             rehash(targetCapacity);
         }

@@ -127,7 +127,8 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland& island, doubl
         return 0;
     }
 
-    if (!anyQuiet || (!hasAwakeNonCandidate && !allQuiet)) {
+    if (!anyQuiet ||
+        (!hasAwakeNonCandidate && candidateCount == island.bodies.size() && !allQuiet)) {
         for (Rigidbody* body : island.bodies) {
             if (body->sleepCandidateIndex != Rigidbody::INVALID_INDEX) {
                 body->setSleepTimer(0.0);

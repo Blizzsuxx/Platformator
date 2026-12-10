@@ -8,14 +8,14 @@
 Collision::Collision()
     : referenceObject(nullptr),
       incidentObject(nullptr),
-      normal(),
+      normal(Eigen::Vector2f::Zero()),
       contactPoints(),
       supportState(SupportState::NONE_SUPPORT) {}
 
 Collision::Collision(Collider* colliderA, Collider* colliderB)
     : referenceObject(colliderA),
       incidentObject(colliderB),
-      normal(),
+      normal(Eigen::Vector2f::Zero()),
       contactPoints(),
       supportState(SupportState::NONE_SUPPORT) {}
 

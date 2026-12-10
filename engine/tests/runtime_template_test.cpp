@@ -1339,6 +1339,70 @@ void testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors() 
     require(appended->startCount == 1, "Appended behavior must start once");
 }
 
+void testAnimatorAttachmentAndFinishedRoundTrip() {
+    ScopedTempDir tmp("platformator-animator-attachment");
+    auto clip = makeAnimsetJson();
+    clip["loop"] = false;
+    clip["frames"][0]["hasSourceRect"] = true;
+    auto lastFrame = clip["frames"][0];
+    lastFrame["sourceRect"]["x"] = 4;
+    clip["frames"].push_back(lastFrame);
+    writeJsonFile(tmp.dir / "assets/anim.animset", clip);
+
+    const auto root =
+        makeObjectJson(0, "Animated", {0, 0}, 0,
+                       nlohmann::json::array({{{"id", 1},
+                                               {"type", ANIMATOR},
+                                               {"animationClipFilePath", "assets/anim.animset"},
+                                               {"currentFrameIndex", 1},
+                                               {"playbackSpeed", 1},
+                                               {"playing", false}},
+                                              {{"id", 2},
+                                               {"type", SPRITE},
+                                               {"textureFilePath", ""},
+                                               {"flip", 0},
+                                               {"width", 4},
+                                               {"height", 4},
+                                               {"sourceRectEnabled", false}}}));
+    const auto scenePath = (tmp.dir / "assets/scenes/animated.scene").string();
+    writeJsonFile(scenePath, nlohmann::json::array({root}));
+    writeJsonFile(tmp.dir / "assets/templates/animated.pttemplate",
+                  makeTemplateDoc("Animated", root));
+
+    RuntimeOptions options;
+    options.assetRoot = (tmp.dir / "assets").string();
+    platformator::Runtime runtime(options);
+    const auto hasLastFrame = [](const GameObject& object) {
+        const auto* sprite = object.getComponent<Sprite>();
+        return sprite->getTextureWrapper() && sprite->hasSourceRect() &&
+               sprite->getSourceRect()->x == 4;
+    };
+    runtime.loadScene(scenePath);
+    auto* object = runtime.getGameObject("Animated");
+    require(hasLastFrame(*object),
+            "Attaching a scene sprite after its animator must apply the current frame immediately");
+    auto* animator = object->getComponent<Animator>();
+    animator->resume();
+    require(animator->getCurrentFrameIndex() == 1,
+            "A legacy animator with no finished field must resume its paused frame");
+    runtime.simulateFrame(0.125);
+    require(!animator->getIsPlaying(), "The non-looping animator must reach its finished state");
+
+    runtime.saveScene(scenePath);
+    runtime.loadScene(scenePath);
+    animator = runtime.getGameObject("Animated")->getComponent<Animator>();
+    require(!animator->getIsPlaying() && animator->getCurrentFrameIndex() == 1,
+            "A finished animator must remain stopped on its last frame after reloading");
+    animator->resume();
+    require(animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
+            "A reloaded finished animator must restart on resume");
+
+    auto* instance = runtime.loadTemplate("assets/templates/animated.pttemplate")->instantiate();
+    require(
+        hasLastFrame(*instance),
+        "A cloned template sprite must show its animator's current frame before the first step");
+}
+
 void testNestedTemplateFreeReentrancy() {
     ScopedTempDir tmp("platformator-template-reentrant-free");
     auto options = physicsOnly();
@@ -1389,6 +1453,7 @@ int main() {
         testSpriteZOrderTemplateInstantiationAndClone();
         testSpriteColorTemplateInstantiationAndClone();
         testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors();
+        testAnimatorAttachmentAndFinishedRoundTrip();
         testNestedTemplateFreeReentrancy();
         std::cout << "Runtime template tests passed\n";
         return 0;

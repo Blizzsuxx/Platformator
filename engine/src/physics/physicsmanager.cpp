@@ -397,11 +397,14 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta) {
         return;
     }
 
+    std::vector<PhysicsEvent> events;
+    events.swap(pendingPhysicsEvents);
+    currentEventStage = 0;
+
     auto& sortKeys = scratch->eventSortKeys;
     sortKeys.clear();
-    const size_t eventCount = pendingPhysicsEvents.size();
-    for (size_t i = 0; i < eventCount; ++i) {
-        const PhysicsEvent& event = pendingPhysicsEvents[i];
+    for (size_t i = 0; i < events.size(); ++i) {
+        const PhysicsEvent& event = events[i];
         if (!hasEligibleListener(event.colliderA) && !hasEligibleListener(event.colliderB)) {
             continue;
         }
@@ -414,37 +417,36 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta) {
         });
     }
 
-    if (sortKeys.empty()) {
-        clearPendingPhysicsEvents();
-        return;
-    }
-
-    std::sort(sortKeys.begin(), sortKeys.end(),
-              [&](const platformator_detail::EventSortKey& a,
+    std::sort(
+        sortKeys.begin(), sortKeys.end(),
+        [&events](const platformator_detail::EventSortKey& a,
                   const platformator_detail::EventSortKey& b) {
-                  if (a.stageFamily != b.stageFamily) {
-                      return a.stageFamily < b.stageFamily;
-                  }
-                  if (a.slotA != b.slotA) {
-                      return a.slotA < b.slotA;
-                  }
-                  if (a.slotB != b.slotB) {
-                      return a.slotB < b.slotB;
-                  }
-                  const PhysicsEvent& evA = pendingPhysicsEvents[a.index];
-                  const PhysicsEvent& evB = pendingPhysicsEvents[b.index];
-                  return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle()} <
-                         std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle()};
-              });
+            if (a.stageFamily != b.stageFamily) {
+                return a.stageFamily < b.stageFamily;
+            }
+            if (a.slotA != b.slotA) {
+                return a.slotA < b.slotA;
+            }
+            if (a.slotB != b.slotB) {
+                return a.slotB < b.slotB;
+            }
+            const PhysicsEvent& evA = events[a.index];
+            const PhysicsEvent& evB = events[b.index];
+            return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle(), a.index} <
+                   std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle(), b.index};
+        });
 
     std::exception_ptr error;
     for (const auto& entry : sortKeys) {
-        const PhysicsEvent& event = pendingPhysicsEvents[entry.index];
+        const PhysicsEvent& event = events[entry.index];
         deliverPhysicsEvent(event, event.colliderA, event.colliderB, timeDelta, error);
         deliverPhysicsEvent(event, event.colliderB, event.colliderA, timeDelta, error);
     }
     sortKeys.clear();
-    clearPendingPhysicsEvents();
+    if (pendingPhysicsEvents.empty()) {
+        events.clear();
+        pendingPhysicsEvents.swap(events);
+    }
     if (error) {
         std::rethrow_exception(error);
     }

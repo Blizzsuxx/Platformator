@@ -22,15 +22,10 @@ inline int clipSegmentWithDistances(ClipVertex output[2], const ClipVertex input
 
     if ((distance0 < 0.0f && distance1 > 0.0f) || (distance0 > 0.0f && distance1 < 0.0f)) {
         const float interpolation = distance0 / (distance0 - distance1);
-        ContactFeature feature = distance0 < 0.0f ? input[0].feature : input[1].feature;
-
-        if (distance0 < 0.0f) {
-            feature.e.inEdge1 = static_cast<uint8_t>(clipEdge);
-            feature.e.outEdge1 = static_cast<uint8_t>(NO_EDGE);
-        } else {
-            feature.e.inEdge1 = static_cast<uint8_t>(NO_EDGE);
-            feature.e.outEdge1 = static_cast<uint8_t>(clipEdge);
-        }
+        const bool entering = distance0 < 0.0f;
+        const ContactFeature& source = input[entering ? 0 : 1].feature;
+        const ContactFeature feature(entering ? clipEdge : NO_EDGE, entering ? NO_EDGE : clipEdge,
+                                     source.inEdge2(), source.outEdge2());
 
         output[outputCount++] =
             ClipVertex(input[0].point + interpolation * (input[1].point - input[0].point), feature);

@@ -181,6 +181,7 @@ void to_json(nlohmann::json& j, const Animator& animator) {
                        {"currentFrameIndex", animator.getCurrentFrameIndex()},
                        {"playbackSpeed", animator.getPlaybackSpeed()},
                        {"playing", animator.getIsPlaying()},
+                       {"finished", animator.finished},
                        {"type", ComponentType::ANIMATOR},
                        {"animationClipFilePath", currentClip ? currentClip->getFilePath() : ""}};
 }
@@ -191,13 +192,14 @@ void deserialize(const nlohmann::json& j, Animator& animator,
 
     std::string animationClipFilePath;
     j.at("animationClipFilePath").get_to(animationClipFilePath);
-    const AnimationClip* clip =
+    AnimationClip* clip =
         animationClipFilePath.empty() ? nullptr : resolver.loadAnimationClip(animationClipFilePath);
     animator.setCurrentClip(clip);
 
     animator.setCurrentFrameIndex(parseCheckedJsonInt<size_t>(
         j.at("currentFrameIndex"), "animator.currentFrameIndex", "[0, size_max]"));
     animator.setPlaybackSpeed(j.at("playbackSpeed").get<float>());
+    animator.finished = j.value("finished", false);
     bool playing;
     j.at("playing").get_to(playing);
     if (playing) {

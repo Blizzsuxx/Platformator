@@ -31,6 +31,9 @@ std::string requireArgumentValue(int argc, char* args[], int& index,
     }
 
     index++;
+    if (args[index] == nullptr) {
+        throw std::invalid_argument("Runtime argument entries cannot be null.");
+    }
     return args[index];
 }
 

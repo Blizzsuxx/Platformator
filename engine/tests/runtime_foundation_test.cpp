@@ -17,6 +17,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <string_view>
 
 #include "audio/audiomanager.h"
 #include "buildconfig.h"
@@ -294,7 +295,7 @@ void audioRetention() {
         auto* cached = runtime.loadAudio(audioPath);
         auto* owner = runtime.createGameObject()->addComponent<Audio>(cached);
         auto* audio = owner->getComponent<Audio>();
-        audio->setLoopCount(-1);
+        audio->setLoopCount(100);
         require(audio->playAndForget(), "Transient playback must start");
         owner->destroy();
         require(runtime.loadAudio(audioPath) == cached,
@@ -302,7 +303,7 @@ void audioRetention() {
         cached->addReference();
         runtime.stopTransientAudio();
         require(cached->removeReferenceAndFreeIfNoReferences(),
-                "Stopping transient audio must release the looping playback's resource reference");
+                "Stopping transient audio must release the playback's resource reference");
         runtime.simulateFrame(dt);
     }
 }
@@ -489,7 +490,17 @@ void audioAutoplay() {
     require(!audio->isPlaying(), "Deactivation stops component playback");
     owner->setActive(true);
     require(audio->isPlaying(), "Reactivation restarts autoplay");
-    require(audio->playAndForget(), "Independent looping playback must start");
+    const size_t references = cached->getReferenceCount();
+    bool rejected = false;
+    try {
+        audio->playAndForget();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected && cached->getReferenceCount() == references,
+            "Negative transient loop counts must be rejected before retaining the asset");
+    audio->setLoopCount(0);
+    require(audio->playAndForget(), "Independent finite playback must start");
     runtime.stopTransientAudio();
     require(audio->isPlaying(), "Stopping transient tracks must not stop the component track");
 }
@@ -668,6 +679,18 @@ void wave2EdgeCaseRegressions() {
             threwNull = true;
         }
         require(threwNull, "Null argv with argc > 1 must throw invalid_argument");
+
+        char sceneFlag[] = "--scene";
+        char* argsWithNullValue[] = {prog, sceneFlag, nullptr};
+        bool rejectedNullValue = false;
+        try {
+            (void)parseRuntimeOptions(3, argsWithNullValue, "default.scene");
+        } catch (const std::invalid_argument& error) {
+            rejectedNullValue =
+                std::string_view(error.what()) == "Runtime argument entries cannot be null.";
+        }
+        require(rejectedNullValue,
+                "Null option values must be rejected before string construction");
     }
 
     // 2. Camera immediate worldToScreenPoint, null render guards, Animator empty clip,

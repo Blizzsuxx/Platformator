@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/constants.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
@@ -183,6 +184,87 @@ void mixedTransitionOrder() {
         std::cout << ' ' << entry;
     }
     std::cout << '\n';
+}
+
+void eventsRecordedDuringDispatch() {
+    struct Recorder : test_support::Behavior {
+        std::function<void(const Collision&)> onEnter;
+
+        void onCollisionEnter(const Collision* collision, Collider*, double) override {
+            onEnter(*collision);
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto* a = runtime.createGameObject()
+                  ->addComponent<CircleCollider>(2)
+                  ->addComponent<ScriptComponent>();
+    auto* b = runtime.createGameObject()->setPosition({100, 0})->addComponent<CircleCollider>(2);
+    auto* listener = a->getComponent<ScriptComponent>()->addBehavior(new Recorder());
+    runtime.simulateFrame(dt);
+
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    const ColliderPair pair(a->getComponent<Collider>(), b->getComponent<Collider>());
+    constexpr int count = 32;
+    const auto record = [&](int sequence) {
+        Collision payload(pair.getObjectA(), pair.getObjectB());
+        payload.setNormal({static_cast<float>(sequence), 0.0f});
+        physics->recordContactTransition(PhysicsEvent::COLLISION_ENTER, &pair, &payload);
+    };
+    std::vector<int> trace;
+    listener->onEnter = [&](const Collision& payload) {
+        const auto sequence = static_cast<int>(payload.getNormal().x());
+        if (trace.empty()) {
+            require(physics->getPendingPhysicsEvents().empty(),
+                    "Dispatch must own the current batch outside the pending queue");
+            record(count);
+            require(physics->getPendingPhysicsEvents().front().stage == 0,
+                    "Events recorded during a callback must start a fresh stage");
+            require(payload.getNormal().x() == static_cast<float>(sequence),
+                    "Recording an event must preserve the current collision payload");
+        }
+        trace.push_back(sequence);
+    };
+    for (int i = 0; i < count; ++i) {
+        record(i);
+    }
+    platformator_detail::RuntimeAccess::gameManager().commitMutations();
+
+    require(trace.size() == count + 1 && physics->getPendingPhysicsEvents().empty(),
+            "The same commit must deliver the new event after the original batch");
+    for (int i = 0; i <= count; ++i) {
+        require(trace[i] == i, "Equal-key events must dispatch in insertion order");
+    }
+}
+
+void sleepAcrossSleepingIslandBody() {
+    platformator::Runtime runtime(physicsOnly());
+    const auto makeBody = [&](float x) {
+        return runtime.createGameObject()
+            ->setPosition({x, 0})
+            ->addComponent<CircleCollider>(2)
+            ->addComponent<Rigidbody>(DYNAMIC, false)
+            ->getComponent<Rigidbody>();
+    };
+    auto* quiet = makeBody(0);
+    auto* sleeping = makeBody(3);
+    auto* moving = makeBody(6);
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    physics->checkForCollisions();
+    sleeping->setIsSleeping(true);
+    moving->setVelocity({2 * LINEAR_SLEEP_THRESHOLD, 0})->setSleepTimer(dt);
+    quiet->setSleepTimer(SLEEP_DELAY - dt / 2);
+    physics->checkForCollisions();
+
+    size_t solverPairs = 0;
+    physics->forEachContactPair(
+        [&](const ColliderPair* pair) { solverPairs += pair->isInSolver(); });
+    require(solverPairs == 2, "The sleeping middle body must connect both solver contacts");
+    physics->finishStep(dt);
+    require(quiet->getIsSleeping() && sleeping->getIsSleeping(),
+            "A quiet component separated by a sleeping body must be able to fall asleep");
+    require(!moving->getIsSleeping() && moving->getSleepTimer() == 0.0,
+            "The moving component must stay awake and reset its timer");
 }
 
 void quiet() {
@@ -594,6 +676,8 @@ int main(int argc, char** argv) {
         }
         if (argc < 2 || std::string(argv[1]) != "--transitions-only") {
             mixedTransitionOrder();
+            eventsRecordedDuringDispatch();
+            sleepAcrossSleepingIslandBody();
             quiet();
             lateScript();
             retirementDuringEnter();

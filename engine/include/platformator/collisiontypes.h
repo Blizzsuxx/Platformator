@@ -16,22 +16,32 @@ enum EdgeNumber : uint8_t {
     EDGE4 = 4,
 };
 
-union ContactFeature {
-    struct Edges {
-        uint8_t inEdge1;
-        uint8_t outEdge1;
-        uint8_t inEdge2;
-        uint8_t outEdge2;
-    } e;
+struct ContactFeature {
+    uint32_t key = 0;
 
-    uint32_t key;
-
-    constexpr ContactFeature() : key(0) {}
+    constexpr ContactFeature() = default;
 
     constexpr ContactFeature(uint32_t key) : key(key) {}
 
     constexpr ContactFeature(uint8_t inEdge1, uint8_t outEdge1, uint8_t inEdge2, uint8_t outEdge2)
-        : e{inEdge1, outEdge1, inEdge2, outEdge2} {}
+        : key(static_cast<uint32_t>(inEdge1) | (static_cast<uint32_t>(outEdge1) << 8) |
+              (static_cast<uint32_t>(inEdge2) << 16) | (static_cast<uint32_t>(outEdge2) << 24)) {}
+
+    constexpr uint8_t inEdge1() const noexcept {
+        return static_cast<uint8_t>(key);
+    }
+
+    constexpr uint8_t outEdge1() const noexcept {
+        return static_cast<uint8_t>(key >> 8);
+    }
+
+    constexpr uint8_t inEdge2() const noexcept {
+        return static_cast<uint8_t>(key >> 16);
+    }
+
+    constexpr uint8_t outEdge2() const noexcept {
+        return static_cast<uint8_t>(key >> 24);
+    }
 };
 
 constexpr ContactFeature makeContactFeature(EdgeNumber inEdge1, EdgeNumber outEdge1,

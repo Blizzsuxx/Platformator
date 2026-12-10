@@ -395,6 +395,13 @@ void testWarmStartFeatureReuse() {
 }
 
 void testClipSegmentFeaturePropagation() {
+    constexpr auto packed = makeContactFeature(EDGE1, EDGE2, EDGE3, EDGE4);
+    static_assert(packed.key == 0x04030201u);
+    static_assert(ContactFeature(packed.key).inEdge1() == EDGE1 &&
+                  ContactFeature(packed.key).outEdge1() == EDGE2 &&
+                  ContactFeature(packed.key).inEdge2() == EDGE3 &&
+                  ContactFeature(packed.key).outEdge2() == EDGE4);
+
     ClipVertex input[2] = {ClipVertex(Eigen::Vector2f(-2.0f, 0.0f),
                                       makeContactFeature(NO_EDGE, NO_EDGE, EDGE2, EDGE1)),
                            ClipVertex(Eigen::Vector2f(2.0f, 0.0f),
@@ -413,10 +420,9 @@ void testClipSegmentFeaturePropagation() {
         std::abs(output[1].point.x()) <= 1e-6f && std::abs(output[1].point.y()) <= 1e-6f,
         "Clip feature regression expected the clipped intersection to land on the clipping plane.");
     require(
-        output[1].feature.e.inEdge1 == static_cast<uint8_t>(EDGE3) &&
-            output[1].feature.e.outEdge1 == static_cast<uint8_t>(NO_EDGE) &&
-            output[1].feature.e.inEdge2 == input[0].feature.e.inEdge2 &&
-            output[1].feature.e.outEdge2 == input[0].feature.e.outEdge2,
+        output[1].feature.inEdge1() == EDGE3 && output[1].feature.outEdge1() == NO_EDGE &&
+            output[1].feature.inEdge2() == input[0].feature.inEdge2() &&
+            output[1].feature.outEdge2() == input[0].feature.outEdge2(),
         "Clip feature regression failed to stamp the clipping edge onto the intersection feature.");
 }
 

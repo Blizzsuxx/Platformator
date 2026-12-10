@@ -14,6 +14,14 @@
 using namespace test_support;
 
 namespace {
+void collisionNormalsStartAtZero() {
+    BoxCollider box;
+    CircleCollider circle;
+    require(Collision().getNormal().isZero(0), "An empty collision must start with a zero normal");
+    require(Collision(&box, &circle).getNormal().isZero(0),
+            "A collision with endpoints must start with a zero normal");
+}
+
 struct Contact : test_support::Behavior {
     explicit Contact(int& count) : count(count) {}
 
@@ -349,6 +357,7 @@ void rigidbodyAttachRemoveUpdatesFatBounds() {
 int main() {
     headlessEnvironment();
     try {
+        collisionNormalsStartAtZero();
         circleBox({10.95f, 10.4f}, false);
         circleBox({10.5f, 10.5f}, true);
         circleBox({0, 0}, true);

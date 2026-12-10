@@ -222,6 +222,9 @@ bool Audio::getAutoPlay() const {
 }
 
 bool Audio::playAndForget(AudioWrapper* audioWrapper) {
+    if (loopCount < 0) {
+        throw std::invalid_argument("Transient audio loop count must be nonnegative");
+    }
     if (audioWrapper == nullptr) {
         return false;
     }

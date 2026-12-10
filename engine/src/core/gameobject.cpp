@@ -10,6 +10,7 @@
 #include "core/inputvalidation.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
+#include "platformator/animator.h"
 #include "platformator/collider.h"
 #include "platformator/rigidbody.h"
 
@@ -283,6 +284,10 @@ void GameObject::attachComponent(Component* component) {
             collider->updateAttachedRigidbody(rigidbodyComponent);
         }
         rigidbodyComponent->refreshMomentOfInertiaCache();
+    } else if (type == ComponentType::SPRITE) {
+        if (const auto* animator = getComponent<Animator>()) {
+            animator->applyCurrentFrame();
+        }
     }
     if (manager) {
         manager->queueReconciliation(component);

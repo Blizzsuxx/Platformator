@@ -2,6 +2,7 @@
 
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -19,9 +20,9 @@ struct PairDelta {
             return sortKey < other.sortKey;
         }
         if (colliderA != other.colliderA) {
-            return colliderA < other.colliderA;
+            return std::less<const Collider*>{}(colliderA, other.colliderA);
         }
-        return colliderB < other.colliderB;
+        return std::less<const Collider*>{}(colliderB, other.colliderB);
     }
 };
 
@@ -32,7 +33,8 @@ struct PairDeltaCollector {
                          int delta) {
         uint32_t slotA = colliderA->getHandle().slot;
         uint32_t slotB = colliderB->getHandle().slot;
-        if (slotB < slotA || (slotB == slotA && colliderB < colliderA)) {
+        if (slotB < slotA ||
+            (slotB == slotA && std::less<const Collider*>{}(colliderB, colliderA))) {
             std::swap(colliderA, colliderB);
             std::swap(slotA, slotB);
         }

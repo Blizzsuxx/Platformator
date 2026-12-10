@@ -18,7 +18,12 @@ struct CanonicalColliderPairKey {
     constexpr CanonicalColliderPairKey() noexcept = default;
 
     constexpr CanonicalColliderPairKey(Collider* first, Collider* second) noexcept
-        : a(first <= second ? first : second), b(first <= second ? second : first) {}
+        : a(first), b(second) {
+        if (std::less<const Collider*>{}(second, first)) {
+            a = second;
+            b = first;
+        }
+    }
 
     bool operator==(const CanonicalColliderPairKey&) const noexcept = default;
 

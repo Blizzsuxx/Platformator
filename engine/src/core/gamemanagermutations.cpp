@@ -265,6 +265,7 @@ void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
             }
         }
     } while (!reconciliations.empty() || !dirtyTransforms.empty() ||
+             !physicsManager->getPendingPhysicsEvents().empty() ||
              (flushGrid ? physicsManager->hasPendingColliderOperations()
                         : physicsManager->hasPendingRetirements()));
 }

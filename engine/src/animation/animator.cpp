@@ -52,7 +52,7 @@ bool Animator::getIsPaused() const {
     return !playing;
 }
 
-bool Animator::play(const AnimationClip* animationClip) {
+bool Animator::play(AnimationClip* animationClip) {
     if (animationClip == nullptr || animationClip->getFrames().empty()) {
         return false;
     }
@@ -192,7 +192,7 @@ void Animator::advanceFrame() {
     }
 }
 
-void Animator::setCurrentClip(const AnimationClip* clip) {
+void Animator::setCurrentClip(AnimationClip* clip) {
     if (currentAnimationClip.get() == clip) {
         if (clip == nullptr || clip->getFrames().empty()) {
             playing = false;
@@ -200,7 +200,7 @@ void Animator::setCurrentClip(const AnimationClip* clip) {
         return;
     }
 
-    currentAnimationClip = Asset::retain(const_cast<AnimationClip*>(clip));
+    currentAnimationClip = Asset::retain(clip);
     currentFrameIndex = 0;
     accumulatedTime = 0.0;
     finished = false;

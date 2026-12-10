@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 
@@ -592,7 +593,7 @@ bool rayHitLess(const platformator::RaycastHit& left,
     if (leftHandle != rightHandle) {
         return leftHandle < rightHandle;
     }
-    return left.collider < right.collider;
+    return std::less<const Collider*>{}(left.collider, right.collider);
 }
 
 struct ClosestRayHitCollector {

@@ -8,6 +8,10 @@
 #include "platformator/animationclip.h"
 #include "platformator/gameobject.h"
 
+namespace platformator {
+class ReferenceResolver;
+}
+
 class Animator : public Component {
    public:
     Animator(GameObject* gameObject);
@@ -20,7 +24,7 @@ class Animator : public Component {
     bool getIsPlaying() const;
     bool getIsPaused() const;
 
-    bool play(const AnimationClip* animationClip);
+    bool play(AnimationClip* animationClip);
     void stop();
     void pause();
     void resume();
@@ -28,12 +32,16 @@ class Animator : public Component {
     void setGameObject(GameObject* gameObject) override;
 
     const AnimationClip* getCurrentClip() const;
-    void setCurrentClip(const AnimationClip* clip);
+    void setCurrentClip(AnimationClip* clip);
     void setCurrentFrameIndex(size_t frameIndex);
     void addOnClipEndCallback(const std::function<void()>& callback);
 
    private:
+    friend class GameObject;
     friend class GameManager;
+    friend void to_json(nlohmann::json& j, const Animator& animator);
+    friend void deserialize(const nlohmann::json& j, Animator& animator,
+                            platformator::ReferenceResolver& resolver);
 
     Asset::Reference<AnimationClip> currentAnimationClip;
     size_t currentFrameIndex;

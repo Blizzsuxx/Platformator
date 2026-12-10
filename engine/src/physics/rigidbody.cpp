@@ -226,6 +226,9 @@ Rigidbody* Rigidbody::setBodyType(const BodyType bodyType) {
     if (bodyType > KINEMATIC) {
         throw std::invalid_argument("Unknown body type");
     }
+    if (this->bodyType == bodyType) {
+        return this;
+    }
     if (bodyType == DYNAMIC) {
         platformator_detail::positive(mass, "dynamic mass");
     }

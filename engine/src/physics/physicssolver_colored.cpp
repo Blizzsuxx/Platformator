@@ -16,22 +16,24 @@
 static constexpr size_t PARALLEL_SOLVER_BATCH_SIZE = 128;
 static constexpr size_t PARALLEL_PRESTEP_THRESHOLD = 256;
 static constexpr size_t PARALLEL_BODY_SUBSTEP_THRESHOLD = 512;
-static constexpr size_t PARALLEL_WIDE_COLOR_THRESHOLD = 32;
 
 // ============================================================================
 // Graph-Colored Large-Island Soft Step Solver (Deterministic w=1 == w=N on same ISA)
 // ============================================================================
 
-uint32_t PhysicsManager::lookupAwakeDynamicBodySlot(const Rigidbody* rb, int32_t islandId,
-                                                    size_t islandBodyCount,
-                                                    const uint32_t* islandLocalIndices) noexcept {
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
+static constexpr size_t PARALLEL_WIDE_COLOR_THRESHOLD = 32;
+
+uint32_t PhysicsManager::lookupAwakeDynamicBodySlot(
+    const Rigidbody* rb, [[maybe_unused]] const PersistentIsland& island,
+    const uint32_t* islandLocalIndices) noexcept {
     if (!rb->isAwakeDynamic()) {
         return STATIC_SOLVER_BODY_SLOT;
     }
-    if (rb->solverIslandId == islandId && rb->solverIslandBodyIndex < islandBodyCount) {
-        return islandLocalIndices[rb->solverIslandBodyIndex];
-    }
-    return UNMAPPED_SOLVER_BODY;
+    assert(rb->solverIslandId == island.id && rb->solverIslandBodyIndex < island.bodies.size());
+    const uint32_t slot = islandLocalIndices[rb->solverIslandBodyIndex];
+    assert(slot != UNMAPPED_SOLVER_BODY);
+    return slot;
 }
 
 void PhysicsManager::markSolverBodyTouched(uint8_t* touchedData, uint32_t slot) noexcept {
@@ -58,7 +60,6 @@ void PhysicsManager::runColoredActiveBuckets(const uint8_t* activeColors, size_t
     }
 }
 
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
 void PhysicsManager::emitColoredWideOrTailBatch(
     const SolverPreStepJob* batch, size_t count, const SoftStepParams& params,
     std::vector<platformator_solver_simd::WideConstraint8>& wideOut,
@@ -97,7 +98,6 @@ void PhysicsManager::emitColoredWideOrTailBatch(
 
 void PhysicsManager::packColoredWideBucket(const PersistentIsland& island, uint8_t color,
                                            const SoftStepParams& params,
-                                           std::atomic<bool>& allMapped,
                                            std::atomic<uint32_t>& restitutionColorMask,
                                            uint8_t* touchedData) {
     const auto& pairs = island.colorGraph->buckets[color];
@@ -106,7 +106,6 @@ void PhysicsManager::packColoredWideBucket(const PersistentIsland& island, uint8
     auto& wideOut = cs.colorWideBlocks[color];
     auto& coldOut = cs.colorWideColdBlocks[color];
     auto& tailOut = cs.colorTailConstraints[color];
-    const size_t islandBodyCount = island.bodies.size();
     const size_t maxWideBlocks = pairs.size() >= 4 ? (pairs.size() + 7) / 8 + 1 : 0;
     if (wideOut.size() < maxWideBlocks) {
         wideOut.resize(maxWideBlocks);
@@ -127,14 +126,10 @@ void PhysicsManager::packColoredWideBucket(const PersistentIsland& island, uint8
             continue;
         }
         const size_t pointCount = contact.collision->getContactPoints().count;
-        const uint32_t idxA = lookupAwakeDynamicBodySlot(contact.refBody, island.id,
-                                                         islandBodyCount, buf.localIndices.data());
-        const uint32_t idxB = lookupAwakeDynamicBodySlot(contact.incBody, island.id,
-                                                         islandBodyCount, buf.localIndices.data());
-        if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY) {
-            allMapped.store(false, std::memory_order_relaxed);
-            return;
-        }
+        const uint32_t idxA =
+            lookupAwakeDynamicBodySlot(contact.refBody, island, buf.localIndices.data());
+        const uint32_t idxB =
+            lookupAwakeDynamicBodySlot(contact.incBody, island, buf.localIndices.data());
         markSolverBodyTouched(touchedData, idxA);
         markSolverBodyTouched(touchedData, idxB);
         const SolverPreStepJob job{contact.collision, contact.refBody, contact.incBody, idxA, idxB};
@@ -203,16 +198,13 @@ void PhysicsManager::runColoredWidePass(const uint8_t* activeColors, size_t acti
         }
     }
 }
-#endif
 
-bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
+void PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
                                                 const SoftStepParams& params, bool allowParallel) {
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
     using namespace platformator_solver_simd;
     const IslandColorGraph& graph = *island.colorGraph;
     auto& cs = scratch->colored;
     auto& buf = cs.bodies;
-    const size_t islandBodyCount = island.bodies.size();
 
     std::array<uint8_t, IslandColorGraph::MAX_PARALLEL_COLORS> activeColors{};
     size_t activeColorCount = 0;
@@ -223,19 +215,18 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
     }
 
     tbb::task_group_context context(tbb::task_group_context::isolated);
-    std::atomic<bool> allMapped{true};
     std::atomic<uint32_t> restitutionColorMask{0};
     cs.bodyTouched.assign(buf.states.size(), 0);
     uint8_t* touchedData = cs.bodyTouched.data();
 
     runColoredActiveBuckets(
         activeColors.data(), activeColorCount, allowParallel, context, [&](uint8_t c) {
-            packColoredWideBucket(island, c, params, allMapped, restitutionColorMask, touchedData);
+            packColoredWideBucket(island, c, params, restitutionColorMask, touchedData);
         });
 
     cs.overflowConstraints.clear();
     const auto& overflowPairs = graph.buckets[IslandColorGraph::OVERFLOW_COLOR];
-    if (!overflowPairs.empty() && allMapped.load(std::memory_order_relaxed)) {
+    if (!overflowPairs.empty()) {
         cs.overflowConstraints.reserve(overflowPairs.size());
         for (ColliderPair* pair : overflowPairs) {
             SolverContactPair contact;
@@ -243,13 +234,9 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
                 continue;
             }
             const uint32_t idxA = lookupAwakeDynamicBodySlot(
-                contact.refBody, island.id, islandBodyCount, buf.localIndices.data());
+                contact.refBody, island, buf.localIndices.data());
             const uint32_t idxB = lookupAwakeDynamicBodySlot(
-                contact.incBody, island.id, islandBodyCount, buf.localIndices.data());
-            if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY) {
-                allMapped.store(false, std::memory_order_relaxed);
-                break;
-            }
+                contact.incBody, island, buf.localIndices.data());
             markSolverBodyTouched(touchedData, idxA);
             markSolverBodyTouched(touchedData, idxB);
             cs.overflowConstraints.emplace_back();
@@ -263,16 +250,13 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
         }
     }
 
-    if (!allMapped.load(std::memory_order_relaxed)) {
-        return false;
-    }
     bool anyConstraint = !cs.overflowConstraints.empty();
     for (size_t ac = 0; !anyConstraint && ac < activeColorCount; ++ac) {
         const uint8_t c = activeColors[ac];
         anyConstraint = !cs.colorWideBlocks[c].empty() || !cs.colorTailConstraints[c].empty();
     }
     if (!anyConstraint) {
-        return true;
+        return;
     }
 
     SolverBodyState* bodyData = buf.states.data();
@@ -341,14 +325,8 @@ bool PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
     }
     PLATFORMATOR_WORK_ADD(solverColoredWideDispatches, 1);
     commitWritableBodies(buf.writable, buf.states, touchedData);
-    return true;
-#else
-    (void)island;
-    (void)params;
-    (void)allowParallel;
-    return false;
-#endif
 }
+#endif  // PLATFORMATOR_HAS_RUNTIME_AVX2
 
 template <typename ScalarFn>
 void PhysicsManager::runColoredScalarPass(const size_t* colorBegin, const size_t* colorEnd,
@@ -370,7 +348,7 @@ void PhysicsManager::runColoredScalarPass(const size_t* colorBegin, const size_t
     }
 }
 
-bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
+void PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
                                               const SoftStepParams& params, bool allowParallel,
                                               bool hasMovingKinematic) {
     const IslandColorGraph& graph = *island.colorGraph;
@@ -394,9 +372,6 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
                 mapSolverBody(island, buf, contact.refBody, 0, false, hasMovingKinematic);
             const uint32_t idxB =
                 mapSolverBody(island, buf, contact.incBody, 0, false, hasMovingKinematic);
-            if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY) {
-                return false;
-            }
             cs.preStepJobs.push_back(
                 SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB});
         }
@@ -405,7 +380,7 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
 
     const size_t constraintCount = cs.preStepJobs.size();
     if (constraintCount == 0) {
-        return true;
+        return;
     }
 
     tbb::task_group_context context(tbb::task_group_context::isolated);
@@ -482,17 +457,17 @@ bool PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
         storeConstraintImpulses(cs.constraints[i]);
     }
     commitWritableBodies(buf.writable, buf.states);
-    return true;
 }
 
-bool PhysicsManager::solveColoredIsland(PersistentIsland& island, const SoftStepParams& params,
+void PhysicsManager::solveColoredIsland(PersistentIsland& island, const SoftStepParams& params,
                                         bool allowParallel) {
     ensureIslandColorGraph(island);
 
     const bool hasMovingKinematic = !movingKinematicBodies.empty();
-    bool wideEligible = false;
+    auto& buf = scratch->colored.bodies;
+    const size_t bodyCount = island.bodies.size();
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
-    wideEligible =
+    const bool wideEligible =
         platformator_solver_simd::cpuSupportsAVX2() &&
         (!hasMovingKinematic ||
          std::ranges::none_of(island.contacts, [&](const ColliderPair* pair) {
@@ -500,18 +475,18 @@ bool PhysicsManager::solveColoredIsland(PersistentIsland& island, const SoftStep
              const auto [rbA, rbB] = pairRigidbodies(pair);
              return (rbA && rbA->isMovingKinematic()) || (rbB && rbB->isMovingKinematic());
          }));
-#endif
-    auto& buf = scratch->colored.bodies;
-    const size_t bodyCount = island.bodies.size();
-    buf.reset(bodyCount, bodyCount, wideEligible);
     if (wideEligible) {
+        buf.reset(bodyCount, bodyCount, true);
         for (size_t bi = 0; bi < bodyCount; ++bi) {
             Rigidbody* rb = island.bodies[bi];
             if (rb->isAwakeDynamic()) {
                 buf.localIndices[bi] = buf.appendDynamic(rb, gravityVector, true);
             }
         }
-        return solveColoredIslandWideAVX2(island, params, allowParallel);
+        solveColoredIslandWideAVX2(island, params, allowParallel);
+        return;
     }
-    return solveColoredIslandScalar(island, params, allowParallel, hasMovingKinematic);
+#endif
+    buf.reset(bodyCount, bodyCount, false);
+    solveColoredIslandScalar(island, params, allowParallel, hasMovingKinematic);
 }

@@ -430,9 +430,8 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         const float cosRot = object->getCosRotation();
         if (checkVisibility) {
             PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-            if (platformator_detail::classifySpriteForRender(dst, object->getRotation() != 0.0f,
-                                                             sinRot, cosRot, view) ==
-                platformator_detail::SpriteRenderClassification::Reject) {
+            if (!platformator_detail::isSpriteVisible(dst, object->getRotation() != 0.0f,
+                                                       sinRot, cosRot, view)) {
                 return false;
             }
         }

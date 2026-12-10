@@ -378,7 +378,7 @@ void testAllRenderPathsSharedTextureTinting() {
     ScopedTempDir tmp("platformator_sprite_tinting_paths");
     writeSolidBmp(tmp.dir / "assets" / "textures" / "white.bmp", 255, 255, 255);
 
-    auto runSharedCheck = [&](bool triggerScaleFallback) {
+    auto runSharedCheck = [&](bool enableCulling) {
         RuntimeOptions options;
         options.assetRoot = (tmp.dir / "assets").string();
         options.windowSettings.width = 320;
@@ -407,18 +407,15 @@ void testAllRenderPathsSharedTextureTinting() {
         makeQuad("UntintedRight", 240.0f, 120.0f, {255, 255, 255, 255}, 1);
         Sprite* greenQuad = makeQuad("Green", 80.0f, 120.0f, {0, 220, 0, 255}, 1);
 
-        if (triggerScaleFallback) {
-            require(SDL_SetRenderScale(runtime.getRenderer(), 1.0f, 1.0f) &&
-                        SDL_SetRenderScale(runtime.getRenderer(), 1.005f, 1.0f),
-                    "Failed to set fallback render scale");
-        }
-
         std::vector<SampleRequest> samples = {
             {80, 120},   // green
             {160, 120},  // red a=128 over blue
             {240, 120},  // untinted white
         };
-        renderAndCaptureSamples(runtime, samples);
+        {
+            const platformator_test::ScopedSpriteCulling culling(enableCulling);
+            renderAndCaptureSamples(runtime, samples);
+        }
         require(samples[0].g >= 218 && samples[0].r == 0 && samples[0].b == 0,
                 "Path check: green tinted sprite mismatch");
         require(nearByte(samples[1].r, 128, 4) && nearByte(samples[1].g, 0, 2) &&
@@ -426,11 +423,6 @@ void testAllRenderPathsSharedTextureTinting() {
                 "Path check: translucent shared-texture blend mismatch");
         require(samples[2].r == 255 && samples[2].g == 255 && samples[2].b == 255,
                 "Path check: untinted sibling leaked modulation");
-
-        if (triggerScaleFallback) {
-            require(SDL_SetRenderScale(runtime.getRenderer(), 1.0f, 1.0f),
-                    "Restore render scale failed");
-        }
 
         // Direct Camera::render(...) path onto an offscreen target texture
         SDL_Renderer* renderer = runtime.getRenderer();

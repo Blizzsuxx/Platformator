@@ -163,8 +163,8 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char* args[]) {
         } else if (argument == "--csv-output" || argument == "--csv") {
             options.csvOutputPath = nextValue();
         } else if (argument == "--debug-draw") {
-            options.runtimeOptions.debugSettings =
-                platformator_detail::parseDebugDrawSettings(nextValue());
+            platformator_detail::addDebugDrawSettings(options.runtimeOptions.debugSettings,
+                                                     nextValue());
         } else if (argument == "--render" || argument == "--render-uncapped") {
             options.renderFrames = true;
             options.uncappedRendering = argument == "--render-uncapped";

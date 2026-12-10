@@ -342,8 +342,7 @@ class PhysicsManager {
                            platformator_detail::SolverBodyBuffers& buffers, Rigidbody* body,
                            size_t bodyOffset, bool withPrep, bool allowKinematic = true);
     static void markSolverBodyTouched(uint8_t* touchedData, uint32_t slot) noexcept;
-    static uint32_t lookupAwakeDynamicBodySlot(const Rigidbody* rb, int32_t islandId,
-                                               size_t islandBodyCount,
+    static uint32_t lookupAwakeDynamicBodySlot(const Rigidbody* rb, const PersistentIsland& island,
                                                const uint32_t* islandLocalIndices) noexcept;
     void emitColoredWideOrTailBatch(
         const SolverPreStepJob* batch, size_t count, const SoftStepParams& params,
@@ -351,7 +350,7 @@ class PhysicsManager {
         std::vector<platformator_solver_simd::WideConstraint8Cold>& coldOut,
         std::vector<SolverConstraint>& tailOut, size_t& wideCount, bool& localRestitution);
     void packColoredWideBucket(const PersistentIsland& island, uint8_t color,
-                               const SoftStepParams& params, std::atomic<bool>& allMapped,
+                               const SoftStepParams& params,
                                std::atomic<uint32_t>& restitutionColorMask, uint8_t* touchedData);
     void storeColoredWideBucket(uint8_t color);
     template <typename Fn>
@@ -366,11 +365,11 @@ class PhysicsManager {
     template <typename ScalarFn>
     void runColoredScalarPass(const size_t* colorBegin, const size_t* colorEnd, bool allowParallel,
                               tbb::task_group_context& context, ScalarFn&& fn);
-    bool solveColoredIslandWideAVX2(const PersistentIsland& island, const SoftStepParams& params,
+    void solveColoredIslandWideAVX2(const PersistentIsland& island, const SoftStepParams& params,
                                     bool allowParallel);
-    bool solveColoredIslandScalar(const PersistentIsland& island, const SoftStepParams& params,
+    void solveColoredIslandScalar(const PersistentIsland& island, const SoftStepParams& params,
                                   bool allowParallel, bool hasMovingKinematic);
-    bool solveColoredIsland(PersistentIsland& island, const SoftStepParams& params,
+    void solveColoredIsland(PersistentIsland& island, const SoftStepParams& params,
                             bool allowParallel);
 
     static void packWideContactPoint(platformator_solver_simd::WideConstraint8& wide, size_t lane,
@@ -401,7 +400,7 @@ class PhysicsManager {
     static void storeConstraintImpulses(const SolverConstraint& constraint) noexcept;
     void solvePersistentIsland(const PersistentIsland& island, const SoftStepParams& params,
                                IslandSolverScratch& scratch);
-    bool solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
+    void solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
                                      const SoftStepParams& params, IslandSolverScratch& scratch);
     void buildIslandWorkUnits();
     void executeIslandWorkUnits(size_t beginUnit, size_t endUnit, const SoftStepParams& params,

@@ -29,6 +29,15 @@
 #endif
 
 namespace platformator_solver_simd {
+#if PLATFORMATOR_HAS_RUNTIME_AVX2 && defined(_MSC_VER)
+#if defined(__clang__)
+__attribute__((target("xsave")))
+#endif
+inline uint64_t readXcr0() noexcept {
+    return _xgetbv(0);
+}
+#endif
+
 inline bool cpuSupportsAVX2() noexcept {
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
     static const bool supported = []() noexcept {
@@ -49,7 +58,7 @@ inline bool cpuSupportsAVX2() noexcept {
         constexpr int requiredFeatures = fma | osxsave | avx;
         constexpr unsigned int xmmYmmState = (1 << 1) | (1 << 2);
         if ((registers[2] & requiredFeatures) != requiredFeatures ||
-            (_xgetbv(0) & xmmYmmState) != xmmYmmState) {
+            (readXcr0() & xmmYmmState) != xmmYmmState) {
             return false;
         }
         __cpuidex(registers, 7, 0);

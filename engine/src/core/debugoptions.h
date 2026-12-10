@@ -5,5 +5,5 @@
 #include "platformator/debugsettings.h"
 
 namespace platformator_detail {
-DebugSettings parseDebugDrawSettings(const std::string& value);
+void addDebugDrawSettings(DebugSettings& settings, const std::string& value);
 }

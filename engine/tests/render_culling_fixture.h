@@ -354,55 +354,16 @@ class RenderCullingFixture {
 
     bool renderFrame(double dt, const std::function<void(double)>& stepHook = {},
                      const std::function<void()>& renderOnly = {}) {
-        SDL_Renderer* appliedViewportRenderer = nullptr;
-        const auto applyOracleViewport = [&] {
-            if (!submitAllOracle_) {
-                return;
-            }
-            SDL_Renderer* r = runtime_.getRenderer();
-            if (r == nullptr || SDL_GetRenderTarget(r) != nullptr || SDL_RenderViewportSet(r)) {
-                return;
-            }
-            float sx = 1.0f, sy = 1.0f;
-            int lw = 0, lh = 0;
-            SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
-            if (!SDL_GetRenderScale(r, &sx, &sy) || sx != 1.0f || sy != 1.0f ||
-                !SDL_GetRenderLogicalPresentation(r, &lw, &lh, &mode) ||
-                mode != SDL_LOGICAL_PRESENTATION_DISABLED || lw != 0 || lh != 0) {
-                return;
-            }
-            int w = 0, h = 0;
-            if (!SDL_GetRenderOutputSize(r, &w, &h) || w <= 0 || h <= 0) {
-                return;
-            }
-            const SDL_Rect full{0, 0, w, h};
-            if (SDL_SetRenderViewport(r, &full)) {
-                appliedViewportRenderer = r;
-            }
-        };
-
-        struct RestoreViewport {
-            SDL_Renderer*& renderer;
-
-            ~RestoreViewport() {
-                if (renderer != nullptr) {
-                    SDL_SetRenderViewport(renderer, nullptr);
-                }
-            }
-        } restore{appliedViewportRenderer};
+        const platformator_test::ScopedSpriteCulling culling(
+            platformator_test::spriteCullingEnabled && !submitAllOracle_);
 
         if (renderOnly) {
-            applyOracleViewport();
             renderOnly();
             return true;
         }
         if (stepHook) {
-            return runtime_.simulateAndRenderFrameWithCustomCallback(dt, [&](double stepDt) {
-                stepHook(stepDt);
-                applyOracleViewport();
-            });
+            return runtime_.simulateAndRenderFrameWithCustomCallback(dt, stepHook);
         }
-        applyOracleViewport();
         return runtime_.simulateAndRenderFrame(dt);
     }
 

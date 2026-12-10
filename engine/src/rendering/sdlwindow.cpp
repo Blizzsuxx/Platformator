@@ -13,51 +13,6 @@
 #include "benchmark/workprobe.h"
 #include "rendering/spriterendergeometry.h"
 
-namespace {
-bool hasDefaultRenderMapping(SDL_Renderer* renderer, int expectedWidth, int expectedHeight) {
-    if (renderer == nullptr || expectedWidth <= 0 || expectedHeight <= 0) {
-        return false;
-    }
-
-    if (SDL_GetRenderTarget(renderer) != nullptr || SDL_RenderViewportSet(renderer)) {
-        return false;
-    }
-
-    SDL_Rect viewport{};
-    if (!SDL_GetRenderViewport(renderer, &viewport) || viewport.x != 0 || viewport.y != 0 ||
-        viewport.w != expectedWidth || viewport.h != expectedHeight) {
-        return false;
-    }
-
-    float scaleX = 0.0f;
-    float scaleY = 0.0f;
-    if (!SDL_GetRenderScale(renderer, &scaleX, &scaleY) || scaleX != 1.0f || scaleY != 1.0f) {
-        return false;
-    }
-
-    int logicalWidth = 0;
-    int logicalHeight = 0;
-    SDL_RendererLogicalPresentation logicalMode = SDL_LOGICAL_PRESENTATION_DISABLED;
-    if (!SDL_GetRenderLogicalPresentation(renderer, &logicalWidth, &logicalHeight, &logicalMode) ||
-        logicalMode != SDL_LOGICAL_PRESENTATION_DISABLED || logicalWidth != 0 ||
-        logicalHeight != 0) {
-        return false;
-    }
-
-    int outputWidth = 0;
-    int outputHeight = 0;
-    int currentWidth = 0;
-    int currentHeight = 0;
-    if (!SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight) ||
-        !SDL_GetCurrentRenderOutputSize(renderer, &currentWidth, &currentHeight)) {
-        return false;
-    }
-
-    return outputWidth == expectedWidth && outputHeight == expectedHeight &&
-           currentWidth == expectedWidth && currentHeight == expectedHeight;
-}
-}  // namespace
-
 SDLWindow::SDLWindow(const WindowSettings& windowSettings, const DebugSettings& debugSettings)
     : window(nullptr),
       renderer(nullptr),
@@ -262,10 +217,12 @@ void SDLWindow::render() {
     if (mainCamera != nullptr) {
         debugDraw.collectPhysicsDebugObjects();
 
-        PLATFORMATOR_RENDER_ELIGIBILITY_CHECK();
-        const bool cullingEligible = hasDefaultRenderMapping(renderer, renderWidth, renderHeight);
+        bool cullingEnabled = true;
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        cullingEnabled = platformator_test::spriteCullingEnabled;
+#endif
         const auto renderView =
-            mainCamera->prepareRenderView(renderWidth, renderHeight, cullingEligible);
+            mainCamera->prepareRenderView(renderWidth, renderHeight, cullingEnabled);
 
         spriteRenderer.render(renderer, isSoftwareRenderer, *mainCamera, renderView);
 

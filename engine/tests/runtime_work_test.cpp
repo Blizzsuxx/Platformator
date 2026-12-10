@@ -71,11 +71,10 @@ Eigen::Vector2f runHeadlessCullingIsolation(bool callRenderedPath) {
         }
 
         const auto work = platformator_test::work;
-        require(work.renderViewPreparations == 0 && work.renderEligibilityChecks == 0 &&
-                    work.renderVisibilityChecks == 0 && work.renderSubmittedSprites == 0 &&
+        require(work.renderViewPreparations == 0 && work.renderVisibilityChecks == 0 &&
+                    work.renderSubmittedSprites == 0 &&
                     work.renderReadbackCallbacks == 0,
-                "Headless simulation must do no view, eligibility, visibility, submission, or "
-                "readback work");
+                "Headless simulation must do no view, visibility, submission, or readback work");
     }
     return object->getPosition();
 }

@@ -7,6 +7,7 @@
 #include "physics/physicssolvertypes.h"
 #include "physics/solvercontactmath.h"
 
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
 // ============================================================================
 // 8-Wide AVX2 Independent Island-Group Soft-Step Solver
 // ============================================================================
@@ -126,10 +127,9 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
     return false;
 }
 
-bool PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
+void PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
                                                  const SoftStepParams& params,
                                                  IslandSolverScratch& solverScratch) {
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
     using namespace platformator_solver_simd;
     const auto& persistentIslands = scratch->persistentIslands;
     auto& buf = solverScratch.bodies;
@@ -201,9 +201,6 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_
             const size_t bodyBase = laneBodyOffset[lane];
             const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, bodyBase, true);
             const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, bodyBase, true);
-            if (idxA == UNMAPPED_SOLVER_BODY || idxB == UNMAPPED_SOLVER_BODY) {
-                return false;
-            }
 
             anyRestitution |= packWideContactLane(
                 wide, cold, lane, contact.collision, contact.refBody, contact.incBody, idxA, idxB,
@@ -218,7 +215,7 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_
     }
 
     if (stepCount == 0) {
-        return true;
+        return;
     }
 
     wideSteps.resize(stepCount);
@@ -245,12 +242,5 @@ bool PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_
     }
 
     commitWritableBodies(buf.writable, buf.states);
-    return true;
-#else
-    (void)islandIds;
-    (void)groupSize;
-    (void)params;
-    (void)solverScratch;
-    return false;
-#endif
 }
+#endif

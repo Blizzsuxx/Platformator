@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -42,7 +41,6 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland& island,
         }
         const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, 0, false);
         const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, 0, false);
-        assert(idxA != UNMAPPED_SOLVER_BODY && idxB != UNMAPPED_SOLVER_BODY);
         local.emplace_back();
         anyRestitution |= prepareSolverConstraint(
             SolverPreStepJob{contact.collision, contact.refBody, contact.incBody, idxA, idxB},

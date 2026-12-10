@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 class Sprite;
@@ -36,7 +37,6 @@ struct WorkCounters {
     size_t movingBodies = 0;
     size_t sleepBodies = 0;
     size_t renderViewPreparations = 0;
-    size_t renderEligibilityChecks = 0;
     size_t renderVisibilityChecks = 0;
     size_t renderSubmittedSprites = 0;
     size_t renderReadbackCallbacks = 0;
@@ -55,6 +55,23 @@ struct WorkCounters {
 };
 
 inline WorkCounters work;
+inline bool spriteCullingEnabled = true;
+
+class ScopedSpriteCulling {
+   public:
+    explicit ScopedSpriteCulling(bool enabled)
+        : previous_(std::exchange(spriteCullingEnabled, enabled)) {}
+
+    ScopedSpriteCulling(const ScopedSpriteCulling&) = delete;
+    ScopedSpriteCulling& operator=(const ScopedSpriteCulling&) = delete;
+
+    ~ScopedSpriteCulling() {
+        spriteCullingEnabled = previous_;
+    }
+
+   private:
+    bool previous_;
+};
 
 struct RenderObservation {
     using IdentityResolver = bool (*)(const Sprite*, SpriteIdentity&, void*);
@@ -133,8 +150,6 @@ inline void observeBeforePresent(SDL_Renderer* renderer, int width, int height) 
     (::std::atomic_ref<size_t>(::platformator_test::work.field) \
          .store((value), ::std::memory_order_relaxed))
 #define PLATFORMATOR_RENDER_VIEW_PREPARED() (++::platformator_test::work.renderViewPreparations)
-#define PLATFORMATOR_RENDER_ELIGIBILITY_CHECK() \
-    (++::platformator_test::work.renderEligibilityChecks)
 #define PLATFORMATOR_RENDER_VISIBILITY_CHECK() (++::platformator_test::work.renderVisibilityChecks)
 #define PLATFORMATOR_RENDER_SUBMISSION(sprite) \
     (::platformator_test::observeSpriteSubmission(sprite))
@@ -146,7 +161,6 @@ inline void observeBeforePresent(SDL_Renderer* renderer, int width, int height) 
 #define PLATFORMATOR_WORK_ADD(field, count) ((void)0)
 #define PLATFORMATOR_WORK_SET(field, value) ((void)0)
 #define PLATFORMATOR_RENDER_VIEW_PREPARED() ((void)0)
-#define PLATFORMATOR_RENDER_ELIGIBILITY_CHECK() ((void)0)
 #define PLATFORMATOR_RENDER_VISIBILITY_CHECK() ((void)0)
 #define PLATFORMATOR_RENDER_SUBMISSION(sprite) ((void)0)
 #define PLATFORMATOR_RENDER_BEFORE_PRESENT(renderer, width, height) ((void)0)

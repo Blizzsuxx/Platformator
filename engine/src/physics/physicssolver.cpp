@@ -41,7 +41,7 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
     return params;
 }
 
-uint32_t PhysicsManager::mapSolverBody(const PersistentIsland& island,
+uint32_t PhysicsManager::mapSolverBody([[maybe_unused]] const PersistentIsland& island,
                                        platformator_detail::SolverBodyBuffers& buffers,
                                        Rigidbody* body, size_t bodyOffset, bool withPrep,
                                        bool allowKinematic) {
@@ -50,9 +50,7 @@ uint32_t PhysicsManager::mapSolverBody(const PersistentIsland& island,
                    ? buffers.findOrAddKinematic(body, withPrep)
                    : STATIC_SOLVER_BODY_SLOT;
     }
-    if (body->solverIslandId != island.id || body->solverIslandBodyIndex >= island.bodies.size()) {
-        return UNMAPPED_SOLVER_BODY;
-    }
+    assert(body->solverIslandId == island.id && body->solverIslandBodyIndex < island.bodies.size());
     uint32_t& slot = buffers.localIndices[bodyOffset + body->solverIslandBodyIndex];
     if (slot == UNMAPPED_SOLVER_BODY) {
         slot = buffers.appendDynamic(body, gravityVector, withPrep);
@@ -251,17 +249,17 @@ void PhysicsManager::executeIslandWorkUnits(size_t beginUnit, size_t endUnit,
     const auto& workUnits = scratch->schedule.islandWorkUnits;
     for (size_t u = beginUnit; u < endUnit; ++u) {
         const auto& unit = workUnits[u];
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
         if (unit.count > 1) {
-            if (solvePersistentIslandGroup8(bucketed.data() + unit.begin, unit.count, params,
-                                            solverScratch)) {
-                continue;
-            }
+            solvePersistentIslandGroup8(bucketed.data() + unit.begin, unit.count, params,
+                                        solverScratch);
+            continue;
         }
-        for (size_t k = 0; k < unit.count; ++k) {
-            const int32_t islandId = bucketed[unit.begin + k];
-            solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params,
-                                  solverScratch);
-        }
+#endif
+        assert(unit.count == 1);
+        const int32_t islandId = bucketed[unit.begin];
+        solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params,
+                              solverScratch);
     }
 }
 
@@ -284,17 +282,15 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 
     if (largestIslandContacts >= orderedConstraintThreshold &&
         largestIslandContacts > totalContacts / 2) {
-        bool anyColored = false;
         for (int32_t islandId : activeIslandIds) {
             PersistentIsland& island = persistentIslands[static_cast<size_t>(islandId)];
-            if (island.contacts.size() >= orderedConstraintThreshold &&
-                solveColoredIsland(island, params, allowParallel)) {
-                anyColored = true;
-                continue;
+            if (island.contacts.size() >= orderedConstraintThreshold) {
+                solveColoredIsland(island, params, allowParallel);
+            } else {
+                solvePersistentIsland(island, params, scratch->serialSolver);
             }
-            solvePersistentIsland(island, params, scratch->serialSolver);
         }
-        if (anyColored && allowParallel) {
+        if (allowParallel) {
             PLATFORMATOR_WORK_ADD(solverOrderedBatchDispatches, 1);
         }
         return;

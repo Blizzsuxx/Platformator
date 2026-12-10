@@ -17,6 +17,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <string_view>
 
 #include "audio/audiomanager.h"
@@ -635,14 +636,18 @@ void debugSettingsAndBehaviorQuery() {
                 parsedAll.debugSettings.showGridCells && parsedAll.debugSettings.showFps,
             "--debug-draw all must enable all five visual overlays");
 
-    char editorOverlays[] = "colliders,gridcells,normals,fps";
+    char editorOverlays[] = "colliders,gridcells";
+    char additionalOverlays[] = "normals,fps";
+    char noOverlays[] = "none";
     char startPaused[] = "--start-paused";
-    char* editorDebugArgs[] = {arg0, arg1, editorOverlays, startPaused};
-    const DebugSettings editorDebug = parseRuntimeOptions(4, editorDebugArgs, "").debugSettings;
+    char* editorDebugArgs[] = {arg0, arg1, editorOverlays, startPaused, arg1, additionalOverlays,
+                               arg1, noOverlays};
+    const DebugSettings editorDebug = parseRuntimeOptions(
+        static_cast<int>(std::size(editorDebugArgs)), editorDebugArgs, "").debugSettings;
     require(editorDebug.startPaused && editorDebug.showColliders &&
                 !editorDebug.showCollisionPoints && editorDebug.showCollisionNormals &&
                 editorDebug.showGridCells && editorDebug.showFps,
-            "Editor debug launch arguments must enable the selected overlays and start paused");
+            "Repeated debug draw flags must merge overlays and preserve start-paused");
 
     Runtime runtime(test_support::physicsOnly());
     int ticks = 0;

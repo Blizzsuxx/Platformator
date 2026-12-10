@@ -142,20 +142,19 @@ void applyDebugDrawToken(DebugSettings& debugSettings, const std::string& token)
 }  // namespace
 
 namespace platformator_detail {
-DebugSettings parseDebugDrawSettings(const std::string& value) {
+void addDebugDrawSettings(DebugSettings& debugSettings, const std::string& value) {
     const std::string normalizedValue = normalizeArgumentValue(value);
     if (normalizedValue == "none" || normalizedValue == "default") {
-        return {};
+        return;
     }
 
-    DebugSettings debugSettings{};
     if (normalizedValue == "all") {
         debugSettings.showColliders = true;
         debugSettings.showCollisionPoints = true;
         debugSettings.showCollisionNormals = true;
         debugSettings.showGridCells = true;
         debugSettings.showFps = true;
-        return debugSettings;
+        return;
     }
 
     size_t tokenStart = 0;
@@ -177,8 +176,6 @@ DebugSettings parseDebugDrawSettings(const std::string& value) {
 
         tokenStart = tokenEnd + 1;
     }
-
-    return debugSettings;
 }
 }  // namespace platformator_detail
 
@@ -249,10 +246,8 @@ RuntimeOptions parseRuntimeOptions(int argc, char* args[], const std::string& de
         }
 
         if (argument == "--debug-draw") {
-            const bool startPaused = runtimeOptions.debugSettings.startPaused;
-            runtimeOptions.debugSettings = platformator_detail::parseDebugDrawSettings(
-                requireArgumentValue(argc, args, index, argument));
-            runtimeOptions.debugSettings.startPaused = startPaused;
+            platformator_detail::addDebugDrawSettings(
+                runtimeOptions.debugSettings, requireArgumentValue(argc, args, index, argument));
             continue;
         }
 

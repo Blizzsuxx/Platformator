@@ -270,29 +270,25 @@ void checkOrderingAcrossModes(const char* modeName, bool enableCulling) {
         pixelAt(frame2, 160, 120) == (std::array<uint8_t, 4>{255, 0, 0, 255}),
         std::string(modeName) + ": restored tie should put slot 3 red circle on top");
 
-    // Custom SDL mapping fallback must preserve Z order and resume configured policy cleanly.
+    // Submit-all and culled frames must both use the latest Z order.
     if (enableCulling) {
-        SDL_Renderer* renderer = fixture.runtime().getRenderer();
-        test_support::require(SDL_SetRenderScale(renderer, 1.25f, 1.0f),
-                              "Could not set custom render scale");
         fixture.record(3).sprite->setZOrder(-10);
-        const CapturedFrame fallbackFrame = captureRenderedFrame(fixture, 6);
-        const std::vector<SpriteIdentity> expectedFallback = {{3, 0}, {4, 0}, {0, 0},
-                                                              {1, 0}, {2, 0}, {5, 0}};
-        test_support::require(
-            fallbackFrame.submissions == expectedFallback,
-            std::string(modeName) + ": custom SDL mapping fallback broke Z order");
-        test_support::require(SDL_SetRenderScale(renderer, 1.0f, 1.0f),
-                              "Could not restore render scale");
+        {
+            const platformator_test::ScopedSpriteCulling culling(false);
+            const CapturedFrame submitAll = captureRenderedFrame(fixture, 6);
+            test_support::require(
+                submitAll.submissions ==
+                    std::vector<SpriteIdentity>{{3, 0}, {4, 0}, {0, 0}, {1, 0}, {2, 0}, {5, 0}},
+                std::string(modeName) + ": submit-all frame broke Z order");
+        }
 
-        // Restore scale and verify configured mode resumes with latest Z order.
         fixture.record(2).sprite->setZOrder(-20);
         const CapturedFrame resumedFrame = captureRenderedFrame(fixture, 6);
         const std::vector<SpriteIdentity> expectedResumed = {{2, 0}, {3, 0}, {4, 0},
                                                              {0, 0}, {1, 0}, {5, 0}};
         test_support::require(
             resumedFrame.submissions == expectedResumed,
-            std::string(modeName) + ": resumed frame after fallback broke Z order");
+            std::string(modeName) + ": resuming culling broke Z order");
     }
 }
 
@@ -636,19 +632,15 @@ ScaleRunSummary checkCachedWorkScaling(size_t population) {
     fixture.record(kVisibleCount).object->setPosition({500.0f, 500.0f});
     captureIntoFrame(fixture, frame);
 
-    // Custom mapping fallback after rejected edit (set Z = -600 while offscreen).
+    // A submit-all frame includes the offscreen sprite with its edited Z order.
     fixture.record(kVisibleCount + 1).sprite->setZOrder(-600);
     {
-        SDL_Renderer* renderer = fixture.runtime().getRenderer();
-        test_support::require(SDL_SetRenderScale(renderer, 1.25f, 1.0f),
-                              "Could not enable custom scale");
+        const platformator_test::ScopedSpriteCulling culling(false);
         captureIntoFrame(fixture, frame);
         test_support::require(
             frame.submissions.size() == population &&
                 frame.submissions.front() == (SpriteIdentity{kVisibleCount + 1, 0}),
-            "Mapping fallback must submit rejected edited sprites using their latest Z");
-        test_support::require(SDL_SetRenderScale(renderer, 1.0f, 1.0f),
-                              "Could not restore default scale");
+            "Submit-all must draw edited offscreen sprites using their latest Z");
     }
     fixture.record(kVisibleCount + 1)
         .sprite->setZOrder(static_cast<std::int32_t>(kVisibleCount + 1));

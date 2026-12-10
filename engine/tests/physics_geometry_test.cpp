@@ -206,10 +206,11 @@ void unchangedProperties() {
     runtime.simulateFrame(dt);
     body->setVelocity({10, 0});
     require(!body->getIsSleeping(), "Motion assignment still wakes a sleeping body");
-    body->setBodyType(KINEMATIC)->setVelocity({3, 0})->setForce({2, 0});
+    body->setBodyType(KINEMATIC)->setVelocity({3, 0})->setForce({2, 0})->setTorque(4);
     body->setBodyType(KINEMATIC);
-    require(body->getVelocity() == Eigen::Vector2f(3, 0) && body->getForce().isZero(0),
-            "Repeating a body type preserves its initialization semantics");
+    require(body->getVelocity() == Eigen::Vector2f(3, 0) &&
+                body->getForce() == Eigen::Vector2f(2, 0) && body->getTorque() == 4.0f,
+            "Repeating a body type must preserve motion and applied forces");
     auto* circleObject =
         runtime.createGameObject()->setPosition({1000, 0})->addComponent<CircleCollider>(5);
     auto* circle = circleObject->getComponent<CircleCollider>();

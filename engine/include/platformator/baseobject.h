@@ -132,7 +132,7 @@ class Asset {
     }
 
    protected:
-    virtual void freeFromRuntime() {}
+    virtual void freeFromRuntime() = 0;
 
    private:
     uint64_t runtimeSerial = 0;

@@ -2,7 +2,6 @@
 
 #include <SDL3/SDL.h>
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -91,162 +90,32 @@ inline bool submitSpriteRender(SDL_Renderer* renderer, SDL_Texture* texture,
     return ok;
 }
 
-struct SpriteRenderBounds {
-    double minX = 0.0;
-    double minY = 0.0;
-    double maxX = 0.0;
-    double maxY = 0.0;
-};
-
-enum class SpriteRenderClassification { Unclassifiable, Retain, Reject };
-
-namespace sprite_render_geometry_detail {
-inline bool finitePositive(float value) {
-    return std::isfinite(value) && value > 0.0f;
-}
-
-inline double absoluteMaximum(double current, float value) {
-    return std::max(current, std::abs(static_cast<double>(value)));
-}
-
-// Match SDL's degree-to-radian float conversion and float sin/cos (used by
-// Camera::render's SDL_RenderTextureRotated path and mirrored for culling bounds
-// alongside SpriteBatcher's SDL_RenderGeometryRaw quad submission).
-inline bool computeRotationSinCos(float angleDegrees, float& sine, float& cosine) noexcept {
-    const float radians =
-        static_cast<float>((SDL_PI_D * static_cast<double>(angleDegrees)) / 180.0);
-    if (!std::isfinite(radians)) {
-        return false;
-    }
-    sine = SDL_sinf(radians);
-    cosine = SDL_cosf(radians);
-    return std::isfinite(sine) && std::isfinite(cosine);
-}
-
-inline bool makePaddedBoundsFromSinCos(const SDL_FRect& destination, bool rotated, float sine,
-                                       float cosine, SpriteRenderBounds& bounds) noexcept {
-    const float right = destination.x + destination.w;
-    const float bottom = destination.y + destination.h;
-    if (!std::isfinite(right) || !std::isfinite(bottom)) {
-        return false;
+inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float sine, float cosine,
+                            const SpriteRenderView& view) noexcept {
+    if (!view.cullingEligible || !isSafeSpriteRenderDestination(destination) ||
+        (rotated && (!std::isfinite(sine) || !std::isfinite(cosine)))) {
+        return true;
     }
 
-    float minimumX = destination.x;
-    float minimumY = destination.y;
-    float maximumX = right;
-    float maximumY = bottom;
-    double maximumMagnitude = 0.0;
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, destination.x);
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, destination.y);
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, destination.w);
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, destination.h);
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, right);
-    maximumMagnitude = absoluteMaximum(maximumMagnitude, bottom);
-
+    float left = destination.x;
+    float top = destination.y;
+    float right = left + destination.w;
+    float bottom = top + destination.h;
     if (rotated) {
+        const float absSin = std::abs(sine);
+        const float absCos = std::abs(cosine);
         const float centerX = destination.x + destination.w * 0.5f;
         const float centerY = destination.y + destination.h * 0.5f;
-        if (!std::isfinite(centerX) || !std::isfinite(centerY)) {
-            return false;
-        }
-
-        const float cornerX[4] = {destination.x, right, destination.x, right};
-        const float cornerY[4] = {destination.y, destination.y, bottom, bottom};
-        minimumX = std::numeric_limits<float>::infinity();
-        minimumY = std::numeric_limits<float>::infinity();
-        maximumX = -std::numeric_limits<float>::infinity();
-        maximumY = -std::numeric_limits<float>::infinity();
-        maximumMagnitude = absoluteMaximum(maximumMagnitude, centerX);
-        maximumMagnitude = absoluteMaximum(maximumMagnitude, centerY);
-
-        for (int index = 0; index < 4; ++index) {
-            const float offsetX = cornerX[index] - centerX;
-            const float offsetY = cornerY[index] - centerY;
-            const float cosineX = cosine * offsetX;
-            const float sineY = sine * offsetY;
-            const float sineX = sine * offsetX;
-            const float cosineY = cosine * offsetY;
-            const float transformedX = (cosineX - sineY) + centerX;
-            const float transformedY = (sineX + cosineY) + centerY;
-            if (!std::isfinite(transformedX) || !std::isfinite(transformedY)) {
-                return false;
-            }
-
-            minimumX = std::min(minimumX, transformedX);
-            minimumY = std::min(minimumY, transformedY);
-            maximumX = std::max(maximumX, transformedX);
-            maximumY = std::max(maximumY, transformedY);
-            maximumMagnitude = absoluteMaximum(maximumMagnitude, transformedX);
-            maximumMagnitude = absoluteMaximum(maximumMagnitude, transformedY);
-        }
+        const float halfW = (destination.w * absCos + destination.h * absSin) * 0.5f;
+        const float halfH = (destination.w * absSin + destination.h * absCos) * 0.5f;
+        left = centerX - halfW;
+        right = centerX + halfW;
+        top = centerY - halfH;
+        bottom = centerY + halfH;
     }
 
-    // The one-pixel raster guard also covers accumulated float error in SDL's
-    // corner calculations. Outside this range, float spacing can consume the
-    // guard, so retain the sprite and preserve SDL's existing handling.
-    const double roundingAllowance = maximumMagnitude * std::numeric_limits<float>::epsilon() * 8.0;
-    if (!std::isfinite(roundingAllowance) || roundingAllowance >= 1.0) {
-        return false;
-    }
-    const double guard = 1.0 + roundingAllowance;
-    const double negativeInfinity = -std::numeric_limits<double>::infinity();
-    const double positiveInfinity = std::numeric_limits<double>::infinity();
-    bounds.minX = std::nextafter(static_cast<double>(minimumX), negativeInfinity) - guard;
-    bounds.minY = std::nextafter(static_cast<double>(minimumY), negativeInfinity) - guard;
-    bounds.maxX = std::nextafter(static_cast<double>(maximumX), positiveInfinity) + guard;
-    bounds.maxY = std::nextafter(static_cast<double>(maximumY), positiveInfinity) + guard;
-    return std::isfinite(bounds.minX) && std::isfinite(bounds.minY) && std::isfinite(bounds.maxX) &&
-           std::isfinite(bounds.maxY);
-}
-}  // namespace sprite_render_geometry_detail
-
-// Bounds and classification consume the already prepared destination
-// rectangle. Invalid or uncertain inputs return Unclassifiable and stay in the
-// selection for geometry validation at submission time.
-inline SpriteRenderClassification classifySpriteForRender(
-    const SDL_FRect& destination, bool rotated, float sine, float cosine,
-    const SpriteRenderView& view, SpriteRenderBounds* paddedBounds = nullptr) noexcept {
-    if (!view.cullingEligible || view.outputWidth <= 0 || view.outputHeight <= 0 ||
-        !std::isfinite(view.cameraX) || !std::isfinite(view.cameraY) ||
-        !sprite_render_geometry_detail::finitePositive(view.scaleX) ||
-        !sprite_render_geometry_detail::finitePositive(view.scaleY) ||
-        !std::isfinite(destination.x) || !std::isfinite(destination.y) ||
-        !sprite_render_geometry_detail::finitePositive(destination.w) ||
-        !sprite_render_geometry_detail::finitePositive(destination.h) || !std::isfinite(sine) ||
-        !std::isfinite(cosine)) {
-        return SpriteRenderClassification::Unclassifiable;
-    }
-
-    SpriteRenderBounds bounds;
-    if (!sprite_render_geometry_detail::makePaddedBoundsFromSinCos(destination, rotated, sine,
-                                                                   cosine, bounds)) {
-        return SpriteRenderClassification::Unclassifiable;
-    }
-    if (paddedBounds != nullptr) {
-        *paddedBounds = bounds;
-    }
-
-    if (bounds.maxX < 0.0 || bounds.maxY < 0.0 || bounds.minX > view.outputWidth ||
-        bounds.minY > view.outputHeight) {
-        return SpriteRenderClassification::Reject;
-    }
-    return SpriteRenderClassification::Retain;
-}
-
-inline SpriteRenderClassification classifySpriteForRender(
-    const SDL_FRect& destination, float angleDegrees, const SpriteRenderView& view,
-    SpriteRenderBounds* paddedBounds = nullptr) noexcept {
-    if (!std::isfinite(angleDegrees)) {
-        return SpriteRenderClassification::Unclassifiable;
-    }
-    if (angleDegrees == 0.0f) {
-        return classifySpriteForRender(destination, false, 0.0f, 1.0f, view, paddedBounds);
-    }
-    float sine = 0.0f;
-    float cosine = 1.0f;
-    if (!sprite_render_geometry_detail::computeRotationSinCos(angleDegrees, sine, cosine)) {
-        return SpriteRenderClassification::Unclassifiable;
-    }
-    return classifySpriteForRender(destination, true, sine, cosine, view, paddedBounds);
+    constexpr float margin = 1.0f;
+    return right >= -margin && bottom >= -margin && left <= view.outputWidth + margin &&
+           top <= view.outputHeight + margin;
 }
 }  // namespace platformator_detail

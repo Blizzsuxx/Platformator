@@ -979,7 +979,6 @@ void checkScenario(const std::string& name, const std::vector<SpriteSpec>& sprit
               << " reference_order=" << formatTrace(reference.submissions)
               << " enabled_order=" << formatTrace(enabled.submissions)
               << " views=" << enabled.work.renderViewPreparations
-              << " eligibility_checks=" << enabled.work.renderEligibilityChecks
               << " visibility_checks=" << enabled.work.renderVisibilityChecks
               << " renderer=" << enabled.rendererName << " vsync="
               << (enabled.vsyncKnown ? std::to_string(enabled.vsyncMode)
@@ -1194,99 +1193,7 @@ void checkTrajectoryContracts() {
 }
 
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-void restoreDefaultRenderMapping(SDL_Renderer* renderer) {
-    test_support::require(SDL_SetRenderTarget(renderer, nullptr), "Could not reset render target");
-    test_support::require(
-        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED),
-        "Could not reset logical presentation");
-    test_support::require(SDL_SetRenderScale(renderer, 1.0f, 1.0f), "Could not reset render scale");
-    test_support::require(SDL_SetRenderViewport(renderer, nullptr),
-                          "Could not reset render viewport");
-}
-
-void checkCustomMappingFallbacksAndDirectCamera() {
-    enum class MappingChange { Viewport, Scale, LogicalPresentation, Target };
-
-    for (const auto mapping : {MappingChange::Viewport, MappingChange::Scale,
-                               MappingChange::LogicalPresentation, MappingChange::Target}) {
-        test_support::headlessEnvironment();
-        RenderCullingFixture fixture(320, 240, 320.0f, 240.0f, true);
-        fixture.reserveSprites(3);
-        fixture.addSprite(0, 0, -600.0f, 30.0f, 24.0f, 24.0f);
-        fixture.addSprite(1, 0, 700.0f, 70.0f, 36.0f, 18.0f, FixtureTexture::RedCircle);
-        fixture.addSprite(2, 0, 60.0f, -500.0f, 28.0f, 28.0f);
-        SDL_Renderer* renderer = fixture.runtime().getRenderer();
-        SDL_Texture* target = nullptr;
-        if (mapping == MappingChange::Target) {
-            target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
-                                       320, 240);
-            test_support::require(target != nullptr,
-                                  "Could not create a render target for mapping fallback test");
-        }
-
-        platformator_test::RenderObservation observation;
-        observation.identityContext = &fixture;
-        observation.resolveIdentity = &RenderCullingFixture::resolveIdentityCallback;
-        std::vector<SpriteIdentity> submissions;
-        submissions.reserve(fixture.records().size());
-        observation.submissions = &submissions;
-
-        const auto setCustomMapping = [mapping, target](double) {
-            auto* renderer = platformator::Runtime::current().getRenderer();
-            bool succeeded = false;
-            switch (mapping) {
-                case MappingChange::Viewport: {
-                    const SDL_Rect viewport{8, 8, 300, 224};
-                    succeeded = SDL_SetRenderViewport(renderer, &viewport);
-                    break;
-                }
-                case MappingChange::Scale:
-                    succeeded = SDL_SetRenderScale(renderer, 1.25f, 1.0f);
-                    break;
-                case MappingChange::LogicalPresentation:
-                    succeeded = SDL_SetRenderLogicalPresentation(
-                        renderer, 160, 120, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-                    break;
-                case MappingChange::Target:
-                    succeeded = SDL_SetRenderTarget(renderer, target);
-                    break;
-            }
-            test_support::require(succeeded, "Could not install custom render mapping");
-        };
-        const auto resetMapping = [](double) {
-            restoreDefaultRenderMapping(platformator::Runtime::current().getRenderer());
-        };
-
-        platformator_test::WorkCounters customWork;
-        {
-            platformator_test::ScopedRenderObservation scope(observation);
-            platformator_test::work = {};
-            test_support::require(fixture.runtime().simulateAndRenderFrameWithCustomCallback(
-                                      test_support::dt, setCustomMapping),
-                                  "Custom mapping fallback frame failed");
-            customWork = platformator_test::work;
-        }
-        const std::vector<SpriteIdentity> expectedAll{{0, 0}, {1, 0}, {2, 0}};
-        test_support::require(submissions == expectedAll,
-                              "Custom SDL mapping did not fall back to submit-all");
-        test_support::require(
-            customWork.renderEligibilityChecks == 1 && customWork.renderVisibilityChecks == 0,
-            "Custom SDL mapping performed culling classification instead of falling back");
-
-        {
-            platformator_test::ScopedRenderObservation scope(observation);
-            platformator_test::work = {};
-            test_support::require(fixture.runtime().simulateAndRenderFrameWithCustomCallback(
-                                      test_support::dt, resetMapping),
-                                  "Default mapping restoration frame failed");
-        }
-        test_support::require(submissions.empty(),
-                              "Default mapping was not restored for same-frame culling");
-        if (target != nullptr) {
-            SDL_DestroyTexture(target);
-        }
-    }
-
+void checkDirectCameraSubmission() {
     test_support::headlessEnvironment();
     RenderCullingFixture directFixture(320, 240, 320.0f, 240.0f, true);
     auto& offscreen = directFixture.addSprite(0, 0, -800.0f, 20.0f, 20.0f, 20.0f);
@@ -1303,119 +1210,6 @@ void checkCustomMappingFallbacksAndDirectCamera() {
     }
     test_support::require(directSubmissions == std::vector<SpriteIdentity>{{0, 0}},
                           "Direct Camera::render stopped submitting an offscreen sprite");
-}
-
-std::vector<FrameResult> captureConsecutiveMutationSequence(const char* mode, bool enableCulling) {
-    (void)mode;
-    test_support::headlessEnvironment();
-    RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, enableCulling);
-    fixture.reserveSprites(8);
-    fixture.addSprite(0, 0, 65.0f, 65.0f, 42.0f, 34.0f, FixtureTexture::BlackSquare);
-    fixture.addSprite(1, 0, 155.0f, 85.0f, 36.0f, 30.0f, FixtureTexture::RedCircle);
-    fixture.addSprite(2, 0, 270.0f, 170.0f, 30.0f, 28.0f, FixtureTexture::BlackSquare);
-    fixture.addSprite(3, 0, 440.0f, 110.0f, 38.0f, 32.0f, FixtureTexture::RedCircle);
-    GameObject* parentA = fixture.runtime().createGameObject();
-    GameObject* parentB = fixture.runtime().createGameObject();
-    parentA->setPosition({4.0f, 6.0f});
-    parentB->setPosition({-10.0f, 12.0f});
-    parentA->addChild(fixture.record(0).object);
-
-    SDL_Renderer* renderer = fixture.runtime().getRenderer();
-    SDL_Texture* transitionTarget = nullptr;
-    std::vector<FrameResult> frames;
-    frames.reserve(11);
-    const auto capture = [&](size_t step) {
-        const auto callback = [&](double) {
-            switch (step) {
-                case 1:
-                    parentA->setPosition({23.0f, 17.0f});
-                    parentB->addChild(fixture.record(0).object);
-                    fixture.record(0).sprite->setWidth(56.0f);
-                    fixture.record(0).sprite->setHeight(22.0f);
-                    fixture.record(0).sprite->setSourceRect(SDL_FRect{4.0f, 3.0f, 20.0f, 17.0f});
-                    fixture.record(0).sprite->setFlip(
-                        static_cast<SDL_FlipMode>(SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL));
-                    fixture.record(0).sprite->setTextureWrapper(
-                        fixture.texture(FixtureTexture::RedCircle));
-                    fixture.record(0).object->setScale({1.25f, 0.8f});
-                    fixture.record(0).object->setRotation(0.72f);
-                    fixture.camera()->setCamera(SDL_FRect{12.0f, 8.0f, 300.0f, 220.0f});
-                    break;
-                case 2: {
-                    const SDL_Rect viewport{8, 8, 300, 224};
-                    test_support::require(SDL_SetRenderViewport(renderer, &viewport),
-                                          "Could not set transition viewport");
-                    fixture.removeSprite(3);
-                    fixture.record(1).object->setPosition({90.0f, 145.0f});
-                    break;
-                }
-                case 3:
-                    restoreDefaultRenderMapping(renderer);
-                    fixture.record(1).sprite->setSourceRect(SDL_FRect{2.0f, 2.0f, 18.0f, 15.0f});
-                    break;
-                case 4:
-                    test_support::require(SDL_SetRenderScale(renderer, 1.25f, 1.0f),
-                                          "Could not set transition scale");
-                    fixture.record(2).sprite->setTextureWrapper(nullptr);
-                    break;
-                case 5:
-                    restoreDefaultRenderMapping(renderer);
-                    fixture.addSprite(4, 1, 205.0f, 80.0f, 44.0f, 36.0f,
-                                      FixtureTexture::BlackSquare);
-                    break;
-                case 6:
-                    test_support::require(
-                        SDL_SetRenderLogicalPresentation(renderer, 160, 120,
-                                                         SDL_LOGICAL_PRESENTATION_LETTERBOX),
-                        "Could not set transition logical presentation");
-                    parentB->setPosition({48.0f, 31.0f});
-                    fixture.record(1).sprite->setFlip(SDL_FLIP_VERTICAL);
-                    break;
-                case 7:
-                    restoreDefaultRenderMapping(renderer);
-                    fixture.replaceCamera(360.0f, 200.0f, -18.0f, 11.0f);
-                    fixture.record(4).object->setPosition({235.0f, 115.0f});
-                    break;
-                case 8:
-                    transitionTarget = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888,
-                                                         SDL_TEXTUREACCESS_TARGET, 400, 300);
-                    test_support::require(transitionTarget != nullptr,
-                                          "Could not create transition target");
-                    test_support::require(SDL_SetRenderTarget(renderer, transitionTarget),
-                                          "Could not set transition target");
-                    fixture.record(4).sprite->clearSourceRect();
-                    fixture.record(4).object->setScale({0.7f, 1.4f});
-                    break;
-                case 9:
-                    restoreDefaultRenderMapping(renderer);
-                    fixture.removeCamera();
-                    break;
-                case 10:
-                    fixture.replaceCamera(320.0f, 240.0f, 0.0f, 0.0f);
-                    parentB->removeChild(fixture.record(0).object);
-                    fixture.record(0).object->setPosition({72.0f, 92.0f});
-                    break;
-                default:
-                    break;
-            }
-        };
-        FrameResult frame = captureFrame(fixture, fixture.records().size(), callback);
-        frame.expectedVisible =
-            expectedVisibleForFixture(fixture, frame.image.width, frame.image.height);
-        frames.push_back(std::move(frame));
-    };
-
-    capture(0);
-    test_support::require(SDL_SetWindowSize(fixture.runtime().getWindowHandle(), 400, 300),
-                          "Could not resize the window after its first rendered frame");
-    SDL_PumpEvents();
-    for (size_t step = 1; step <= 10; ++step) {
-        capture(step);
-    }
-    if (transitionTarget != nullptr) {
-        SDL_DestroyTexture(transitionTarget);
-    }
-    return frames;
 }
 
 void checkSharedTextureTintingAndOpacityParity() {
@@ -1443,7 +1237,7 @@ void checkSharedTextureTintingAndOpacityParity() {
         offscreenTinted.sprite->setColor(0, 255, 0, 128);
 
         std::vector<FrameResult> frames;
-        frames.reserve(4);
+        frames.reserve(3);
         // Frame 0: initial cold render
         frames.push_back(captureFrame(fixture, 5));
         // Frame 1: warm cached frame before color-only mutation
@@ -1455,13 +1249,6 @@ void checkSharedTextureTintingAndOpacityParity() {
         redCircle.sprite->setColor(0, 255, 255, 255);
         frames.push_back(captureFrame(fixture, 5));
 
-        // Frame 3: mapping fallback parity with tinted/translucent sprites
-        SDL_Renderer* renderer = fixture.runtime().getRenderer();
-        test_support::require(SDL_SetRenderScale(renderer, 1.005f, 1.0f),
-                              "Could not set fallback scale");
-        frames.push_back(captureFrame(fixture, 5));
-        test_support::require(SDL_SetRenderScale(renderer, 1.0f, 1.0f),
-                              "Could not restore render scale");
         return frames;
     };
 
@@ -1538,7 +1325,7 @@ void run() {
     checkTrajectoryContracts();
     checkRenderedDynamicSequence();
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    checkCustomMappingFallbacksAndDirectCamera();
+    checkDirectCameraSubmission();
     checkSharedTextureTintingAndOpacityParity();
 #endif
 }

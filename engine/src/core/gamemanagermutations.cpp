@@ -232,7 +232,9 @@ void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
                         }
                         component->systemsRegistered = desired;
                     } else if (desired && component->getType() == ComponentType::SCRIPT) {
-                        queueScriptStart(static_cast<ScriptComponent*>(component));
+                        auto* script = static_cast<ScriptComponent*>(component);
+                        setScriptUpdateLists(script, script->activeUpdateMask);
+                        queueScriptStart(script);
                     }
                     component->callbackEligible = desired;
                 }

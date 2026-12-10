@@ -281,6 +281,32 @@ void scriptStartupQueue() {
             "Activation starts the retained suffix once");
 }
 
+void reactivationDuringStartupRestoresUpdateLists() {
+    Counts counts;
+    platformator::Runtime runtime(physicsOnly());
+    auto* owner = runtime.createGameObject()->addComponent<ScriptComponent>();
+    auto* script = owner->getComponent<ScriptComponent>();
+    script->addBehavior(new Counter(counts));
+    script->addBehavior(new Action(Phase::Start, [&] { owner->setActive(false); }));
+    runtime.createGameObject()
+        ->addComponent<ScriptComponent>()
+        ->getComponent<ScriptComponent>()
+        ->addBehavior(new Action(Phase::Start, [&] {
+            require(!owner->getActive() && script->getPendingBehaviors().empty(),
+                    "The script must finish starting and deactivate before reactivation");
+            owner->setActive(true);
+        }));
+
+    runtime.simulateFrame(dt);
+    require(owner->getActive() && counts.starts == 1 && counts.fixed == 0 &&
+                counts.updates == 0 && counts.late == 0,
+            "The script must resume dispatch only after reconciliation");
+
+    runtime.simulateFrame(dt);
+    require(counts.starts == 1 && counts.fixed == 1 && counts.updates == 1 && counts.late == 1,
+            "Same-frame reactivation must restore all three update lists");
+}
+
 void additionsWithinActiveScripts() {
     Counts existing, ownStart, otherStart, earlierStart, ownFixed, otherFixed;
     platformator::Runtime runtime;
@@ -486,6 +512,7 @@ int main() {
         startupFailures();
         startupResolvesBeforeStarting();
         scriptStartupQueue();
+        reactivationDuringStartupRestoresUpdateLists();
         additionsWithinActiveScripts();
         animationMutation();
         animationCatchUpIsBounded();

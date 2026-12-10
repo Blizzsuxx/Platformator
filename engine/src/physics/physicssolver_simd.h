@@ -6,9 +6,24 @@
 
 #include "platformator/collisiontypes.h"
 
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC) && \
+    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
 #define PLATFORMATOR_HAS_RUNTIME_AVX2 1
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #include <immintrin.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define PLATFORMATOR_AVX2_TARGET __attribute__((target("avx2,fma")))
+#define PLATFORMATOR_AVX2_INLINE PLATFORMATOR_AVX2_TARGET __attribute__((always_inline)) inline
+#define PLATFORMATOR_AVX2_ENTRY PLATFORMATOR_AVX2_TARGET
+#else
+#define PLATFORMATOR_AVX2_TARGET
+#define PLATFORMATOR_AVX2_INLINE __forceinline
+// Keep AVX2 instructions inside the runtime-guarded calls on MSVC.
+#define PLATFORMATOR_AVX2_ENTRY __declspec(noinline)
+#endif
 #else
 #define PLATFORMATOR_HAS_RUNTIME_AVX2 0
 #endif
@@ -21,8 +36,29 @@ inline bool cpuSupportsAVX2() noexcept {
             disable != nullptr && disable[0] == '1') {
             return false;
         }
+#if defined(_MSC_VER)
+        int registers[4];
+        __cpuid(registers, 0);
+        if (registers[0] < 7) {
+            return false;
+        }
+        __cpuid(registers, 1);
+        constexpr int fma = 1 << 12;
+        constexpr int osxsave = 1 << 27;
+        constexpr int avx = 1 << 28;
+        constexpr int requiredFeatures = fma | osxsave | avx;
+        constexpr unsigned int xmmYmmState = (1 << 1) | (1 << 2);
+        if ((registers[2] & requiredFeatures) != requiredFeatures ||
+            (_xgetbv(0) & xmmYmmState) != xmmYmmState) {
+            return false;
+        }
+        __cpuidex(registers, 7, 0);
+        constexpr int avx2 = 1 << 5;
+        return (registers[1] & avx2) != 0;
+#else
         __builtin_cpu_init();
         return __builtin_cpu_supports("avx2") != 0 && __builtin_cpu_supports("fma") != 0;
+#endif
     }();
     return supported;
 #else
@@ -139,7 +175,7 @@ inline void storeWideImpulses(const WideConstraint8& wide,
 
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
 
-__attribute__((target("avx2,fma"))) inline __m256 invEffectiveMass8AVX2(
+PLATFORMATOR_AVX2_TARGET inline __m256 invEffectiveMass8AVX2(
     const float* armA, const float* armB, __m256 invMSum, __m256 invIA, __m256 invIB, __m256 zero,
     __m256 one) noexcept {
     const __m256 rA = _mm256_load_ps(armA);
@@ -151,7 +187,7 @@ __attribute__((target("avx2,fma"))) inline __m256 invEffectiveMass8AVX2(
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void finalizeWideEffectiveMasses8AVX2(
+PLATFORMATOR_AVX2_ENTRY inline void finalizeWideEffectiveMasses8AVX2(
     WideConstraint8& c, const BodyStateT* bodies) noexcept {
     const __m256 invMA =
         _mm256_setr_ps(bodies[c.bodyIndexA[0]].inverseMass, bodies[c.bodyIndexA[1]].inverseMass,
@@ -192,11 +228,9 @@ __attribute__((target("avx2,fma"))) inline void finalizeWideEffectiveMasses8AVX2
 }
 
 template <typename BodyStateT, float BodyStateT::* FirstField>
-__attribute__((target("avx2,fma"))) inline void gatherBodyVec4x8AVX2(const uint32_t idx[8],
-                                                                     const BodyStateT* bodies,
-                                                                     uint8_t readMask, __m256& c0,
-                                                                     __m256& c1, __m256& c2,
-                                                                     __m256& c3) noexcept {
+PLATFORMATOR_AVX2_TARGET inline void gatherBodyVec4x8AVX2(
+    const uint32_t idx[8], const BodyStateT* bodies, uint8_t readMask,
+    __m256& c0, __m256& c1, __m256& c2, __m256& c3) noexcept {
     if (readMask == 0) {
         c0 = _mm256_setzero_ps();
         c1 = _mm256_setzero_ps();
@@ -230,26 +264,22 @@ __attribute__((target("avx2,fma"))) inline void gatherBodyVec4x8AVX2(const uint3
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void gatherBodyVels8AVX2(const uint32_t idx[8],
-                                                                    const BodyStateT* bodies,
-                                                                    uint8_t readMask, __m256& vx,
-                                                                    __m256& vy, __m256& w,
-                                                                    __m256& invM) noexcept {
+PLATFORMATOR_AVX2_TARGET inline void gatherBodyVels8AVX2(
+    const uint32_t idx[8], const BodyStateT* bodies, uint8_t readMask,
+    __m256& vx, __m256& vy, __m256& w, __m256& invM) noexcept {
     gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::vx>(idx, bodies, readMask, vx, vy, w, invM);
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void gatherBodyDeltas8AVX2(const uint32_t idx[8],
-                                                                      const BodyStateT* bodies,
-                                                                      uint8_t readMask, __m256& dpX,
-                                                                      __m256& dpY, __m256& dAngle,
-                                                                      __m256& invI) noexcept {
+PLATFORMATOR_AVX2_TARGET inline void gatherBodyDeltas8AVX2(
+    const uint32_t idx[8], const BodyStateT* bodies, uint8_t readMask,
+    __m256& dpX, __m256& dpY, __m256& dAngle, __m256& invI) noexcept {
     gatherBodyVec4x8AVX2<BodyStateT, &BodyStateT::dpX>(idx, bodies, readMask, dpX, dpY, dAngle,
                                                        invI);
 }
 
 template <typename BodyStateT, bool Masked>
-__attribute__((target("avx2,fma"), always_inline)) inline void storeScatteredRows8AVX2(
+PLATFORMATOR_AVX2_INLINE void storeScatteredRows8AVX2(
     const uint32_t idx[8], BodyStateT* bodies, __m256 row04, __m256 row15, __m256 row26,
     __m256 row37, uint8_t writeMask) noexcept {
     if (!Masked || (writeMask & (1u << 0))) {
@@ -279,11 +309,9 @@ __attribute__((target("avx2,fma"), always_inline)) inline void storeScatteredRow
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void scatterBodyVels8AVX2(const uint32_t idx[8],
-                                                                     BodyStateT* bodies, __m256 vx,
-                                                                     __m256 vy, __m256 w,
-                                                                     __m256 invM,
-                                                                     uint8_t writeMask) noexcept {
+PLATFORMATOR_AVX2_TARGET inline void scatterBodyVels8AVX2(
+    const uint32_t idx[8], BodyStateT* bodies, __m256 vx, __m256 vy, __m256 w, __m256 invM,
+    uint8_t writeMask) noexcept {
     if (writeMask == 0) {
         return;
     }
@@ -308,7 +336,7 @@ __attribute__((target("avx2,fma"))) inline void scatterBodyVels8AVX2(const uint3
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) inline void applyAndScatterLinearImpulse8AVX2(
+PLATFORMATOR_AVX2_TARGET inline void applyAndScatterLinearImpulse8AVX2(
     const WideConstraint8& c, BodyStateT* bodies, __m256 vAx, __m256 vAy, __m256 wA, __m256 invMA,
     __m256 vBx, __m256 vBy, __m256 wB, __m256 invMB, __m256 impX, __m256 impY) noexcept {
     vAx = _mm256_fnmadd_ps(impX, invMA, vAx);
@@ -320,7 +348,7 @@ __attribute__((target("avx2,fma"))) inline void applyAndScatterLinearImpulse8AVX
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"), always_inline)) inline void applyWarmStartWide8AVX2(
+PLATFORMATOR_AVX2_INLINE void applyWarmStartWide8AVX2(
     const WideConstraint8& c, BodyStateT* bodies) noexcept {
     __m256 vAx, vAy, wA, invMA, vBx, vBy, wB, invMB;
     gatherBodyVels8AVX2(c.bodyIndexA, bodies, c.readMaskA, vAx, vAy, wA, invMA);
@@ -378,11 +406,9 @@ struct SoftStepVec8 {
 };
 
 template <bool UseBias>
-__attribute__((target("avx2,fma"))) inline void solvePointSoftAVX2(__m256& dvN, __m256& dvT,
-                                                                   __m256& wA, __m256& wB,
-                                                                   __m256& totalN, __m256& totalT,
-                                                                   const SoftStepVec8& step,
-                                                                   WidePoint8& pt) noexcept {
+PLATFORMATOR_AVX2_TARGET inline void solvePointSoftAVX2(
+    __m256& dvN, __m256& dvT, __m256& wA, __m256& wB, __m256& totalN, __m256& totalT,
+    const SoftStepVec8& step, WidePoint8& pt) noexcept {
     const __m256 zero = _mm256_setzero_ps();
     const __m256 rnA = _mm256_load_ps(pt.rnA);
     const __m256 rnB = _mm256_load_ps(pt.rnB);
@@ -438,7 +464,7 @@ __attribute__((target("avx2,fma"))) inline void solvePointSoftAVX2(__m256& dvN, 
 }
 
 template <bool UseBias, typename BodyStateT>
-__attribute__((target("avx2,fma"), always_inline)) inline void solveWide8SoftAVX2(
+PLATFORMATOR_AVX2_INLINE void solveWide8SoftAVX2(
     WideConstraint8& c, BodyStateT* bodies, const SoftStepBroadcast8& broadcast) noexcept {
     __m256 vAx, vAy, wA, invMA, vBx, vBy, wB, invMB;
     gatherBodyVels8AVX2(c.bodyIndexA, bodies, c.readMaskA, vAx, vAy, wA, invMA);
@@ -488,7 +514,7 @@ __attribute__((target("avx2,fma"), always_inline)) inline void solveWide8SoftAVX
                                       impY);
 }
 
-__attribute__((target("avx2,fma"))) inline bool bouncePointSoftAVX2(
+PLATFORMATOR_AVX2_TARGET inline bool bouncePointSoftAVX2(
     __m256& dvN, __m256& wA, __m256& wB, __m256& totalN, __m256 invMSum, __m256 invIA, __m256 invIB,
     __m256 rest, __m256 negThreshold, const WidePoint8& pt, const float* relVelPtr) noexcept {
     const __m256 zero = _mm256_setzero_ps();
@@ -515,7 +541,7 @@ __attribute__((target("avx2,fma"))) inline bool bouncePointSoftAVX2(
 }
 
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"), always_inline)) inline void applyRestitutionWide8AVX2(
+PLATFORMATOR_AVX2_INLINE void applyRestitutionWide8AVX2(
     const WideConstraint8& c, const WideConstraint8Cold& cold, BodyStateT* bodies,
     __m256 negThreshold) noexcept {
     if (c.restitutionMask == 0) {
@@ -553,23 +579,21 @@ __attribute__((target("avx2,fma"), always_inline)) inline void applyRestitutionW
     }
 }
 
-// Target-attributed range wrappers keep the inner loop inside AVX2+FMA codegen so kernels inline
+// Range wrappers keep the inner loop inside AVX2+FMA codegen so kernels inline
 // without per-block calls or vzeroupper transitions and SoftStepParams broadcasts hoist out of
 // loops.
 template <typename BodyStateT>
-__attribute__((target("avx2,fma"))) void applyWarmStartWide8RangeAVX2(const WideConstraint8* blocks,
-                                                                      size_t begin, size_t end,
-                                                                      BodyStateT* bodies) noexcept {
+PLATFORMATOR_AVX2_ENTRY void applyWarmStartWide8RangeAVX2(
+    const WideConstraint8* blocks, size_t begin, size_t end, BodyStateT* bodies) noexcept {
     for (size_t i = begin; i < end; ++i) {
         applyWarmStartWide8AVX2(blocks[i], bodies);
     }
 }
 
 template <bool UseBias, typename BodyStateT, typename ParamsT>
-__attribute__((target("avx2,fma"))) void solveWide8SoftRangeAVX2(WideConstraint8* blocks,
-                                                                 size_t begin, size_t end,
-                                                                 BodyStateT* bodies,
-                                                                 const ParamsT& params) noexcept {
+PLATFORMATOR_AVX2_ENTRY void solveWide8SoftRangeAVX2(
+    WideConstraint8* blocks, size_t begin, size_t end, BodyStateT* bodies,
+    const ParamsT& params) noexcept {
     const __m256 zero = _mm256_setzero_ps();
     const SoftStepBroadcast8 broadcast{
         UseBias ? _mm256_set1_ps(params.invH) : zero,
@@ -585,7 +609,7 @@ __attribute__((target("avx2,fma"))) void solveWide8SoftRangeAVX2(WideConstraint8
 }
 
 template <typename BodyStateT, typename ParamsT>
-__attribute__((target("avx2,fma"))) void applyRestitutionWide8RangeAVX2(
+PLATFORMATOR_AVX2_ENTRY void applyRestitutionWide8RangeAVX2(
     const WideConstraint8* blocks, const WideConstraint8Cold* colds, size_t begin, size_t end,
     BodyStateT* bodies, const ParamsT& params) noexcept {
     const __m256 negThreshold = _mm256_set1_ps(-params.restitutionThreshold);
@@ -594,5 +618,8 @@ __attribute__((target("avx2,fma"))) void applyRestitutionWide8RangeAVX2(
     }
 }
 
+#undef PLATFORMATOR_AVX2_TARGET
+#undef PLATFORMATOR_AVX2_INLINE
+#undef PLATFORMATOR_AVX2_ENTRY
 #endif  // PLATFORMATOR_HAS_RUNTIME_AVX2
 }  // namespace platformator_solver_simd

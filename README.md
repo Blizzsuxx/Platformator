@@ -6,14 +6,14 @@ A C++20 2D game engine using SDL3, Eigen and oneTBB, with component-based object
 
 Use a C++20 compiler, CMake 3.21+ with presets, Ninja, and SDL system development prerequisites. Dependencies are bundled. Python 3 is used by benchmark tooling/tests; the Python GUI is unnecessary.
 
-The default preset builds an optimized Release engine and editor with debug logging and drawing disabled.
+The default preset builds an optimized Release engine with debug logging and drawing disabled. On Linux it also builds the editor.
 
 ```sh
 cmake --preset default
 cmake --build --preset default --parallel 6
 ```
 
-Launch the editor with `build/default/platformator_editor`. For Debug, replace
+On Linux, launch the editor with `build/default/platformator_editor`. For Debug, replace
 `default` with `debug` in both commands and the executable path.
 
 Set `PLATFORMATOR_ENABLE_DEBUG_LOGGING` for engine diagnostic logs and
@@ -47,8 +47,6 @@ cmake --build --preset default --target main --parallel 4
 build/default/main --scene /path/to/game.scene --asset-root /path/to/assets
 ```
 
-Build structure and standalone component commands are documented in [BUILD_LAYOUT.md](docs/BUILD_LAYOUT.md). The default root build includes the engine and editor; tests and benchmarks are opt-in.
-
 Headless scenes must use physics-compatible resources; texture/audio asset loading requires the corresponding desktop backend. Tests own their fixture assets under `engine/tests/fixtures/assets`; nonempty asset requests must resolve successfully and do not automatically fall back. Desktop options include `--window-width`, `--window-height`, `--fullscreen`, `--maximized`, `--keep-aspect-ratio`, `--debug-draw` and `--start-paused`.
 
 Each standalone example has a `default` preset. From its directory under `examples/`, run `cmake --preset default` and `cmake --build --preset default`. The executable and its assets go under `build/<example>/` at the repository root. [Build and play Doom](examples/doom/README.md#build--run)
@@ -57,7 +55,7 @@ In **Swarm Relay**, collect charge, dash through drones, and power five relays a
 
 Game pause (F5 with debug drawing enabled, or the editor's Pause control) freezes game audio along with simulation. Playback positions and fades resume from where they stopped; sounds requested while paused wait for resume. Single-stepping keeps audio suspended. Individually paused sounds retain their state, and editor asset previews remain independent.
 
-Call `platformator::Runtime::current().requestScreenshot("frame.png")` from game code to save the next rendered frame. For captures without a display, set `windowSettings.hidden = true` and use `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software`. When stepping the runtime yourself, use `simulateAndRenderFrame()` to produce the frame.
+Call `platformator::Runtime::current().requestScreenshot("frame.png")` from game code to save the next rendered frame. For captures without a display, set `windowSettings.hidden = true` and use `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software`. When stepping the runtime yourself, use `simulateAndRenderFrame(timeDelta)` to produce the frame.
 
 ## Embed or install
 
@@ -66,7 +64,7 @@ add_subdirectory(path/to/Platformator platformator)
 target_link_libraries(my_game PRIVATE Platformator::platformator)
 ```
 
-The default build enables installation: `cmake --install build/default --prefix /path/to/sdk`. For an engine-only SDK, see the standalone engine commands in [BUILD_LAYOUT.md](docs/BUILD_LAYOUT.md). Consumers use `find_package(Platformator CONFIG REQUIRED)` with that prefix in `CMAKE_PREFIX_PATH`, then the same target. Public headers are under `engine/include/platformator`; consumers do not need private source paths or hand-written dependency link lists. The installed SDK and example support prefix relocation.
+The default build enables installation: `cmake --install build/default --prefix /path/to/sdk`. For an engine-only SDK, configure with `cmake --preset default -DPLATFORMATOR_BUILD_EDITOR=OFF` before building and installing. Consumers use `find_package(Platformator CONFIG REQUIRED)` with that prefix in `CMAKE_PREFIX_PATH`, then the same target. Public headers are under `engine/include/platformator`; consumers do not need private source paths or hand-written dependency link lists. The installed SDK and example support prefix relocation.
 
 On Linux, configure and build the `default` preset, then install to add `bin/platformator_editor` plus its SDK runtime libraries, editor resources and license notices. The editor can also be cross-built and installed for Windows x64 with MinGW-w64. The default docking layout is compiled into the editor. See [editor installation instructions](editor/README.md#build-and-launch). A relocated Linux CLI launch is covered, and the Windows runtime layout can be checked from the cross-build. Native Windows launch and a live installed GUI launch remain unverified.
 
@@ -81,9 +79,9 @@ runtime.simulateFrame(1.0 / 120.0);
 
 One Runtime may be active at a time. It owns objects/components/assets; returned raw pointers are borrowed. Use typed `ObjectReference<T>` for references that must survive lifecycle changes. Scripts request scene replacement/clear; commit occurs after callbacks and graph/component preparation succeeds before the old scene retires. Every behavior resolves its references immediately before its first `start()`, including scene-loaded behaviors; startup errors leave the replacement scene committed. Behaviors enter ordinary dispatch after one initialization attempt; initialization exceptions are logged per behavior, without destroying the behavior or retrying initialization. All asset references use case-preserving `assets/...` paths beneath the configured asset root; scene/animation-relative and absolute asset paths are unsupported. `onDestroy` can read attached components but cannot perform structural edits. Interactive running uses fixed 1/120 steps; explicit stepping executes one caller-specified tick.
 
-Read [C++ API migration](docs/CPP_API_MIGRATION.md) for lifecycle, error, resolver, lifetime and asset-root contracts. [Validation guide](specs/001-cpp-engine-cleanup/quickstart.md) contains sanitizer, work-counter and package commands; [recorded evidence](specs/001-cpp-engine-cleanup/validation.md) distinguishes verified behavior and host limitations. Linux/GCC is exercised; other SDL platforms remain unverified.
+The lifecycle contract covers startup, ownership, scene transitions and asset roots. [Runtime lifecycle](specs/001-cpp-engine-cleanup/contracts/runtime-lifecycle.md)
 
-The latest [SDL update validation](docs/SDL_UPDATE_VALIDATION.md) records current dependency compatibility, benchmark comparisons and outstanding sanitizer findings.
+The validation guide covers sanitizer, work-counter and package commands. [Validation guide](specs/001-cpp-engine-cleanup/quickstart.md) · [Recorded evidence](specs/001-cpp-engine-cleanup/validation.md)
 
 The optional [native editor](editor/README.md) uses SDL3 and Dear ImGui, edits shared `.scene` files, and remains outside runtime-only builds. See the [GUI cleanup quickstart](specs/012-gui-cleanup/quickstart.md) for implemented checks, desktop-review steps and open acceptance items.
 

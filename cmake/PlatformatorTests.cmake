@@ -4,7 +4,7 @@ function(platformator_add_test name source)
     target_link_libraries(${name} PRIVATE Platformator::platformator)
     if(TEST_INTERNAL)
         target_include_directories(${name} PRIVATE
-            "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
+            "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_GENERATED_DIR}")
     endif()
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES
@@ -12,7 +12,7 @@ function(platformator_add_test name source)
         LABELS "platformator;${TEST_LABELS}"
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
     if(WIN32)
-        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED platformator_windows_runtime)
+        platformator_stage_windows_runtime(${name})
     endif()
     if(TEST_PROBE)
         set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)

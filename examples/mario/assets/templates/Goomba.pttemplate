@@ -61,13 +61,9 @@
         "behaviors": [
           {
             "direction": -1,
-            "maxX": 730,
-            "minX": 550,
             "squashAnimset": "assets/animations/goomba_squash.animset",
             "squashDuration": 0.28,
-            "stompMinSpeed": 10,
             "stompSound": "assets/audio/stomp.wav",
-            "stompTolerance": 14,
             "type": "MarioPatrolEnemy",
             "walkAnimset": "assets/animations/goomba.animset",
             "walkSpeed": 55

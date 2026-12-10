@@ -7,7 +7,7 @@ if(NOT DEFINED PLATFORMATOR_ROOT_DIR)
         set(engine_default_install ON)
     endif()
     option(PLATFORMATOR_INSTALL "Install engine SDK" ${engine_default_install})
-    if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    if(engine_default_install AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
         set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
     add_subdirectory(.. platformator)
@@ -24,9 +24,11 @@ endif()
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/buildconfig.h.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/buildconfig.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/buildconfig.h.in"
     @ONLY
 )
+file(GENERATE OUTPUT "${PLATFORMATOR_ENGINE_GENERATED_DIR}/buildconfig.h"
+    INPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/buildconfig.h.in")
 
 include("${PLATFORMATOR_ROOT_DIR}/cmake/PlatformatorBenchmarkConfig.cmake")
 
@@ -56,7 +58,7 @@ target_include_directories(platformator_engine PUBLIC
 
 target_include_directories(platformator_engine PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
+    $<BUILD_INTERFACE:${PLATFORMATOR_ENGINE_GENERATED_DIR}>
 )
 
 target_link_libraries(platformator_engine PUBLIC
@@ -71,6 +73,10 @@ target_link_libraries(platformator_engine PUBLIC
 if(PLATFORMATOR_BUILD_RUNNER)
     add_executable(main EXCLUDE_FROM_ALL "${PLATFORMATOR_MAIN_SOURCE}")
     target_link_libraries(main PRIVATE Platformator::platformator)
+    if(WIN32)
+        target_link_libraries(main PRIVATE shell32)
+        platformator_stage_windows_runtime(main)
+    endif()
 endif()
 
 
@@ -86,6 +92,9 @@ if(PLATFORMATOR_INSTALL)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(PLATFORMATOR_MINGW_RUNTIME_DLLS)
+        install(FILES ${PLATFORMATOR_MINGW_RUNTIME_DLLS} DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    endif()
     install(EXPORT PlatformatorTargets NAMESPACE Platformator::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Platformator")
     # A shared dependency may depend on another library in this same directory.

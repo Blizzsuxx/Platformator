@@ -16,13 +16,17 @@ add_library(platformator_benchmark_runner_support STATIC
     "${PLATFORMATOR_ENGINE_DIR}/src/benchmark/benchmark_scenarios.cpp")
 target_link_libraries(platformator_benchmark_runner_support PRIVATE Platformator::platformator)
 target_include_directories(platformator_benchmark_runner_support PRIVATE
-    "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
+    "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_GENERATED_DIR}")
 add_executable(platformator_benchmark_runner
     "${PLATFORMATOR_ENGINE_DIR}/src/benchmark/benchmark_main.cpp")
 target_link_libraries(platformator_benchmark_runner PRIVATE
     platformator_benchmark_runner_support Platformator::platformator)
 target_include_directories(platformator_benchmark_runner PRIVATE
-    "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated")
+    "${PLATFORMATOR_ENGINE_DIR}/src" "${PLATFORMATOR_ENGINE_GENERATED_DIR}")
+if(WIN32)
+    target_link_libraries(platformator_benchmark_runner PRIVATE shell32)
+    platformator_stage_windows_runtime(platformator_benchmark_runner)
+endif()
 
 if(PLATFORMATOR_BUILD_BOX2D_BENCHMARKS)
     add_subdirectory(box2d)
@@ -34,7 +38,11 @@ if(PLATFORMATOR_BUILD_BOX2D_BENCHMARKS)
         benchmark)
 endif()
 
-file(COPY "${PLATFORMATOR_ENGINE_DIR}/tests/fixtures/assets/" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets")
+set(benchmark_runtime_directory "${CMAKE_CURRENT_BINARY_DIR}")
+if(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(benchmark_runtime_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+endif()
+file(COPY "${PLATFORMATOR_ENGINE_DIR}/tests/fixtures/assets/" DESTINATION "${benchmark_runtime_directory}/assets")
 include("${PLATFORMATOR_ROOT_DIR}/cmake/PlatformatorTests.cmake")
 platformator_add_test(platformator_benchmark_contract_test tests/benchmark_contract_test.cpp INTERNAL LABELS benchmark)
 set_tests_properties(platformator_benchmark_contract_test PROPERTIES SKIP_RETURN_CODE 77)
@@ -51,10 +59,6 @@ add_test(NAME platformator_benchmark_render_smoke
 set_tests_properties(platformator_benchmark_persistent_zero_warmup platformator_benchmark_render_smoke PROPERTIES
     LABELS "platformator;benchmark"
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
-if(WIN32)
-    set_tests_properties(platformator_benchmark_persistent_zero_warmup platformator_benchmark_render_smoke PROPERTIES
-        FIXTURES_REQUIRED platformator_windows_runtime)
-endif()
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME platformator_benchmark_sweep_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover

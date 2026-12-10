@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "benchmarkbuildconfig.h"
+#include "core/pathmanager.h"
 #if defined(__unix__)
 #include <sys/utsname.h>
 #endif
@@ -324,7 +325,7 @@ nlohmann::json BenchmarkRecorder::manifest() const {
 }
 
 void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
-    const std::filesystem::path path(requestedPath);
+    const auto path = pathFromUtf8(requestedPath);
     if (path.empty()) {
         throw std::invalid_argument("Benchmark CSV output path is empty");
     }
@@ -400,7 +401,7 @@ void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
         write(samplesPath, raw.str());
         write(manifestPath, manifest().dump(2) + '\n');
     } catch (const std::exception& error) {
-        throw std::runtime_error("Benchmark output '" + path.string() + "': " + error.what());
+        throw std::runtime_error("Benchmark output '" + pathToUtf8(path) + "': " + error.what());
     }
 }
 

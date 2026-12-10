@@ -1,6 +1,10 @@
 # Editor runtime previews use test-owned fixtures, never engine SDK assets.
+set(editor_test_runtime_directory "${CMAKE_CURRENT_BINARY_DIR}")
+if(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(editor_test_runtime_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+endif()
 file(COPY "${PLATFORMATOR_ENGINE_DIR}/tests/fixtures/assets/"
-    DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets")
+    DESTINATION "${editor_test_runtime_directory}/assets")
 
 # Compile common fixture helpers once rather than once per editor executable.
 add_library(platformator_editor_test_support STATIC gui_fixtures.cpp)
@@ -27,7 +31,7 @@ function(platformator_editor_add_test name)
         LABELS "platformator;editor;editor-headless"
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
     if(WIN32)
-        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED platformator_windows_runtime)
+        platformator_stage_windows_runtime(${name})
     endif()
 endfunction()
 
@@ -55,7 +59,7 @@ function(platformator_editor_add_desktop_test name)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES LABELS "platformator;editor;editor-desktop")
     if(WIN32)
-        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED platformator_windows_runtime)
+        platformator_stage_windows_runtime(${name})
     endif()
 endfunction()
 
@@ -148,7 +152,7 @@ add_executable(platformator_editor_playsession_test playsession_test.cpp)
 target_compile_features(platformator_editor_playsession_test PRIVATE cxx_std_20)
 target_include_directories(platformator_editor_playsession_test PRIVATE
     "${PLATFORMATOR_ENGINE_DIR}/src"
-    "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated"
+    "${PLATFORMATOR_ENGINE_GENERATED_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${PROJECT_SOURCE_DIR}/vendored/imgui-1.92.9b")
 target_link_libraries(platformator_editor_playsession_test PRIVATE
@@ -158,8 +162,7 @@ set_tests_properties(platformator_editor_playsession_test PROPERTIES
     LABELS "platformator;editor;editor-headless"
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
 if(WIN32)
-    set_tests_properties(platformator_editor_playsession_test PROPERTIES
-        FIXTURES_REQUIRED platformator_windows_runtime)
+    platformator_stage_windows_runtime(platformator_editor_playsession_test)
 endif()
 if(NOT WIN32)
     add_executable(platformator_editor_session_process_fixture session_process_fixture.cpp)

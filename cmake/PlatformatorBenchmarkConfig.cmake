@@ -46,9 +46,20 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
     file(APPEND "${platformator_source_hash_manifest}"
         "aggregate:${PLATFORMATOR_BENCH_SOURCE_SHA256}\n")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${platformator_fingerprint_inputs})
-    string(TOUPPER "${CMAKE_BUILD_TYPE}" platformator_config_upper)
-    set(PLATFORMATOR_BENCH_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${platformator_config_upper}}")
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/benchmarkbuildconfig.h.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/benchmarkbuildconfig.h" @ONLY)
+    if(CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${config}" config_upper)
+            set(PLATFORMATOR_BENCH_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${config_upper}}")
+            set(PLATFORMATOR_BENCH_CONFIGURATION "${config}")
+            configure_file(src/benchmark/benchmarkbuildconfig.h.in
+                "${CMAKE_CURRENT_BINARY_DIR}/generated/${config}/benchmarkbuildconfig.h" @ONLY)
+        endforeach()
+    else()
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" config_upper)
+        set(PLATFORMATOR_BENCH_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${config_upper}}")
+        set(PLATFORMATOR_BENCH_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+        configure_file(src/benchmark/benchmarkbuildconfig.h.in
+            "${PLATFORMATOR_ENGINE_GENERATED_DIR}/benchmarkbuildconfig.h" @ONLY)
+    endif()
 endif()
 

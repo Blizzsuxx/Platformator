@@ -5,9 +5,6 @@ function(platformator_install_editor)
     # Upstream SDL and oneTBB install their Windows DLLs beside the editor.
     # On Linux the editor's relative RPATH resolves their libraries from libdir.
     install(TARGETS platformator_editor RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    if(MINGW)
-        install(FILES ${PLATFORMATOR_MINGW_RUNTIME_DLLS} DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    endif()
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/editor/resources/"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/platformator/editor")
     install(FILES "${PROJECT_SOURCE_DIR}/cmake/PlatformatorEditorThirdPartyNotices.txt"

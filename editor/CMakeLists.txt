@@ -132,7 +132,7 @@ target_include_directories(platformator_editor_core PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${PLATFORMATOR_EDITOR_GENERATED_DIR}"
     "${PLATFORMATOR_ENGINE_DIR}/src"
-    "${PLATFORMATOR_ENGINE_BINARY_DIR}/generated"
+    "${PLATFORMATOR_ENGINE_GENERATED_DIR}"
     "${PLATFORMATOR_IMGUI_DIR}"
     "${PLATFORMATOR_IMGUI_DIR}/backends"
 )
@@ -176,7 +176,7 @@ add_executable(platformator_editor src/main.cpp)
 target_compile_features(platformator_editor PRIVATE cxx_std_20)
 target_link_libraries(platformator_editor PRIVATE platformator_editor_core)
 if(WIN32)
-    platformator_stage_windows_editor_runtime(platformator_editor)
+    platformator_stage_windows_runtime(platformator_editor)
 endif()
 
 if(PLATFORMATOR_BUILD_EDITOR_PROBES)

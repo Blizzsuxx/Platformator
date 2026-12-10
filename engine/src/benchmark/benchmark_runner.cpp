@@ -20,6 +20,7 @@
 #include "benchmarkbuildconfig.h"
 #include "core/constants.h"
 #include "core/debugoptions.h"
+#include "core/pathmanager.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "platformator/rigidbody.h"
@@ -525,7 +526,7 @@ void runBenchmark(const BenchmarkRunnerOptions& options) {
          {"linear_render_culling", renderCullingMetadata(options, window)},
          {"validation_mode", options.validateInvariants ? "per-step" : "boundary-only"},
          {"timing_eligible", timingEligible},
-         {"asset_root", runtime.getAssetRoot().string()},
+         {"asset_root", platformator_detail::pathToUtf8(runtime.getAssetRoot())},
          {"resolved_parameters", resolvedParameters(options, scenario)},
          {"initial_state", initial}});
     if (box2dScenario) {

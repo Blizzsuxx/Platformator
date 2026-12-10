@@ -227,6 +227,7 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
     }
     cancelSupportDelta(rigidBodyComponent);
     cancelBodyParticipationChange(rigidBodyComponent);
+    reconcileBodyParticipation(rigidBodyComponent);
 }
 
 void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {

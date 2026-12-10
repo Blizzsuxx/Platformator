@@ -129,6 +129,7 @@ bool GameManager::reconcilePhysicsRegistration(Component* component) {
     }
     const bool registered = wantsSystemRegistration(*component);
     if (registered != component->systemsRegistered) {
+        component->systemsRegistered = registered;
         if (type == COLLIDER) {
             if (registered) {
                 physicsManager->addColliderComponent(static_cast<Collider*>(component));
@@ -141,10 +142,6 @@ bool GameManager::reconcilePhysicsRegistration(Component* component) {
             } else {
                 physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
             }
-        }
-        component->systemsRegistered = registered;
-        if (type == RIGID_BODY && !registered) {
-            physicsManager->reconcileBodyParticipation(static_cast<Rigidbody*>(component));
         }
     }
     component->callbackEligible = registered;

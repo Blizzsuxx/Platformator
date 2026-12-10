@@ -46,10 +46,10 @@ class ScriptComponent : public Component {
 
     void setGameObject(GameObject* gameObject) override;
 
-    bool canDispatch() const;
-
    private:
     static constexpr uint32_t INVALID_LIST_INDEX = UINT32_MAX;
+
+    bool canDispatch() const;
 
     void markPendingReferencesResolved() {
         resolvedPendingCount = pendingBehaviors.size();

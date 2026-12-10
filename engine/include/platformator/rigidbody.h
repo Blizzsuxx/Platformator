@@ -11,6 +11,8 @@ enum BodyType : uint8_t { DYNAMIC, STATIC, KINEMATIC };
 
 class Rigidbody : public Component {
     friend class PhysicsManager;
+    friend class GameObject;
+    friend class Collider;
 
    public:
     Rigidbody();
@@ -107,7 +109,6 @@ class Rigidbody : public Component {
         return isRegisteredWithSystems();
     }
 
-    Rigidbody* refreshMomentOfInertiaCache();
     bool qualifiesAsSupportContact(const Eigen::Vector2f& contactDirection,
                                    const Eigen::Vector2f& gravityVectorNormalized) const;
 
@@ -159,6 +160,7 @@ class Rigidbody : public Component {
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
 
+    Rigidbody* refreshMomentOfInertiaCache();
     void initialize();
     bool wakeOrIgnore(const Eigen::Vector2f& linear);
     bool wakeOrIgnore(float angular);

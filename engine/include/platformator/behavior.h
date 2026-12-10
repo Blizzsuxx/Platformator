@@ -38,8 +38,6 @@ class Behavior {
     template <typename T>
     T* getBehavior(GameObject* gameObject) const;
 
-    void setGameObject(GameObject* gameObject);
-
     virtual void start();
     virtual void update(double timeDelta);
     virtual void fixedUpdate(double timeDelta);
@@ -61,6 +59,8 @@ class Behavior {
     virtual void resolveReferences(platformator::ReferenceResolver& resolver) = 0;
 
    private:
+    void setGameObject(GameObject* gameObject);
+
     ScriptComponent* scriptComponent = nullptr;
     GameObject* gameObject = nullptr;
     uint8_t detectedUpdateMask = BEHAVIOR_UPDATE_ALL;

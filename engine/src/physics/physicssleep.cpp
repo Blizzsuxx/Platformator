@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -47,12 +48,10 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland& island, do
     }
 
     for (const ColliderPair* pair : island.contacts) {
-        if (pair->getCollision() == nullptr) {
-            continue;
-        }
+        assert(pair->getCollision() != nullptr);
         const auto [rbA, rbB] = pairRigidbodies(pair);
-        if (rbA == nullptr || rbB == nullptr ||
-            rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX ||
+        assert(rbA != nullptr && rbB != nullptr);
+        if (rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX ||
             rbB->sleepCandidateIndex == Rigidbody::INVALID_INDEX ||
             rbA->solverIslandId != island.id || rbB->solverIslandId != island.id) {
             continue;
@@ -73,13 +72,9 @@ void PhysicsManager::evaluateMixedIslandSleep(const PersistentIsland& island, do
 
     if (checkNonCandidateWakeMotion) {
         for (const ColliderPair* pair : island.contacts) {
-            if (pair->getCollision() == nullptr) {
-                continue;
-            }
+            assert(pair->getCollision() != nullptr);
             const auto [rbA, rbB] = pairRigidbodies(pair);
-            if (rbA == nullptr || rbB == nullptr) {
-                continue;
-            }
+            assert(rbA != nullptr && rbB != nullptr);
             if (rbA->sleepCandidateIndex == Rigidbody::INVALID_INDEX && hasWakeMotion(rbA) &&
                 rbB->solverIslandId == island.id &&
                 rbB->sleepCandidateIndex != Rigidbody::INVALID_INDEX) {
@@ -127,8 +122,7 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland& island, doubl
         return 0;
     }
 
-    if (!anyQuiet ||
-        (!hasAwakeNonCandidate && candidateCount == island.bodies.size() && !allQuiet)) {
+    if (!anyQuiet || (candidateCount == island.bodies.size() && !allQuiet)) {
         for (Rigidbody* body : island.bodies) {
             if (body->sleepCandidateIndex != Rigidbody::INVALID_INDEX) {
                 body->setSleepTimer(0.0);
@@ -141,12 +135,10 @@ size_t PhysicsManager::evaluateIslandSleep(const PersistentIsland& island, doubl
         bool quiet = true;
         if (hasMovingKinematics) {
             for (const ColliderPair* pair : island.contacts) {
-                if (pair->getCollision() == nullptr) {
-                    continue;
-                }
+                assert(pair->getCollision() != nullptr);
                 const auto [rbA, rbB] = pairRigidbodies(pair);
-                if ((rbA != nullptr && rbA->isMovingKinematic()) ||
-                    (rbB != nullptr && rbB->isMovingKinematic())) {
+                assert(rbA != nullptr && rbB != nullptr);
+                if (rbA->isMovingKinematic() || rbB->isMovingKinematic()) {
                     quiet = false;
                     break;
                 }

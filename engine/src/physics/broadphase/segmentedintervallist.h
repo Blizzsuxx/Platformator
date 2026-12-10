@@ -62,7 +62,7 @@ class SegmentedIntervalList {
         size_t high = chunks.size();
         while (low < high) {
             const size_t mid = low + (high - low) / 2;
-            if (chunks[mid]->getSize() == 0 || chunks[mid]->getLastEndpoint().position < minCoord) {
+            if (chunks[mid]->getLastEndpoint().position < minCoord) {
                 low = mid + 1;
             } else {
                 high = mid;

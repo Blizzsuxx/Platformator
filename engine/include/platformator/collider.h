@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -47,9 +46,6 @@ class Collider : public Component {
     Rigidbody* getAttachedRigidbody() const noexcept {
         return attachedRigidbody;
     }
-
-    void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
-    void triggerCollisionExit(Collider* other, double timeDelta) const;
 
     float getFatMinX() const noexcept {
         return fatMinX;
@@ -128,16 +124,11 @@ class Collider : public Component {
                (isResponseQueued() || (gridQueueIndex != INVALID_INDEX && dirty));
     }
 
-    void scheduleSync();
-    void invalidateResponse();
-
     void prepareSync();
 
     const GridCellRange& getGridCellRange() const {
         return gridCellRange;
     }
-
-    GridCellRange computeCellRange(float cellSize) const;
 
     bool getIsRegisteredInGrid() const {
         return (flags & IS_REGISTERED_IN_GRID) != 0;
@@ -211,6 +202,12 @@ class Collider : public Component {
     virtual float computeTightExtent() const noexcept = 0;
 
    private:
+    void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
+    void triggerCollisionExit(Collider* other, double timeDelta) const;
+    void scheduleSync();
+    void invalidateResponse();
+    GridCellRange computeCellRange(float cellSize) const;
+
     enum Dirty : uint8_t { Geometry = 1, Filter = 2 };
 
     static int computeCellIndex(float projection, float cellSize);

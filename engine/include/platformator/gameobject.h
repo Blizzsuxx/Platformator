@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <json.hpp>
 #include <memory>
-#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -31,6 +30,7 @@ enum ComponentType {
 
 class Component : public BaseObject {
     friend class GameManager;
+    friend class GameObject;
 
    public:
     Component(GameObject* gameObject, ComponentType type);
@@ -50,9 +50,9 @@ class Component : public BaseObject {
         return callbackEligible;
     }
 
+   protected:
     virtual void setGameObject(GameObject* gameObject);
 
-   protected:
     bool isRegisteredWithSystems() const noexcept {
         return systemsRegistered;
     }

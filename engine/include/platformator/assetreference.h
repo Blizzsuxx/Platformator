@@ -18,9 +18,6 @@
 #include "platformator/texturewrapper.h"
 
 template <typename T>
-inline constexpr bool always_false_asset_reference_v = false;
-
-template <typename T>
 class AssetReference {
     static_assert(std::is_base_of_v<Asset, T>,
                   "AssetReference can only store Asset-derived types.");
@@ -232,7 +229,7 @@ class AssetReference {
         } else if constexpr (std::is_same_v<T, Template>) {
             return loader.loadTemplate(assetPath);
         } else {
-            static_assert(always_false_asset_reference_v<T>,
+            static_assert(std::is_same_v<T, void>,
                           "AssetReference does not know how to load this asset type.");
         }
     }

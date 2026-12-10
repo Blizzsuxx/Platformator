@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <numbers>
 
-#include "core/constants.h"
 #include "core/runtimeaccess.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"

@@ -6,8 +6,6 @@
 #include <vector>
 
 #include "benchmark/workprobe.h"
-#include "core/gamemanager.h"
-#include "core/runtimeaccess.h"
 #include "platformator/camera.h"
 #include "platformator/sprite.h"
 #include "rendering/spriterendergeometry.h"
@@ -426,20 +424,22 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         }
 
         const SDL_FRect dst = camera.prepareSpriteDestination(sprite, view);
+        const float rotation = object->getRotation();
         const float sinRot = object->getSinRotation();
         const float cosRot = object->getCosRotation();
+        const bool safeToSubmit = platformator_detail::isSafeSpriteRenderDestination(dst) &&
+                                  std::isfinite(rotation);
         if (checkVisibility) {
             PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-            if (!platformator_detail::isSpriteVisible(dst, object->getRotation() != 0.0f,
-                                                       sinRot, cosRot, view)) {
+            if (!platformator_detail::isSpriteVisible(dst, rotation != 0.0f, sinRot, cosRot, view,
+                                                       safeToSubmit)) {
                 return false;
             }
         }
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
 
-        if (!platformator_detail::isSafeSpriteRenderDestination(dst) || !std::isfinite(cosRot) ||
-            !std::isfinite(sinRot)) {
+        if (!safeToSubmit) {
             return true;
         }
 

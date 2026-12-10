@@ -26,6 +26,11 @@ struct RequiredTarget : ::Behavior {
     SERIALIZABLE_SCRIPT(RequiredTarget, target);
 };
 
+struct RequiredCamera : ::Behavior {
+    ObjectReference<Camera> target;
+    SERIALIZABLE_SCRIPT(RequiredCamera, target);
+};
+
 struct RequiredTexture : ::Behavior {
     AssetReference<TextureWrapper> texture;
     SERIALIZABLE_SCRIPT(RequiredTexture, texture);
@@ -189,6 +194,11 @@ int main() {
         // The target ID belongs to a script component.
         bad["active"] = false;
         rejects(Json::array({bad}), "ID 2");
+        // Only object ID 0 and script ID 2 are authored. The fallback would claim IDs 3 and 4.
+        bad["components"][0]["behaviors"][0]["target"] = 3;
+        rejects(Json::array({bad}), "Missing reference target or wrong kind for ID 3");
+        bad["components"][0]["behaviors"][0] = {{"type", "RequiredCamera"}, {"target", 4}};
+        rejects(Json::array({bad}), "Missing reference target or wrong kind for ID 4");
         bad["components"][0]["behaviors"] = {
             {{"type", "RequiredTexture"},
              {"texture", "assets/textures/missing-behavior-resource.png"}}};

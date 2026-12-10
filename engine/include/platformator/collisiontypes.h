@@ -2,7 +2,6 @@
 
 #include <Eigen/Dense>
 #include <array>
-#include <cstddef>
 #include <cstdint>
 
 class Collider;

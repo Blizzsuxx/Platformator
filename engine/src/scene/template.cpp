@@ -7,11 +7,8 @@
 #include "core/inputvalidation.h"
 #include "core/jsonvalidation.h"
 #include "core/runtimeaccess.h"
-#include "platformator/animationclip.h"
-#include "platformator/audiowrapper.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptcomponent.h"
-#include "platformator/texturewrapper.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenebuilder.h"
 

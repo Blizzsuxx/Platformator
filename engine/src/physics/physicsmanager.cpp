@@ -18,7 +18,6 @@
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "platformator/scriptcomponent.h"
-#include "platformator/sprite.h"
 
 // ============================================================================
 // Lifecycle & Worker Detection

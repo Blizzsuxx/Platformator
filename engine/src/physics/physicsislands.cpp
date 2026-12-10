@@ -582,13 +582,9 @@ void PhysicsManager::wakePersistentIslandEndpoints() {
         }
         bool stillHasSleeping = false;
         for (ColliderPair* pair : island.contacts) {
-            if (pair->getCollision() == nullptr) {
-                continue;
-            }
+            assert(pair->getCollision() != nullptr);
             const auto [rbA, rbB] = pairRigidbodies(pair);
-            if (rbA == nullptr || rbB == nullptr) {
-                continue;
-            }
+            assert(rbA != nullptr && rbB != nullptr);
             if (rbA->getIsSleeping() && hasWakeMotion(rbB)) {
                 enqueueWakeBody(rbA);
             }

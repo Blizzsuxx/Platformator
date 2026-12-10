@@ -45,6 +45,7 @@ class ScriptComponent : public Component {
     template <typename T>
     T* getBehavior() const;
 
+   protected:
     void setGameObject(GameObject* gameObject) override;
 
    private:

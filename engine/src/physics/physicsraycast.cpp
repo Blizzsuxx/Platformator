@@ -87,7 +87,8 @@ bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& cen
                         double maxTol, double pruneLimit, float& hitDistance,
                         Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
     const float radius = circle->getPublishedRadius();
-    if (!std::isfinite(radius) || radius <= 0.0f) {
+    // Positive dimensions and scales can still underflow when multiplied.
+    if (radius == 0.0f) {
         return false;
     }
 
@@ -146,7 +147,7 @@ bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
                      Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
     const float halfW = box->getPublishedHalfWidth();
     const float halfH = box->getPublishedHalfHeight();
-    if (!std::isfinite(halfW) || !std::isfinite(halfH) || halfW <= 0.0f || halfH <= 0.0f) {
+    if (halfW == 0.0f || halfH == 0.0f) {
         return false;
     }
 
@@ -189,14 +190,9 @@ bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
     hitDistance = static_cast<float>(tMin);
     hitPoint = Eigen::Vector2f(static_cast<float>(static_cast<double>(origin.x()) + tMin * dirX),
                                static_cast<float>(static_cast<double>(origin.y()) + tMin * dirY));
-    const double lnx = (hitAxis == 0) ? hitSign : 0.0;
-    const double lny = (hitAxis == 1) ? hitSign : 0.0;
-    const double wnx = lnx * cosR - lny * sinR;
-    const double wny = lnx * sinR + lny * cosR;
-    const double nLen = std::hypot(wnx, wny);
-    hitNormal =
-        nLen > 0.0 ? Eigen::Vector2f(static_cast<float>(wnx / nLen), static_cast<float>(wny / nLen))
-                   : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+    const float sign = static_cast<float>(hitSign);
+    hitNormal = hitAxis == 0 ? Eigen::Vector2f(sign * xAxis.x(), sign * xAxis.y())
+                             : Eigen::Vector2f(-sign * xAxis.y(), sign * xAxis.x());
     return true;
 }
 
@@ -204,7 +200,7 @@ bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
                           const Eigen::Vector2d& dir, float maxDistance, double limit,
                           uint64_t collisionMask, bool includeTriggers, float cMinX, float cMaxX,
                           float cMinY, float cMaxY, platformator::RaycastHit& outHit) {
-    if (collider == nullptr || collider->isRetired()) {
+    if (collider->isRetired()) {
         return false;
     }
     GameObject* obj = collider->getGameObject();
@@ -238,9 +234,6 @@ bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
     }
 
     const Eigen::Vector2f& center = collider->getCachedWorldPosition();
-    if (!center.allFinite()) {
-        return false;
-    }
 
     const double maxTol = maxDist > 0.0 ? 1e-8 * std::max(1.0, maxDist) : 0.0;
     float hitDistance = 0.0f;

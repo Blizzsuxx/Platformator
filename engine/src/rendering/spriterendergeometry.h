@@ -91,9 +91,8 @@ inline bool submitSpriteRender(SDL_Renderer* renderer, SDL_Texture* texture,
 }
 
 inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float sine, float cosine,
-                            const SpriteRenderView& view) noexcept {
-    if (!view.cullingEligible || !isSafeSpriteRenderDestination(destination) ||
-        (rotated && (!std::isfinite(sine) || !std::isfinite(cosine)))) {
+                            const SpriteRenderView& view, bool safeToSubmit) noexcept {
+    if (!view.cullingEligible || !safeToSubmit) {
         return true;
     }
 
@@ -117,5 +116,12 @@ inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float si
     constexpr float margin = 1.0f;
     return right >= -margin && bottom >= -margin && left <= view.outputWidth + margin &&
            top <= view.outputHeight + margin;
+}
+
+inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float sine, float cosine,
+                            const SpriteRenderView& view) noexcept {
+    const bool safeToSubmit = isSafeSpriteRenderDestination(destination) &&
+                              (!rotated || (std::isfinite(sine) && std::isfinite(cosine)));
+    return isSpriteVisible(destination, rotated, sine, cosine, view, safeToSubmit);
 }
 }  // namespace platformator_detail

@@ -149,6 +149,14 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
         for (const auto& record : document) {
             platformator_detail::buildObjectSubtree(record, *this, *this);
         }
+        for (auto* object : objects) {
+            if (auto* script = object->getComponent<ScriptComponent>()) {
+                for (Behavior* behavior : script->getPendingBehaviors()) {
+                    behavior->resolveReferences(*this);
+                }
+                script->markPendingReferencesResolved();
+            }
+        }
         bool camera = false;
         for (auto* object : objects) {
             camera |= object->getActive() && object->getComponent<Camera>();
@@ -165,15 +173,6 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
             fallbackCamera->setId(static_cast<int>(nextFileId++));
             addIdentity(*object, Kind::GameObject);
             addIdentity(*fallbackCamera, Kind::Camera);
-        }
-        for (auto* object : objects) {
-            if (auto* script = object->getComponent<ScriptComponent>()) {
-                for (Behavior* behavior : script->getPendingBehaviors()) {
-                    behavior->resolveTemplateAssets(*this);
-                    behavior->resolveReferences(*this);
-                }
-                script->markPendingReferencesResolved();
-            }
         }
     } catch (const std::exception& error) {
         throw std::runtime_error("Scene '" + path + "': " + error.what());

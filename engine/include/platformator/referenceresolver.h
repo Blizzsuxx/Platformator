@@ -31,12 +31,5 @@ class ReferenceResolver {
     virtual bool isExternalObjectId(int) const {
         return false;
     }
-
-    template <typename T>
-    void resolve(T& field) {
-        if constexpr (requires { field.resolve(*this); }) {
-            field.resolve(*this);
-        }
-    }
 };
 }  // namespace platformator

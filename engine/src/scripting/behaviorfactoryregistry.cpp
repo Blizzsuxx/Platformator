@@ -4,7 +4,6 @@
 #include <stdexcept>
 #include <utility>
 
-#include "platformator/behavior.h"
 
 void BehaviorFactoryRegistry::registerFactory(const std::string& typeName,
                                               std::function<Behavior*()> factory) {

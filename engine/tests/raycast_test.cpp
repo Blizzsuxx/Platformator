@@ -82,6 +82,19 @@ void requireThrowsInvalidArg(const auto& fn, const std::string& message) {
     require(threw, message);
 }
 
+void testDimensionsUnderflowAfterScaling() {
+    platformator::Runtime runtime(physicsOnly());
+    constexpr float tiny = std::numeric_limits<float>::min();
+    runtime.createGameObject()->setScale({tiny, tiny})->addComponent<CircleCollider>(tiny);
+    runtime.createGameObject()
+        ->setPosition({10.0f, 0.0f})
+        ->setScale({tiny, 1.0f})
+        ->addComponent<BoxCollider>(tiny, 2.0f);
+
+    require(runtime.raycastAll({-1.0f, 0.0f}, {1.0f, 0.0f}, 20.0f).empty(),
+            "Colliders with scaled dimensions that underflow to zero must not be ray hits");
+}
+
 void testAabbRotatedScaledOffsetBoxesAndCircles() {
     platformator::Runtime runtime(physicsOnly());
 
@@ -1115,6 +1128,7 @@ void testLargeWorldInitialCellSizeSelection() {
 int main() {
     headlessEnvironment();
     try {
+        testDimensionsUnderflowAfterScaling();
         testAabbRotatedScaledOffsetBoxesAndCircles();
         testImmediateTransformsMasksTriggersAndLifecycle();
         testInsideOriginTieBreakAndRaycastAll();

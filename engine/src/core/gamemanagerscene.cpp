@@ -5,7 +5,6 @@
 
 #include "benchmark/benchmark.h"
 #include "core/gamemanager.h"
-#include "platformator/animator.h"
 #include "platformator/audio.h"
 #include "platformator/scene.h"
 #include "platformator/scriptcomponent.h"

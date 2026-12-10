@@ -565,7 +565,7 @@ int main() {
             int endCount = 0;
             animator->addOnClipEndCallback([&] { ++endCount; });
             animator->play(&clip);
-            animator->update(0.15);
+            runtime.simulateFrame(0.15);
             require(
                 !animator->getIsPlaying() && endCount == 1 && animator->getCurrentFrameIndex() == 1,
                 "Non-looping clip must finish on its last frame");

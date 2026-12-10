@@ -121,6 +121,10 @@ class FlatCandidatePairPool {
         return table.size();
     }
 
+    bool empty() const noexcept {
+        return size() == 0;
+    }
+
     ColliderPair* find(Collider* a, Collider* b) const noexcept {
         return table.find(PairKey(a, b));
     }

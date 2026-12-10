@@ -104,13 +104,6 @@ void Animator::setPlaybackSpeed(float playbackSpeed) {
 }
 
 void Animator::update(double timeDelta) {
-    if (!std::isfinite(timeDelta)) {
-        throw std::invalid_argument("Animation timeDelta must be finite");
-    }
-    if (timeDelta <= 0.0) {
-        return;
-    }
-
     const AnimationClip* clip = getCurrentClip();
     if (!playing || !getIsCallbackEligible() || clip == nullptr || clip->getFrames().empty() ||
         playbackSpeed <= 0.0f) {

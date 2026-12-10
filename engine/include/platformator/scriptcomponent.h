@@ -44,9 +44,6 @@ class ScriptComponent : public Component {
     template <typename T>
     T* getBehavior() const;
 
-    void fixedUpdate(double timeDelta);
-    void update(double timeDelta);
-    void lateUpdate(double timeDelta);
     void setGameObject(GameObject* gameObject) override;
 
     bool canDispatch() const;
@@ -76,6 +73,9 @@ class ScriptComponent : public Component {
     uint8_t activeUpdateMask = BEHAVIOR_UPDATE_NONE;
     bool destructionDelivered = false;
 
+    void fixedUpdate(double timeDelta);
+    void update(double timeDelta);
+    void lateUpdate(double timeDelta);
     void dispatchCollisionEnter(const Collision* collision, Collider* other, double timeDelta);
     void dispatchCollisionExit(Collider* other, double timeDelta);
 };

@@ -25,7 +25,6 @@ class Animator : public Component {
     void pause();
     void resume();
     void setPlaybackSpeed(float playbackSpeed);
-    void update(double timeDelta);
     void setGameObject(GameObject* gameObject) override;
 
     const AnimationClip* getCurrentClip() const;
@@ -45,6 +44,7 @@ class Animator : public Component {
     size_t gameManagerIndex;
     std::deque<std::function<void()>> onClipEndCallbacks;
 
+    void update(double timeDelta);
     double getCurrentFrameDuration() const;
     void applyCurrentFrame() const;
     void advanceFrame();

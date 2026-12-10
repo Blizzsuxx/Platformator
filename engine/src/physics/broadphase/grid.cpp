@@ -777,7 +777,7 @@ void Grid::flushPendingWork() {
 }
 
 void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers) {
-    if (!hasWorkers || candidateCollisions.size() == 0) {
+    if (!hasWorkers || candidateCollisions.empty()) {
         queueNarrowPhasePairsSerial();
         return;
     }

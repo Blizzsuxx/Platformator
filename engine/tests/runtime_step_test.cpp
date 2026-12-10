@@ -308,9 +308,6 @@ int main() {
             animator->setCurrentFrameIndex(999);
             require(animator->getCurrentFrameIndex() == 1,
                     "setCurrentFrameIndex must clamp out-of-bounds index");
-            animator->update(-1.0);
-            require(animator->getIsPlaying(),
-                    "Negative timeDelta must be ignored without corrupting playback");
             stepRuntime.simulateFrame(0.1);
             require(!animator->getIsPlaying() && animator->getCurrentFrameIndex() == 1,
                     "Non-looping clip must finish on last frame");

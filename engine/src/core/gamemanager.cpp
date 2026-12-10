@@ -77,14 +77,10 @@ GameObject* GameManager::createGameObject() {
 }
 
 GameObject* GameManager::createGameObjectUnchecked() {
-    GameObject* gameObject = new GameObject();
-    try {
-        registerGameObject(*gameObject);
-    } catch (...) {
-        delete gameObject;
-        throw;
-    }
-    return gameObject;
+    auto deleteObject = [](GameObject* object) { delete object; };
+    std::unique_ptr<GameObject, decltype(deleteObject)> gameObject(new GameObject(), deleteObject);
+    registerGameObject(*gameObject);
+    return gameObject.release();
 }
 
 void GameManager::destroyGameObject(GameObject* gameObject) {

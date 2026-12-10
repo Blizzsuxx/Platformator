@@ -42,7 +42,7 @@ class AssetReference {
         other.filePath = std::nullopt;
     }
 
-    explicit AssetReference(T* object) : object(nullptr), filePath(std::nullopt) {
+    explicit AssetReference(T* object) : AssetReference() {
         set(object);
     }
 
@@ -125,18 +125,17 @@ class AssetReference {
             return;
         }
 
-        std::optional<std::string> newPath;
-        if (value && !value->getFilePath().empty()) {
-            newPath = value->getFilePath();
-        }
         if (value) {
             value->addReference();
         }
-        const auto newSerial = value ? value->getRuntimeSerial() : 0;
         releaseObject();
         object = value;
-        runtimeSerial = newSerial;
-        filePath = std::move(newPath);
+        runtimeSerial = value ? value->getRuntimeSerial() : 0;
+        if (value && !value->getFilePath().empty()) {
+            filePath = value->getFilePath();
+        } else {
+            filePath.reset();
+        }
     }
 
     void setFilePath(const std::string& value) {
@@ -144,9 +143,9 @@ class AssetReference {
             clear();
             return;
         }
-        std::optional<std::string> newPath(value);
+        // The path may be owned by the asset that releaseObject() frees.
+        filePath = value;
         releaseObject();
-        filePath = std::move(newPath);
     }
 
     void clear() {

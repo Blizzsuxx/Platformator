@@ -1367,6 +1367,10 @@ void testNestedTemplateFreeReentrancy() {
         require(holder.get() != nullptr, "Parent template must load");
         // Releasing holder drops parent's refcount to 0 -> Cache<Template>::free(parent)
         // -> ~Template() releases child ref -> re-entrant Cache<Template>::free(child).
+        const std::string path = holder->getFilePath();
+        holder.setFilePath(holder->getFilePath());
+        require(!holder && holder.getFilePathView() == path,
+                "Setting a path owned by the last retained template must preserve the path");
     }
     // Reloading afterwards must succeed cleanly with intact cache state.
     auto* reloaded = runtime.loadTemplate("assets/templates/holder.pttemplate");

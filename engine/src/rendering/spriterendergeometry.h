@@ -168,9 +168,7 @@ inline bool makePaddedBoundsFromSinCos(const SDL_FRect& destination, bool rotate
             const float cosineY = cosine * offsetY;
             const float transformedX = (cosineX - sineY) + centerX;
             const float transformedY = (sineX + cosineY) + centerY;
-            if (!std::isfinite(offsetX) || !std::isfinite(offsetY) || !std::isfinite(cosineX) ||
-                !std::isfinite(sineY) || !std::isfinite(sineX) || !std::isfinite(cosineY) ||
-                !std::isfinite(transformedX) || !std::isfinite(transformedY)) {
+            if (!std::isfinite(transformedX) || !std::isfinite(transformedY)) {
                 return false;
             }
 

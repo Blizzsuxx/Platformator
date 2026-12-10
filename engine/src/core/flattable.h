@@ -189,9 +189,7 @@ class FlatHashTable {
     }
 
     bool exceedsLoadFactor(size_t nextCount) const noexcept {
-        const size_t maxCount =
-            (slots.size() / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM +
-            ((slots.size() % LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM) / LOAD_FACTOR_DEN;
+        const size_t maxCount = (slots.size() * LOAD_FACTOR_NUM) / LOAD_FACTOR_DEN;
         return nextCount >= maxCount;
     }
 

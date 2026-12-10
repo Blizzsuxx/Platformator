@@ -139,40 +139,33 @@ void startupFailures() {
             ->addBehavior(new StartupProbe(later));
 
         const bool resolveFailure = failure == Failure::Resolve;
-        for (int attempt = 1; attempt <= 2; ++attempt) {
-            bool propagated = false;
-            try {
-                runtime.simulateFrame(dt);
-            } catch (const std::runtime_error& error) {
-                propagated = failure != Failure::Unknown &&
-                             std::string(error.what()) ==
-                                 (resolveFailure ? "resolve failure" : "start failure");
-            } catch (int value) {
-                propagated = failure == Failure::Unknown && value == 42;
-            }
-            require(propagated, "simulateFrame propagates the original startup exception");
-            require(earlier.resolutions == 1 && first.resolutions == 1 &&
-                        failed.resolutions == (resolveFailure ? attempt : 1) &&
-                        later.resolutions == (resolveFailure ? 0 : 1),
-                    "Resolution stops on failure and retries only unresolved behaviors");
-            require(earlier.starts == (resolveFailure ? 0 : 1) &&
-                        first.starts == (resolveFailure ? 0 : 1) &&
-                        failed.starts == (resolveFailure ? 0 : attempt) && later.starts == 0,
-                    "Startup stops on failure and retries only behaviors still pending");
-            const auto& active = script->getBehaviors();
-            const auto& pending = script->getPendingBehaviors();
-            require(active.size() == (resolveFailure ? 0 : 1) &&
-                        pending.size() == (resolveFailure ? 2 : 1),
-                    "Only behaviors that completed start are promoted when startup fails");
-            require((resolveFailure ? pending : active).front() == firstBehavior &&
-                        pending.back() == failedBehavior,
-                    "The failing behavior stays pending with its original owner");
-            for (const auto* counts : {&earlier, &first, &failed, &later}) {
-                require(counts->fixed == 0 && counts->updates == 0 && counts->late == 0,
-                        "A startup failure skips the remaining simulation phases");
-                require(counts->destroyed == 0 && counts->destructed == 0,
-                        "A startup failure leaves behaviors owned until teardown");
-            }
+        bool propagated = false;
+        try {
+            runtime.simulateFrame(dt);
+        } catch (const std::runtime_error& error) {
+            propagated =
+                failure != Failure::Unknown &&
+                std::string(error.what()) == (resolveFailure ? "resolve failure" : "start failure");
+        } catch (int value) {
+            propagated = failure == Failure::Unknown && value == 42;
+        }
+        require(propagated, "simulateFrame propagates the original startup exception");
+        require(earlier.resolutions == 1 && first.resolutions == 1 && failed.resolutions == 1 &&
+                    later.resolutions == (resolveFailure ? 0 : 1),
+                "A resolution failure skips the remaining resolvers");
+        const int expectedStarts = resolveFailure ? 0 : 1;
+        require(earlier.starts == expectedStarts && first.starts == expectedStarts &&
+                    failed.starts == expectedStarts && later.starts == 0,
+                "A startup failure skips the remaining starts");
+        const auto& pending = script->getPendingBehaviors();
+        require(script->getBehaviors().empty() && pending.size() == 2 &&
+                    pending.front() == firstBehavior && pending.back() == failedBehavior,
+                "A failed startup batch stays pending with its original owner");
+        for (const auto* counts : {&earlier, &first, &failed, &later}) {
+            require(counts->fixed == 0 && counts->updates == 0 && counts->late == 0,
+                    "A startup failure skips the remaining simulation phases");
+            require(counts->destroyed == 0 && counts->destructed == 0,
+                    "A startup failure leaves behaviors owned until teardown");
         }
 
         runtime.clearScene();

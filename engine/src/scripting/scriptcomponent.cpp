@@ -1,6 +1,5 @@
 #include "platformator/scriptcomponent.h"
 
-#include <algorithm>
 #include <cassert>
 #include <stdexcept>
 
@@ -75,37 +74,21 @@ void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& 
 }
 
 void ScriptComponent::startPendingBehaviors() {
-    if (!canDispatch()) {
-        return;
+    size_t processed = 0;
+    for (; processed < resolvedPendingCount && canDispatch(); ++processed) {
+        pendingBehaviors[processed]->start();
     }
 
-    // Reserve before invoking callbacks so promotion can finish during unwinding.
-    if (behaviors.size() + resolvedPendingCount > behaviors.capacity()) {
-        behaviors.reserve(behaviors.size() + std::max(behaviors.size(), resolvedPendingCount));
+    for (size_t i = 0; i < processed; ++i) {
+        auto* behavior = pendingBehaviors[i];
+        const uint8_t mask = behavior->getUpdateMask();
+        behavior->detectedUpdateMask = mask;
+        activeUpdateMask |= mask;
     }
-
-    struct PromoteStarted {
-        ScriptComponent& script;
-        size_t count = 0;
-
-        ~PromoteStarted() {
-            for (size_t i = 0; i < count; ++i) {
-                auto* behavior = script.pendingBehaviors[i];
-                const uint8_t mask = behavior->getUpdateMask();
-                behavior->detectedUpdateMask = mask;
-                script.activeUpdateMask |= mask;
-            }
-            auto& pending = script.pendingBehaviors;
-            const auto end = pending.begin() + count;
-            script.behaviors.insert(script.behaviors.end(), pending.begin(), end);
-            pending.erase(pending.begin(), end);
-            script.resolvedPendingCount -= count;
-        }
-    } started{*this};
-
-    for (; started.count < resolvedPendingCount && canDispatch(); ++started.count) {
-        pendingBehaviors[started.count]->start();
-    }
+    const auto firstUnstarted = pendingBehaviors.begin() + processed;
+    behaviors.insert(behaviors.end(), pendingBehaviors.begin(), firstUnstarted);
+    pendingBehaviors.erase(pendingBehaviors.begin(), firstUnstarted);
+    resolvedPendingCount -= processed;
 }
 
 template <typename PhaseFn>

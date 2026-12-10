@@ -76,9 +76,6 @@ Resource* AssetStore::Cache<Resource>::replace(const std::string& request,
         aliases.rebind(request, canonical);
         return it->second.get();
     }
-    if (found->second->getReferenceCount() != 0) {
-        retired.reserve(retired.size() + 1);
-    }
     aliases.rebind(request, canonical);
     std::unique_ptr<Resource> previous = std::move(found->second);
     found->second = std::move(replacement);

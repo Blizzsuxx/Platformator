@@ -307,8 +307,6 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
 
     std::vector<platformator::ObjectHandle> scriptHandles;
     scriptHandles.reserve(context.clonedScripts.size());
-    manager.gameObjectsToDelete.reserve(manager.gameObjectsToDelete.size() +
-                                        context.rawClones.size());
     manager.registerGameObjectSubtree(std::span<GameObject* const>(context.rawClones));
     context.ownsClones = false;
     for (const auto* script : context.clonedScripts) {

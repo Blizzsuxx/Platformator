@@ -85,6 +85,7 @@ struct Action : test_support::Behavior {
 
 struct StartupCounts : Counts {
     int resolutions = 0;
+    int destructed = 0;
 };
 
 struct StartupProbe : Counter {
@@ -92,6 +93,10 @@ struct StartupProbe : Counter {
 
     StartupProbe(StartupCounts& counts, Failure failure = Failure::None)
         : Counter(counts), startupCounts(counts), failure(failure) {}
+
+    ~StartupProbe() override {
+        ++startupCounts.destructed;
+    }
 
     void resolveReferences(platformator::ReferenceResolver&) override {
         ++startupCounts.resolutions;
@@ -115,61 +120,126 @@ struct StartupProbe : Counter {
 };
 
 void startupFailures() {
-    StartupCounts badReference, badStart, failedOnly, unknown, first, second, survivor, added;
+    using Failure = StartupProbe::Failure;
+    for (auto failure : {Failure::Resolve, Failure::Start, Failure::Unknown}) {
+        StartupCounts earlier, first, failed, later;
+        platformator::Runtime runtime;
+        runtime.createGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(new StartupProbe(earlier));
+        auto* script = runtime.createGameObject()
+                           ->addComponent<ScriptComponent>()
+                           ->getComponent<ScriptComponent>();
+        auto* firstBehavior = script->addBehavior(new StartupProbe(first));
+        auto* failedBehavior = script->addBehavior(new StartupProbe(failed, failure));
+        runtime.createGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(new StartupProbe(later));
+
+        const bool resolveFailure = failure == Failure::Resolve;
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            bool propagated = false;
+            try {
+                runtime.simulateFrame(dt);
+            } catch (const std::runtime_error& error) {
+                propagated = failure != Failure::Unknown &&
+                             std::string(error.what()) ==
+                                 (resolveFailure ? "resolve failure" : "start failure");
+            } catch (int value) {
+                propagated = failure == Failure::Unknown && value == 42;
+            }
+            require(propagated, "simulateFrame propagates the original startup exception");
+            require(earlier.resolutions == 1 && first.resolutions == 1 &&
+                        failed.resolutions == (resolveFailure ? attempt : 1) &&
+                        later.resolutions == (resolveFailure ? 0 : 1),
+                    "Resolution stops on failure and retries only unresolved behaviors");
+            require(earlier.starts == (resolveFailure ? 0 : 1) &&
+                        first.starts == (resolveFailure ? 0 : 1) &&
+                        failed.starts == (resolveFailure ? 0 : attempt) && later.starts == 0,
+                    "Startup stops on failure and retries only behaviors still pending");
+            const auto& active = script->getBehaviors();
+            const auto& pending = script->getPendingBehaviors();
+            require(active.size() == (resolveFailure ? 0 : 1) &&
+                        pending.size() == (resolveFailure ? 2 : 1),
+                    "Only behaviors that completed start are promoted when startup fails");
+            require((resolveFailure ? pending : active).front() == firstBehavior &&
+                        pending.back() == failedBehavior,
+                    "The failing behavior stays pending with its original owner");
+            for (const auto* counts : {&earlier, &first, &failed, &later}) {
+                require(counts->fixed == 0 && counts->updates == 0 && counts->late == 0,
+                        "A startup failure skips the remaining simulation phases");
+                require(counts->destroyed == 0 && counts->destructed == 0,
+                        "A startup failure leaves behaviors owned until teardown");
+            }
+        }
+
+        runtime.clearScene();
+        for (const auto* counts : {&earlier, &first, &failed, &later}) {
+            require(counts->destroyed == 1 && counts->destructed == 1,
+                    "Scene teardown calls onDestroy and frees each behavior once");
+        }
+    }
+}
+
+struct ReferenceStartupProbe : test_support::Behavior {
+    explicit ReferenceStartupProbe(int targetId) : target(targetId) {}
+
+    void resolveReferences(platformator::ReferenceResolver& resolver) override {
+        target.resolve(resolver);
+        if (onResolve) {
+            onResolve();
+        }
+    }
+
+    void start() override {
+        targetAtStart = target.get();
+    }
+
+    ObjectReference<GameObject> target;
+    std::function<void()> onResolve;
+    GameObject* targetAtStart = nullptr;
+};
+
+void startupResolvesBeforeStarting() {
+    Counts existing;
     platformator::Runtime runtime;
-    auto* owner = runtime.createGameObject()->addComponent<ScriptComponent>();
-    auto* script = owner->getComponent<ScriptComponent>();
-    auto* unresolved =
-        script->addBehavior(new StartupProbe(badReference, StartupProbe::Failure::Resolve));
-    script->addBehavior(new StartupProbe(first));
-    script->addBehavior(new StartupProbe(badStart, StartupProbe::Failure::Start));
-    script->addBehavior(new StartupProbe(second));
-    require(script->getBehaviors().empty() && script->getPendingBehaviors().size() == 4 &&
-                script->getBehavior<StartupProbe>() == unresolved,
-            "Pending behaviors remain discoverable without joining ordinary dispatch");
-    auto* failedOwner = runtime.createGameObject()->addComponent<ScriptComponent>();
-    auto* failedScript = failedOwner->getComponent<ScriptComponent>();
-    failedScript->addBehavior(new StartupProbe(failedOnly, StartupProbe::Failure::Start));
-    failedScript->addBehavior(new StartupProbe(unknown, StartupProbe::Failure::Unknown));
-    runtime.createGameObject()
-        ->addComponent<ScriptComponent>()
-        ->getComponent<ScriptComponent>()
-        ->addBehavior(new StartupProbe(survivor));
+    auto* target = runtime.createGameObject();
+    auto* activeScript = runtime.createGameObject()
+                             ->addComponent<ScriptComponent>()
+                             ->getComponent<ScriptComponent>();
+    activeScript->addBehavior(new Counter(existing));
     runtime.simulateFrame(dt);
-    require(first.starts == 1 && second.starts == 1 && survivor.starts == 1 &&
-                badStart.starts == 1 && badReference.starts == 0 && failedOnly.starts == 1 &&
-                unknown.starts == 1,
-            "Startup errors must not escape or prevent other initialization attempts");
-    require(script->getBehaviors().size() == 4 && failedScript->getBehaviors().size() == 2 &&
-                script->getPendingBehaviors().empty() &&
-                failedScript->getPendingBehaviors().empty() &&
-                script->getBehavior<StartupProbe>() == unresolved,
-            "All attempted behaviors become runnable and remain discoverable, including failed "
-            "initialization");
-    require(badReference.destroyed == 0 && badStart.destroyed == 0 && failedOnly.destroyed == 0 &&
-                unknown.destroyed == 0,
-            "Startup errors must not destroy behaviors");
-    require(first.fixed == 1 && first.updates == 1 && first.late == 1 && second.updates == 1 &&
-                survivor.updates == 1 && badReference.fixed == 1 && badReference.updates == 1 &&
-                badReference.late == 1 && badStart.updates == 1 && failedOnly.updates == 1 &&
-                unknown.updates == 1,
-            "Failed initialization still participates in ordinary callbacks in the same step");
-    owner->setActive(false)->setActive(true);
-    failedOwner->setActive(false)->setActive(true);
-    script->addBehavior(new StartupProbe(added));
+
+    auto* first = runtime.createGameObject()
+                      ->addComponent<ScriptComponent>()
+                      ->getComponent<ScriptComponent>();
+    ReferenceStartupProbe* secondProbe = nullptr;
+    ReferenceStartupProbe* addedDuringResolve = nullptr;
+    ReferenceStartupProbe* addedDuringStart = nullptr;
+    first->addBehavior(new Action(Phase::Start, [&] {
+        require(secondProbe->target.get() == target && secondProbe->targetAtStart == nullptr,
+                "An earlier start can read a later script's reference before that script starts");
+        require(addedDuringResolve && addedDuringResolve->target.get() == target,
+                "References added to an earlier script during resolution are bound before start");
+        addedDuringStart = activeScript->addBehavior(new ReferenceStartupProbe(target->getId()));
+    }));
+    auto* second = runtime.createGameObject()
+                       ->addComponent<ScriptComponent>()
+                       ->getComponent<ScriptComponent>();
+    secondProbe = second->addBehavior(new ReferenceStartupProbe(target->getId()));
+    secondProbe->onResolve = [&] {
+        addedDuringResolve = first->addBehavior(new ReferenceStartupProbe(target->getId()));
+    };
+
     runtime.simulateFrame(dt);
-    require(first.starts == 1 && second.starts == 1 && added.starts == 1 && added.updates == 1 &&
-                badReference.resolutions == 1 && badStart.resolutions == 1 &&
-                failedOnly.resolutions == 1 && unknown.resolutions == 1 &&
-                badReference.starts == 0 && badStart.starts == 1 && failedOnly.starts == 1 &&
-                unknown.starts == 1 && badReference.updates == 2,
-            "Reactivation and later additions must not retry initialization");
-    require(script->getBehaviors().size() == 5 && failedScript->getBehaviors().size() == 2,
-            "Logged errors must leave the original behaviors owned until normal teardown");
-    runtime.clearScene();
-    require(badReference.destroyed == 1 && badStart.destroyed == 1 && failedOnly.destroyed == 1 &&
-                unknown.destroyed == 1 && first.destroyed == 1,
-            "Normal scene teardown destroys each retained behavior once");
+    require(secondProbe->targetAtStart == target && addedDuringResolve &&
+                addedDuringResolve->targetAtStart == target,
+            "Both queued scripts start with their references bound");
+    require(
+        addedDuringStart && addedDuringStart->targetAtStart == target,
+        "An active script resolves and starts behaviors appended during start in the same step");
 }
 
 struct StartOrder : test_support::Behavior {
@@ -439,6 +509,7 @@ int main() {
         removeAndToggle();
         growAndDestroy();
         startupFailures();
+        startupResolvesBeforeStarting();
         scriptStartupQueue();
         additionsWithinActiveScripts();
         animationMutation();

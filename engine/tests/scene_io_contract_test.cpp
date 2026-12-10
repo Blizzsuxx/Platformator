@@ -139,14 +139,18 @@ int main() {
                         runtime.getObjectById(0) == committed,
                     "Failed preparation cannot alter committed ownership or lookup");
         };
-        const auto loadsWithStartupError = [&](const Json& bad) {
+        const auto simulateStartupFailure = [&] {
+            return failure([&] { runtime.simulateFrame(dt); });
+        };
+        const auto loadsWithStartupError = [&](const Json& bad, const std::string& diagnostic) {
             ObjectReference<GameObject> previous(committed);
             write(candidate, bad);
             runtime.loadScene(candidate.string());
             auto* published = runtime.getObjectById(0);
             require(!previous && published,
                     "Behavior reference errors must not prevent scene replacement");
-            runtime.simulateFrame(dt);
+            require(simulateStartupFailure().find(diagnostic) != std::string::npos,
+                    "First simulation step propagates the reference error with its diagnostic");
             require(runtime.getObjectById(0) == published,
                     "Startup reference failure leaves the replacement scene committed");
             runtime.loadScene(original.string());
@@ -194,13 +198,14 @@ int main() {
         auto parent = base;
         parent["id"] = 3;
         parent["children"] = Json::array({bad});
-        loadsWithStartupError(Json::array({parent}));
+        loadsWithStartupError(Json::array({parent}), "ID 999");
         bad["components"][0]["behaviors"][0]["target"] = 2;
-        loadsWithStartupError(Json::array({bad}));  // Script component is not a GameObject.
+        // The target ID belongs to a script component.
+        loadsWithStartupError(Json::array({bad}), "ID 2");
         bad["components"][0]["behaviors"] = {
             {{"type", "RequiredTexture"},
              {"texture", "assets/textures/missing-startup-resource.png"}}};
-        loadsWithStartupError(Json::array({bad}));
+        loadsWithStartupError(Json::array({bad}), "missing-startup-resource.png");
         bad = base;
         bad["scale"]["x"] = 0;
         rejects(Json::array({bad}));
@@ -223,17 +228,18 @@ int main() {
         for (int i = 0; i < 20; ++i) {
             write(candidate, Json::array({bad}));
             runtime.loadScene(candidate.string());
-            require(ThrowingResolver::attempts == i,
+            require(ThrowingResolver::attempts == 2 * i,
                     "Loading must not invoke the behavior resolver");
-            runtime.simulateFrame(dt);
-            require(ThrowingResolver::attempts == i + 1 && ThrowingResolver::starts == 0 &&
+            require(simulateStartupFailure() == "intentional resolver failure",
+                    "First simulation step propagates the resolver exception");
+            require(ThrowingResolver::attempts == 2 * i + 1 && ThrowingResolver::starts == 0 &&
                         ThrowingResolver::published && ThrowingResolver::destroyed == i &&
-                        ThrowingResolver::updates == i * 2 + 1,
-                    "Resolver errors leave the published behavior alive and runnable without "
-                    "calling start");
-            runtime.simulateFrame(dt);
-            require(ThrowingResolver::attempts == i + 1 && ThrowingResolver::updates == (i + 1) * 2,
-                    "Resolver errors do not retry on the next step");
+                        ThrowingResolver::updates == 0,
+                    "Resolver errors leave the published behavior alive and pending");
+            require(simulateStartupFailure() == "intentional resolver failure" &&
+                        ThrowingResolver::attempts == 2 * i + 2 && ThrowingResolver::starts == 0 &&
+                        ThrowingResolver::updates == 0,
+                    "The next step retries the unresolved behavior before starting it");
             runtime.clearScene();
         }
         require(

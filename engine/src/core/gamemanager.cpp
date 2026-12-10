@@ -278,6 +278,7 @@ void GameManager::runSimulationStep(double timeDelta,
         {
             PhaseGuard guard(*this, Phase::LateUpdate);
             dispatchScriptUpdate(lateUpdateScripts, &ScriptComponent::lateUpdate, timeDelta);
+            audioManager->update(window->isSimulationPaused());
         }
     } catch (...) {
         error = std::current_exception();
@@ -285,7 +286,6 @@ void GameManager::runSimulationStep(double timeDelta,
 
     try {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        audioManager->update(window->isSimulationPaused());
         commitMutations(/*flushGrid=*/false);
     } catch (...) {
         if (!error) {
@@ -294,7 +294,7 @@ void GameManager::runSimulationStep(double timeDelta,
     }
 
     if (!error) {
-        ++simulationStepNumber;
+        simulationStepNumber++;
     }
 
     PLATFORMATOR_BENCH_SET_COUNTER(ObjectCount, gameObjects.size());
@@ -476,14 +476,29 @@ void GameManager::startPendingScripts() {
         return;
     }
     platformator_detail::ActiveReferenceResolver resolver(*this);
-    // Callbacks can append or cancel script entries, so retain no queue iterators.
+    do {
+        for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
+            auto* script = pendingStartScripts[i];
+            if (script && script->canDispatch()) {
+                script->resolvePendingReferences(resolver);
+            }
+        }
+    } while (std::ranges::any_of(pendingStartScripts, [](const ScriptComponent* script) {
+        return script && script->hasUnresolvedPendingBehaviors() && script->canDispatch();
+    }));
+
     for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
         auto* script = pendingStartScripts[i];
-        if (!script)  // Canceled queue entry.
-        {
+        if (!script) {
             continue;
         }
-        script->startPendingBehaviors(resolver);
+        // A start callback may append more behaviors to this same script.
+        do {
+            if (script->hasUnresolvedPendingBehaviors()) {
+                script->resolvePendingReferences(resolver);
+            }
+            script->startPendingBehaviors();
+        } while (script->hasUnresolvedPendingBehaviors() && script->canDispatch());
         if (script->isRegisteredWithSystems() && script->canDispatch()) {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }

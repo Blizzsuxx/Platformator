@@ -58,7 +58,12 @@ class ScriptComponent : public Component {
         resolvedPendingCount = pendingBehaviors.size();
     }
 
-    void startPendingBehaviors(platformator::ReferenceResolver& resolver);
+    bool hasUnresolvedPendingBehaviors() const noexcept {
+        return resolvedPendingCount < pendingBehaviors.size();
+    }
+
+    void resolvePendingReferences(platformator::ReferenceResolver& resolver);
+    void startPendingBehaviors();
     template <typename PhaseFn>
     void dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn&& invoke);
     std::vector<Behavior*> behaviors;

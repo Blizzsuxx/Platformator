@@ -292,12 +292,18 @@ int main() {
                 file << document;
             }
             runtime.loadScene(scene.string());
-            runtime.simulateFrame(dt);
+            failed = false;
+            try {
+                runtime.simulateFrame(dt);
+            } catch (const std::exception& error) {
+                failed =
+                    std::string(error.what()).find("../textures/MiXeD.PNG") != std::string::npos;
+            }
+            require(failed, "Simulation propagates the invalid behavior asset path diagnostic");
             auto* script = runtime.getGameObject("case")->getComponent<ScriptComponent>();
-            require(script->getBehaviors().size() == 1 && script->getPendingBehaviors().empty() &&
+            require(script->getBehaviors().empty() && script->getPendingBehaviors().size() == 1 &&
                         !script->getBehavior<StartupTexture>()->texture,
-                    "Invalid behavior asset paths log startup errors and leave the behavior "
-                    "runnable and unresolved");
+                    "Invalid behavior asset paths leave the behavior pending and unresolved");
             clipDocument["frames"][0]["textureWrapperFilePath"] = "../../textures/MiXeD.PNG";
             {
                 std::ofstream file(root / "animations/nested/Invalid.animset");

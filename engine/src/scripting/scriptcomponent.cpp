@@ -1,11 +1,11 @@
 #include "platformator/scriptcomponent.h"
 
+#include <algorithm>
 #include <cassert>
-#include <cstdio>
+#include <stdexcept>
 
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
-#include "platformator/collider.h"
 #include "platformator/runtime.h"
 
 ScriptComponent::ScriptComponent() : Component(ComponentType::SCRIPT) {}
@@ -67,42 +67,45 @@ Behavior* ScriptComponent::addBehavior(Behavior* behavior) {
     return behavior;
 }
 
-void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver& resolver) {
-    const auto reportFailure = [&](const Behavior& behavior, const char* message) noexcept {
-        try {
-            std::fprintf(stderr, "Behavior '%s' on '%s' initialization failed: %s\n",
-                         behavior.getTypeName().c_str(), getGameObject()->getName().c_str(),
-                         message);
-        } catch (...) {
-            std::fprintf(stderr, "Behavior initialization failed: %s\n", message);
-        }
-    };
+void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& resolver) {
+    while (hasUnresolvedPendingBehaviors() && canDispatch()) {
+        pendingBehaviors[resolvedPendingCount]->resolveReferences(resolver);
+        ++resolvedPendingCount;
+    }
+}
 
-    size_t processed = 0;
-    for (; canDispatch() && processed < pendingBehaviors.size(); ++processed) {
-        auto* behavior = pendingBehaviors[processed];
-        try {
-            if (processed >= resolvedPendingCount) {
-                behavior->resolveReferences(resolver);
+void ScriptComponent::startPendingBehaviors() {
+    if (resolvedPendingCount == 0 || !canDispatch()) {
+        return;
+    }
+
+    // Reserve before invoking callbacks so promotion can finish during unwinding.
+    if (behaviors.size() + resolvedPendingCount > behaviors.capacity()) {
+        behaviors.reserve(behaviors.size() + std::max(behaviors.size(), resolvedPendingCount));
+    }
+
+    struct PromoteStarted {
+        ScriptComponent& script;
+        size_t count = 0;
+
+        ~PromoteStarted() {
+            for (size_t i = 0; i < count; ++i) {
+                auto* behavior = script.pendingBehaviors[i];
+                const uint8_t mask = behavior->getUpdateMask();
+                behavior->detectedUpdateMask = mask;
+                script.activeUpdateMask |= mask;
             }
-            behavior->start();
-        } catch (const std::exception& error) {
-            reportFailure(*behavior, error.what());
-        } catch (...) {
-            reportFailure(*behavior, "unknown exception");
+            auto& pending = script.pendingBehaviors;
+            const auto end = pending.begin() + count;
+            script.behaviors.insert(script.behaviors.end(), pending.begin(), end);
+            pending.erase(pending.begin(), end);
+            script.resolvedPendingCount -= count;
         }
-    }
+    } started{*this};
 
-    for (size_t i = 0; i < processed; ++i) {
-        auto* behavior = pendingBehaviors[i];
-        const uint8_t mask = behavior->getUpdateMask();
-        behavior->detectedUpdateMask = mask;
-        activeUpdateMask |= mask;
+    for (; started.count < resolvedPendingCount && canDispatch(); ++started.count) {
+        pendingBehaviors[started.count]->start();
     }
-    behaviors.insert(behaviors.end(), pendingBehaviors.begin(),
-                     pendingBehaviors.begin() + processed);
-    pendingBehaviors.erase(pendingBehaviors.begin(), pendingBehaviors.begin() + processed);
-    resolvedPendingCount = resolvedPendingCount > processed ? resolvedPendingCount - processed : 0;
 }
 
 template <typename PhaseFn>

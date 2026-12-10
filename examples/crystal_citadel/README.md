@@ -18,10 +18,14 @@ Crystal Citadel is a multi-scene, template-driven 2D action-platformer example b
 
 ## Build & Run
 
+Run these commands from the Platformator repository root.
+
 ```sh
-cmake -S examples/crystal_citadel -B build/crystal_citadel -GNinja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/crystal_citadel --parallel 4
-build/crystal_citadel/crystal_citadel
+(
+  cd examples/crystal_citadel &&
+  cmake --preset default &&
+  cmake --build --preset default --parallel 4
+) && build/crystal_citadel/crystal_citadel
 ```
 
 `POST_BUILD` copies `assets/` next to the binary (excluding `assets/behaviors/`). `Release` builds default to disabling `PLATFORMATOR_ENABLE_DEBUG_LOGGING` and `PLATFORMATOR_ENABLE_DEBUG_DRAW`.

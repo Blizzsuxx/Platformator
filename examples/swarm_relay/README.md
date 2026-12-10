@@ -7,9 +7,11 @@ Pilot a courier through a drone storm and bring five relays online. Collect 12 g
 Run these commands from the Platformator repository root. The main README lists the build prerequisites. [Build prerequisites](../../README.md#build-and-test)
 
 ```sh
-cmake -S examples/swarm_relay -B build/swarm_relay -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/swarm_relay --parallel 6
-build/swarm_relay/swarm_relay
+(
+  cd examples/swarm_relay &&
+  cmake --preset default &&
+  cmake --build --preset default --parallel 6
+) && build/swarm_relay/swarm_relay
 ```
 
 | Control | Action |

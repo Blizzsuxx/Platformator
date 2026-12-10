@@ -49,7 +49,9 @@ build/default/main --scene /path/to/game.scene --asset-root /path/to/assets
 
 Build structure and standalone component commands are documented in [BUILD_LAYOUT.md](docs/BUILD_LAYOUT.md). The default root build includes the engine and editor; tests and benchmarks are opt-in.
 
-Headless scenes must use physics-compatible resources; texture/audio asset loading requires the corresponding desktop backend. Tests own their fixture assets under `engine/tests/fixtures/assets`; nonempty asset requests must resolve successfully and do not automatically fall back. Examples build as standalone projects; see [Mario](examples/mario/CMakeLists.txt) (e.g. `cmake -S examples/mario -B build/mario && cmake --build build/mario`). Desktop options include `--window-width`, `--window-height`, `--fullscreen`, `--maximized`, `--keep-aspect-ratio`, `--debug-draw` and `--start-paused`.
+Headless scenes must use physics-compatible resources; texture/audio asset loading requires the corresponding desktop backend. Tests own their fixture assets under `engine/tests/fixtures/assets`; nonempty asset requests must resolve successfully and do not automatically fall back. Desktop options include `--window-width`, `--window-height`, `--fullscreen`, `--maximized`, `--keep-aspect-ratio`, `--debug-draw` and `--start-paused`.
+
+Each standalone example has a `default` preset. From its directory under `examples/`, run `cmake --preset default` and `cmake --build --preset default`. The executable and its assets go under `build/<example>/` at the repository root. [Build and play Doom](examples/doom/README.md#build--run)
 
 In **Swarm Relay**, collect charge, dash through drones, and power five relays as the swarm grows from 128 to 640 moving colliders. [Build and play Swarm Relay](examples/swarm_relay/README.md)
 

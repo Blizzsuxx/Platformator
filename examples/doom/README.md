@@ -17,10 +17,14 @@ A playable DOOM-inspired 2.5D first-person shooter built directly on **Platforma
 
 ## Build & Run
 
+Run these commands from the Platformator repository root.
+
 ```sh
-cmake -S examples/doom -B build/doom -GNinja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/doom --parallel 4
-build/doom/doom
+(
+  cd examples/doom &&
+  cmake --preset default &&
+  cmake --build --preset default --parallel 4
+) && build/doom/doom
 ```
 
 Run the automated headless/software self-test:

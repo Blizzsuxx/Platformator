@@ -47,12 +47,16 @@ class Camera : public Component {
     float width;
     float height;
 
+    enum class PositionSource { Immediate, Synchronized };
+
     platformator_detail::SpriteRenderView prepareRenderView(int outputWidth, int outputHeight,
-                                                            bool cullingEligible) const;
+                                                            bool cullingEligible,
+                                                            PositionSource source) const;
     void renderWithView(Sprite* sprite, SDL_Renderer* renderer,
                         const platformator_detail::SpriteRenderView& view) const;
     SDL_FRect prepareSpriteDestination(Sprite* sprite,
-                                       const platformator_detail::SpriteRenderView& view) const;
+                                       const platformator_detail::SpriteRenderView& view,
+                                       PositionSource source) const;
 
     float getScaleX(int outputWidth) const;
     float getScaleY(int outputHeight) const;

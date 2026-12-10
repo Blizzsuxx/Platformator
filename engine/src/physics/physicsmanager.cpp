@@ -200,7 +200,7 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody* rigidBodyComponent) {
     queueBodyParticipationChange(rigidBodyComponent);
     if (auto* collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
         collider != nullptr && collider->getIsRegisteredInPhysicsManager()) {
-        collider->invalidateResponse();
+        collider->invalidateResponse(true);
     }
 }
 
@@ -307,6 +307,7 @@ void PhysicsManager::clearAll() {
     }
     for (Collider* collider : pendingColliderResponses) {
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
+        collider->setFlag(ColliderFlags::BODY_RESPONSE_CHANGED, false);
     }
 
     grid.clearAll();

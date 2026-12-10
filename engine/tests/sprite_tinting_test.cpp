@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -700,6 +701,44 @@ void testDirectAndBatchedSourceRectParity() {
     SDL_DestroySurface(surface);
 }
 
+void testDirectCameraUsesImmediatePositions() {
+    ScopedTempDir tmp("platformator_direct_camera_positions");
+    writeSolidBmp(tmp.dir / "assets" / "textures" / "red.bmp", 255, 0, 0);
+
+    RuntimeOptions options;
+    options.assetRoot = (tmp.dir / "assets").string();
+    options.windowSettings.width = 160;
+    options.windowSettings.height = 120;
+    platformator::Runtime runtime(options);
+    auto* camera =
+        runtime.createGameObject()->addComponent<Camera>(160.f, 120.f)->getComponent<Camera>();
+    auto* object = runtime.createGameObject()->setPosition({24, 48})->addComponent<Sprite>(
+        runtime.loadTexture("assets/textures/red.bmp"), 16.f, 16.f);
+    runtime.simulateFrame(dt);
+
+    object->setPosition({96, 48});
+    camera->setCamera({32, 0, 160, 120});
+
+    auto* renderer = runtime.getRenderer();
+    require(SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255) && SDL_RenderClear(renderer),
+            "Clear direct Camera::render output");
+    platformator_test::work.positionReadVisits = 0;
+    camera->render(object->getComponent<Sprite>(), renderer, 160, 120);
+    require(platformator_test::work.positionReadVisits == 0,
+            "Direct camera rendering must use cached immediate positions");
+
+    const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
+        SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
+    require(image != nullptr, "Read direct Camera::render output");
+    Uint8 r, g, b, a;
+    require(SDL_ReadSurfacePixel(image.get(), 64, 48, &r, &g, &b, &a) &&
+                r == 255 && g == 0 && b == 0,
+            "Direct Camera::render must use both edited positions before the next step");
+    require(SDL_ReadSurfacePixel(image.get(), 24, 48, &r, &g, &b, &a) &&
+                r == 255 && g == 255 && b == 255,
+            "The previous position must remain clear");
+}
+
 void testFilePathSpriteAutoSizing() {
     ScopedTempDir tmp("platformator_sprite_filepath_autosize");
     writeSolidBmp(tmp.dir / "assets" / "textures" / "sized_16x16.bmp", 255, 255, 255);
@@ -738,6 +777,7 @@ int main() {
         testAllRenderPathsSharedTextureTinting();
         testDirectAndBatchedSourceRectParity();
         testClearColorOverride();
+        testDirectCameraUsesImmediatePositions();
         testFilePathSpriteAutoSizing();
         std::cout << "[PASS] sprite tinting tests\n";
         return 0;

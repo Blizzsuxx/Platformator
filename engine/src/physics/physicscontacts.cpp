@@ -151,12 +151,26 @@ void PhysicsManager::refreshSolverPairs(Collider* collider) {
 
 void PhysicsManager::refreshResponse(Collider* collider) {
     if (auto* pairs = grid.getTouchingPairs(collider)) {
+        // Trigger-only edits retain the batched support-loss policy.
+        const bool wakeNeighbors =
+            collider->hasFlag(ColliderFlags::BODY_RESPONSE_CHANGED) && !collider->getIsTrigger() &&
+            isActiveSolverBody(collider->getAttachedRigidbody());
         for (ColliderPair* pair : *pairs) {
             if (auto* collision = pair->getCollision()) {
                 collision->updateSupportState(gravityVectorNormalized);
             }
+            const bool live = isLiveContact(pair);
+            if (wakeNeighbors && live) {
+                const Collider* other =
+                    pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
+                auto* body = other->getAttachedRigidbody();
+                if (!other->getIsTrigger() && isActiveSolverBody(body) &&
+                    body->getBodyType() == DYNAMIC && body->getIsSleeping()) {
+                    body->wakeUp();
+                }
+            }
             reconcilePairSupport(pair);
-            refreshContactParticipation(pair, isLiveContact(pair));
+            refreshContactParticipation(pair, live);
         }
     }
 }
@@ -174,6 +188,7 @@ void PhysicsManager::flushColliderResponses() {
             refreshResponse(collider);
         }
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
+        collider->setFlag(ColliderFlags::BODY_RESPONSE_CHANGED, false);
     }
     pendingColliderResponses.clear();
 }

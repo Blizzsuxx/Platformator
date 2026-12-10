@@ -265,6 +265,45 @@ void partialSupportLossWakesSleeper() {
             "Removing one pillar must wake the plank while its other support remains");
 }
 
+void addingStaticBodyWakesSleeper() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* body = runtime.createGameObject()
+                     ->addComponent<BoxCollider>(20, 20)
+                     ->addComponent<Rigidbody>(DYNAMIC, true)
+                     ->getComponent<Rigidbody>();
+    auto* floor = runtime.createGameObject()->setPosition({0, 19})->addComponent<BoxCollider>(40, 20);
+    runtime.simulateFrame(dt);
+    body->setIsSleeping(true);
+    require(body->getSupportContactCount() == 0,
+            "The overlapping collider provides no support before attaching a body");
+
+    floor->addComponent<Rigidbody>(STATIC, false);
+    require(!body->getIsSleeping() && body->getSupportContactCount() == 1,
+            "Attaching a static body to an overlapping collider must wake its neighbor");
+}
+
+void makingSupportDynamicWakesSleeper() {
+    for (const auto supportType : {STATIC, KINEMATIC}) {
+        platformator::Runtime runtime(physicsOnly());
+        auto* body = runtime.createGameObject()
+                         ->addComponent<BoxCollider>(20, 20)
+                         ->addComponent<Rigidbody>(DYNAMIC, true)
+                         ->getComponent<Rigidbody>();
+        auto* support = runtime.createGameObject()
+                            ->setPosition({0, 19})
+                            ->addComponent<BoxCollider>(40, 20)
+                            ->addComponent<Rigidbody>(supportType, false)
+                            ->getComponent<Rigidbody>();
+        runtime.simulateFrame(dt);
+        body->setIsSleeping(true);
+        require(body->getSupportContactCount() == 1, "The sleeping box starts supported");
+
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { support->setBodyType(DYNAMIC); });
+        require(!body->getIsSleeping() && body->getSupportContactCount() == 1,
+                "Changing a stationary zero-gravity support to dynamic must wake its neighbor");
+    }
+}
+
 void editedFloorWakesSleeper(BodyType floorType) {
     enum class Edit { Move, Rotate, Resize, Spawn };
     for (const auto edit : {Edit::Move, Edit::Rotate, Edit::Resize, Edit::Spawn}) {
@@ -419,6 +458,8 @@ int main() {
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
         partialSupportLossWakesSleeper();
+        addingStaticBodyWakesSleeper();
+        makingSupportDynamicWakesSleeper();
         editedFloorWakesSleeper(STATIC);
         editedFloorWakesSleeper(KINEMATIC);
         unchangedStackStaysAsleep();

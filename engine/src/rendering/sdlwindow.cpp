@@ -221,8 +221,8 @@ void SDLWindow::render() {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
         cullingEnabled = platformator_test::spriteCullingEnabled;
 #endif
-        const auto renderView =
-            mainCamera->prepareRenderView(renderWidth, renderHeight, cullingEnabled);
+        const auto renderView = mainCamera->prepareRenderView(
+            renderWidth, renderHeight, cullingEnabled, Camera::PositionSource::Synchronized);
 
         spriteRenderer.render(renderer, isSoftwareRenderer, *mainCamera, renderView);
 

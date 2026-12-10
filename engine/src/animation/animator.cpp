@@ -126,12 +126,7 @@ void Animator::update(double timeDelta) {
             break;
         }
 
-        const double remaining = accumulatedTime - frameDuration;
-        if (remaining == accumulatedTime) {
-            accumulatedTime = 0.0;
-            throw std::overflow_error("Animation elapsed time cannot advance by one frame");
-        }
-        accumulatedTime = remaining;
+        accumulatedTime -= frameDuration;
         advanceFrame();
     }
 }

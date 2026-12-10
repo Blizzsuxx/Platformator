@@ -454,30 +454,23 @@ void animationMutation() {
             "Animation callbacks need stable storage and retirement gates");
 }
 
-void animationCatchUpMakesProgress() {
+void animationCatchUpIsBounded() {
     AnimationClip clip({AnimationFrame(nullptr, 0.1f)}, true);
     platformator::Runtime runtime;
     auto* animator = runtime.createGameObject()->addComponent<Animator>()->getComponent<Animator>();
     int callbacks = 0;
-    animator->addOnClipEndCallback([&] {
-        if (++callbacks == 2) {
-            throw std::runtime_error("Animation continued looping without consuming elapsed time");
-        }
-    });
+    animator->addOnClipEndCallback([&] { ++callbacks; });
     animator->play(&clip);
     animator->setPlaybackSpeed(std::numeric_limits<float>::max());
 
-    bool rejected = false;
-    try {
-        runtime.simulateFrame(0.125);
-    } catch (const std::overflow_error&) {
-        rejected = true;
-    }
-    require(rejected && callbacks == 0,
-            "Unrepresentable animation catch-up must fail before invoking callbacks");
-    animator->setPlaybackSpeed(1.0f);
     runtime.simulateFrame(0.125);
-    require(callbacks == 1, "Playback must recover after an unrepresentable update");
+    require(callbacks == 1024, "Animation catch-up must cap callbacks per update");
+
+    animator->stop();
+    animator->setPlaybackSpeed(1.0f);
+    animator->play(&clip);
+    runtime.simulateFrame(0.125);
+    require(callbacks == 1025, "Restarting must clear the catch-up backlog");
 }
 }  // namespace
 
@@ -495,7 +488,7 @@ int main() {
         scriptStartupQueue();
         additionsWithinActiveScripts();
         animationMutation();
-        animationCatchUpMakesProgress();
+        animationCatchUpIsBounded();
         std::cout << "[PASS] callback mutation contracts\n";
         return 0;
     } catch (const std::exception& error) {

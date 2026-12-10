@@ -68,20 +68,15 @@ class FlatCellMap {
         });
     }
 
-    bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycled) noexcept {
+    bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycled) {
         GridCell* cell = table.extract(key);
         if (cell == nullptr) {
             return false;
         }
 
         if (recycledCells.size() < maxRecycled) {
-            try {
-                // Keep the empty cell's AABB and operation storage available for reuse.
-                recycledCells.push_back(cell);
-                return true;
-            } catch (...) {
-                // A cell can still be released if the recycling list cannot grow.
-            }
+            recycledCells.push_back(cell);
+            return true;
         }
 
         cellPool.destroy(cell);

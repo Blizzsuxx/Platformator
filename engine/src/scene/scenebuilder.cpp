@@ -124,12 +124,7 @@ void SceneBuildContext::addIdentity(BaseObject& object, Kind kind) {
 
 GameObject* SceneBuildContext::allocateStagedObject() {
     auto* object = new GameObject();
-    try {
-        objects.push_back(object);
-    } catch (...) {
-        delete object;
-        throw;
-    }
+    objects.push_back(object);
     return object;
 }
 

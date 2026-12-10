@@ -5,8 +5,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -103,14 +101,8 @@ class FlatHashTable {
         if (expected == 0) {
             return;
         }
-        constexpr size_t maxPowerOfTwo = size_t{1} << (std::numeric_limits<size_t>::digits - 1);
-        constexpr size_t maxExpected = ((maxPowerOfTwo - 2) / LOAD_FACTOR_DEN) * LOAD_FACTOR_NUM;
-        if (expected > maxExpected) {
-            throw std::length_error("FlatHashTable reserve capacity overflow");
-        }
-        const size_t minSlots = (expected / LOAD_FACTOR_NUM) * LOAD_FACTOR_DEN +
-                                ((expected % LOAD_FACTOR_NUM) * LOAD_FACTOR_DEN) / LOAD_FACTOR_NUM +
-                                2;
+        const size_t minSlots =
+            (expected * LOAD_FACTOR_DEN + LOAD_FACTOR_NUM - 1) / LOAD_FACTOR_NUM;
         const size_t targetCapacity = std::max(InitialCapacity, std::bit_ceil(minSlots));
         if (targetCapacity > slots.size()) {
             rehash(targetCapacity);
@@ -169,10 +161,6 @@ class FlatHashTable {
             }
         }
 
-        constexpr size_t maxPowerOfTwo = size_t{1} << (std::numeric_limits<size_t>::digits - 1);
-        if (!slots.empty() && slots.size() >= maxPowerOfTwo) {
-            throw std::length_error("FlatHashTable capacity overflow");
-        }
         rehash(slots.empty() ? InitialCapacity : slots.size() * 2);
         const size_t idx = findEmptySlot(slots, key);
         Slot slot = makeSlot();

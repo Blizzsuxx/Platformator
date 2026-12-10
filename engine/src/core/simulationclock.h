@@ -41,9 +41,7 @@ class SimulationClock {
         const auto count = static_cast<unsigned>(std::min<uint64_t>(whole, maximumSteps));
         accumulator = std::max(0., accumulator - whole * step);
         const uint64_t extra = whole - count;
-        dropped = (std::numeric_limits<uint64_t>::max() - dropped < extra)
-                      ? std::numeric_limits<uint64_t>::max()
-                      : dropped + extra;
+        dropped += extra;
         return count;
     }
 

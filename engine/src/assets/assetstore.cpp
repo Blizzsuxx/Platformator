@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <fstream>
-#include <limits>
 #include <stdexcept>
 
 #include "audio/audiomanager.h"
@@ -216,25 +215,15 @@ std::uint64_t AssetStore::textureCacheBytes() const noexcept {
     const auto account = [&](const TextureWrapper* wrapper) noexcept {
         const float width = wrapper->getWidth();
         const float height = wrapper->getHeight();
-        if (width <= 0.0f || height <= 0.0f) {
-            return true;
+        if (width > 0.0f && height > 0.0f) {
+            total += static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ULL;
         }
-        const auto pixels = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
-        if (pixels > (std::numeric_limits<std::uint64_t>::max() - total) / 4ULL) {
-            return false;
-        }
-        total += pixels * 4ULL;
-        return true;
     };
     for (const auto& entry : textures.entries) {
-        if (!account(entry.second.get())) {
-            return std::numeric_limits<std::uint64_t>::max();
-        }
+        account(entry.second.get());
     }
     for (const auto& entry : textures.retired) {
-        if (!account(entry.get())) {
-            return std::numeric_limits<std::uint64_t>::max();
-        }
+        account(entry.get());
     }
     return total;
 }

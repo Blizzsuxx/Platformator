@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
@@ -10,6 +11,30 @@
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "rendering/debugdraw.h"
+
+Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& pair,
+                                                            uint8_t changedEndpoints) {
+    const Collider* a = pair.getObjectA();
+    const Collider* b = pair.getObjectB();
+    if (a->getIsTrigger() || b->getIsTrigger()) {
+        return nullptr;
+    }
+    auto* rbA = a->getAttachedRigidbody();
+    auto* rbB = b->getAttachedRigidbody();
+    const auto shouldWake = [](const Rigidbody* sleeper, const Rigidbody* other) {
+        return sleeper != nullptr && sleeper->getIsSleeping() &&
+               isActiveSolverBody(sleeper) && isActiveSolverBody(other) &&
+               (other->getBodyType() == STATIC ||
+                (other->getBodyType() == KINEMATIC && !other->isMovingKinematic()));
+    };
+    if ((changedEndpoints & ColliderPair::ENDPOINT_BIT_B) && shouldWake(rbA, rbB)) {
+        return rbA;
+    }
+    if ((changedEndpoints & ColliderPair::ENDPOINT_BIT_A) && shouldWake(rbB, rbA)) {
+        return rbB;
+    }
+    return nullptr;
+}
 
 // ============================================================================
 // Broad-Phase & Narrow-Phase Pipeline
@@ -60,7 +85,8 @@ bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair* pair, bool h
     return true;
 }
 
-void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact) {
+void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact,
+                                                Rigidbody* sleeper) {
     auto* collision = pair->getCollision();
     const bool hasContact = collision != nullptr;
     if (hadContact != hasContact) {
@@ -68,6 +94,9 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadCont
         recordContactTransition(type, pair, collision);
     }
     reconcilePairSupport(pair);
+    if (sleeper != nullptr) {
+        sleeper->wakeUp();
+    }
     refreshContactParticipation(pair, isLiveContact(pair));
 }
 
@@ -98,9 +127,16 @@ void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair*>& p
         // Structural queue mutation/erasure cannot overlap this distinct-pair worker batch.
         pair->setNarrowPhaseQueueIndex(SIZE_MAX);
         const bool hadContact = pair->getCollision() != nullptr;
+        const uint8_t changedEndpoints = std::exchange(pair->geometryChangedMask, 0);
         physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
-        if (needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges)) {
-            onTransition(pair, hadContact);
+        const uint8_t incomingEndpoints =
+            hadContact ? changedEndpoints
+                       : ColliderPair::ENDPOINT_BIT_A | ColliderPair::ENDPOINT_BIT_B;
+        Rigidbody* sleeper = incomingEndpoints != 0 && pair->getCollision() != nullptr
+                                 ? sleeperAgainstStationaryCollider(*pair, incomingEndpoints)
+                                 : nullptr;
+        if (sleeper != nullptr || needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges)) {
+            onTransition(pair, hadContact, sleeper);
         }
     }
 }
@@ -114,8 +150,8 @@ void PhysicsManager::narrowPhase() {
 
     if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
         processNarrowPhaseRange(pendingPairs, 0, pairCount, noPendingBodyChanges,
-                                [this](ColliderPair* pair, bool hadContact) {
-                                    applyNarrowPhaseTransition(pair, hadContact);
+                                [this](ColliderPair* pair, bool hadContact, Rigidbody* sleeper) {
+                                    applyNarrowPhaseTransition(pair, hadContact, sleeper);
                                 });
     } else {
         auto& narrowScratch = scratch->narrow;
@@ -130,15 +166,15 @@ void PhysicsManager::narrowPhase() {
                 platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
             processNarrowPhaseRange(
                 pendingPairs, start, end, noPendingBodyChanges,
-                [&](ColliderPair* pair, bool hadContact) {
+                [&](ColliderPair* pair, bool hadContact, Rigidbody* sleeper) {
                     transitions.push_back(
-                        platformator_detail::NarrowPhaseTransition{pair, hadContact});
+                        platformator_detail::NarrowPhaseTransition{pair, sleeper, hadContact});
                 });
         });
 
         for (size_t c = 0; c < chunkCount; ++c) {
             for (const auto& entry : narrowScratch.transitionChunks[c]) {
-                applyNarrowPhaseTransition(entry.pair, entry.hadContact);
+                applyNarrowPhaseTransition(entry.pair, entry.hadContact, entry.sleeper);
             }
         }
     }

@@ -51,6 +51,27 @@ platformator_add_test(platformator_runner_failure_test tests/runner_failure_test
 add_test(NAME platformator_runner_startup_failure COMMAND platformator_runner_failure_test startup)
 add_test(NAME platformator_physics_only_startup COMMAND platformator_runner_failure_test physics)
 set_tests_properties(platformator_runner_startup_failure platformator_physics_only_startup PROPERTIES LABELS "platformator;package;runner")
+set(consumer_configure_args -G "${CMAKE_GENERATOR}")
+if(CMAKE_GENERATOR_PLATFORM)
+    list(APPEND consumer_configure_args -A "${CMAKE_GENERATOR_PLATFORM}")
+endif()
+if(CMAKE_GENERATOR_TOOLSET)
+    list(APPEND consumer_configure_args -T "${CMAKE_GENERATOR_TOOLSET}")
+endif()
+if(CMAKE_TOOLCHAIN_FILE)
+    list(APPEND consumer_configure_args "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
+else()
+    list(APPEND consumer_configure_args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+        "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
+endif()
+add_test(NAME platformator_add_subdirectory_test COMMAND "${CMAKE_COMMAND}"
+    -S "${CMAKE_CURRENT_SOURCE_DIR}/consumer" -B "${PROJECT_BINARY_DIR}/add-subdirectory-test"
+    ${consumer_configure_args} "-DPLATFORMATOR_SOURCE_DIR=${PROJECT_SOURCE_DIR}")
+add_test(NAME platformator_sanitizer_frontend_test COMMAND "${CMAKE_COMMAND}"
+    "-DPLATFORMATOR_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/sanitizer_frontend_test.cmake")
+set_tests_properties(platformator_add_subdirectory_test platformator_sanitizer_frontend_test
+    PROPERTIES LABELS "platformator;package")
 add_test(NAME platformator_package_smoke COMMAND "${CMAKE_COMMAND}"
     "-DPLATFORMATOR_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-DPLATFORMATOR_BINARY_DIR=${PROJECT_BINARY_DIR}" -P "${PLATFORMATOR_ENGINE_DIR}/tests/package_smoke.cmake")

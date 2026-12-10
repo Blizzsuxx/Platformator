@@ -321,6 +321,7 @@ struct IslandScheduleScratch {
 
 struct NarrowPhaseTransition {
     ColliderPair* pair;
+    Rigidbody* sleeper;
     bool hadContact;
 };
 

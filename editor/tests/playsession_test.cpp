@@ -10,6 +10,7 @@
 #include <platformator/runtime.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/scriptregistration.h>
+#include "core/runtimeaccess.h"
 #include "rendering/sdlwindow.h"
 
 #include <SDL3/SDL.h>
@@ -58,6 +59,7 @@ struct PlaySessionTestAccess
 
 namespace
 {
+    using platformator_detail::RuntimeAccess;
     using namespace platformator::editor_session;
     using namespace platformator_editor;
     using namespace std::chrono_literals;
@@ -932,8 +934,8 @@ namespace
                                          ": " + error.what());
             }
         };
-        runtime.run_with_owner_service(
-            [&](SDLWindow &window)
+        RuntimeAccess::runWithOwnerService(
+            runtime, [&](SDLWindow &window)
             {
                 ++ownerCalls;
                 const bool keepRunning = service.pump(runtime.getRuntimeSerial(), window);
@@ -1059,8 +1061,8 @@ namespace
 
         std::size_t ownerCalls = 0;
         Message frameReady;
-        runtime.run_with_owner_service(
-            [&](SDLWindow &window)
+        RuntimeAccess::runWithOwnerService(
+            runtime, [&](SDLWindow &window)
             {
                 ++ownerCalls;
                 const bool keepRunning = service.pump(runtime.getRuntimeSerial(), window);
@@ -1178,7 +1180,7 @@ namespace
         send("hello");
         const Json key{{"scancode", SDL_SCANCODE_A}, {"keycode", SDLK_A}, {"modifiers", 0}};
         int calls = 0;
-        runtime.run_with_owner_service([&](SDLWindow &window) {
+        RuntimeAccess::runWithOwnerService(runtime, [&](SDLWindow &window) {
             require(service.pump(runtime.getRuntimeSerial(), window), "input service keeps running");
             if (calls == 0) read_events(events[0]);
             switch (++calls)
@@ -1275,7 +1277,7 @@ namespace
         std::uint64_t firstSnapshotRevision = 0;
         platformator::ObjectHandle rootHandle;
         platformator::ObjectHandle staleHandle;
-        runtime.run_with_owner_service([&](SDLWindow &window)
+        RuntimeAccess::runWithOwnerService(runtime, [&](SDLWindow &window)
                                        {
         ++ownerCalls;
         const bool keepRunning = service.pump(runtime.getRuntimeSerial(), window);
@@ -1475,7 +1477,7 @@ namespace
             }
         };
 
-        runtime.run_with_owner_service([&](SDLWindow &window)
+        RuntimeAccess::runWithOwnerService(runtime, [&](SDLWindow &window)
                                        {
         ++ownerCalls;
         const bool keepRunning = service.pump(runtime.getRuntimeSerial(), window);

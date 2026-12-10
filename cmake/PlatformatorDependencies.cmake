@@ -37,9 +37,9 @@ set(BUILD_TESTING ${PLATFORMATOR_BUILD_TESTS} CACHE BOOL
     "Build engine/editor correctness tests" FORCE)
 
 
-add_library(nlohmann_json INTERFACE)
-add_library(nlohmann_json::nlohmann_json ALIAS nlohmann_json)
-target_include_directories(nlohmann_json INTERFACE
+add_library(platformator_json INTERFACE)
+add_library(Platformator::json ALIAS platformator_json)
+target_include_directories(platformator_json INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendored/json>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )

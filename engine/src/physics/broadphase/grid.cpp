@@ -271,6 +271,9 @@ void Grid::queuePairsForCollider(Collider* collider) {
     }
 
     for (ColliderPair* pair : *touchingPairs) {
+        if (pair->getCollision() != nullptr) {
+            pair->geometryChangedMask |= pair->endpointBit(collider);
+        }
         if (!pair->getIsQueuedForNarrowPhase() && pairNeedsNarrowPhaseCheck(pair)) {
             membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
         }
@@ -695,15 +698,22 @@ void Grid::collectNarrowPhasePairs() {
             const float cMaxY = collider->getTightMaxY();
             for (size_t j = 0; j < adjCount; ++j) {
                 ColliderPair* pair = adj[j];
-                if (pair->getIsQueuedForNarrowPhase()) {
-                    continue;
-                }
                 const Collider* other =
                     pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-                const bool otherQueuedEarlier = (other->dirty & Collider::Geometry) != 0 &&
-                                                static_cast<size_t>(other->gridQueueIndex) < idx;
-                if (!otherQueuedEarlier &&
-                    (pair->getCollision() != nullptr ||
+                const bool otherChanged = (other->dirty & Collider::Geometry) != 0 &&
+                                          other->gridQueueIndex != Collider::INVALID_INDEX;
+                if (otherChanged && static_cast<size_t>(other->gridQueueIndex) < idx) {
+                    continue;
+                }
+                const bool hasContact = pair->getCollision() != nullptr;
+                if (hasContact) {
+                    // The owning endpoint records both edits, including pairs already queued.
+                    pair->geometryChangedMask |=
+                        otherChanged ? ColliderPair::ENDPOINT_BIT_A | ColliderPair::ENDPOINT_BIT_B
+                                     : pair->endpointBit(collider);
+                }
+                if (!pair->getIsQueuedForNarrowPhase() &&
+                    (hasContact ||
                      other->overlapsTightBounds(cMinX, cMaxX, cMinY, cMaxY))) {
                     local.push_back(pair);
                 }

@@ -20,7 +20,6 @@ class Camera;
 class GameManager;
 class GameObject;
 class Scene;
-class SDLWindow;
 struct AnimationClip;
 class AudioWrapper;
 class Template;
@@ -78,11 +77,6 @@ class Runtime {
     // Runs the normal interactive loop and invokes a bounded, nonblocking
     // owner-thread service before each frame.
     void run_with_owner_service(const std::function<bool()>& ownerThreadService);
-    // The session overload provides the owned SDL window for control requests
-    // and reports each completed fixed simulation step on the owner thread
-    // (after commitMutations finishes).
-    void run_with_owner_service(const std::function<bool(SDLWindow&)>& ownerThreadService,
-                                const std::function<void(std::uint64_t)>& afterSimulationStep);
     void simulateFrame(double timeDelta);
     bool simulateAndRenderFrame(double timeDelta);
     // Invokes prePhysicsStepHook as a pre-physics step hook (after pending script

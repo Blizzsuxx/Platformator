@@ -17,6 +17,7 @@
 #include <string_view>
 
 #include "buildconfig.h"
+#include "core/runtimeaccess.h"
 #include "core/simulationclock.h"
 #include "rendering/debugdraw.h"
 #include "runtime_work_probe.h"
@@ -27,6 +28,13 @@
 using namespace test_support;
 
 namespace {
+template <typename Runtime>
+concept HasPublicWindowService = requires(Runtime& runtime) {
+    runtime.run_with_owner_service([](SDLWindow&) { return false; }, [](std::uint64_t) {});
+};
+
+static_assert(!HasPublicWindowService<platformator::Runtime>);
+
 struct Trace : test_support::Behavior {
     explicit Trace(std::string& trace) : trace(trace) {}
 
@@ -403,12 +411,13 @@ int main() {
                 new Trace(interactiveOrder));
             int hostSteps = 0;
             std::uint64_t lastStepNo = 0;
-            stepRuntime.run_with_owner_service([&](SDLWindow&) { return hostSteps < 1; },
-                                               [&](std::uint64_t stepNo) {
-                                                   ++hostSteps;
-                                                   lastStepNo = stepNo;
-                                                   interactiveOrder += "|post";
-                                               });
+            platformator_detail::RuntimeAccess::runWithOwnerService(
+                stepRuntime, [&](SDLWindow&) { return hostSteps < 1; },
+                [&](std::uint64_t stepNo) {
+                    ++hostSteps;
+                    lastStepNo = stepNo;
+                    interactiveOrder += "|post";
+                });
             require(
                 hostSteps >= 1 && lastStepNo >= 1 &&
                     interactiveOrder.find("FUL|post") != std::string::npos,

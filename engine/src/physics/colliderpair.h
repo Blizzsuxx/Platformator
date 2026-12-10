@@ -14,8 +14,8 @@ class ColliderPair {
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
     static constexpr int32_t INVALID_ISLAND_ID = -1;
     static constexpr uint8_t UNCOLORED = 0xFFu;
-    static constexpr uint8_t SUPPORT_BIT_A = 1u << 0;
-    static constexpr uint8_t SUPPORT_BIT_B = 1u << 1;
+    static constexpr uint8_t ENDPOINT_BIT_A = 1u << 0;
+    static constexpr uint8_t ENDPOINT_BIT_B = 1u << 1;
 
     ColliderPair(Collider* a, Collider* b);
     ~ColliderPair();
@@ -67,6 +67,11 @@ class ColliderPair {
     }
 
    private:
+    uint8_t endpointBit(const Collider* endpoint) const noexcept {
+        assert(endpoint == objectA || endpoint == objectB);
+        return endpoint == objectA ? ENDPOINT_BIT_A : ENDPOINT_BIT_B;
+    }
+
     size_t getAdjacencyIndex(const Collider* endpoint) const noexcept {
         assert(endpoint == objectA || endpoint == objectB);
         const auto index = endpoint == objectA ? adjacencyIndexA : adjacencyIndexB;
@@ -108,6 +113,7 @@ class ColliderPair {
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
     bool isActiveContact = false;
+    uint8_t geometryChangedMask = 0;
 
     // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).
     Collision collisionStorage;

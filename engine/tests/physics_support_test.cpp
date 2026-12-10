@@ -243,6 +243,98 @@ void netSupportTransfer(size_t workers) {
             "Actual final committed support loss wakes the body");
 }
 
+void partialSupportLossWakesSleeper() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* body = runtime.createGameObject()
+                     ->addComponent<BoxCollider>(50, 20)
+                     ->addComponent<Rigidbody>(DYNAMIC, true)
+                     ->getComponent<Rigidbody>();
+    auto* pillar = runtime.createGameObject()
+                       ->setPosition({-16, 19})
+                       ->addComponent<BoxCollider>(12, 20)
+                       ->addComponent<Rigidbody>(STATIC, false);
+    runtime.createGameObject()
+        ->setPosition({16, 19})
+        ->addComponent<BoxCollider>(12, 20)
+        ->addComponent<Rigidbody>(STATIC, false);
+    runtime.simulateFrame(dt);
+    body->setIsSleeping(true);
+    require(body->getSupportContactCount() == 2, "The sleeping plank starts on two pillars");
+    pillar->destroy();
+    require(body->getSupportContactCount() == 1 && !body->getIsSleeping(),
+            "Removing one pillar must wake the plank while its other support remains");
+}
+
+void editedFloorWakesSleeper(BodyType floorType) {
+    enum class Edit { Move, Rotate, Resize, Spawn };
+    for (const auto edit : {Edit::Move, Edit::Rotate, Edit::Resize, Edit::Spawn}) {
+        platformator::Runtime runtime(physicsOnly());
+        auto* body = runtime.createGameObject()
+                         ->addComponent<BoxCollider>(20, 20)
+                         ->addComponent<Rigidbody>(DYNAMIC, true)
+                         ->getComponent<Rigidbody>();
+        const auto addFloor = [&] {
+            return runtime.createGameObject()
+                ->setPosition({0, 19})
+                ->addComponent<BoxCollider>(60, 20)
+                ->addComponent<Rigidbody>(floorType, false);
+        };
+        auto* floor = edit == Edit::Spawn ? nullptr : addFloor();
+        if (floor) {
+            runtime.simulateFrame(dt);
+            require(body->getSupportContactCount() == 1, "The box starts on the floor");
+        }
+        body->setIsSleeping(true);
+        if (edit == Edit::Spawn) {
+            addFloor();
+        }
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            switch (edit) {
+                case Edit::Move:
+                    floor->setPosition({0, 17});
+                    break;
+                case Edit::Rotate:
+                    floor->setRotation(0.2f);
+                    break;
+                case Edit::Resize:
+                    floor->getComponent<BoxCollider>()->setHeight(24);
+                    break;
+                case Edit::Spawn:
+                    break;
+            }
+        });
+        require(!body->getIsSleeping() && body->getSupportContactCount() == 1,
+                "An upward move, tilt, resize, or spawn of a stationary floor must wake its box");
+    }
+}
+
+void unchangedStackStaysAsleep() {
+    platformator::Runtime runtime(physicsOnly());
+    runtime.createGameObject()
+        ->setPosition({0, 19})
+        ->addComponent<BoxCollider>(60, 20)
+        ->addComponent<Rigidbody>(STATIC, false);
+    auto* bottom = runtime.createGameObject()
+                       ->addComponent<BoxCollider>(20, 20)
+                       ->addComponent<Rigidbody>(DYNAMIC, true)
+                       ->getComponent<Rigidbody>();
+    auto* top = runtime.createGameObject()
+                    ->setPosition({0, -19})
+                    ->addComponent<BoxCollider>(20, 20)
+                    ->addComponent<Rigidbody>(DYNAMIC, true)
+                    ->getComponent<Rigidbody>();
+    runtime.simulateFrame(dt);
+    require(bottom->getSupportContactCount() == 1 && top->getSupportContactCount() == 1,
+            "Both boxes must start supported");
+    bottom->setIsSleeping(true);
+    top->setIsSleeping(true);
+    for (int step = 0; step < 4; ++step) {
+        runtime.simulateFrame(dt);
+        require(bottom->getIsSleeping() && top->getIsSleeping(),
+                "An unchanged floor must leave its sleeping stack asleep");
+    }
+}
+
 struct RetiredSupportObserver : test_support::Behavior {
     RetiredSupportObserver(Rigidbody* oldBody, GameObject* object, bool& observed)
         : oldBody(oldBody), object(object), observed(observed) {}
@@ -326,6 +418,10 @@ int main() {
         scriptsPreserveSleepingSupport();
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
+        partialSupportLossWakesSleeper();
+        editedFloorWakesSleeper(STATIC);
+        editedFloorWakesSleeper(KINEMATIC);
+        unchangedStackStaysAsleep();
         for (size_t workers : {size_t(1), size_t(6)}) {
             impactWakeResumesMovement(workers);
             netSupportTransfer(workers);

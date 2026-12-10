@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "core/runtimeaccess.h"
 #include "editor/editorsession.h"
 #include "platformator/runtime.h"
 
@@ -31,7 +32,8 @@ int runImpl(const RuntimeOptions& runtimeOptions) {
     }
     Runtime runtime(runtimeOptions);
     if (editorSession) {
-        runtime.run_with_owner_service(
+        platformator_detail::RuntimeAccess::runWithOwnerService(
+            runtime,
             [&](SDLWindow& window) {
                 return editorSession->pump(runtime.getRuntimeSerial(), window);
             },

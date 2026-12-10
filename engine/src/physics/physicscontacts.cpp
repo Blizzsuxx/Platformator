@@ -37,10 +37,10 @@ void PhysicsManager::reconcilePairSupport(ColliderPair* pair) {
     }
     const bool bothActive = a != nullptr && b != nullptr;
     const uint8_t supportMask = bothActive ? pairSupportMask(pair, pair->getCollision()) : 0u;
-    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_A, a,
-                             (supportMask & ColliderPair::SUPPORT_BIT_A) != 0);
-    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_B, b,
-                             (supportMask & ColliderPair::SUPPORT_BIT_B) != 0);
+    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_A, a,
+                             (supportMask & ColliderPair::ENDPOINT_BIT_A) != 0);
+    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_B, b,
+                             (supportMask & ColliderPair::ENDPOINT_BIT_B) != 0);
 }
 
 void PhysicsManager::reconcileEndpointSupport(ColliderPair* pair, uint8_t bit,
@@ -67,9 +67,7 @@ void PhysicsManager::detachColliderSupport(Collider* collider, Rigidbody* depart
     }
     if (auto* pairs = grid.getTouchingPairs(collider)) {
         for (ColliderPair* pair : *pairs) {
-            const uint8_t selfBit = pair->getObjectA() == collider ? ColliderPair::SUPPORT_BIT_A
-                                                                   : ColliderPair::SUPPORT_BIT_B;
-            reconcileEndpointSupport(pair, selfBit, departingBody, false);
+            reconcileEndpointSupport(pair, pair->endpointBit(collider), departingBody, false);
         }
     }
 }
@@ -81,12 +79,12 @@ void PhysicsManager::flushSupportDeltas() {
         for (auto* body : supportDeltaBodies) {
             const auto next = static_cast<int64_t>(body->supportContactCount) + body->supportDelta;
             assert(next >= 0);
-            const bool lostLast = body->supportContactCount && next == 0;
+            const bool lostSupport = body->supportDelta < 0;
             const bool changedSupport = (body->supportContactCount == 0) != (next == 0);
             body->supportContactCount = static_cast<uint32_t>(next);
             body->supportDelta = 0;
             body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-            if (lostLast && !body->isRetired()) {
+            if (lostSupport && !body->isRetired()) {
                 body->wakeUp();
             }
             if (changedSupport && body->isInAwakeDynamicList()) {
@@ -185,9 +183,9 @@ void PhysicsManager::removePair(ColliderPair* pair) {
     if (pair->getCollision()) {
         recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);
     }
-    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_A,
+    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_A,
                              pair->getObjectA()->getAttachedRigidbody(), false);
-    reconcileEndpointSupport(pair, ColliderPair::SUPPORT_BIT_B,
+    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_B,
                              pair->getObjectB()->getAttachedRigidbody(), false);
     refreshContactParticipation(pair, false);
 }

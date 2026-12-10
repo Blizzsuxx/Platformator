@@ -36,6 +36,19 @@ AudioManager* RuntimeAccess::audioManager() {
     return gameManager().getAudioManager();
 }
 
+void RuntimeAccess::runWithOwnerService(
+    platformator::Runtime& runtime, const std::function<bool(SDLWindow&)>& ownerThreadService,
+    const std::function<void(std::uint64_t)>& afterSimulationStep) {
+    if (!ownerThreadService) {
+        throw std::invalid_argument("owner-thread Runtime service callback is required");
+    }
+    if (runtime.smokeStepLimit != 0) {
+        throw std::logic_error(
+            "owner-thread Runtime services cannot be combined with smoke-step mode");
+    }
+    runtime.getGameManager().loop(ownerThreadService, afterSimulationStep);
+}
+
 void RuntimeAccess::freeTexture(TextureWrapper* textureWrapper) {
     gameManager().assetStore().freeTexture(textureWrapper);
 }

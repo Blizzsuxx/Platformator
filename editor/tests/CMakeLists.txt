@@ -147,7 +147,7 @@ target_compile_definitions(platformator_editor_catalog_test PRIVATE
 platformator_editor_add_test_if_sources(platformator_editor_protocol_test editorprotocol_test.cpp)
 target_include_directories(platformator_editor_protocol_test PRIVATE "${PLATFORMATOR_ENGINE_DIR}/src")
 target_sources(platformator_editor_protocol_test PRIVATE "${PLATFORMATOR_ENGINE_DIR}/src/editor/editorprotocol.cpp")
-target_link_libraries(platformator_editor_protocol_test PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(platformator_editor_protocol_test PRIVATE Platformator::json)
 add_executable(platformator_editor_playsession_test playsession_test.cpp)
 target_compile_features(platformator_editor_playsession_test PRIVATE cxx_std_20)
 target_include_directories(platformator_editor_playsession_test PRIVATE
@@ -156,7 +156,7 @@ target_include_directories(platformator_editor_playsession_test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${PROJECT_SOURCE_DIR}/vendored/imgui-1.92.9b")
 target_link_libraries(platformator_editor_playsession_test PRIVATE
-    platformator_editor_core platformator_imgui Platformator::platformator nlohmann_json::nlohmann_json)
+    platformator_editor_core platformator_imgui Platformator::platformator Platformator::json)
 add_test(NAME platformator_editor_playsession_test COMMAND platformator_editor_playsession_test)
 set_tests_properties(platformator_editor_playsession_test PROPERTIES
     LABELS "platformator;editor;editor-headless"
@@ -170,7 +170,7 @@ if(NOT WIN32)
     target_include_directories(platformator_editor_session_process_fixture PRIVATE
         "${PLATFORMATOR_ENGINE_DIR}/src")
     target_link_libraries(platformator_editor_session_process_fixture PRIVATE
-        Platformator::platformator nlohmann_json::nlohmann_json)
+        Platformator::platformator Platformator::json)
     target_compile_definitions(platformator_editor_playsession_test PRIVATE
         PLATFORMATOR_EDITOR_SESSION_PROCESS_FIXTURE="$<TARGET_FILE:platformator_editor_session_process_fixture>")
     add_dependencies(platformator_editor_playsession_test

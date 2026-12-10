@@ -144,7 +144,7 @@ endif()
 target_link_libraries(platformator_editor_core PRIVATE
     platformator_imgui
     Platformator::platformator
-    nlohmann_json::nlohmann_json
+    Platformator::json
     TBB::tbb
 )
 target_sources(platformator_editor_core PRIVATE src/playsession.cpp src/panels/game.cpp)

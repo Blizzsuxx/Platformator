@@ -8,6 +8,7 @@
 #include "core/constants.h"
 #include "core/gamemanager.h"
 #include "core/pathmanager.h"
+#include "core/runtimeaccess.h"
 #include "editor/editorprotocol.h"
 #include "platformator/scene.h"
 #include "rendering/sdlwindow.h"
@@ -198,20 +199,8 @@ void Runtime::run_with_owner_service(const std::function<bool()>& ownerThreadSer
     if (!ownerThreadService) {
         throw std::invalid_argument("owner-thread Runtime service callback is required");
     }
-    run_with_owner_service([&](SDLWindow&) { return ownerThreadService(); }, {});
-}
-
-void Runtime::run_with_owner_service(
-    const std::function<bool(SDLWindow&)>& ownerThreadService,
-    const std::function<void(std::uint64_t)>& afterSimulationStep) {
-    if (!ownerThreadService) {
-        throw std::invalid_argument("owner-thread Runtime service callback is required");
-    }
-    if (smokeStepLimit != 0) {
-        throw std::logic_error(
-            "owner-thread Runtime services cannot be combined with smoke-step mode");
-    }
-    gameManager->loop(ownerThreadService, afterSimulationStep);
+    platformator_detail::RuntimeAccess::runWithOwnerService(
+        *this, [&](SDLWindow&) { return ownerThreadService(); }, {});
 }
 
 void Runtime::simulateFrame(double timeDelta) {

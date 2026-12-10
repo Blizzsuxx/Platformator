@@ -47,7 +47,7 @@ set_target_properties(platformator_engine PROPERTIES
     EXPORT_NAME platformator
     OUTPUT_NAME platformator
 )
-set_target_properties(nlohmann_json PROPERTIES EXPORT_NAME json)
+set_target_properties(platformator_json PROPERTIES EXPORT_NAME json)
 target_compile_definitions(platformator_engine PUBLIC
     $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>)
 
@@ -67,7 +67,7 @@ target_link_libraries(platformator_engine PUBLIC
     SDL3_image::SDL3_image
     Eigen3::Eigen
     TBB::tbb
-    nlohmann_json::nlohmann_json
+    Platformator::json
 )
 
 if(PLATFORMATOR_BUILD_RUNNER)
@@ -88,7 +88,7 @@ if(PLATFORMATOR_ENABLE_BENCHMARKS)
 endif()
 
 if(PLATFORMATOR_INSTALL)
-    install(TARGETS platformator_engine nlohmann_json EXPORT PlatformatorTargets
+    install(TARGETS platformator_engine platformator_json EXPORT PlatformatorTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

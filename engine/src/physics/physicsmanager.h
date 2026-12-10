@@ -211,8 +211,8 @@ class PhysicsManager {
         const bool supportsB =
             (collision->supportState &
              (referenceIsA ? Collision::SUPPORTS_INCIDENT : Collision::SUPPORTS_REFERENCE)) != 0;
-        return (supportsA ? ColliderPair::SUPPORT_BIT_A : 0u) |
-               (supportsB ? ColliderPair::SUPPORT_BIT_B : 0u);
+        return (supportsA ? ColliderPair::ENDPOINT_BIT_A : 0u) |
+               (supportsB ? ColliderPair::ENDPOINT_BIT_B : 0u);
     }
 
     // Reference/incident-ordered contact endpoints (collision->getNormal() points refBody ->
@@ -255,7 +255,9 @@ class PhysicsManager {
                                  OnTransition&& onTransition);
     bool needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
                                     bool noPendingBodyChanges) const noexcept;
-    void applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact);
+    static Rigidbody* sleeperAgainstStationaryCollider(const ColliderPair& pair,
+                                                         uint8_t changedEndpoints);
+    void applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact, Rigidbody* sleeper);
     void emitNarrowPhaseDebugDraw() const;
     static bool isLiveContact(const ColliderPair* pair) noexcept;
     void refreshContactParticipation(ColliderPair* pair, bool live);

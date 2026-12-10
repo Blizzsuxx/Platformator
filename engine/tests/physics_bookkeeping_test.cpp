@@ -750,6 +750,7 @@ void checkStationaryKinematicContact() {
                          ->addComponent<CircleCollider>(1)
                          ->addComponent<Rigidbody>(KINEMATIC, false)
                          ->getComponent<Rigidbody>();
+    runtime.simulateFrame(dt);
     body->setIsSleeping(true);
     runtime.simulateFrame(dt);
     auto* pm = platformator_detail::RuntimeAccess::physicsManager();

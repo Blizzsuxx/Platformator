@@ -152,7 +152,7 @@ bool SDLWindow::init() {
         rendererName = "Unknown Renderer";
     }
     isSoftwareRenderer = (std::string_view(rendererName) == "software");
-    vsyncEnabled = !isSoftwareRenderer && vsyncSet;
+    vsyncEnabled = !isSoftwareRenderer && !windowSettings.hidden && vsyncSet;
 
     PLATFORMATOR_LOG("Renderer Used: %s\n", rendererName);
     SDL_SetWindowTitle(window, ("Platformator: " + std::string(rendererName)).c_str());

@@ -2,6 +2,12 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
+
+namespace platformator_detail {
+std::filesystem::path pathFromUtf8(std::string_view path);
+std::string pathToUtf8(const std::filesystem::path& path);
+}  // namespace platformator_detail
 
 struct ResolvedAssetPath {
     std::string canonicalPath;

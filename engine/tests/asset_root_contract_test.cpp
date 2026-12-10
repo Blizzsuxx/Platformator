@@ -5,6 +5,7 @@
 #include <platformator/scriptregistration.h>
 
 #include <iostream>
+#include <string_view>
 
 #include "filesystem_test_support.h"
 #include "test_support.h"
@@ -18,6 +19,71 @@ struct StartupTexture : ::Behavior {
     AssetReference<AnimationClip> clip;
     SERIALIZABLE_SCRIPT(StartupTexture, texture, clip);
 };
+
+void checkUtf8Paths(const fs::path& directory, const fs::path& source) {
+    const auto utf8 = [](const fs::path& path) {
+        const auto value = path.generic_u8string();
+        return std::string(value.begin(), value.end());
+    };
+    const auto root = directory / u8"\u8cc7\u6599";
+    const auto texturePath = fs::path(u8"textures/\u753b.png");
+    const auto audioPath = fs::path(u8"audio/\u97f3.wav");
+    const auto clipPath = fs::path(u8"animations/\u52d5.animset");
+    const auto scenePath = fs::path(u8"scenes/\u5834.scene");
+    const auto templatePath = fs::path(u8"templates/\u578b.pttemplate");
+    for (const auto& folder : {"textures", "audio", "animations", "scenes", "templates"}) {
+        fs::create_directories(root / folder);
+    }
+    fs::copy_file(source / "textures/missing.png", root / texturePath,
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(source / "audio/missing.wav", root / audioPath,
+                  fs::copy_options::overwrite_existing);
+    {
+        std::ifstream input(source / "animations/missing.animset");
+        auto clip = nlohmann::json::parse(input);
+        clip["frames"][0]["textureWrapperFilePath"] = utf8("assets" / texturePath);
+        std::ofstream(root / clipPath) << clip;
+    }
+    writeScene(root / scenePath, "utf8 scene");
+    {
+        std::ifstream input(root / scenePath);
+        nlohmann::json fixture{{"format", "platformator.object-template"},
+                               {"version", 1},
+                               {"root", nlohmann::json::parse(input).at(0)}};
+        std::ofstream(root / templatePath) << fixture;
+    }
+
+    RuntimeOptions options;
+    options.assetRoot = utf8(root);
+    platformator::Runtime runtime(options);
+    const auto texture = utf8("assets" / texturePath);
+    const auto audio = utf8("assets" / audioPath);
+    auto* wrapper = runtime.loadTexture(texture);
+    auto* sound = runtime.loadAudio(audio);
+    const auto* clip = runtime.loadAnimationClip(utf8("assets" / clipPath));
+    require(wrapper && wrapper->getFilePath() == texture && sound &&
+                sound->getFilePath() == audio && clip &&
+                clip->getFrames()[0].getTextureWrapper() == wrapper &&
+                runtime.loadTemplate(utf8("assets" / templatePath)),
+            "SDL assets and native JSON streams must load UTF-8 paths under the configured root");
+
+    runtime.loadScene(utf8("assets" / scenePath));
+    auto* sceneObject = runtime.getGameObject("utf8 scene");
+    require(sceneObject, "Loading a UTF-8 logical scene path must publish its object");
+    sceneObject->setName("updated scene");
+    runtime.saveScene();
+    runtime.loadScene(utf8(root / scenePath));
+    sceneObject = runtime.getGameObject("updated scene");
+    require(sceneObject, "Saving a loaded UTF-8 scene must update it");
+
+    const auto copy = utf8(root / u8"scenes/\u5199.scene");
+    runtime.saveScene(copy);
+    sceneObject->setName("updated copy");
+    runtime.saveScene();
+    runtime.loadScene(copy);
+    require(runtime.getGameObject("updated copy"),
+            "Explicit scene saves must retain the UTF-8 path");
+}
 }  // namespace
 
 int main() {
@@ -320,10 +386,13 @@ int main() {
             }
         }
         fs::current_path(previous);
+        checkUtf8Paths(directory, source);
         {
             platformator::Runtime runtime;
+            const std::string_view base(SDL_GetBasePath());
             require(runtime.getAssetRoot() ==
-                        fs::weakly_canonical(fs::path(SDL_GetBasePath()) / "assets"),
+                        fs::weakly_canonical(fs::path(std::u8string(base.begin(), base.end())) /
+                                             "assets"),
                     "Default root must use executable/assets without searching for demo folders");
         }
         fs::remove_all(directory);

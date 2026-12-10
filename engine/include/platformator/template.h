@@ -13,11 +13,13 @@
 class GameManager;
 
 namespace platformator_detail {
+class AssetStore;
 struct AssetRetentionLedger;
 }
 
 class Template : public Asset {
     friend class GameManager;
+    friend class platformator_detail::AssetStore;
 
    public:
     Template();

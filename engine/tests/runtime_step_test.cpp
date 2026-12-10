@@ -1,6 +1,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3_image/SDL_image.h>
 #include <platformator/animator.h>
+#include <platformator/audio.h>
 #include <platformator/boxcollider.h>
 #include <platformator/camera.h>
 #include <platformator/collision.h>
@@ -9,9 +10,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <string_view>
 
 #include "buildconfig.h"
 #include "core/simulationclock.h"
@@ -252,6 +255,43 @@ void animatorClonePreservesPartialFrameTime() {
     require(animator->getCurrentFrameIndex() == 0 && cloned->getCurrentFrameIndex() == 0,
             "The original and cloned animator must cross the same frame boundary together");
 }
+
+void headlessLoopDrainsQuit() {
+    platformator::Runtime runtime(physicsOnly());
+    SDL_Event event{};
+    event.type = SDL_EVENT_QUIT;
+    require(SDL_PushEvent(&event), "The headless runtime must accept a quit event");
+    int serviceCalls = 0;
+    runtime.run_with_owner_service([&] { return ++serviceCalls == 1; });
+    require(serviceCalls == 1, "The headless loop must stop on SDL quit");
+}
+
+void componentIntegersRejectInvalidJson() {
+    using Json = nlohmann::json;
+    platformator::Runtime runtime(physicsOnly());
+    platformator_detail::ActiveReferenceResolver resolver(runtime);
+    const auto rejects = [&](Json record, const char* field, std::string_view diagnostic) {
+        for (const auto& value : {Json(0.5), Json(1e100), Json(std::uint64_t{1} << 32)}) {
+            record[field] = value;
+            std::string reason;
+            try {
+                (void)platformator_detail::deserializeComponent(record, resolver);
+            } catch (const std::exception& error) {
+                reason = error.what();
+            }
+            require(reason.find(diagnostic) != std::string::npos,
+                    "Invalid component integer must be rejected at its field");
+        }
+    };
+    const Json camera{{"id", 1}, {"type", CAMERA}, {"width", 640}, {"height", 480}};
+    const Json collider{{"id", 1}, {"type", COLLIDER}, {"width", 2}, {"height", 2}};
+    Audio audio;
+    audio.setId(1);
+    rejects(camera, "id", "camera.id");
+    rejects(camera, "type", "component.type");
+    rejects(collider, "colliderType", "colliderType");
+    rejects(Json(audio), "loopCount", "audio.loopCount");
+}
 }  // namespace
 
 int main() {
@@ -292,6 +332,8 @@ int main() {
         captureNextRenderedFrame();
         animatorCallbackCanStopFrameTransitions();
         animatorClonePreservesPartialFrameTime();
+        headlessLoopDrainsQuit();
+        componentIntegersRejectInvalidJson();
 
         std::string trace;
         {

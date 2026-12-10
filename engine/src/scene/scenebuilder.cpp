@@ -129,9 +129,10 @@ GameObject* SceneBuildContext::allocateStagedObject() {
 }
 
 void SceneBuildContext::prepare(const std::string& sceneFilePath) {
-    path = PathManager::getInstance().resolveScenePath(sceneFilePath).string();
+    const auto resolvedPath = PathManager::getInstance().resolveScenePath(sceneFilePath);
+    path = platformator_detail::pathToUtf8(resolvedPath);
     try {
-        std::ifstream file(path);
+        std::ifstream file(resolvedPath);
         if (!file) {
             throw std::runtime_error("Cannot open scene");
         }

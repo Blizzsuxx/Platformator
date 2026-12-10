@@ -11,7 +11,7 @@ struct ContactMaterial {
 
 inline ContactMaterial mixContactMaterial(float frictionA, float frictionB, float restitutionA,
                                           float restitutionB) noexcept {
-    return {frictionA == frictionB ? frictionA : std::sqrt(frictionA * frictionB),
+    return {frictionA == frictionB ? frictionA : std::sqrt(frictionA) * std::sqrt(frictionB),
             std::max(restitutionA, restitutionB)};
 }
 

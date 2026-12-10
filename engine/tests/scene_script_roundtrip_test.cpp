@@ -24,6 +24,7 @@
 #include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
 #include "platformator/sprite.h"
+#include "scene/referenceresolver.h"
 #include "test_support.h"
 
 namespace scene_roundtrip_test_support {
@@ -591,13 +592,35 @@ void testSceneVersion1StillLoads() {
     }
 }
 
+namespace macro_hygiene {
+namespace platformator {}
+
+namespace platformator_detail {}
+
+namespace platformator_json_detail {}
+class Behavior;
+
+struct ResolveOnly {
+    int resolutions = 0;
+
+    void resolve(::platformator::ReferenceResolver&) {
+        ++resolutions;
+    }
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(ResolveOnly, resolutions)
+};
+
 struct NestedRefScript : ::Behavior {
     std::vector<ObjectReference<GameObject>> targets;
+    ObjectReference<GameObject> resolver;
+    ResolveOnly resolveOnly;
     std::optional<AssetReference<TextureWrapper>> maybeIcon;
     AssetReference<TextureWrapper> unassignedIcon;
     Eigen::Vector2f vec{std::numeric_limits<float>::quiet_NaN(), 2.0f};
-    SERIALIZABLE_SCRIPT(NestedRefScript, targets, maybeIcon, unassignedIcon, vec);
+    SERIALIZABLE_SCRIPT(NestedRefScript, targets, resolver, resolveOnly, maybeIcon, unassignedIcon,
+                        vec);
 };
+}  // namespace macro_hygiene
 
 struct BaseBehaviorForMaskTest : test_support::Behavior {};
 
@@ -619,13 +642,19 @@ void testNestedScriptResolutionAndMaskDetection() {
         runtime.createGameObject()->setName("NestedHolder")->addComponent<ScriptComponent>();
     auto* script = holder->getComponent<ScriptComponent>();
 
-    auto* nested = new NestedRefScript();
+    auto* nested = new macro_hygiene::NestedRefScript();
     nested->targets.resize(2);
     nested->targets[0].setReferencedId(targetA->getId());
     nested->targets[1].setReferencedId(targetB->getId());
+    nested->resolver.setReferencedId(targetB->getId());
     nested->maybeIcon.emplace();
     nested->maybeIcon->setFilePath("assets/wall.png");
     script->addBehavior(nested);
+
+    platformator_detail::ActiveReferenceResolver resolver(runtime);
+    nested->resolveTemplateAssets(resolver);
+    require(nested->resolveOnly.resolutions == 0 && !nested->resolver,
+            "Template-only resolution must skip ordinary resolvable fields");
 
     auto* derived = new DerivedBehaviorForMaskTest();
     BaseBehaviorForMaskTest* asBase = derived;
@@ -637,6 +666,8 @@ void testNestedScriptResolutionAndMaskDetection() {
             "SERIALIZABLE_SCRIPT must resolve ObjectReference elements inside std::vector");
     require(nested->maybeIcon.has_value() && nested->maybeIcon->get() != nullptr,
             "SERIALIZABLE_SCRIPT must resolve AssetReference inside std::optional");
+    require(nested->resolver.get() == targetB && nested->resolveOnly.resolutions == 1,
+            "SERIALIZABLE_SCRIPT must resolve members called resolver and fields without get()");
     require(derived->updates == 1,
             "ScriptComponent::addBehavior<Base>(Derived*) must preserve Derived::update override "
             "dispatch");

@@ -1403,14 +1403,29 @@ void testAnimatorAttachmentAndFinishedRoundTrip() {
         "A cloned template sprite must show its animator's current frame before the first step");
 }
 
-void testNestedTemplateFreeReentrancy() {
+struct TemplateShutdownLink : test_support::Behavior {
+    inline static AssetReference<Template>* prototypeLink = nullptr;
+    AssetReference<Template> peer;
+
+    void resolveReferences(platformator::ReferenceResolver&) override {
+        prototypeLink = &peer;
+    }
+};
+
+void testNestedTemplateFreeAndShutdown() {
     ScopedTempDir tmp("platformator-template-reentrant-free");
     auto options = physicsOnly();
     options.assetRoot = (tmp.dir / "assets").string();
     platformator::Runtime runtime(options);
+    platformator::registerScriptFactory("TemplateShutdownLink",
+                                        []() -> ::Behavior* { return new TemplateShutdownLink(); });
 
-    const auto childRoot =
-        makeObjectJson(0, "ChildLeaf", {0.0f, 0.0f}, 0.0f, nlohmann::json::array());
+    const auto childRoot = makeObjectJson(
+        0, "ChildLeaf", {0.0f, 0.0f}, 0.0f,
+        nlohmann::json::array(
+            {{{"id", 1},
+              {"type", ComponentType::SCRIPT},
+              {"behaviors", nlohmann::json::array({{{"type", "TemplateShutdownLink"}}})}}}));
     writeJsonFile(tmp.dir / "assets/templates/leaf.pttemplate",
                   makeTemplateDoc("ChildLeaf", childRoot));
 
@@ -1437,8 +1452,13 @@ void testNestedTemplateFreeReentrancy() {
                 "Setting a path owned by the last retained template must preserve the path");
     }
     // Reloading afterwards must succeed cleanly with intact cache state.
+    TemplateShutdownLink::prototypeLink = nullptr;
     auto* reloaded = runtime.loadTemplate("assets/templates/holder.pttemplate");
-    require(reloaded != nullptr, "Cache must remain valid after re-entrant nested Template free");
+    require(reloaded != nullptr && TemplateShutdownLink::prototypeLink != nullptr,
+            "Cache must remain valid after re-entrant nested Template free");
+    // Keep both templates cached. The back-reference makes shutdown independent of bucket order.
+    TemplateShutdownLink::prototypeLink->set(reloaded);
+    TemplateShutdownLink::prototypeLink = nullptr;
 }
 }  // namespace
 
@@ -1454,7 +1474,7 @@ int main() {
         testSpriteColorTemplateInstantiationAndClone();
         testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors();
         testAnimatorAttachmentAndFinishedRoundTrip();
-        testNestedTemplateFreeReentrancy();
+        testNestedTemplateFreeAndShutdown();
         std::cout << "Runtime template tests passed\n";
         return 0;
     } catch (const std::exception& error) {

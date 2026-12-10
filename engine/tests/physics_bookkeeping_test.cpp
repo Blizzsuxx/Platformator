@@ -3,6 +3,7 @@
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
+#include "physics/solvercontactmath.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
 #include "runtime_work_probe.h"
@@ -1188,6 +1189,9 @@ void referenceFaceChangeClearsWarmStart() {
 int main() {
     headlessEnvironment();
     try {
+        const auto material = platformator_detail::mixContactMaterial(1e20f, 4e20f, 0.25f, 0.5f);
+        require(std::abs(material.friction / 2e20f - 1.f) < 1e-6f && material.restitution == 0.5f,
+                "Friction mixing must retain a finite geometric mean when the product overflows");
         for (size_t workers : {size_t(1), size_t(6)}) {
             baselineControls(workers);
             queueLifecycle(workers);

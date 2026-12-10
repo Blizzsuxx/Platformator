@@ -230,14 +230,12 @@ void SDLWindow::handleDebugKeyEvent(SDL_Keycode key) {
 #endif
 
 void SDLWindow::handleSDLEvents() {
-    if (windowSettings.headless) {
-        return;
-    }
-
     SDL_Event event{};
     while (SDL_PollEvent(&event) != 0) {
         if (event.type == SDL_EVENT_QUIT) {
             quit = true;
+        } else if (windowSettings.headless) {
+            continue;
         } else if ((event.type == SDL_EVENT_WINDOW_RESIZED ||
                     event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
                    event.window.windowID == SDL_GetWindowID(window)) {

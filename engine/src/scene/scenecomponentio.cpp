@@ -69,9 +69,10 @@ nlohmann::json serializeColliderBase(const Collider& collider) {
 }
 
 using platformator_detail::parseCheckedJsonInt;
+constexpr auto intRange = "[int_min, int_max]";
 
 void deserializeColliderBase(const nlohmann::json& j, Collider& collider) {
-    collider.setId(parseCheckedJsonInt<int>(j.at("id"), "collider.id", "[int_min, int_max]"));
+    collider.setId(parseCheckedJsonInt<int>(j.at("id"), "collider.id", intRange));
     collider.setOffset(j.at("offset").get<Eigen::Vector2f>());
     collider.setIsTrigger(j.at("trigger").get<bool>());
     collider.setCollisionGroup(parseCheckedJsonInt<uint64_t>(
@@ -188,7 +189,7 @@ void to_json(nlohmann::json& j, const Animator& animator) {
 
 void deserialize(const nlohmann::json& j, Animator& animator,
                  platformator::ReferenceResolver& resolver) {
-    animator.setId(j.at("id").get<int>());
+    animator.setId(parseCheckedJsonInt<int>(j.at("id"), "animator.id", intRange));
 
     std::string animationClipFilePath;
     j.at("animationClipFilePath").get_to(animationClipFilePath);
@@ -220,14 +221,14 @@ void to_json(nlohmann::json& j, const Audio& audio) {
 }
 
 void deserialize(const nlohmann::json& j, Audio& audio, platformator::ReferenceResolver& resolver) {
-    audio.setId(j.at("id").get<int>());
+    audio.setId(parseCheckedJsonInt<int>(j.at("id"), "audio.id", intRange));
 
     std::string filePath;
     j.at("filePath").get_to(filePath);
     audio.setAudio(filePath.empty() ? nullptr : resolver.loadAudio(filePath));
 
     audio.setGain(j.at("gain").get<float>());
-    audio.setLoopCount(j.at("loopCount").get<int>());
+    audio.setLoopCount(parseCheckedJsonInt<int>(j.at("loopCount"), "audio.loopCount", intRange));
 
     bool autoPlay;
     j.at("autoPlay").get_to(autoPlay);
@@ -272,7 +273,7 @@ void from_json(const nlohmann::json& j, Camera& camera) {
     const float height = j.at("height").get<float>();
     platformator_detail::positive(width, "camera.width");
     platformator_detail::positive(height, "camera.height");
-    camera.setId(j.at("id").get<int>());
+    camera.setId(parseCheckedJsonInt<int>(j.at("id"), "camera.id", intRange));
     camera.setWidth(width);
     camera.setHeight(height);
 }
@@ -296,7 +297,7 @@ void to_json(nlohmann::json& j, const Rigidbody& rigidbody) {
 void from_json(const nlohmann::json& j, Rigidbody& rigidbody) {
     const auto bodyType =
         parseCheckedJsonInt<std::uint8_t>(j.at("bodyType"), "rigidbody.bodyType", "[0, 255]");
-    rigidbody.setId(j.at("id").get<int>());
+    rigidbody.setId(parseCheckedJsonInt<int>(j.at("id"), "rigidbody.id", intRange));
     rigidbody.setBodyType(static_cast<BodyType>(bodyType));
     rigidbody.setGravity(j.at("gravity").get<bool>());
     rigidbody.setVelocity(j.at("velocity").get<Eigen::Vector2f>());
@@ -332,7 +333,7 @@ void from_json(const nlohmann::json& j, ScriptComponent& scriptComponent) {
     if (!behaviors.is_array()) {
         throw std::invalid_argument("ScriptComponent behaviors must be a JSON array");
     }
-    scriptComponent.setId(j.at("id").get<int>());
+    scriptComponent.setId(parseCheckedJsonInt<int>(j.at("id"), "script.id", intRange));
     for (const auto& behaviorJson : behaviors) {
         std::string type = behaviorJson.at("type").get<std::string>();
         std::unique_ptr<Behavior> behavior(platformator::createRegisteredBehavior(type));
@@ -410,7 +411,7 @@ void deserialize(const nlohmann::json& j, Sprite& sprite,
         region.setSourceRect(sourceRect);
     }
 
-    sprite.setId(j.at("id").get<int>());
+    sprite.setId(parseCheckedJsonInt<int>(j.at("id"), "sprite.id", intRange));
     sprite.setTextureRegion(region);
     sprite.setFlip(flip);
     sprite.setWidth(width);
@@ -425,7 +426,7 @@ void from_json(const nlohmann::json& j, Sprite& sprite) {
 
 std::unique_ptr<Component> platformator_detail::deserializeComponent(
     const nlohmann::json& entry, platformator::ReferenceResolver& resolver) {
-    switch (entry.at("type").get<int>()) {
+    switch (parseCheckedJsonInt<int>(entry.at("type"), "component.type", intRange)) {
         case ANIMATOR:
             return readComponent<Animator>(entry, resolver);
         case AUDIO:
@@ -433,7 +434,7 @@ std::unique_ptr<Component> platformator_detail::deserializeComponent(
         case CAMERA:
             return readComponent<Camera>(entry);
         case COLLIDER:
-            switch (entry.at("colliderType").get<int>()) {
+            switch (parseCheckedJsonInt<int>(entry.at("colliderType"), "colliderType", intRange)) {
                 case static_cast<int>(ColliderType::BoxCollider):
                     return readComponent<BoxCollider>(entry);
                 case static_cast<int>(ColliderType::CircleCollider):

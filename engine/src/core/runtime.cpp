@@ -162,7 +162,8 @@ Template* Runtime::loadTemplate(const std::string& filePath) const {
 }
 
 void Runtime::saveScene(const Scene& scene) {
-    gameManager->setCurrentSceneFilePath(gameManager->saveScene(scene).string());
+    gameManager->setCurrentSceneFilePath(
+        platformator_detail::pathToUtf8(gameManager->saveScene(scene)));
 }
 
 void Runtime::saveScene() {

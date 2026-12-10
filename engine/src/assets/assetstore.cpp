@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
+#include <type_traits>
 
 #include "audio/audiomanager.h"
 #include "buildconfig.h"
@@ -113,6 +114,19 @@ void AssetStore::Cache<Resource>::clear() {
     // resource destruction (e.g. Template or AnimationClip) never invalidate iterators.
     auto cached = std::move(entries);
     auto retiredLocal = std::move(retired);
+    if constexpr (std::is_same_v<Resource, Template>) {
+        // Keep both sets of templates alive while releasing all nested references.
+        const auto releaseDependencies = [](Template& asset) {
+            asset.objects.clear();
+            asset.retainedAssets.reset();
+        };
+        for (auto& entry : cached) {
+            releaseDependencies(*entry.second);
+        }
+        for (auto& asset : retiredLocal) {
+            releaseDependencies(*asset);
+        }
+    }
     cached.clear();
     retiredLocal.clear();
 }
@@ -276,7 +290,7 @@ AnimationClip* AssetStore::loadAnimationClip(const std::string& filePath,
     return loadCached(
         animations, filePath, filePath, required, "Required animation path is empty",
         [&](const auto& resolved) {
-            std::ifstream file(resolved.absolutePath);
+            std::ifstream file(pathFromUtf8(resolved.absolutePath));
             if (!file) {
                 throw std::runtime_error("Cannot open animation: " + filePath);
             }
@@ -384,7 +398,7 @@ Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
                 }
                 throw std::runtime_error("Cyclic template dependency: " + filePath);
             }
-            std::ifstream file(resolved.absolutePath);
+            std::ifstream file(pathFromUtf8(resolved.absolutePath));
             if (!file) {
                 throw std::runtime_error("Cannot open template: " + filePath);
             }

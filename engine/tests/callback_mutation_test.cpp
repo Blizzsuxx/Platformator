@@ -188,9 +188,6 @@ struct ReferenceStartupProbe : test_support::Behavior {
 
     void resolveReferences(platformator::ReferenceResolver& resolver) override {
         target.resolve(resolver);
-        if (onResolve) {
-            onResolve();
-        }
     }
 
     void start() override {
@@ -198,7 +195,6 @@ struct ReferenceStartupProbe : test_support::Behavior {
     }
 
     ObjectReference<GameObject> target;
-    std::function<void()> onResolve;
     GameObject* targetAtStart = nullptr;
 };
 
@@ -216,27 +212,20 @@ void startupResolvesBeforeStarting() {
                       ->addComponent<ScriptComponent>()
                       ->getComponent<ScriptComponent>();
     ReferenceStartupProbe* secondProbe = nullptr;
-    ReferenceStartupProbe* addedDuringResolve = nullptr;
     ReferenceStartupProbe* addedDuringStart = nullptr;
     first->addBehavior(new Action(Phase::Start, [&] {
         require(secondProbe->target.get() == target && secondProbe->targetAtStart == nullptr,
                 "An earlier start can read a later script's reference before that script starts");
-        require(addedDuringResolve && addedDuringResolve->target.get() == target,
-                "References added to an earlier script during resolution are bound before start");
         addedDuringStart = activeScript->addBehavior(new ReferenceStartupProbe(target->getId()));
     }));
     auto* second = runtime.createGameObject()
                        ->addComponent<ScriptComponent>()
                        ->getComponent<ScriptComponent>();
     secondProbe = second->addBehavior(new ReferenceStartupProbe(target->getId()));
-    secondProbe->onResolve = [&] {
-        addedDuringResolve = first->addBehavior(new ReferenceStartupProbe(target->getId()));
-    };
 
     runtime.simulateFrame(dt);
-    require(secondProbe->targetAtStart == target && addedDuringResolve &&
-                addedDuringResolve->targetAtStart == target,
-            "Both queued scripts start with their references bound");
+    require(secondProbe->targetAtStart == target,
+            "The later script starts with its reference bound");
     require(
         addedDuringStart && addedDuringStart->targetAtStart == target,
         "An active script resolves and starts behaviors appended during start in the same step");

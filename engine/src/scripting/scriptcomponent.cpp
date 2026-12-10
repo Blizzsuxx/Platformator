@@ -75,7 +75,7 @@ void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& 
 }
 
 void ScriptComponent::startPendingBehaviors() {
-    if (resolvedPendingCount == 0 || !canDispatch()) {
+    if (!canDispatch()) {
         return;
     }
 

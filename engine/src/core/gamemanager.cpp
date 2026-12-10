@@ -476,29 +476,24 @@ void GameManager::startPendingScripts() {
         return;
     }
     platformator_detail::ActiveReferenceResolver resolver(*this);
-    do {
-        for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
-            auto* script = pendingStartScripts[i];
-            if (script && script->canDispatch()) {
-                script->resolvePendingReferences(resolver);
-            }
+    for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
+        auto* script = pendingStartScripts[i];
+        if (script && script->canDispatch()) {
+            script->resolvePendingReferences(resolver);
         }
-    } while (std::ranges::any_of(pendingStartScripts, [](const ScriptComponent* script) {
-        return script && script->hasUnresolvedPendingBehaviors() && script->canDispatch();
-    }));
+    }
 
     for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
         auto* script = pendingStartScripts[i];
         if (!script) {
             continue;
         }
-        // A start callback may append more behaviors to this same script.
-        do {
+        while (!script->pendingBehaviors.empty() && script->canDispatch()) {
             if (script->hasUnresolvedPendingBehaviors()) {
                 script->resolvePendingReferences(resolver);
             }
             script->startPendingBehaviors();
-        } while (script->hasUnresolvedPendingBehaviors() && script->canDispatch());
+        }
         if (script->isRegisteredWithSystems() && script->canDispatch()) {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }

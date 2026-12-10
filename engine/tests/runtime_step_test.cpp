@@ -1,10 +1,13 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3_image/SDL_image.h>
 #include <platformator/animator.h>
+#include <platformator/boxcollider.h>
 #include <platformator/camera.h>
+#include <platformator/collision.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/sprite.h>
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -12,6 +15,7 @@
 
 #include "buildconfig.h"
 #include "core/simulationclock.h"
+#include "rendering/debugdraw.h"
 #include "runtime_work_probe.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenecomponentio.h"
@@ -128,6 +132,51 @@ void renderedCullingWithoutDebugDraw() {
     requireVisibleCullingWork("debug-tools-off rendering");
 }
 
+#if PLATFORMATOR_ENABLE_DEBUG_DRAW && PLATFORMATOR_ENABLE_WORK_PROBES
+void debugOverlayKeepsSegmentsSeparate() {
+    RuntimeOptions options;
+    options.windowSettings.hidden = true;
+    options.debugSettings.showColliders = true;
+    options.debugSettings.showCollisionPoints = true;
+    platformator::Runtime runtime(options);
+    runtime.createMainCameraIfNoMainCameraExists();
+    runtime.getMainCamera()->setCamera(
+        {0, 0, float(options.windowSettings.width), float(options.windowSettings.height)});
+    runtime.createGameObject()->setPosition({34, 40})->addComponent<BoxCollider>(20, 20);
+    runtime.createGameObject()->setPosition({104, 40})->addComponent<BoxCollider>(20, 20);
+
+    Collision contact;
+    contact.getContactPoints().count = 1;
+    contact.getContactPoints().points[0].point.point = {60, 80};
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(nullptr, SDL_DestroySurface);
+    platformator_test::RenderObservation observation;
+    observation.readbackContext = &image;
+    observation.beforePresent = [](SDL_Renderer* renderer, int, int, void* context) {
+        static_cast<decltype(image)*>(context)->reset(SDL_RenderReadPixels(renderer, nullptr));
+    };
+    platformator_test::ScopedRenderObservation scope(observation);
+    require(runtime.simulateAndRenderFrameWithCustomCallback(
+                dt, [&](double) { DebugDraw::getInstance().addCollisionDebugObject(contact); }) &&
+                image,
+            "Debug overlay frame must be readable");
+
+    const auto pixel = [&](int x, int y) {
+        std::array<Uint8, 3> rgb{};
+        require(SDL_ReadSurfacePixel(image.get(), x, y, &rgb[0], &rgb[1], &rgb[2], nullptr),
+                "Debug overlay pixel must be readable");
+        return rgb;
+    };
+    constexpr std::array<Uint8, 3> white{255, 255, 255};
+    const auto edge = pixel(24, 40);
+    require(edge[0] < 64 && edge[1] == 255 && edge[2] < 64,
+            "The closed collider outline must include its final edge");
+    require(pixel(65, 30) == white, "Separate collider outlines must leave the gap clear");
+    require(pixel(58, 78) == std::array<Uint8, 3>{255, 0x20, 0x20},
+            "Collision point must draw its diagonal segment");
+    require(pixel(57, 86) == white, "Separate collision segments must leave the gap clear");
+}
+#endif
+
 void captureNextRenderedFrame() {
     RuntimeOptions options;
     options.windowSettings.hidden = true;
@@ -194,6 +243,9 @@ int main() {
         }
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW
         renderedPausePaths();
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        debugOverlayKeepsSegmentsSeparate();
+#endif
 #else
         renderedCullingWithoutDebugDraw();
 #endif

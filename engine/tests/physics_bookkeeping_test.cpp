@@ -877,6 +877,42 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
     return results;
 }
 
+SolverResult solveIslandsWithTailOutlier(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    std::vector<Rigidbody*> bodies;
+    float origin = 0.0f;
+    for (int contacts : {1, 20, 20, 20, 20, 20, 20, 20, 116}) {
+        for (int i = 0; i < contacts; ++i) {
+            bodies.push_back(addSolverBox(runtime, origin + i * 20.f, 0.f, 10.f, DYNAMIC)
+                                 ->setVelocity({0.f, 15.f}));
+        }
+        bodies.push_back(addSolverBox(runtime, origin + contacts * 10.f, 9.5f,
+                                      contacts * 20.f + 20.f,
+                                      contacts == 1 ? STATIC : DYNAMIC));
+        origin += 3000.f;
+    }
+
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    physics.checkForCollisions();
+    require(physics.getActiveContactCount() == 257,
+            "Fixture must contain the one-contact island, seven small islands and the outlier");
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work.solverIslandJobs = 0;
+    platformator_test::work.solverLargestIslandJob = 0;
+#endif
+    runtime.simulateFrame(dt);
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1 &&
+        platformator_solver_simd::cpuSupportsAVX2()) {
+        require(platformator_test::work.solverIslandJobs == 3 &&
+                    platformator_test::work.solverLargestIslandJob == 140,
+                "The seven-island prefix must form a single unit beside the two scalar islands");
+    }
+#endif
+    return captureSolverResult(physics, bodies);
+}
+
 SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
@@ -1187,6 +1223,8 @@ int main() {
         require(
             solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
             "Dense and sparse job setup preserve serial outputs across registered slot changes");
+        require(solveIslandsWithTailOutlier(1) == solveIslandsWithTailOutlier(6),
+                "The mixed-island schedule must preserve deterministic motion and impulses");
         checkSolverDeltasAfterContactLoss(false);
         checkSolverDeltasAfterContactLoss(true);
         checkSleepAndWakeUseTheSameDisturbanceRule();

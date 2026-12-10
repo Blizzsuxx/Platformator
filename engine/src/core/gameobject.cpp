@@ -150,7 +150,12 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
     platformator_detail::finite(nextWorld, "position");
 
     const bool staged = !getIsRegisteredInGameManager();
-    std::vector<std::pair<GameObject*, Eigen::Vector2f>> descendants;
+    using DescendantPositions = std::vector<std::pair<GameObject*, Eigen::Vector2f>>;
+    static thread_local DescendantPositions descendants;
+    struct ClearOnExit {
+        DescendantPositions& positions;
+        ~ClearOnExit() { positions.clear(); }
+    } clearOnExit{descendants};
     if (!children.empty()) {
         // Use each parent's prospective position to validate and stage its children before
         // publishing.

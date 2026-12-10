@@ -64,6 +64,7 @@ class DebugDraw {
 
     std::vector<DebugObject> debugObjectsBuffer;
     std::vector<DebugObject> physicsDebugObjectsBuffer;
+    std::vector<SDL_FPoint> linePoints;
 
     bool showColliders = false;
     bool showCollisionPoints = false;

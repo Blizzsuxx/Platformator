@@ -1,5 +1,6 @@
 #include "rendering/debugdraw.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -46,26 +47,31 @@ void DebugDraw::render(SDL_Renderer* renderer, const platformator_detail::Sprite
     SDL_GetRenderDrawBlendMode(renderer, &prevBlend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
-    const auto drawSegment = [&](const Eigen::Vector2f& v1, const Eigen::Vector2f& v2) {
-        const SDL_FPoint p1 = platformator_detail::worldToScreenPoint(v1.x(), v1.y(), view);
-        const SDL_FPoint p2 = platformator_detail::worldToScreenPoint(v2.x(), v2.y(), view);
-        SDL_RenderLine(renderer, p1.x, p1.y, p2.x, p2.y);
-    };
-
+    // Group consecutive draws by color to preserve the order of translucent overlays.
+    std::array<Uint8, 4> drawColor{prevR, prevG, prevB, prevA};
     const auto drawBuffer = [&](const std::vector<DebugObject>& buffer) {
         for (const DebugObject& debugObject : buffer) {
-            const std::vector<Eigen::Vector2f>& vertices = debugObject.vertices;
+            if (debugObject.vertices.empty()) {
+                continue;
+            }
+            const std::array<Uint8, 4> color{debugObject.r, debugObject.g, debugObject.b,
+                                            debugObject.a};
+            if (color != drawColor) {
+                SDL_SetRenderDrawColor(renderer, color[0], color[1], color[2], color[3]);
+                drawColor = color;
+            }
 
-            SDL_SetRenderDrawColor(renderer, debugObject.r, debugObject.g, debugObject.b,
-                                   debugObject.a);
-
+            linePoints.clear();
+            for (const auto& vertex : debugObject.vertices) {
+                linePoints.push_back(
+                    platformator_detail::worldToScreenPoint(vertex.x(), vertex.y(), view));
+            }
             if (debugObject.closed) {
-                for (size_t i = 0; i < vertices.size(); i++) {
-                    drawSegment(vertices[i], vertices[(i + 1) % vertices.size()]);
-                }
+                linePoints.push_back(linePoints.front());
+                SDL_RenderLines(renderer, linePoints.data(), static_cast<int>(linePoints.size()));
             } else {
-                for (size_t i = 0; i + 1 < vertices.size(); i += 2) {
-                    drawSegment(vertices[i], vertices[i + 1]);
+                for (size_t i = 0; i + 1 < linePoints.size(); i += 2) {
+                    SDL_RenderLines(renderer, linePoints.data() + i, 2);
                 }
             }
         }

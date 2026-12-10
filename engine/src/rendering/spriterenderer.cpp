@@ -259,13 +259,8 @@ void SpriteRenderer::prepareDrawOrder() {
     for (size_t rank = 0; rank < population; ++rank) {
         Sprite* sprite = spriteComponents[rank];
         const SpriteDrawEntry entry{sprite, sprite->getZOrder(), order.sequenceBySlot[rank]};
-        if (sorted && !order.entries.empty()) {
-            const SpriteDrawEntry& prev = order.entries.back();
-            if (entry.zOrder < prev.zOrder ||
-                (entry.zOrder == prev.zOrder &&
-                 entry.registrationSequence < prev.registrationSequence)) {
-                sorted = false;
-            }
+        if (sorted && !order.entries.empty() && entry < order.entries.back()) {
+            sorted = false;
         }
         order.entries.push_back(entry);
     }
@@ -276,10 +271,7 @@ void SpriteRenderer::prepareDrawOrder() {
         std::sort(order.entries.begin(), order.entries.end(),
                   [](const SpriteDrawEntry& left, const SpriteDrawEntry& right) noexcept {
                       PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderComparisons, 1);
-                      if (left.zOrder != right.zOrder) {
-                          return left.zOrder < right.zOrder;
-                      }
-                      return left.registrationSequence < right.registrationSequence;
+                      return left < right;
                   });
     }
 
@@ -355,7 +347,19 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
     const size_t lastIndex = spriteComponents.size() - 1;
 
     if (spriteDrawOrder) {
-        spriteDrawOrder->invalidateForPopulationChange();
+        auto& order = *spriteDrawOrder;
+        if (!order.orderDirty) {
+            const SpriteDrawEntry removed{spriteComponent, spriteComponent->getZOrder(),
+                                          order.sequenceBySlot[removeIndex]};
+            const auto entry = std::lower_bound(order.entries.begin(), order.entries.end(), removed);
+            if (entry != order.entries.end() && entry->sprite == spriteComponent) {
+                order.entries.erase(entry);
+            } else {
+                order.invalidateForPopulationChange();
+            }
+        } else {
+            order.invalidateForPopulationChange();
+        }
     }
 
     if (removeIndex != lastIndex) {

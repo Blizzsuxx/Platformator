@@ -212,18 +212,23 @@ void PhysicsManager::buildIslandWorkUnits() {
     while (idx < n) {
         const size_t remaining = n - idx;
         if (remaining >= 4) {
-            const size_t groupSize = std::min<size_t>(8, remaining);
+            const size_t maxGroupSize = std::min<size_t>(8, remaining);
+            size_t groupSize = 0;
             size_t minCount = SIZE_MAX;
             size_t maxCount = 0;
             size_t sumCount = 0;
-            for (size_t k = 0; k < groupSize; ++k) {
+            for (; groupSize < maxGroupSize; ++groupSize) {
                 const size_t c =
-                    persistentIslands[static_cast<size_t>(bucketed[idx + k])].contacts.size();
+                    persistentIslands[static_cast<size_t>(bucketed[idx + groupSize])].contacts.size();
                 minCount = std::min(minCount, c);
                 maxCount = std::max(maxCount, c);
+                // The range can only widen as this prefix grows.
+                if (minCount < 2 || maxCount > minCount * 2 + 12) {
+                    break;
+                }
                 sumCount += c;
             }
-            if (minCount >= 2 && maxCount <= minCount * 2 + 12) {
+            if (groupSize >= 4) {
                 workUnits.push_back(platformator_detail::IslandWorkUnit{
                     static_cast<uint32_t>(idx), static_cast<uint8_t>(groupSize),
                     static_cast<uint32_t>(sumCount)});

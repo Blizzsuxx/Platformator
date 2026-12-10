@@ -108,7 +108,9 @@ void validateDescendantPositions() {
     constexpr float maximum = std::numeric_limits<float>::max();
     const float halfUlp = std::ldexp(1.0f, 103);
     auto* root = runtime.createGameObject();
+    auto* sibling = runtime.createGameObject();
     auto* child = runtime.createGameObject();
+    root->addChild(sibling);
     root->addChild(child);
     root->setPosition({-maximum, 0});
     root->setPosition({maximum, 0});
@@ -125,11 +127,15 @@ void validateDescendantPositions() {
     } catch (const std::invalid_argument&) {
         rejected = true;
     }
-    require(rejected && root->getPosition() == priorRoot && child->getPosition() == priorChild,
+    require(rejected && root->getPosition() == priorRoot && child->getPosition() == priorChild &&
+                sibling->getPosition() == priorRoot,
             "Overflow in a descendant must reject the entire edit before publication");
     runtime.simulateFrame(dt);
     require(root->getPosition() == priorRoot && child->getPosition() == priorChild,
             "Later synchronization must preserve the last valid hierarchy");
+    root->setPosition({maximum - 4 * halfUlp, 0});
+    require(sibling->getX() == root->getX() && child->getX() == maximum - 3 * halfUlp,
+            "A valid edit after partial staging must use only the new descendant positions");
 }
 
 void hierarchyReadsUsePublishedAdditionOrder() {

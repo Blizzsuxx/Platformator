@@ -313,15 +313,23 @@ void checkLifecycleStabilityAndChurn() {
 
     // 2. Remove B(1) so D(3) moves into slot 1 in dense storage. Survivors must stay A, C, D.
     fixture.removeSprite(1);
-    test_support::require(captureRenderedFrame(fixture, 4).submissions ==
+    const auto removedFrame = captureRenderedFrame(fixture, 4);
+    test_support::require(removedFrame.submissions ==
                               (std::vector<SpriteIdentity>{{0, 0}, {2, 0}, {3, 0}}),
                           "Removing B must keep surviving ties A, C, D in registration order");
+    test_support::require(
+        removedFrame.work.spriteOrderPreparations == 0 && removedFrame.work.spriteOrderSorts == 0,
+        "Removing from a prepared draw order must avoid rebuilding it");
 
     // 3. Real unregister and re-register of C(2) -> A, D, C(gen 1).
     fixture.replaceSprite(2, 1, 160.0f, 120.0f, 20.0f, 20.0f, FixtureTexture::BlackSquare);
-    test_support::require(captureRenderedFrame(fixture, 4).submissions ==
+    const auto replacedFrame = captureRenderedFrame(fixture, 4);
+    test_support::require(replacedFrame.submissions ==
                               (std::vector<SpriteIdentity>{{0, 0}, {3, 0}, {2, 1}}),
                           "Re-registering C must renew its precedence to A, D, C'");
+    test_support::require(
+        replacedFrame.work.spriteOrderPreparations == 0 && replacedFrame.work.spriteOrderSorts == 0,
+        "Replacing an equal-Z sprite must reuse the prepared draw order");
 
     // 4. Visibility loss/recovery and texture loss/recovery preserve surviving ties.
     fixture.record(0).object->setPosition({-900.0f, -900.0f});

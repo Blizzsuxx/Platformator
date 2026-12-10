@@ -40,6 +40,11 @@ class SpriteRenderer {
         Sprite* sprite = nullptr;
         std::int32_t zOrder = 0;
         uint64_t registrationSequence = 0;
+
+        bool operator<(const SpriteDrawEntry& other) const noexcept {
+            return zOrder < other.zOrder ||
+                   (zOrder == other.zOrder && registrationSequence < other.registrationSequence);
+        }
     };
 
     struct SpriteDrawOrder {

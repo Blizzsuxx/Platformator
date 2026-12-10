@@ -294,8 +294,10 @@ void to_json(nlohmann::json& j, const Rigidbody& rigidbody) {
 }
 
 void from_json(const nlohmann::json& j, Rigidbody& rigidbody) {
+    const auto bodyType =
+        parseCheckedJsonInt<std::uint8_t>(j.at("bodyType"), "rigidbody.bodyType", "[0, 255]");
     rigidbody.setId(j.at("id").get<int>());
-    rigidbody.setBodyType(j.at("bodyType").get<BodyType>());
+    rigidbody.setBodyType(static_cast<BodyType>(bodyType));
     rigidbody.setGravity(j.at("gravity").get<bool>());
     rigidbody.setVelocity(j.at("velocity").get<Eigen::Vector2f>());
     rigidbody.setForce(j.at("force").get<Eigen::Vector2f>());

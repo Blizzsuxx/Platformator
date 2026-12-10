@@ -231,11 +231,9 @@ int main() {
             auto* behavior = runtime.getGameObject("case")
                                  ->getComponent<ScriptComponent>()
                                  ->getBehavior<StartupTexture>();
-            require(!behavior->texture, "Behavior assets remain unresolved until startup");
-            runtime.simulateFrame(dt);
             require(behavior->texture.get() == texture.get() && behavior->clip &&
                         behavior->clip->getFrames()[0].getTextureWrapper() == texture.get(),
-                    "Behavior and nested animation assets use the same root after cwd changes");
+                    "Scene preparation resolves behavior assets under the configured root");
             runtime.saveScene(scene.string());
             {
                 nlohmann::json saved;
@@ -291,19 +289,15 @@ int main() {
                 std::ofstream file(scene);
                 file << document;
             }
-            runtime.loadScene(scene.string());
             failed = false;
             try {
-                runtime.simulateFrame(dt);
+                runtime.loadScene(scene.string());
             } catch (const std::exception& error) {
                 failed =
                     std::string(error.what()).find("../textures/MiXeD.PNG") != std::string::npos;
             }
-            require(failed, "Simulation propagates the invalid behavior asset path diagnostic");
-            auto* script = runtime.getGameObject("case")->getComponent<ScriptComponent>();
-            require(script->getBehaviors().empty() && script->getPendingBehaviors().size() == 1 &&
-                        !script->getBehavior<StartupTexture>()->texture,
-                    "Invalid behavior asset paths leave the behavior pending and unresolved");
+            require(failed && runtime.getGameObject("case") == committed,
+                    "An invalid behavior asset path must reject the load and preserve the scene");
             clipDocument["frames"][0]["textureWrapperFilePath"] = "../../textures/MiXeD.PNG";
             {
                 std::ofstream file(root / "animations/nested/Invalid.animset");

@@ -175,12 +175,87 @@ void test_filter_only_change_skips_surviving_narrowphase() {
 }
 }  // namespace
 
+namespace platformator_detail {
+struct PhysicsRegistrationTest {
+    static void preservesPendingFilter();
+    static void refreshesTriggerResponse();
+};
+
+void PhysicsRegistrationTest::preservesPendingFilter() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* a = runtime.createGameObject()
+                  ->addComponent<BoxCollider>(2.0f, 2.0f)
+                  ->getComponent<BoxCollider>();
+    auto* b = runtime.createGameObject()
+                  ->setPosition({0.5f, 0.0f})
+                  ->addComponent<BoxCollider>(2.0f, 2.0f)
+                  ->getComponent<BoxCollider>();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    physics.checkForCollisions();
+    require(physics.getGrid().containsCandidatePair(a, b) && physics.getActiveContactCount() == 1,
+            "Fixture must establish an overlapping candidate and contact");
+
+    a->setCollisionMask(0);
+    physics.removeColliderComponent(a);
+    require(a->getIsRegisteredInGrid() && !a->getIsRegisteredInPhysicsManager(),
+            "Collider must still be in the grid while pending removal");
+    physics.addColliderComponent(a);
+    physics.checkForCollisions();
+
+    require(a->getIsRegisteredInGrid() && !physics.getGrid().containsCandidatePair(a, b) &&
+                physics.getActiveContactCount() == 0,
+            "The pending filter change must remove stale pairs after re-registration");
+}
+
+void PhysicsRegistrationTest::refreshesTriggerResponse() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* object = runtime.createGameObject()
+                       ->addComponent<Rigidbody>(DYNAMIC, false)
+                       ->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto* collider = object->getComponent<BoxCollider>();
+    runtime.createGameObject()
+        ->setPosition({1.5f, 0.0f})
+        ->addComponent<Rigidbody>(STATIC, false)
+        ->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    physics.checkForCollisions();
+
+    const ColliderPair* pair = nullptr;
+    physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
+    require(physics.getActiveContactCount() == 1 && pair != nullptr && pair->isInSolver() &&
+                pair->getCollision()->isHorizontalCollision(),
+            "Fixture must establish a non-supporting solid contact in the solver");
+
+    physics.removeColliderComponent(collider);
+    require(collider->getIsRegisteredInGrid() && !collider->getIsRegisteredInPhysicsManager(),
+            "The trigger change must occur while the collider is only in the grid");
+    collider->setIsTrigger(true);
+    physics.addColliderComponent(collider);
+    // Exercise the narrow-phase fast path before a queued response refresh can fix the pair.
+    physics.grid.flushPendingCellUpdates();
+    physics.narrowPhase();
+    require(physics.getActiveContactCount() == 1 && !pair->isInSolver() &&
+                pair->getCollision()->getResolutionType() == Collision::TRIGGER,
+            "A re-registered trigger must keep its contact and leave the solid solver");
+
+    physics.flushColliderResponses();
+    physics.removeColliderComponent(collider);
+    collider->setIsTrigger(false);
+    physics.addColliderComponent(collider);
+    physics.prepareForSolve();
+    require(physics.getActiveContactCount() == 1 && pair->isInSolver(),
+            "Becoming solid again must restore solver membership before the next solve");
+}
+}  // namespace platformator_detail
+
 int main() {
     test_collider_filter_defaults();
     test_collider_mask_solid_filtering(1);
     test_collider_mask_solid_filtering(4);
     test_trigger_filtering();
     test_filter_only_change_skips_surviving_narrowphase();
+    platformator_detail::PhysicsRegistrationTest::preservesPendingFilter();
+    platformator_detail::PhysicsRegistrationTest::refreshesTriggerResponse();
     std::cout << "physics_layer_test passed\n";
     return 0;
 }

@@ -25,8 +25,10 @@ struct LoadedStart : test_support::Behavior {
     void resolveReferences(platformator::ReferenceResolver& resolver) override {
         ++resolutions;
         trace.push_back("resolve");
-        resolver.resolve(target);
-        require(target.get() == getGameObject(), "Startup resolution must use the published scene");
+        require(target.resolve(resolver) == getGameObject(),
+                "Resolution must find the behavior's owner");
+        require(target.resolve(resolver) == getGameObject(),
+                "Resolution must also find the owner by its bound handle");
     }
 
     void start() override {
@@ -152,14 +154,15 @@ int main() {
         auto* loaded = runtime.getGameObject("new")
                            ->getComponent<ScriptComponent>()
                            ->getBehavior<LoadedStart>();
-        require(LoadedStart::resolutions == 0 && LoadedStart::starts == 0 &&
-                    LoadedStart::updates == 0 && !loaded->target,
-                "Scene commit must not resolve or start behaviors");
+        require(LoadedStart::resolutions == 1 && LoadedStart::starts == 0 &&
+                    LoadedStart::updates == 0 &&
+                    loaded->target.get() == runtime.getGameObject("new"),
+                "Scene preparation must bind references before the behavior starts");
         runtime.simulateFrame(dt);
         require(LoadedStart::starts == 1 && LoadedStart::updates == 1,
                 "Published scripts start before dispatch next step");
         require(LoadedStart::trace == std::vector<std::string>{"resolve", "start", "update"},
-                "Loaded behaviors must resolve immediately before start");
+                "Loaded behaviors must resolve during preparation and start on the next step");
         runtime.simulateFrame(dt);
         require(LoadedStart::resolutions == 1 && LoadedStart::starts == 1,
                 "Ordinary steps must not repeat initialization");
@@ -175,13 +178,19 @@ int main() {
             file << document;
         }
         runtime.loadScene(b.string());
+        loaded = runtime.getGameObject("new")
+                     ->getComponent<ScriptComponent>()
+                     ->getBehavior<LoadedStart>();
+        require(
+            LoadedStart::resolutions == 2 && loaded->target.get() == runtime.getGameObject("new"),
+            "Inactive behaviors must also bind references during preparation");
         runtime.simulateFrame(dt);
-        require(LoadedStart::resolutions == 1 && LoadedStart::starts == 1,
-                "Inactive loaded behaviors defer resolution as well as start");
+        require(LoadedStart::resolutions == 2 && LoadedStart::starts == 1,
+                "Inactive loaded behaviors remain pending start");
         runtime.getGameObject("new")->setActive(true);
         runtime.simulateFrame(dt);
         require(LoadedStart::resolutions == 2 && LoadedStart::starts == 2,
-                "First activation resolves and starts a loaded behavior");
+                "First activation starts the behavior with its existing binding");
 
         auto* created = runtime.createGameObject()->addComponent<ScriptComponent>();
         auto* createdBehavior = new LoadedStart();

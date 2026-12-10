@@ -42,16 +42,16 @@ bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair* pair, bool h
         return false;
     }
     if (hasContact && pair->isActiveContact) {
+        const Collider* a = pair->getObjectA();
+        const Collider* b = pair->getObjectB();
+        const bool isTrigger = a->getIsTrigger() || b->getIsTrigger();
         if (!pair->isInSolver() && pair->contributedSupportMask == 0) {
-            const Collider* a = pair->getObjectA();
-            const Collider* b = pair->getObjectB();
-            if (a->getIsTrigger() || b->getIsTrigger() ||
-                (noPendingBodyChanges && !a->hasNonStaticRigidbody() &&
-                 !b->hasNonStaticRigidbody())) {
+            if (isTrigger || (noPendingBodyChanges && !a->hasNonStaticRigidbody() &&
+                              !b->hasNonStaticRigidbody())) {
                 return false;
             }
         }
-        if (noPendingBodyChanges && pair->isInSolver()) {
+        if (noPendingBodyChanges && pair->isInSolver() && !isTrigger) {
             if (pair->contributedSupportMask == pairSupportMask(pair, collision)) {
                 return false;
             }

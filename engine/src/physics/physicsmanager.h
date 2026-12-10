@@ -47,6 +47,7 @@ struct SleepScratch;
 struct IslandColorGraph;
 struct PersistentIsland;
 struct PhysicsScratch;
+struct PhysicsRegistrationTest;
 }  // namespace platformator_detail
 
 struct PhysicsEvent {
@@ -64,6 +65,7 @@ class PhysicsManager {
     friend class Grid;
     friend class Collider;
     friend class Rigidbody;
+    friend struct platformator_detail::PhysicsRegistrationTest;
 
    public:
     PhysicsManager();

@@ -209,6 +209,9 @@ void PhysicsManager::addColliderComponent(Collider* colliderComponent) {
     assert(colliderComponent != nullptr && !colliderComponent->getIsRegisteredInPhysicsManager());
     grid.queueAddCollider(colliderComponent);
     membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, true);
+    if (colliderComponent->getIsRegisteredInGrid()) {
+        colliderComponent->invalidateResponse();
+    }
 }
 
 void PhysicsManager::queueColliderSync(Collider* colliderComponent) {

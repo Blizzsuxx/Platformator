@@ -212,6 +212,46 @@ void captureNextRenderedFrame() {
     require(runtime.simulateAndRenderFrame(dt) && !std::filesystem::exists(path),
             "A screenshot request must be consumed after one frame");
 }
+
+void animatorCallbackCanStopFrameTransitions() {
+    AnimationClip clip({AnimationFrame(nullptr, 0.125f), AnimationFrame(nullptr, 0.125f)}, true);
+    platformator::Runtime runtime(physicsOnly());
+    auto* object = runtime.createGameObject()->addComponent<Animator>();
+    auto* animator = object->getComponent<Animator>();
+    int ends = 0;
+    animator->addOnClipEndCallback([&] {
+        ++ends;
+        animator->setPlaybackSpeed(0.0f);
+    });
+    require(animator->play(&clip), "The looping clip must start");
+    runtime.simulateFrame(0.375);
+    require(ends == 1 && animator->getCurrentFrameIndex() == 0,
+            "Setting speed to zero at clip end must stop this step at the loop boundary");
+    runtime.simulateFrame(0.125);
+    require(ends == 1 && animator->getCurrentFrameIndex() == 0,
+            "An update at zero speed must leave the frame unchanged");
+    animator->setPlaybackSpeed(1.0f);
+    runtime.simulateFrame(0.03125);
+    require(ends == 1 && animator->getCurrentFrameIndex() == 1,
+            "Restoring speed must process the time left over from the interrupted step");
+}
+
+void animatorClonePreservesPartialFrameTime() {
+    AnimationClip clip({AnimationFrame(nullptr, 0.125f), AnimationFrame(nullptr, 0.125f)}, true);
+    platformator::Runtime runtime(physicsOnly());
+    auto* object = runtime.createGameObject()->addComponent<Animator>();
+    auto* animator = object->getComponent<Animator>();
+    require(animator->play(&clip), "The looping clip must start");
+    runtime.simulateFrame(0.1875);
+    auto* copy = runtime.createGameObject();
+    copy->addComponent(animator->clone());
+    auto* cloned = copy->getComponent<Animator>();
+    require(animator->getCurrentFrameIndex() == 1 && cloned->getCurrentFrameIndex() == 1,
+            "The clone must start on the same partially elapsed frame");
+    runtime.simulateFrame(0.0625);
+    require(animator->getCurrentFrameIndex() == 0 && cloned->getCurrentFrameIndex() == 0,
+            "The original and cloned animator must cross the same frame boundary together");
+}
 }  // namespace
 
 int main() {
@@ -250,6 +290,8 @@ int main() {
         renderedCullingWithoutDebugDraw();
 #endif
         captureNextRenderedFrame();
+        animatorCallbackCanStopFrameTransitions();
+        animatorClonePreservesPartialFrameTime();
 
         std::string trace;
         {

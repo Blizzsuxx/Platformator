@@ -169,7 +169,9 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
             if (auto* script = object->getComponent<ScriptComponent>()) {
                 for (Behavior* behavior : script->getPendingBehaviors()) {
                     behavior->resolveTemplateAssets(*this);
+                    behavior->resolveReferences(*this);
                 }
+                script->markPendingReferencesResolved();
             }
         }
     } catch (const std::exception& error) {

@@ -856,9 +856,11 @@ void Grid::queueAddCollider(Collider* collider) {
 
 void Grid::queueRemoveCollider(Collider* collider) {
     membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, false);
-    collider->dirty = 0;
     if (collider->getIsRegisteredInGrid()) {
+        collider->dirty &= Collider::Filter;
         pendingRetiredColliders.push_back(collider);
+    } else {
+        collider->dirty = 0;
     }
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
 }

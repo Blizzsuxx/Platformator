@@ -67,8 +67,10 @@ int main() {
             unbound.setReferencedId(reused->getId());
             require(unbound.resolve(runtime) == reused,
                     "Explicit file ID reset permits a fresh binding");
-            auto* source =
-                runtime.createGameObject()->setName("source")->addComponent<ScriptComponent>();
+            auto* source = runtime.createGameObject()
+                               ->setName("source")
+                               ->setActive(false)
+                               ->addComponent<ScriptComponent>();
             auto* references = new References();
             const auto targetId = reused->getId();
             references->target.set(reused);
@@ -86,11 +88,17 @@ int main() {
             auto* loaded = runtime.getGameObject("source")
                                ->getComponent<ScriptComponent>()
                                ->getBehavior<References>();
-            require(loaded && !loaded->target,
-                    "Loaded behavior references remain unbound until startup");
+            require(
+                loaded && loaded->target && loaded->target.get() == runtime.getObjectById(targetId),
+                "Inactive loaded behavior must reference the incoming target before startup");
+            runtime.saveScene(path.string());
+            runtime.loadScene(path.string());
+            auto* reloaded = runtime.getGameObject("source")->getComponent<ScriptComponent>();
             runtime.simulateFrame(dt);
-            require(loaded->target && loaded->target->getId() == targetId,
-                    "Startup binds behavior references against the published scene");
+            auto* behavior = reloaded->getBehavior<References>();
+            require(reloaded->getBehaviors().empty() && behavior && behavior->target &&
+                        behavior->target.get() == runtime.getObjectById(targetId),
+                    "Saving before startup must round-trip the inactive behavior's reference");
             std::filesystem::remove(path);
         }
         require(!expired && nlohmann::json(expired).is_null(),

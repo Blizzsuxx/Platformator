@@ -14,6 +14,7 @@ class Collider;
 class ScriptComponent : public Component {
     friend class Collider;
     friend class GameManager;
+    friend class SceneBuildContext;
     friend class Template;
 
    public:

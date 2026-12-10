@@ -28,6 +28,7 @@ Component* Animator::clone() const {
         cloned->setCurrentClip(currentAnimationClip.get());
     }
     cloned->setCurrentFrameIndex(currentFrameIndex);
+    cloned->accumulatedTime = accumulatedTime;
     cloned->setPlaybackSpeed(playbackSpeed);
     cloned->finished = finished;
     if (playing && currentAnimationClip) {
@@ -118,8 +119,9 @@ void Animator::update(double timeDelta) {
 
     // Keep representable backlog for the next update while bounding callbacks in a single update.
     constexpr size_t maxFrameTransitions = 1024;
-    for (size_t transitions = 0;
-         transitions < maxFrameTransitions && playing && getIsCallbackEligible(); ++transitions) {
+    for (size_t transitions = 0; transitions < maxFrameTransitions && playing &&
+                                 playbackSpeed > 0.0f && getIsCallbackEligible();
+         ++transitions) {
         assert(!isRetired() && getGameObject()->getActive());
         const double frameDuration = getCurrentFrameDuration();
         if (frameDuration <= 0.0 || accumulatedTime < frameDuration) {

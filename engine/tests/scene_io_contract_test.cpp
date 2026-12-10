@@ -2,6 +2,7 @@
 #include <platformator/assetreference.h>
 #include <platformator/camera.h>
 #include <platformator/objectreference.h>
+#include <platformator/rigidbody.h>
 #include <platformator/scene.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/scriptregistration.h>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <string_view>
 
 #include "test_support.h"
 
@@ -58,7 +60,7 @@ struct ThrowingResolver : test_support::Behavior {
             getRuntime().resolveHandle(object->getHandle(),
                                        platformator_detail::ObjectKind::GameObject) != nullptr;
         require(resolver.loadTexture("assets/textures/ball.png") == shared,
-                "Startup must reuse a retained resource");
+                "Scene preparation must reuse a retained resource");
         texture.set(resolver.loadTexture("assets/textures/black_circle.png"));
         throw std::runtime_error("intentional resolver failure");
     }
@@ -130,31 +132,15 @@ int main() {
                 "synchronization");
         Json document = Json::parse(read(original));
         const auto base = document[0];
-        const auto rejects = [&](const Json& bad) {
+        const auto rejects = [&](const Json& bad, std::string_view diagnostic = {}) {
             write(candidate, bad);
             const auto message = failure([&] { runtime.loadScene(candidate.string()); });
-            require(message.find(candidate.string()) != std::string::npos,
-                    "Load diagnostics must identify the scene path");
+            require(message.find(candidate.string()) != std::string::npos &&
+                        message.find(diagnostic) != std::string::npos,
+                    "Load diagnostics must identify the scene path and the preparation failure");
             require(runtime.getGameObject("committed") == committed &&
                         runtime.getObjectById(0) == committed,
                     "Failed preparation cannot alter committed ownership or lookup");
-        };
-        const auto simulateStartupFailure = [&] {
-            return failure([&] { runtime.simulateFrame(dt); });
-        };
-        const auto loadsWithStartupError = [&](const Json& bad, const std::string& diagnostic) {
-            ObjectReference<GameObject> previous(committed);
-            write(candidate, bad);
-            runtime.loadScene(candidate.string());
-            auto* published = runtime.getObjectById(0);
-            require(!previous && published,
-                    "Behavior reference errors must not prevent scene replacement");
-            require(simulateStartupFailure().find(diagnostic) != std::string::npos,
-                    "First simulation step propagates the reference error with its diagnostic");
-            require(runtime.getObjectById(0) == published,
-                    "Startup reference failure leaves the replacement scene committed");
-            runtime.loadScene(original.string());
-            committed = runtime.getGameObject("committed");
         };
         for (const auto& asset : std::vector<std::pair<Json, std::string>>{
                  {{{"id", 2},
@@ -198,14 +184,15 @@ int main() {
         auto parent = base;
         parent["id"] = 3;
         parent["children"] = Json::array({bad});
-        loadsWithStartupError(Json::array({parent}), "ID 999");
+        rejects(Json::array({parent}), "ID 999");
         bad["components"][0]["behaviors"][0]["target"] = 2;
         // The target ID belongs to a script component.
-        loadsWithStartupError(Json::array({bad}), "ID 2");
+        bad["active"] = false;
+        rejects(Json::array({bad}), "ID 2");
         bad["components"][0]["behaviors"] = {
             {{"type", "RequiredTexture"},
-             {"texture", "assets/textures/missing-startup-resource.png"}}};
-        loadsWithStartupError(Json::array({bad}), "missing-startup-resource.png");
+             {"texture", "assets/textures/missing-behavior-resource.png"}}};
+        rejects(Json::array({bad}), "missing-behavior-resource.png");
         bad = base;
         bad["scale"]["x"] = 0;
         rejects(Json::array({bad}));
@@ -226,26 +213,16 @@ int main() {
         bad["components"] = {
             {{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "ThrowingResolver"}}}}}};
         for (int i = 0; i < 20; ++i) {
-            write(candidate, Json::array({bad}));
-            runtime.loadScene(candidate.string());
-            require(ThrowingResolver::attempts == 2 * i,
-                    "Loading must not invoke the behavior resolver");
-            require(simulateStartupFailure() == "intentional resolver failure",
-                    "First simulation step propagates the resolver exception");
-            require(ThrowingResolver::attempts == 2 * i + 1 && ThrowingResolver::starts == 0 &&
-                        ThrowingResolver::published && ThrowingResolver::destroyed == i &&
-                        ThrowingResolver::updates == 0,
-                    "Resolver errors leave the published behavior alive and pending");
-            require(simulateStartupFailure() == "intentional resolver failure" &&
-                        ThrowingResolver::attempts == 2 * i + 2 && ThrowingResolver::starts == 0 &&
-                        ThrowingResolver::updates == 0,
-                    "The next step retries the unresolved behavior before starting it");
-            runtime.clearScene();
+            rejects(Json::array({bad}), "intentional resolver failure");
+            require(ThrowingResolver::attempts == i + 1 && ThrowingResolver::destroyed == i + 1 &&
+                        !ThrowingResolver::published,
+                    "Resolver failure must discard the unpublished behavior immediately");
         }
+        runtime.simulateFrame(dt);
         require(
-            ThrowingResolver::destroyed == 20 && ThrowingResolver::callbacks == 20 &&
-                retained->getTexture(),
-            "Clearing a failed startup must reclaim behaviors/resources through normal retirement");
+            ThrowingResolver::starts == 0 && ThrowingResolver::updates == 0 &&
+                ThrowingResolver::callbacks == 0 && retained->getTexture(),
+            "Failed preparation must leave staged behaviors undispatched and live assets valid");
         runtime.loadScene(original.string());
         committed = runtime.getGameObject("committed");
         // Fail after one fully constructed behavior, during the next deserialize.
@@ -551,6 +528,23 @@ int main() {
             SDL_FlipMode flip = SDL_FLIP_NONE;
             require(!failure([&] { from_json(badFlip, flip); }).empty(),
                     "SDL_FlipMode::from_json must reject non-integer or out-of-range values");
+        }
+        {
+            Rigidbody body;
+            body.setId(1);
+            Json record = body;
+            for (BodyType type : {DYNAMIC, STATIC, KINEMATIC}) {
+                record["bodyType"] = type;
+                from_json(record, body);
+                require(body.getBodyType() == type, "Rigidbody must accept each defined body type");
+            }
+            for (const auto& invalid :
+                 {Json(256), Json(256u), Json(-256), Json(3), Json(true), Json(1.0)}) {
+                record["bodyType"] = invalid;
+                failure([&] { from_json(record, body); });
+                require(body.getBodyType() == KINEMATIC,
+                        "Invalid JSON body type must leave the body's type intact");
+            }
         }
 
         // Finished non-looping Animator::resume() and clone() contracts.

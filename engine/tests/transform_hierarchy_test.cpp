@@ -1,12 +1,15 @@
 #include <oneapi/tbb/global_control.h>
 #include <platformator/boxcollider.h>
+#include <platformator/camera.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
+#include <platformator/sprite.h>
 
 #include <cmath>
 #include <iostream>
 #include <limits>
 
+#include "runtime_work_probe.h"
 #include "test_support.h"
 
 using namespace test_support;
@@ -51,7 +54,7 @@ void parentMotion(bool childFirst) {
             "Reparented geometry must publish automatically");
 }
 
-void integratedHierarchy(size_t workers) {
+std::pair<float, float> integratedHierarchy(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     auto* parent =
@@ -65,6 +68,13 @@ void integratedHierarchy(size_t workers) {
     child->getComponent<Rigidbody>()->setVelocity({24, 0});
     auto* leaf = runtime.createGameObject()->setPosition({35, 0})->addComponent<BoxCollider>(2, 2);
     child->addChild(leaf);
+    // Fill the movement batch so the multi-worker run integrates the hierarchy in parallel.
+    for (int i = 0; i < 256; ++i) {
+        runtime.createGameObject()
+            ->addComponent<Rigidbody>(KINEMATIC, false)
+            ->getComponent<Rigidbody>()
+            ->setVelocity({12, 0});
+    }
     runtime.simulateFrame(dt);
     require(std::abs(child->getX() - 30.3f) < 0.002f && std::abs(leaf->getX() - 35.3f) < 0.002f,
             "One synchronized batch publishes parent and child motion together");
@@ -74,6 +84,7 @@ void integratedHierarchy(size_t workers) {
     require(std::abs(child->getX() - 66) < 0.002f && std::abs(leaf->getX() - 71) < 0.002f,
             "Parent/child workers integrate their own local motion without overwriting ancestor "
             "translation");
+    return {child->getX(), leaf->getX()};
 }
 
 void immediateHierarchy() {
@@ -101,6 +112,65 @@ void immediateHierarchy() {
     root->setPosition({55, 4});
     require(leaf->getPosition() == Eigen::Vector2f(50, 10),
             "Reparented descendants follow their new ancestor");
+}
+
+void coalescedHierarchyMoves() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* root = runtime.createGameObject();
+    auto* leaf = root;
+    constexpr int depth = 64;
+    for (int i = 0; i < depth; ++i) {
+        auto* node = runtime.createGameObject();
+        leaf->addChild(node);
+        node->setLocalPosition({1, 0});
+        leaf = node;
+    }
+    runtime.simulateFrame(dt);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        platformator_test::work.worldPositionDirtyVisits = 0;
+        root->setPosition({1, 0});
+        require(platformator_test::work.worldPositionDirtyVisits == depth + 1,
+                "The first move dirties the entire hierarchy");
+        constexpr int moves = 32;
+        for (int i = 2; i <= moves + 1; ++i) {
+            root->setPosition({static_cast<float>(i), 0});
+        }
+        require(platformator_test::work.worldPositionDirtyVisits == depth + 1 + moves,
+                "Repeated moves only visit the already-dirty root");
+        require(root->getX() == moves + 1 && leaf->getX() == depth + moves + 1,
+                "Root and deep descendant reads reflect the latest edit before synchronization");
+    });
+}
+
+void earlyReadPreservesCommitNotifications() {
+    RuntimeOptions options;
+    options.windowSettings.width = 160;
+    options.windowSettings.height = 120;
+    platformator::Runtime runtime(options);
+    runtime.createGameObject()->addComponent<Camera>(160.f, 120.f);
+    auto* parent = runtime.createGameObject();
+    auto* child = runtime.createGameObject()
+                      ->setPosition({20, 20})
+                      ->addComponent<BoxCollider>(8, 8)
+                      ->addComponent<Sprite>(runtime.loadTexture("assets/wall.png"), 8.f, 8.f);
+    parent->addChild(child);
+    auto* collider = child->getComponent<BoxCollider>();
+    runtime.simulateAndRenderFrame(dt);
+    platformator_test::work.renderSubmittedSprites = 0;
+    runtime.simulateAndRenderFrame(dt);
+    require(platformator_test::work.renderSubmittedSprites == 1,
+            "The sprite starts in the cached visible selection");
+
+    platformator_test::work.renderSubmittedSprites = 0;
+    runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) {
+        parent->setPosition({500, 0});
+        require(child->getPosition() == Eigen::Vector2f(520, 20) &&
+                    collider->getCachedWorldPosition() == Eigen::Vector2f(20, 20),
+                "An immediate child read precedes collider publication");
+    });
+    require(collider->getCachedWorldPosition() == Eigen::Vector2f(520, 20) &&
+                platformator_test::work.renderSubmittedSprites == 0,
+            "Commit updates the collider and invalidates the cached sprite selection after a read");
 }
 
 void validateDescendantPositions() {
@@ -135,7 +205,7 @@ void validateDescendantPositions() {
             "Later synchronization must preserve the last valid hierarchy");
     root->setPosition({maximum - 4 * halfUlp, 0});
     require(sibling->getX() == root->getX() && child->getX() == maximum - 3 * halfUlp,
-            "A valid edit after partial staging must use only the new descendant positions");
+            "A valid edit after rejection must use only the new descendant positions");
 }
 
 void hierarchyReadsUsePublishedAdditionOrder() {
@@ -161,9 +231,11 @@ int main() {
     try {
         parentMotion(false);
         parentMotion(true);
-        integratedHierarchy(1);
-        integratedHierarchy(6);
+        require(integratedHierarchy(1) == integratedHierarchy(6),
+                "Hierarchy integration is identical with one and six workers");
         immediateHierarchy();
+        coalescedHierarchyMoves();
+        earlyReadPreservesCommitNotifications();
         validateDescendantPositions();
         hierarchyReadsUsePublishedAdditionOrder();
         std::cout << "[PASS] hierarchy transforms\n";

@@ -1,6 +1,7 @@
 #include "platformator/gameobject.h"
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -54,7 +55,15 @@ float GameObject::getRotationInDegrees() const {
 
 Eigen::Vector2f GameObject::getPosition() const {
     PLATFORMATOR_WORK_ADD(positionReadVisits, 1);
-    return immediateWorldPosition;
+    return resolveWorldPosition();
+}
+
+const Eigen::Vector2f& GameObject::resolveWorldPosition() const noexcept {
+    if (worldDirty) {
+        worldPosition = parent ? (parent->resolveWorldPosition() + position).eval() : position;
+        worldDirty = false;
+    }
+    return worldPosition;
 }
 
 float GameObject::getX() const {
@@ -124,20 +133,41 @@ GameObject* GameObject::setLocalPosition(const Eigen::Vector2f& localPosition) {
     return applyLocalPosition(localPosition);
 }
 
-void GameObject::stageChildPositions(
-    const GameObject& node, const Eigen::Vector2f& world,
-    std::vector<std::pair<GameObject*, Eigen::Vector2f>>& descendants) {
-    for (GameObject* child : node.children) {
-        const Eigen::Vector2f nextChild = child->position + world;
-        platformator_detail::finite(nextChild, "position");
-        descendants.emplace_back(child, nextChild);
+void GameObject::markWorldPositionDirty() noexcept {
+    PLATFORMATOR_WORK_ADD(worldPositionDirtyVisits, 1);
+    if (worldDirty) {
+        return;
+    }
+    worldDirty = true;
+    for (auto* child : children) {
+        child->markWorldPositionDirty();
     }
 }
 
-void GameObject::publishWorldPosition(const Eigen::Vector2f& world, bool staged) noexcept {
-    immediateWorldPosition = world;
-    if (staged) {
-        worldPosition = world;
+void GameObject::noteLargeLocalPosition() noexcept {
+    // Under round-to-nearest, an offset below half an ULP at float max cannot overflow
+    // when added to a finite parent position. Keep the ancestor flags set after removals
+    // so removals need no rescans.
+    constexpr float largeOffset =
+        std::numeric_limits<float>::max() * (std::numeric_limits<float>::epsilon() / 4.0f);
+    if (parent == nullptr ||
+        (!hasLargeDescendantPosition && position.cwiseAbs().maxCoeff() < largeOffset)) {
+        return;
+    }
+    for (auto* ancestor = parent; ancestor && !ancestor->hasLargeDescendantPosition;
+         ancestor = ancestor->parent) {
+        ancestor->hasLargeDescendantPosition = true;
+    }
+}
+
+void GameObject::validateDescendantWorldPositions(const Eigen::Vector2f& nextWorld) const {
+    if (!hasLargeDescendantPosition) {
+        return;
+    }
+    for (const auto* child : children) {
+        const Eigen::Vector2f nextChild = nextWorld + child->position;
+        platformator_detail::finite(nextChild, "position");
+        child->validateDescendantWorldPositions(nextChild);
     }
 }
 
@@ -146,33 +176,14 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
         return this;
     }
     const Eigen::Vector2f nextWorld =
-        parent ? (localPosition + parent->immediateWorldPosition).eval() : localPosition;
+        parent ? (parent->resolveWorldPosition() + localPosition).eval() : localPosition;
     platformator_detail::finite(nextWorld, "position");
-
-    const bool staged = !getIsRegisteredInGameManager();
-    using DescendantPositions = std::vector<std::pair<GameObject*, Eigen::Vector2f>>;
-    static thread_local DescendantPositions descendants;
-    struct ClearOnExit {
-        DescendantPositions& positions;
-        ~ClearOnExit() { positions.clear(); }
-    } clearOnExit{descendants};
-    if (!children.empty()) {
-        // Use each parent's prospective position to validate and stage its children before
-        // publishing.
-        stageChildPositions(*this, nextWorld, descendants);
-        for (size_t i = 0; i < descendants.size(); ++i) {
-            const auto [node, world] = descendants[i];
-            stageChildPositions(*node, world, descendants);
-        }
-    }
+    validateDescendantWorldPositions(nextWorld);
 
     queueTransform();
     position = localPosition;
-    publishWorldPosition(nextWorld, staged);
-    for (const auto& [node, world] : descendants) {
-        node->publishWorldPosition(world, staged);
-    }
-    PLATFORMATOR_WORK_ADD(immediatePositionRefreshVisits, 1 + descendants.size());
+    noteLargeLocalPosition();
+    markWorldPositionDirty();
     if (auto* body = getComponent<Rigidbody>()) {
         body->wakeUp();
     }
@@ -358,15 +369,21 @@ void GameObject::addChild(GameObject* child) {
     if (child->parent == this) {
         return;
     }
-    const auto world = child->getPosition().eval();
-    const auto newLocal = (world - getPosition()).eval();
+    const auto world = child->getPosition();
+    const auto parentWorld = getPosition();
+    const auto newLocal = (world - parentWorld).eval();
     platformator_detail::finite(newLocal, "position");
-    child->detachFromParent();
+    const auto nextWorld = (parentWorld + newLocal).eval();
+    platformator_detail::finite(nextWorld, "position");
+    child->validateDescendantWorldPositions(nextWorld);
+    child->queueTransform();
     children.push_back(child);
+    child->detachFromParent();
     child->parentIndex = children.size() - 1;
     child->parent = this;
     child->position = newLocal;
-    child->queueTransform();
+    child->noteLargeLocalPosition();
+    child->markWorldPositionDirty();
 }
 
 bool GameObject::removeChild(GameObject* child) {
@@ -378,8 +395,9 @@ bool GameObject::removeChild(GameObject* child) {
     if (child->parent != this) {
         return false;
     }
-    child->detachFromParent();
     child->queueTransform();
+    child->detachFromParent();
+    child->markWorldPositionDirty();
     return true;
 }
 

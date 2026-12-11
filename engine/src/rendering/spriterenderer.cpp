@@ -407,8 +407,7 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
             return true;
         }
 
-        const SDL_FRect dst =
-            camera.prepareSpriteDestination(sprite, view, Camera::PositionSource::Synchronized);
+        const SDL_FRect dst = camera.prepareSpriteDestination(sprite, view);
         const float rotation = object->getRotation();
         const float sinRot = object->getSinRotation();
         const float cosRot = object->getCosRotation();

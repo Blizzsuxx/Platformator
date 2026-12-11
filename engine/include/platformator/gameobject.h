@@ -166,9 +166,7 @@ class GameObject : public BaseObject {
     GameObject* parent;
     size_t parentIndex = SIZE_MAX;
     Eigen::Vector2f position;
-    // Immediate public position; worldPosition remains the last synchronized snapshot.
-    Eigen::Vector2f immediateWorldPosition = Eigen::Vector2f::Zero();
-    Eigen::Vector2f worldPosition = Eigen::Vector2f::Zero();
+    mutable Eigen::Vector2f worldPosition = Eigen::Vector2f::Zero();
     size_t transformQueueIndex = SIZE_MAX;
     uint64_t transformStamp = 0;
     Eigen::Vector2f scale;
@@ -179,12 +177,14 @@ class GameObject : public BaseObject {
     std::vector<GameObject*> children;
     size_t gameManagerIteratorIndex;
     bool active;
+    mutable bool worldDirty = false;
+    bool hasLargeDescendantPosition = false;
 
     void validateMutation() const;
-    static void stageChildPositions(
-        const GameObject& node, const Eigen::Vector2f& world,
-        std::vector<std::pair<GameObject*, Eigen::Vector2f>>& descendants);
-    void publishWorldPosition(const Eigen::Vector2f& world, bool staged) noexcept;
+    const Eigen::Vector2f& resolveWorldPosition() const noexcept;
+    void markWorldPositionDirty() noexcept;
+    void noteLargeLocalPosition() noexcept;
+    void validateDescendantWorldPositions(const Eigen::Vector2f& nextWorld) const;
     GameObject* applyLocalPosition(const Eigen::Vector2f& localPosition);
     void detachFromParent();
     void updateCollider();

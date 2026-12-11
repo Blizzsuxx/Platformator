@@ -6,6 +6,8 @@
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
+#include "core/gamemanager.h"
+#include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
@@ -353,12 +355,16 @@ void PhysicsManager::solveIslands(const SoftStepParams& params, size_t totalCont
 // ============================================================================
 
 void PhysicsManager::resolveKinematicPairs() {
+    if (kinematicSolverPairs.empty()) {
+        return;
+    }
     for (ColliderPair* pair : kinematicSolverPairs) {
         SolverContactPair contact;
         if (extractSolverContactPair(pair, contact)) {
             resolveKinematicCollision(contact.collision, contact.refBody, contact.incBody);
         }
     }
+    platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
 }
 
 void PhysicsManager::resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,

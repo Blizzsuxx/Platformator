@@ -40,11 +40,6 @@ Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& 
 // Broad-Phase & Narrow-Phase Pipeline
 // ============================================================================
 
-void PhysicsManager::checkForCollisions() {
-    broadPhase();
-    narrowPhase();
-}
-
 void PhysicsManager::broadPhase() {
     PLATFORMATOR_BENCH_SCOPE(BroadPhase);
 

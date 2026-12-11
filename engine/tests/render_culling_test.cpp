@@ -472,7 +472,7 @@ StaticModeCapture captureStaticMode(const char* mode, bool enableCulling, size_t
     return result;
 }
 
-std::vector<FrameResult> capturePublishedWorldPositionSequence(const char* mode) {
+std::vector<FrameResult> captureLazyWorldPositionSequence(const char* mode) {
     (void)mode;
     test_support::headlessEnvironment();
     RenderCullingFixture fixture(OUTPUT_WIDTH, OUTPUT_HEIGHT, 320.0f, 240.0f, true);
@@ -485,9 +485,7 @@ std::vector<FrameResult> capturePublishedWorldPositionSequence(const char* mode)
     frames.reserve(3);
     frames.push_back(captureFixtureFrame(fixture));
 
-    // The renderer sees the last synchronized worldPosition until the normal
-    // transform boundary publishes the queued parent movement. Geometry edits
-    // force cached paths to refresh during this render-only interval.
+    // Force a visibility refresh before the normal transform commit.
     parent->setPosition({900.0f, 0.0f});
     fixture.record(0).sprite->setWidth(62.0f);
     fixture.record(0).object->setRotation(0.47f);
@@ -498,18 +496,18 @@ std::vector<FrameResult> capturePublishedWorldPositionSequence(const char* mode)
     return frames;
 }
 
-void checkPublishedWorldPositionBounds() {
-    const auto defaultRun = capturePublishedWorldPositionSequence(nullptr);
-    const auto cached = capturePublishedWorldPositionSequence("cached-linear");
+void checkLazyWorldPositionBounds() {
+    const auto defaultRun = captureLazyWorldPositionSequence(nullptr);
+    const auto cached = captureLazyWorldPositionSequence("cached-linear");
     test_support::require(
         defaultRun.size() == 3 && cached.size() == defaultRun.size(),
-        "Published-position regression must capture initial, render-only, and synchronized frames");
-    test_support::require(defaultRun[1].submissions == std::vector<SpriteIdentity>{{0, 0}} &&
+        "World position regression must capture initial, render-only, and synchronized frames");
+    test_support::require(defaultRun[0].submissions == std::vector<SpriteIdentity>{{0, 0}} &&
+                              defaultRun[1].submissions.empty() &&
                               defaultRun[2].submissions.empty(),
-                          "The parent move must remain at the prior published position until "
-                          "transform synchronization");
+                          "Visibility must use the parent move before and after synchronization");
     for (size_t frame = 0; frame < defaultRun.size(); ++frame) {
-        compareFixtureFrames("published world position cached frame " + std::to_string(frame),
+        compareFixtureFrames("lazy world position cached frame " + std::to_string(frame),
                              defaultRun[frame], cached[frame]);
     }
 }
@@ -1282,7 +1280,7 @@ void checkPublicOption() {
 }
 
 void run() {
-    checkPublishedWorldPositionBounds();
+    checkLazyWorldPositionBounds();
     checkDistantTexturelessFallback();
     checkStationaryVisibilityReuse();
     checkScenario("all-visible",

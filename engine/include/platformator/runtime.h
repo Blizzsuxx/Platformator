@@ -102,13 +102,12 @@ class Runtime {
     // --- Physics queries ---------------------------------------------------
     // Queries the last published Grid, AABB, and collider geometry (raycast
     // itself is read-only and does not flush pending edits).
-    // Each simulation step performs one broad-phase Grid flush + narrow phase
-    // right after body solving/integration, so CollisionDispatch, Update,
-    // LateUpdate, afterSimulationStep, and owner-thread callers after
-    // simulateFrame* / simulateAndRenderFrame* all observe fresh post-solve
-    // geometry (including FixedUpdate edits). New or moved colliders written
-    // in Update/LateUpdate publish on the next step's single broad-phase pass;
-    // retired/deactivated colliders are unbound immediately at step cleanup.
+    // Each simulation step publishes geometry after solving and integration, so
+    // CollisionDispatch, Update, LateUpdate, afterSimulationStep, and owner-thread
+    // callers after simulateFrame* / simulateAndRenderFrame* see fresh post-solve
+    // geometry. Pending edits can also publish before solving to refresh solver contacts.
+    // New or moved colliders written in Update/LateUpdate publish on the next step.
+    // Retired or deactivated colliders are unbound immediately at step cleanup.
     // Idle scene loads and idle structural mutations publish immediately.
     // Thread-safe for concurrent read-only queries on a stable scene while no mutations occur.
     std::optional<RaycastHit> raycast(const Eigen::Vector2f& origin,

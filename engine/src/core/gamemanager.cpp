@@ -94,6 +94,7 @@ void GameManager::destroyGameObject(GameObject* gameObject) {
 
 void GameManager::registerGameObjectSubtree(std::span<GameObject* const> subtree) {
     for (GameObject* obj : subtree) {
+        obj->resolveWorldPosition();
         registerGameObject(*obj);
         for (Component* component : obj->components) {
             if (component != nullptr) {
@@ -221,7 +222,6 @@ void GameManager::runPhysicsStep(double timeDelta) {
         reconcilePhysicsBeforeStep();
         physicsManager->prepareForSolve();
         physicsManager->advanceBodies(timeDelta);
-        synchronizeTransforms();
         physicsManager->checkForCollisions();
         physicsManager->finishStep(timeDelta);
     });

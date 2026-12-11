@@ -714,10 +714,14 @@ void testDirectCameraUsesImmediatePositions() {
         runtime.createGameObject()->addComponent<Camera>(160.f, 120.f)->getComponent<Camera>();
     auto* object = runtime.createGameObject()->setPosition({24, 48})->addComponent<Sprite>(
         runtime.loadTexture("assets/textures/red.bmp"), 16.f, 16.f);
+    auto* spriteParent = runtime.createGameObject();
+    auto* cameraParent = runtime.createGameObject();
+    spriteParent->addChild(object);
+    cameraParent->addChild(camera->getGameObject());
     runtime.simulateFrame(dt);
 
-    object->setPosition({96, 48});
-    camera->setCamera({32, 0, 160, 120});
+    spriteParent->setPosition({72, 0});
+    cameraParent->setPosition({32, 0});
 
     auto* renderer = runtime.getRenderer();
     require(SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255) && SDL_RenderClear(renderer),
@@ -725,7 +729,7 @@ void testDirectCameraUsesImmediatePositions() {
     platformator_test::work.positionReadVisits = 0;
     camera->render(object->getComponent<Sprite>(), renderer, 160, 120);
     require(platformator_test::work.positionReadVisits == 0,
-            "Direct camera rendering must use cached immediate positions");
+            "Direct camera rendering must resolve positions without public position reads");
 
     const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
         SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);

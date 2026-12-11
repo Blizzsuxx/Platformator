@@ -19,17 +19,16 @@ void GameManager::queueTransform(GameObject* object) {
 }
 
 void GameManager::synchronizeNode(GameObject* node) {
-    const Eigen::Vector2f nextPosition =
+    assert(node->parent == nullptr || !node->parent->worldDirty);
+    node->worldPosition =
         node->parent ? (node->parent->worldPosition + node->position).eval() : node->position;
-    if (node->worldPosition != nextPosition) {
-        node->updateCollider();
-        if (auto* body = node->getComponent<Rigidbody>()) {
-            body->wakeUp();
-        }
-        invalidateSpriteVisibility(*node);
-        node->worldPosition = nextPosition;
+    node->worldDirty = false;
+    // The transform queue owns these notifications even if a read has already resolved the cache.
+    node->updateCollider();
+    if (auto* body = node->getComponent<Rigidbody>()) {
+        body->wakeUp();
     }
-    node->immediateWorldPosition = nextPosition;
+    invalidateSpriteVisibility(*node);
     PLATFORMATOR_WORK_ADD(transformVisits, 1);
 }
 

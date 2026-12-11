@@ -82,7 +82,7 @@ uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody* body, bool isDynamic
         if (translated) {
             worldChanged = object->worldPosition != object->position;
             object->worldPosition = object->position;
-            object->immediateWorldPosition = object->position;
+            object->worldDirty = false;
         }
         const uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
         if (worldChanged || rotated) {
@@ -120,14 +120,13 @@ void PhysicsManager::finishMovedBody(Rigidbody* body, uint8_t flags, Collider* f
         }
         return;
     }
-    const bool handledBySubtreeSync =
-        translated && object->parent == nullptr && object->position != object->worldPosition;
-    if (rotated && !handledBySubtreeSync) {
-        object->updateCollider();
-    }
     if (translated) {
-        // The manager synchronizes this batch before any callbacks or reads.
+        // Mark hierarchies after workers join so moving ancestors and descendants stay disjoint.
+        object->noteLargeLocalPosition();
+        object->markWorldPositionDirty();
         manager.queueTransform(object);
+    } else if (rotated) {
+        object->updateCollider();
     }
 }
 
@@ -256,12 +255,21 @@ void PhysicsManager::flushRetiredColliders() {
     reconcileChangedBodies();
 }
 
+void PhysicsManager::checkForCollisions() {
+    platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
+    broadPhase();
+    narrowPhase();
+}
+
 void PhysicsManager::prepareForSolve() {
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
-    if (!grid.getPendingNarrowPhasePairs()->empty() &&
-        (!manager.dirtyTransforms.empty() || grid.hasPendingOperations())) {
-        // Idle setup added overlapping colliders and then moved them before the first step.
-        manager.synchronizeTransforms();
+    const bool hadDirtyTransforms = !manager.dirtyTransforms.empty();
+    manager.synchronizeTransforms();
+    const bool hasPendingPairs = !grid.getPendingNarrowPhasePairs()->empty();
+    const bool hasSolverContacts = !activeIslandIds.empty() || !kinematicSolverPairs.empty();
+    if ((hasPendingPairs && hadDirtyTransforms) ||
+        (grid.hasPendingOperations() && (hasPendingPairs || hasSolverContacts))) {
+        // Keep existing contacts consistent with the world positions used by the solver.
         checkForCollisions();
         advanceEventStage();
         return;

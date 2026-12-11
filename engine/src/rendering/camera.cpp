@@ -49,19 +49,15 @@ void Camera::render(Sprite* sprite, SDL_Renderer* renderer, int outputWidth, int
     if (sprite == nullptr || renderer == nullptr || sprite->getGameObject() == nullptr) {
         return;
     }
-    const auto view = prepareRenderView(outputWidth, outputHeight, false, PositionSource::Immediate);
+    const auto view = prepareRenderView(outputWidth, outputHeight, false);
     renderWithView(sprite, renderer, view);
 }
 
 platformator_detail::SpriteRenderView Camera::prepareRenderView(int outputWidth, int outputHeight,
-                                                                bool cullingEligible,
-                                                                PositionSource source) const {
+                                                                bool cullingEligible) const {
     const GameObject* owner = getGameObject();
-    Eigen::Vector2f cameraPosition = Eigen::Vector2f::Zero();
-    if (owner != nullptr) {
-        cameraPosition = source == PositionSource::Immediate ? owner->immediateWorldPosition
-                                                              : owner->worldPosition;
-    }
+    const Eigen::Vector2f cameraPosition =
+        owner ? owner->resolveWorldPosition() : Eigen::Vector2f::Zero();
     const float scaleX = getScaleX(outputWidth);
     const float scaleY = getScaleY(outputHeight);
     platformator_detail::SpriteRenderView view{
@@ -79,7 +75,7 @@ void Camera::renderWithView(Sprite* sprite, SDL_Renderer* renderer,
     if (sprite == nullptr || renderer == nullptr || sprite->getGameObject() == nullptr) {
         return;
     }
-    const SDL_FRect renderQuad = prepareSpriteDestination(sprite, view, PositionSource::Immediate);
+    const SDL_FRect renderQuad = prepareSpriteDestination(sprite, view);
     const float angleDegrees = sprite->getGameObject()->getRotationInDegrees();
 
     PLATFORMATOR_RENDER_SUBMISSION(sprite);
@@ -89,13 +85,10 @@ void Camera::renderWithView(Sprite* sprite, SDL_Renderer* renderer,
 }
 
 SDL_FRect Camera::prepareSpriteDestination(
-    Sprite* sprite, const platformator_detail::SpriteRenderView& view, PositionSource source) const {
+    Sprite* sprite, const platformator_detail::SpriteRenderView& view) const {
     const float renderW = sprite->getWidth();
     const float renderH = sprite->getHeight();
-    const auto* object = sprite->getGameObject();
-    const auto& spritePosition = source == PositionSource::Immediate
-                                     ? object->immediateWorldPosition
-                                     : object->worldPosition;
+    const auto& spritePosition = sprite->getGameObject()->resolveWorldPosition();
     return platformator_detail::makeSpriteRenderDestination(spritePosition.x(), spritePosition.y(),
                                                             renderW, renderH, view);
 }

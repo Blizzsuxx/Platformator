@@ -172,6 +172,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid) {
         nextFileId = prepared->nextFileId;
         for (size_t i = 0; i < gameObjects.size(); ++i) {
             auto* object = gameObjects[i];
+            object->resolveWorldPosition();
             registry.publish(*object);
             object->setGameManagerIteratorIndex(i);
             for (auto* component : object->components) {

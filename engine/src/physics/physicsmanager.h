@@ -140,7 +140,9 @@ class PhysicsManager {
     static bool hasParallelPhysicsWorkers() noexcept;
 
     static const Eigen::Vector2f& bodyWorldPosition(const Rigidbody* rb) noexcept {
-        return rb->getGameObject()->worldPosition;
+        const auto* object = rb->getGameObject();
+        assert(!object->worldDirty);
+        return object->worldPosition;
     }
 
    private:

@@ -107,10 +107,8 @@ bool PhysicsManager::prepareSolverConstraint(const SolverPreStepJob& job,
     const float invInertiaA = bA.inverseMomentOfInertia;
     const float invInertiaB = bB.inverseMomentOfInertia;
 
-    const Eigen::Vector2f positionA =
-        activeA ? rbA->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
-    const Eigen::Vector2f positionB =
-        activeB ? rbB->getGameObject()->worldPosition : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f positionA = activeA ? bodyWorldPosition(rbA) : Eigen::Vector2f::Zero();
+    const Eigen::Vector2f positionB = activeB ? bodyWorldPosition(rbB) : Eigen::Vector2f::Zero();
 
     const Eigen::Vector2f& normal = collision->getNormal();
     const float nX = normal.x();

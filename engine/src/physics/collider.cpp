@@ -135,6 +135,7 @@ GridCellRange Collider::prepareSyncFromCache(float cellSize) {
     if (object == nullptr) {
         return gridCellRange;
     }
+    assert(!object->worldDirty);
     const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition);
     if (!nextCachedPos.allFinite()) {
         throw std::out_of_range("Collider world position must be finite");

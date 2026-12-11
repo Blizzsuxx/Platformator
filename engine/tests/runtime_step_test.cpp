@@ -19,7 +19,7 @@
 #include "buildconfig.h"
 #include "core/runtimeaccess.h"
 #include "core/simulationclock.h"
-#include "rendering/debugdraw.h"
+#include "rendering/sdlwindow.h"
 #include "runtime_work_probe.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenecomponentio.h"
@@ -164,8 +164,9 @@ void debugOverlayKeepsSegmentsSeparate() {
         static_cast<decltype(image)*>(context)->reset(SDL_RenderReadPixels(renderer, nullptr));
     };
     platformator_test::ScopedRenderObservation scope(observation);
+    auto& debugDraw = platformator_detail::RuntimeAccess::window()->getDebugDraw();
     require(runtime.simulateAndRenderFrameWithCustomCallback(
-                dt, [&](double) { DebugDraw::getInstance().addCollisionDebugObject(contact); }) &&
+                dt, [&](double) { debugDraw.addCollisionDebugObject(contact); }) &&
                 image,
             "Debug overlay frame must be readable");
 

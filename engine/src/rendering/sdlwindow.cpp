@@ -18,7 +18,6 @@ SDLWindow::SDLWindow(const WindowSettings& windowSettings, const DebugSettings& 
       renderer(nullptr),
       audioManager(nullptr),
       mainCamera(nullptr),
-      debugDraw(DebugDraw::getInstance()),
       windowSettings(windowSettings),
       renderWidth(windowSettings.width),
       renderHeight(windowSettings.height),

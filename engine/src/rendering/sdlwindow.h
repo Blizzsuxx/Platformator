@@ -129,6 +129,9 @@ class SDLWindow {
     bool isEditorSessionPaused() const noexcept;
     void setEditorSessionFrameCapture(std::function<void(SDL_Renderer*, int, int)> callback);
     void clearDebugObjects();
+    DebugDraw& getDebugDraw() noexcept {
+        return debugDraw;
+    }
     Camera* getMainCamera() const;
 
    private:
@@ -141,7 +144,7 @@ class SDLWindow {
     SDL_Renderer* renderer;
     AudioManager* audioManager = nullptr;
     Camera* mainCamera;
-    DebugDraw& debugDraw;
+    DebugDraw debugDraw;
     WindowSettings windowSettings;
     int renderWidth;
     int renderHeight;

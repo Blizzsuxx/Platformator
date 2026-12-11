@@ -23,11 +23,8 @@ struct SpriteRenderView;
 
 class DebugDraw {
    public:
-    static DebugDraw& getInstance() {
-        static DebugDraw instance;
-        return instance;
-    }
-
+    DebugDraw() = default;
+    ~DebugDraw() = default;
     DebugDraw(const DebugDraw&) = delete;
     DebugDraw& operator=(const DebugDraw&) = delete;
 
@@ -44,9 +41,6 @@ class DebugDraw {
     void toggleShowFps();
 
    private:
-    DebugDraw() = default;
-    ~DebugDraw() = default;
-
     void render(SDL_Renderer* renderer, const platformator_detail::SpriteRenderView& view);
 
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW

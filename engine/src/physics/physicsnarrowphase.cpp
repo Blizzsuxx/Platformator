@@ -6,11 +6,12 @@
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
+#include "core/gamemanager.h"
+#include "core/runtimeaccess.h"
 #include "physics/physicsgeometry.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
-#include "rendering/debugdraw.h"
 
 Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& pair,
                                                             uint8_t changedEndpoints) {
@@ -97,17 +98,22 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadCont
 
 void PhysicsManager::emitNarrowPhaseDebugDraw() const {
 #if PLATFORMATOR_ENABLE_DEBUG_DRAW
+    auto* window = platformator_detail::RuntimeAccess::gameManager().getWindow();
+    if (window == nullptr) {
+        return;
+    }
+    auto& debugDraw = window->getDebugDraw();
     for (int32_t islandId : activeIslandIds) {
         for (const ColliderPair* pair :
              scratch->persistentIslands[static_cast<size_t>(islandId)].contacts) {
             if (auto* collision = pair->getCollision()) {
-                DebugDraw::getInstance().addCollisionDebugObject(*collision);
+                debugDraw.addCollisionDebugObject(*collision);
             }
         }
     }
     for (const ColliderPair* pair : kinematicSolverPairs) {
         if (auto* collision = pair->getCollision()) {
-            DebugDraw::getInstance().addCollisionDebugObject(*collision);
+            debugDraw.addCollisionDebugObject(*collision);
         }
     }
 #endif

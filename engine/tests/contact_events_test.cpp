@@ -237,7 +237,7 @@ void eventsRecordedDuringDispatch() {
     }
 }
 
-void sleepAcrossSleepingIslandBody() {
+void movingBodyKeepsIslandAwakeAcrossSleeper() {
     platformator::Runtime runtime(physicsOnly());
     const auto makeBody = [&](float x) {
         return runtime.createGameObject()
@@ -261,8 +261,8 @@ void sleepAcrossSleepingIslandBody() {
         [&](const ColliderPair* pair) { solverPairs += pair->isInSolver(); });
     require(solverPairs == 2, "The sleeping middle body must connect both solver contacts");
     physics->finishStep(dt);
-    require(quiet->getIsSleeping() && sleeping->getIsSleeping(),
-            "A quiet component separated by a sleeping body must be able to fall asleep");
+    require(!quiet->getIsSleeping() && quiet->getSleepTimer() == 0.0 && sleeping->getIsSleeping(),
+            "Motion resets the whole island's quiet time across an already sleeping body");
     require(!moving->getIsSleeping() && moving->getSleepTimer() == 0.0,
             "The moving component must stay awake and reset its timer");
 }
@@ -677,7 +677,7 @@ int main(int argc, char** argv) {
         if (argc < 2 || std::string(argv[1]) != "--transitions-only") {
             mixedTransitionOrder();
             eventsRecordedDuringDispatch();
-            sleepAcrossSleepingIslandBody();
+            movingBodyKeepsIslandAwakeAcrossSleeper();
             quiet();
             lateScript();
             retirementDuringEnter();

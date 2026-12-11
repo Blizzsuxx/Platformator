@@ -148,19 +148,16 @@ void PhysicsManager::narrowPhase() {
     const size_t pairCount = pendingPairs.size();
     const bool noPendingBodyChanges = pendingBodyChanges.empty();
 
-    if (pairCount < NARROW_PHASE_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
-        processNarrowPhaseRange(pendingPairs, 0, pairCount, noPendingBodyChanges,
-                                [this](ColliderPair* pair, bool hadContact, Rigidbody* sleeper) {
-                                    applyNarrowPhaseTransition(pair, hadContact, sleeper);
-                                });
-    } else {
-        auto& narrowScratch = scratch->narrow;
-        const size_t chunkCount = std::min<size_t>(32, (pairCount + 63) / 64);
-        if (narrowScratch.transitionChunks.size() < chunkCount) {
-            narrowScratch.transitionChunks.resize(chunkCount);
+    if (pairCount != 0) {
+        const bool runParallel =
+            pairCount >= NARROW_PHASE_PARALLEL_THRESHOLD && hasParallelPhysicsWorkers();
+        const size_t chunkCount = runParallel ? std::min<size_t>(32, (pairCount + 63) / 64) : 1;
+        auto& transitionChunks = scratch->narrow.transitionChunks;
+        if (transitionChunks.size() < chunkCount) {
+            transitionChunks.resize(chunkCount);
         }
-        platformator_detail::parallelForIndexIsolated(size_t(0), chunkCount, [&](size_t chunkIdx) {
-            auto& transitions = narrowScratch.transitionChunks[chunkIdx];
+        const auto collectTransitions = [&](size_t chunkIdx) {
+            auto& transitions = transitionChunks[chunkIdx];
             transitions.clear();
             const auto [start, end] =
                 platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
@@ -170,10 +167,17 @@ void PhysicsManager::narrowPhase() {
                     transitions.push_back(
                         platformator_detail::NarrowPhaseTransition{pair, sleeper, hadContact});
                 });
-        });
+        };
+        // Collect geometry changes before any transition wakes a body, at every worker count.
+        if (runParallel) {
+            platformator_detail::parallelForIndexIsolated(size_t(0), chunkCount,
+                                                          collectTransitions);
+        } else {
+            collectTransitions(0);
+        }
 
         for (size_t c = 0; c < chunkCount; ++c) {
-            for (const auto& entry : narrowScratch.transitionChunks[c]) {
+            for (const auto& entry : transitionChunks[c]) {
                 applyNarrowPhaseTransition(entry.pair, entry.hadContact, entry.sleeper);
             }
         }
@@ -182,7 +186,7 @@ void PhysicsManager::narrowPhase() {
     PLATFORMATOR_WORK_ADD(geometryPairs, pairCount);
     PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
 
-    flushSupportDeltas();
+    reconcileChangedBodies();
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     PLATFORMATOR_BENCH_SET_COUNTER(PendingNarrowPhasePairCount, pairCount);

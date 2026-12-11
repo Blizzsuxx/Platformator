@@ -113,6 +113,7 @@ class ColliderPair {
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
     bool isActiveContact = false;
+    bool hasDynamicResponse = false;
     uint8_t geometryChangedMask = 0;
 
     // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).

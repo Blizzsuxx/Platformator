@@ -257,7 +257,6 @@ Rigidbody* Rigidbody::setGravity(const bool gravity) {
     }
     this->gravity = gravity;
     wakeUp();
-    queueParticipationChange();
     return this;
 }
 
@@ -334,8 +333,7 @@ Rigidbody* Rigidbody::setIsSleeping(bool sleeping) {
 }
 
 void Rigidbody::queueParticipationChange() {
-    // Setters affecting active/sleep lists coalesce here. Awake dynamic solver impulses need no
-    // refresh.
+    // Setters affecting active lists coalesce here. Awake dynamic solver impulses need no refresh.
     if (getIsRegisteredInPhysicsManager()) {
         platformator_detail::RuntimeAccess::physicsManager()->queueBodyParticipationChange(this);
     }

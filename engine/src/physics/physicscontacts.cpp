@@ -1,7 +1,6 @@
 #include <cassert>
 
 #include "benchmark/workprobe.h"
-#include "core/membership.h"
 #include "physics/physicsmanager.h"
 
 bool PhysicsManager::isLiveContact(const ColliderPair* pair) noexcept {
@@ -11,31 +10,10 @@ bool PhysicsManager::isLiveContact(const ColliderPair* pair) noexcept {
            b->getIsRegisteredInPhysicsManager();
 }
 
-void PhysicsManager::queueSupportDelta(Rigidbody* body, int delta) {
-    assert(delta != 0);
-    if (body->supportDeltaIndex == Rigidbody::INVALID_INDEX) {
-        body->supportDeltaIndex = static_cast<uint32_t>(supportDeltaBodies.size());
-        supportDeltaBodies.push_back(body);
-    }
-    body->supportDelta += delta;
-}
-
-void PhysicsManager::cancelSupportDelta(Rigidbody* body) noexcept {
-    membership(supportDeltaBodies, body, &Rigidbody::supportDeltaIndex, false);
-    body->supportDelta = 0;
-    body->supportContactCount = 0;
-}
-
 void PhysicsManager::reconcilePairSupport(ColliderPair* pair) {
     auto* a = pair->getObjectA()->getAttachedRigidbody();
     auto* b = pair->getObjectB()->getAttachedRigidbody();
-    if (!isActiveSolverBody(a)) {
-        a = nullptr;
-    }
-    if (!isActiveSolverBody(b)) {
-        b = nullptr;
-    }
-    const bool bothActive = a != nullptr && b != nullptr;
+    const bool bothActive = isActiveSolverBody(a) && isActiveSolverBody(b);
     const uint8_t supportMask = bothActive ? pairSupportMask(pair, pair->getCollision()) : 0u;
     reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_A, a,
                              (supportMask & ColliderPair::ENDPOINT_BIT_A) != 0);
@@ -52,11 +30,12 @@ void PhysicsManager::reconcileEndpointSupport(ColliderPair* pair, uint8_t bit,
     if (desired) {
         assert(currentBody != nullptr);
         pair->contributedSupportMask |= bit;
-        queueSupportDelta(currentBody, 1);
+        ++currentBody->supportContactCount;
     } else {
         pair->contributedSupportMask &= static_cast<uint8_t>(~bit);
         if (currentBody != nullptr && currentBody->getIsRegisteredInPhysicsManager()) {
-            queueSupportDelta(currentBody, -1);
+            assert(currentBody->supportContactCount > 0);
+            --currentBody->supportContactCount;
         }
     }
 }
@@ -72,31 +51,6 @@ void PhysicsManager::detachColliderSupport(Collider* collider, Rigidbody* depart
     }
 }
 
-void PhysicsManager::flushSupportDeltas() {
-    if (!supportDeltaBodies.empty()) {
-        // Commit the net change once: losing and gaining support in this batch must not wake at an
-        // interim zero.
-        for (auto* body : supportDeltaBodies) {
-            const auto next = static_cast<int64_t>(body->supportContactCount) + body->supportDelta;
-            assert(next >= 0);
-            const bool lostSupport = body->supportDelta < 0;
-            const bool changedSupport = (body->supportContactCount == 0) != (next == 0);
-            body->supportContactCount = static_cast<uint32_t>(next);
-            body->supportDelta = 0;
-            body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-            if (lostSupport && !body->isRetired()) {
-                body->wakeUp();
-            }
-            if (changedSupport && body->isInAwakeDynamicList()) {
-                membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
-                           body->hasSupportContact() || !body->getGravity());
-            }
-        }
-        supportDeltaBodies.clear();
-    }
-    reconcileChangedBodies();
-}
-
 void PhysicsManager::refreshContactParticipation(ColliderPair* pair, bool live) {
     if (pair->isActiveContact != live) {
         pair->isActiveContact = live;
@@ -107,6 +61,22 @@ void PhysicsManager::refreshContactParticipation(ColliderPair* pair, bool live) 
             --activeContactCount;
         }
     }
+
+    // Sleeping solid contacts may have no solver membership. Remember their response until
+    // pair removal, narrow-phase separation, or a collider response change ends the contact.
+    const bool hasDynamicResponse =
+        live && pair->getCollision()->getResolutionType() == Collision::DYNAMIC;
+    if (pair->hasDynamicResponse && !hasDynamicResponse) {
+        for (const Collider* collider : {pair->getObjectA(), pair->getObjectB()}) {
+            auto* body = collider->getAttachedRigidbody();
+            if (isActiveSolverBody(body) && body->getBodyType() == DYNAMIC &&
+                body->getIsSleeping()) {
+                body->wakeUp();
+            }
+        }
+    }
+    pair->hasDynamicResponse = hasDynamicResponse;
+
     refreshSolverParticipation(pair, live);
 }
 
@@ -151,7 +121,6 @@ void PhysicsManager::refreshSolverPairs(Collider* collider) {
 
 void PhysicsManager::refreshResponse(Collider* collider) {
     if (auto* pairs = grid.getTouchingPairs(collider)) {
-        // Trigger-only edits retain the batched support-loss policy.
         const bool wakeNeighbors =
             collider->hasFlag(ColliderFlags::BODY_RESPONSE_CHANGED) && !collider->getIsTrigger() &&
             isActiveSolverBody(collider->getAttachedRigidbody());

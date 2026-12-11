@@ -220,20 +220,6 @@ struct IslandSolverScratch {
     }
 };
 
-struct SleepScratch {
-    DisjointSet dsu;
-    std::vector<uint8_t> compQuiet;
-    std::vector<double> compTimer;
-    std::vector<Rigidbody*> toSleep;
-
-    void clear() noexcept {
-        dsu.clear();
-        compQuiet.clear();
-        compTimer.clear();
-        toSleep.clear();
-    }
-};
-
 struct IslandColorGraph {
     static constexpr uint8_t MAX_PARALLEL_COLORS = 16;
     static constexpr uint8_t OVERFLOW_COLOR = 16;
@@ -362,8 +348,7 @@ struct PhysicsScratch {
     std::vector<SolverBodyDelta> solverBodyDeltas;
     IslandSolverScratch serialSolver;
     tbb::enumerable_thread_specific<IslandSolverScratch> parallelSolver;
-    SleepScratch serialSleep;
-    tbb::enumerable_thread_specific<SleepScratch> parallelSleep;
+    tbb::enumerable_thread_specific<std::vector<Rigidbody*>> parallelSleep;
     std::vector<Rigidbody*> bodiesToSleep;
     std::vector<Rigidbody*> wakeQueue;
     std::vector<EventSortKey> eventSortKeys;
@@ -380,7 +365,6 @@ struct PhysicsScratch {
         for (auto& local : parallelSolver) {
             local.clear();
         }
-        serialSleep.clear();
         for (auto& local : parallelSleep) {
             local.clear();
         }

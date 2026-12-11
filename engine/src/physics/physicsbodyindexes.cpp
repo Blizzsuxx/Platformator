@@ -42,9 +42,6 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
             membership(*newList, body, &Rigidbody::activeBodyIndex, true);
         }
     }
-    membership(sleepCandidates, body, &Rigidbody::sleepCandidateIndex,
-               awake && (body->hasSupportContact() || !body->getGravity()));
-
     if (activeListChanged || !live || body->getBodyType() != DYNAMIC) {
         if (auto* collider = body->getGameObject()->getComponent<Collider>()) {
             refreshSolverPairs(collider);

@@ -463,6 +463,41 @@ void testLastSupportRemovalWakesBody() {
             "Body must fall after support removal without an external impulse");
 }
 
+void testSleepingOnSteepSlope() {
+    Runtime& runtime = Runtime::current();
+    SceneScope sceneScope(runtime);
+    constexpr float angle = 0.7f;
+    constexpr float separation = 19.98f;
+    auto* slope = createStaticBox(runtime, "Steep Slope", 0, 0, 200, 20)->setRotation(angle);
+    auto* box = createDynamicBox(runtime, "Slope Box", separation * std::sin(angle),
+                                 -separation * std::cos(angle), 20, 20)
+                    ->setRotation(angle);
+    sceneScope.add(slope);
+    sceneScope.add(box);
+    slope->getComponent<Rigidbody>()->setFriction(2.0f);
+    auto* body = box->getComponent<Rigidbody>()->setFriction(2.0f);
+
+    const auto framesToSleep = static_cast<int>(std::ceil(SLEEP_DELAY / kTimeStep));
+    simulateFrames(runtime, framesToSleep - 1);
+    require(body->getGravity() && !body->hasSupportContact() && !body->getIsSleeping(),
+            "A gravity-enabled body on a steep slope must stay awake through the quiet delay");
+    simulateFrames(runtime, framesToSleep);
+    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getActiveContactCount() == 1 && !body->hasSupportContact() &&
+                body->getIsSleeping(),
+            "Friction can hold a body still long enough to sleep without a grounded contact");
+
+    const auto restingPosition = box->getPosition();
+    simulateFrames(runtime, framesToSleep);
+    require(box->getPosition() == restingPosition && body->getIsSleeping(),
+            "An undisturbed body stays asleep on the steep slope");
+
+    slope->getComponent<BoxCollider>()->setIsTrigger(true);
+    runtime.simulateFrame(kTimeStep);
+    require(!body->getIsSleeping() && !body->hasSupportContact(),
+            "Disabling the steep contact wakes the body even without a grounded contact");
+}
+
 void testSleepingStackStaysAsleep() {
     Runtime& gameManager = Runtime::current();
 
@@ -2353,6 +2388,7 @@ int main() {
         {"warm_start_feature_reuse", testWarmStartFeatureReuse},
         {"clip_segment_feature_propagation", testClipSegmentFeaturePropagation},
         {"sleeping_on_support", testSleepingOnSupport},
+        {"sleeping_on_steep_slope", testSleepingOnSteepSlope},
         {"last_support_removal_wakes_body", testLastSupportRemovalWakesBody},
         {"sleeping_stack_stays_asleep", testSleepingStackStaysAsleep},
         {"sleeping_tall_stack_stays_asleep", testSleepingTallStackStaysAsleep},

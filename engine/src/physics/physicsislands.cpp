@@ -18,8 +18,7 @@ bool PhysicsManager::hasWakeMotion(const Rigidbody* other) noexcept {
     }
     return other->getVelocity().squaredNorm() > WAKE_LINEAR_EPSILON_SQUARED ||
            std::abs(other->getAngularVelocity()) > WAKE_ANGULAR_EPSILON ||
-           !other->getForce().isZero(0) || other->getTorque() != 0.0f ||
-           (other->getGravity() && !other->hasSupportContact());
+           !other->getForce().isZero(0) || other->getTorque() != 0.0f;
 }
 
 bool PhysicsManager::hasSleepingBody(const Rigidbody* rbA, const Rigidbody* rbB) noexcept {

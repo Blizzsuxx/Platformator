@@ -43,7 +43,6 @@ struct SolverConstraint;
 struct BodyPrepCache;
 struct SolverPreStepJob;
 struct IslandSolverScratch;
-struct SleepScratch;
 struct IslandColorGraph;
 struct PersistentIsland;
 struct PhysicsScratch;
@@ -154,7 +153,6 @@ class PhysicsManager {
     using BodyPrepCache = platformator_detail::BodyPrepCache;
     using SolverPreStepJob = platformator_detail::SolverPreStepJob;
     using IslandSolverScratch = platformator_detail::IslandSolverScratch;
-    using SleepScratch = platformator_detail::SleepScratch;
     using IslandColorGraph = platformator_detail::IslandColorGraph;
     using PersistentIsland = platformator_detail::PersistentIsland;
 
@@ -178,13 +176,11 @@ class PhysicsManager {
     void flushColliderResponses();
 
     bool hasPendingRetirements() const noexcept {
-        return grid.hasPendingRetirements() || !pendingColliderResponses.empty() ||
-               !supportDeltaBodies.empty();
+        return grid.hasPendingRetirements() || !pendingColliderResponses.empty();
     }
 
     bool hasPendingColliderOperations() const noexcept {
-        return grid.hasPendingOperations() || !pendingColliderResponses.empty() ||
-               !supportDeltaBodies.empty();
+        return grid.hasPendingOperations() || !pendingColliderResponses.empty();
     }
 
     void clearAll();
@@ -269,9 +265,6 @@ class PhysicsManager {
     void reconcileEndpointSupport(ColliderPair* pair, uint8_t bit, Rigidbody* currentBody,
                                   bool desired);
     void detachColliderSupport(Collider* collider, Rigidbody* departingBody);
-    void queueSupportDelta(Rigidbody* body, int delta);
-    void cancelSupportDelta(Rigidbody* body) noexcept;
-    void flushSupportDeltas();
     std::vector<Rigidbody*>* activeListFor(Rigidbody::ActiveList list) noexcept;
     void queueBodyParticipationChange(Rigidbody* body);
     void cancelBodyParticipationChange(Rigidbody* body);
@@ -321,13 +314,9 @@ class PhysicsManager {
     // ------------------------------------------------------------------------
     static bool isBodyQuiet(const Rigidbody* body) noexcept;
     static void advanceSleepTimer(Rigidbody* body, double timer, std::vector<Rigidbody*>& toSleep);
-    static size_t evaluateIslandSleep(const PersistentIsland& island, double timeDelta,
-                                      bool hasMovingKinematics, SleepScratch& scratch,
-                                      std::vector<Rigidbody*>& toSleep);
+    static void evaluateIslandSleep(const PersistentIsland& island, double timeDelta,
+                                    bool hasMovingKinematics, std::vector<Rigidbody*>& toSleep);
     static bool hasWakeMotion(const Rigidbody* body) noexcept;
-    static void evaluateMixedIslandSleep(const PersistentIsland& island, double timeDelta,
-                                         bool checkNonCandidateWakeMotion, SleepScratch& scratch,
-                                         std::vector<Rigidbody*>& toSleep);
 
     // ------------------------------------------------------------------------
     // Soft-Contact Solver (Scalar, 8-Wide Island Group, & Graph-Colored)
@@ -420,12 +409,10 @@ class PhysicsManager {
     // ------------------------------------------------------------------------
     std::vector<Rigidbody*> awakeDynamicBodies;
     std::vector<Rigidbody*> movingKinematicBodies;
-    std::vector<Rigidbody*> sleepCandidates;
     std::vector<Rigidbody*> pendingBodyChanges;
     std::vector<Collider*> colliderComponents;
     std::vector<Collider*> pendingColliderResponses;
     size_t activeContactCount = 0;
-    std::vector<Rigidbody*> supportDeltaBodies;
     std::vector<PhysicsEvent> pendingPhysicsEvents;
     uint8_t currentEventStage = 0;
 

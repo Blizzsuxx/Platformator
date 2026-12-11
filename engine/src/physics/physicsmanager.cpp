@@ -227,7 +227,7 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
             collider->invalidateResponse();
         }
     }
-    cancelSupportDelta(rigidBodyComponent);
+    rigidBodyComponent->supportContactCount = 0;
     cancelBodyParticipationChange(rigidBodyComponent);
     reconcileBodyParticipation(rigidBodyComponent);
 }
@@ -244,7 +244,7 @@ void PhysicsManager::flushPendingColliderOperations() {
         grid.flushPendingCellUpdates();
         flushColliderResponses();
     }
-    flushSupportDeltas();
+    reconcileChangedBodies();
 }
 
 void PhysicsManager::flushRetiredColliders() {
@@ -253,7 +253,7 @@ void PhysicsManager::flushRetiredColliders() {
         grid.flushRetiredColliders();
     }
     flushColliderResponses();
-    flushSupportDeltas();
+    reconcileChangedBodies();
 }
 
 void PhysicsManager::prepareForSolve() {
@@ -279,10 +279,7 @@ void PhysicsManager::resetBodyState(Rigidbody* body) noexcept {
     }
     body->activeBodyIndex = Rigidbody::INVALID_INDEX;
     body->activeBodyList = Rigidbody::ActiveList::NONE;
-    body->sleepCandidateIndex = Rigidbody::INVALID_INDEX;
     body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-    body->supportDeltaIndex = Rigidbody::INVALID_INDEX;
-    body->supportDelta = 0;
     body->supportContactCount = 0;
     body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
     body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
@@ -290,8 +287,7 @@ void PhysicsManager::resetBodyState(Rigidbody* body) noexcept {
 }
 
 void PhysicsManager::clearAll() {
-    for (const auto* list :
-         {&awakeDynamicBodies, &movingKinematicBodies, &pendingBodyChanges, &supportDeltaBodies}) {
+    for (const auto* list : {&awakeDynamicBodies, &movingKinematicBodies, &pendingBodyChanges}) {
         for (Rigidbody* body : *list) {
             resetBodyState(body);
         }
@@ -313,12 +309,10 @@ void PhysicsManager::clearAll() {
     grid.clearAll();
     awakeDynamicBodies.clear();
     movingKinematicBodies.clear();
-    sleepCandidates.clear();
     pendingBodyChanges.clear();
     colliderComponents.clear();
     pendingColliderResponses.clear();
     activeContactCount = 0;
-    supportDeltaBodies.clear();
     clearPendingPhysicsEvents();
 
     freeIslandIds.clear();

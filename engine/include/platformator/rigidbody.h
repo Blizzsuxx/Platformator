@@ -131,7 +131,6 @@ class Rigidbody : public Component {
     float restitution;
     uint32_t solverIslandBodyIndex = INVALID_INDEX;
     uint32_t activeBodyIndex = INVALID_INDEX;
-    uint32_t sleepCandidateIndex = INVALID_INDEX;
     uint16_t solverColorMask = 0;
     BodyType bodyType;
     ActiveList activeBodyList = ActiveList::NONE;
@@ -141,12 +140,10 @@ class Rigidbody : public Component {
     float torque;
     uint32_t supportContactCount;
 
-    // Cache Line 2 (bytes 128..151): cold mass, sleep timer, and support-delta bookkeeping.
+    // Cold mass, participation queue index, and sleep timer.
     float mass;
     uint32_t participationQueueIndex = INVALID_INDEX;
     double sleepTimer;
-    int32_t supportDelta = 0;
-    uint32_t supportDeltaIndex = INVALID_INDEX;
 
     bool isInAwakeDynamicList() const noexcept {
         return activeBodyList == ActiveList::AWAKE_DYNAMIC;

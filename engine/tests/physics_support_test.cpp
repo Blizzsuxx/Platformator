@@ -212,7 +212,7 @@ void prePhysicsDeactivationRemovesSupport() {
             "The observer must see the transition during the disabled floor's first physics step.");
 }
 
-void netSupportTransfer(size_t workers) {
+void solidContactTransferWakesSleeper(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     auto* object =
@@ -235,12 +235,13 @@ void netSupportTransfer(size_t workers) {
         a->getComponent<BoxCollider>()->setIsTrigger(true);
         b->getComponent<BoxCollider>()->setIsTrigger(false);
     });
-    require(body->getSupportContactCount() == 1 && body->getIsSleeping(),
-            "A net-zero support transfer cannot wake a sleeping body at an intermediate zero");
+    require(body->getSupportContactCount() == 1 && !body->getIsSleeping(),
+            "Disabling a solid contact wakes the body even when another contact takes its place");
+    body->setIsSleeping(true);
     b->getComponent<BoxCollider>()->setIsTrigger(true);
     runtime.simulateFrame(dt);
     require(body->getSupportContactCount() == 0 && !body->getIsSleeping(),
-            "Actual final committed support loss wakes the body");
+            "Disabling the remaining solid contact wakes the body again");
 }
 
 void partialSupportLossWakesSleeper() {
@@ -465,7 +466,7 @@ int main() {
         unchangedStackStaysAsleep();
         for (size_t workers : {size_t(1), size_t(6)}) {
             impactWakeResumesMovement(workers);
-            netSupportTransfer(workers);
+            solidContactTransferWakesSleeper(workers);
             replacementBeforeFree(workers);
         }
         std::cout << "[PASS] support accounting and persistent contacts\n";

@@ -304,7 +304,7 @@ void sleepTransitionsAndGroups(size_t workers) {
     runtime.simulateFrame(dt);
     for (auto* body : bodies) {
         require(!body->getIsSleeping() && std::abs(body->getSleepTimer() - (0.05 + dt)) < 1e-12,
-                "Connected candidates share their minimum prior quiet time");
+                "Connected awake bodies share their minimum prior quiet time");
     }
 
     auto* body = bodies.front();
@@ -716,26 +716,27 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool colored) {
             "A detached body awaiting an island split must integrate like a free body");
 }
 
-void checkSleepAndWakeUseTheSameDisturbanceRule() {
+void movingUnsupportedNeighborKeepsIslandAwake() {
     platformator::Runtime runtime(physicsOnly());
-    auto* candidate = runtime.createGameObject()
-                          ->addComponent<BoxCollider>(2, 2)
-                          ->addComponent<Rigidbody>(DYNAMIC, false)
-                          ->getComponent<Rigidbody>();
+    auto* quiet = runtime.createGameObject()
+                      ->addComponent<BoxCollider>(2, 2)
+                      ->addComponent<Rigidbody>(DYNAMIC, false)
+                      ->getComponent<Rigidbody>();
     auto* neighbor = runtime.createGameObject()
                          ->setPosition({2, 0})
                          ->addComponent<BoxCollider>(2, 2)
                          ->addComponent<Rigidbody>(DYNAMIC, true)
                          ->getComponent<Rigidbody>();
-    candidate->setFriction(0);
+    quiet->setFriction(0);
     neighbor->setFriction(0);
     for (int i = 0; i < 100; ++i) {
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
             neighbor->getGameObject()->setPosition({2, 0});
-            neighbor->setVelocity(Eigen::Vector2f::Zero());
+            neighbor->setVelocity({0, 2 * LINEAR_SLEEP_THRESHOLD});
         });
-        require(!candidate->getIsSleeping(),
-                "An unsupported neighbor must prevent repeated sleep and wake cycles");
+        require(!neighbor->hasSupportContact() && !quiet->getIsSleeping() &&
+                    quiet->getSleepTimer() == 0.0,
+                "An unsupported moving neighbor resets the island's quiet time");
     }
 }
 
@@ -1232,7 +1233,7 @@ int main() {
                 "The mixed-island schedule must preserve deterministic motion and impulses");
         checkSolverDeltasAfterContactLoss(false);
         checkSolverDeltasAfterContactLoss(true);
-        checkSleepAndWakeUseTheSameDisturbanceRule();
+        movingUnsupportedNeighborKeepsIslandAwake();
         checkStationaryKinematicContact();
         gridSizingSampleBound();
         gridSizingRetriesAfterCooldown();

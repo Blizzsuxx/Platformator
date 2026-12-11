@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <vector>
 
 #include "rendering/spriterendergeometry.h"
@@ -66,10 +65,11 @@ class SpriteRenderer {
         }
     };
 
-    std::optional<SpriteDrawOrder> spriteDrawOrder;
+    SpriteDrawOrder spriteDrawOrder;
     std::vector<Sprite*> spriteComponents;
     std::vector<Sprite*> visibleSprites;
     SpriteRenderView previousView;
+    bool renderingEnabled = false;
     bool visibilityDirty = true;
     bool visibleSelectionValid = false;
     std::vector<SDL_Vertex> spriteBatchVertices;

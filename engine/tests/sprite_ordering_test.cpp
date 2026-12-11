@@ -714,7 +714,6 @@ void checkWorkOnlyScalingContracts() {
             sprites.push_back(sprite);
         }
         runtime.simulateAndRenderFrame(test_support::dt);
-        platformator_test::work = {};
         size_t headlessAllocations = 0;
         {
             ScopedAllocationCounter alloc;

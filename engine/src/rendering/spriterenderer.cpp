@@ -209,14 +209,14 @@ class SpriteBatcher {
 
 void SpriteRenderer::initialize() {
     assert(spriteComponents.empty());
-    spriteDrawOrder.emplace(SpriteDrawOrder{});
+    spriteDrawOrder.releaseStorage();
+    renderingEnabled = true;
     publishCapacityObservation();
 }
 
 void SpriteRenderer::shutdown() noexcept {
+    renderingEnabled = false;
     clear();
-    spriteDrawOrder.reset();
-    publishCapacityObservation();
 }
 
 void SpriteRenderer::render(SDL_Renderer* renderer, bool isSoftwareRenderer, Camera& camera,
@@ -241,11 +241,7 @@ void SpriteRenderer::render(SDL_Renderer* renderer, bool isSoftwareRenderer, Cam
 // ============================================================================
 
 void SpriteRenderer::prepareDrawOrder() {
-    if (!spriteDrawOrder) {
-        return;
-    }
-
-    auto& order = *spriteDrawOrder;
+    auto& order = spriteDrawOrder;
     if (!order.orderDirty) {
         return;
     }
@@ -278,19 +274,12 @@ void SpriteRenderer::prepareDrawOrder() {
 
 void SpriteRenderer::publishCapacityObservation() const noexcept {
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    if (spriteDrawOrder) {
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedRecords,
-                                        spriteDrawOrder->sequenceBySlot.size());
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedEntryCapacity,
-                                        spriteDrawOrder->entries.capacity());
-        const size_t bytes = spriteDrawOrder->sequenceBySlot.capacity() * sizeof(uint64_t) +
-                             spriteDrawOrder->entries.capacity() * sizeof(SpriteDrawEntry);
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedBytes, bytes);
-    } else {
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedRecords, 0);
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedEntryCapacity, 0);
-        PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedBytes, 0);
-    }
+    PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedRecords, spriteDrawOrder.sequenceBySlot.size());
+    PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedEntryCapacity,
+                                    spriteDrawOrder.entries.capacity());
+    const size_t bytes = spriteDrawOrder.sequenceBySlot.capacity() * sizeof(uint64_t) +
+                         spriteDrawOrder.entries.capacity() * sizeof(SpriteDrawEntry);
+    PLATFORMATOR_RENDER_CULLING_SET(spriteOrderOwnedBytes, bytes);
 #endif
 }
 
@@ -307,8 +296,8 @@ void SpriteRenderer::add(Sprite* spriteComponent) {
 
     const size_t newIndex = spriteComponents.size();
     spriteComponents.push_back(spriteComponent);
-    if (spriteDrawOrder) {
-        auto& order = *spriteDrawOrder;
+    if (renderingEnabled) {
+        auto& order = spriteDrawOrder;
         const size_t capacity = spriteComponents.capacity();
         if (order.sequenceBySlot.capacity() < capacity) {
             order.sequenceBySlot.reserve(capacity);
@@ -344,12 +333,13 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
            spriteComponents[removeIndex] == spriteComponent);
     const size_t lastIndex = spriteComponents.size() - 1;
 
-    if (spriteDrawOrder) {
-        auto& order = *spriteDrawOrder;
+    if (renderingEnabled) {
+        auto& order = spriteDrawOrder;
         if (!order.orderDirty) {
             const SpriteDrawEntry removed{spriteComponent, spriteComponent->getZOrder(),
                                           order.sequenceBySlot[removeIndex]};
-            const auto entry = std::lower_bound(order.entries.begin(), order.entries.end(), removed);
+            const auto entry =
+                std::lower_bound(order.entries.begin(), order.entries.end(), removed);
             if (entry != order.entries.end() && entry->sprite == spriteComponent) {
                 order.entries.erase(entry);
             } else {
@@ -358,20 +348,14 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
         } else {
             order.invalidateForPopulationChange();
         }
+        order.sequenceBySlot[removeIndex] = order.sequenceBySlot.back();
+        order.sequenceBySlot.pop_back();
     }
 
     if (removeIndex != lastIndex) {
         Sprite* movedSprite = spriteComponents[lastIndex];
         spriteComponents[removeIndex] = movedSprite;
         movedSprite->windowIndex = static_cast<uint32_t>(removeIndex);
-        if (spriteDrawOrder) {
-            spriteDrawOrder->sequenceBySlot[removeIndex] =
-                spriteDrawOrder->sequenceBySlot[lastIndex];
-        }
-    }
-
-    if (spriteDrawOrder) {
-        spriteDrawOrder->sequenceBySlot.pop_back();
     }
 
     spriteComponents.pop_back();
@@ -381,8 +365,8 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
 }
 
 void SpriteRenderer::orderChanged() noexcept {
-    if (spriteDrawOrder) {
-        spriteDrawOrder->orderDirty = true;
+    if (renderingEnabled) {
+        spriteDrawOrder.orderDirty = true;
     }
     invalidateVisibility();
 }
@@ -394,12 +378,12 @@ void SpriteRenderer::orderChanged() noexcept {
 void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwareRenderer,
                                           Camera& camera, const SpriteRenderView& view,
                                           bool reuseVisibility, bool recordVisibility) {
-    if (!spriteDrawOrder || spriteDrawOrder->entries.empty()) {
+    if (spriteDrawOrder.entries.empty()) {
         return;
     }
 
     const size_t population =
-        reuseVisibility ? visibleSprites.size() : spriteDrawOrder->entries.size();
+        reuseVisibility ? visibleSprites.size() : spriteDrawOrder.entries.size();
     if (population == 0) {
         return;
     }
@@ -461,7 +445,7 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
             submit(sprite, false);
         }
     } else {
-        for (const auto& entry : spriteDrawOrder->entries) {
+        for (const auto& entry : spriteDrawOrder.entries) {
             if (submit(entry.sprite, view.cullingEligible) && recordVisibility) {
                 visibleSprites.push_back(entry.sprite);
             }
@@ -482,9 +466,7 @@ void SpriteRenderer::clear() noexcept {
     std::vector<Sprite*>().swap(visibleSprites);
     std::vector<SDL_Vertex>().swap(spriteBatchVertices);
     std::vector<int>().swap(spriteBatchIndices);
-    if (spriteDrawOrder) {
-        spriteDrawOrder->releaseStorage();
-    }
+    spriteDrawOrder.releaseStorage();
     publishCapacityObservation();
 }
 

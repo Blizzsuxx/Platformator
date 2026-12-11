@@ -266,6 +266,32 @@ void partialSupportLossWakesSleeper() {
             "Removing one pillar must wake the plank while its other support remains");
 }
 
+void makingStaticTriggerSolidWakesSleeper() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* object = runtime.createGameObject()
+                       ->addComponent<BoxCollider>(20, 20)
+                       ->addComponent<Rigidbody>(DYNAMIC, false)
+                       ->addComponent<ScriptComponent>();
+    auto* events = new Events;
+    object->getComponent<ScriptComponent>()->addBehavior(events);
+    auto* floor = runtime.createGameObject()
+                      ->setPosition({0, 19})
+                      ->addComponent<BoxCollider>(40, 20)
+                      ->addComponent<Rigidbody>(STATIC, false)
+                      ->getComponent<BoxCollider>();
+    floor->setIsTrigger(true);
+    runtime.simulateFrame(dt);
+    auto* body = object->getComponent<Rigidbody>()->setIsSleeping(true);
+    runtime.simulateFrame(dt);
+    require(events->enter == 1 && body->getIsSleeping() && !body->hasSupportContact(),
+            "The sleeping box overlaps the static trigger without support");
+
+    floor->setIsTrigger(false);
+    runtime.simulateFrame(dt);
+    require(!body->getIsSleeping() && body->getSupportContactCount() == 1,
+            "Turning an overlapping static trigger solid must wake and support the box");
+}
+
 void addingStaticBodyWakesSleeper() {
     platformator::Runtime runtime(physicsOnly());
     auto* body = runtime.createGameObject()
@@ -459,6 +485,7 @@ int main() {
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
         partialSupportLossWakesSleeper();
+        makingStaticTriggerSolidWakesSleeper();
         addingStaticBodyWakesSleeper();
         makingSupportDynamicWakesSleeper();
         editedFloorWakesSleeper(STATIC);

@@ -122,8 +122,7 @@ void PhysicsManager::refreshSolverPairs(Collider* collider) {
 void PhysicsManager::refreshResponse(Collider* collider) {
     if (auto* pairs = grid.getTouchingPairs(collider)) {
         const bool wakeNeighbors =
-            collider->hasFlag(ColliderFlags::BODY_RESPONSE_CHANGED) && !collider->getIsTrigger() &&
-            isActiveSolverBody(collider->getAttachedRigidbody());
+            !collider->getIsTrigger() && isActiveSolverBody(collider->getAttachedRigidbody());
         for (ColliderPair* pair : *pairs) {
             if (auto* collision = pair->getCollision()) {
                 collision->updateSupportState(gravityVectorNormalized);
@@ -157,7 +156,6 @@ void PhysicsManager::flushColliderResponses() {
             refreshResponse(collider);
         }
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
-        collider->setFlag(ColliderFlags::BODY_RESPONSE_CHANGED, false);
     }
     pendingColliderResponses.clear();
 }

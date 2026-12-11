@@ -236,11 +236,8 @@ GridCellRange Collider::computeCellRange(float cellSize) const {
     return computeGridCellRange(fatMinX, fatMaxX, fatMinY, fatMaxY, cellSize);
 }
 
-void Collider::invalidateResponse(bool bodyChanged) {
+void Collider::invalidateResponse() {
     if (getIsRegisteredInPhysicsManager()) {
-        if (bodyChanged) {
-            setFlag(BODY_RESPONSE_CHANGED, true);
-        }
         platformator_detail::RuntimeAccess::physicsManager()->queueColliderResponse(this);
     }
 }
@@ -259,7 +256,7 @@ void Collider::updateAttachedRigidbody(Rigidbody* rb) {
         invalidateFatBounds();
         scheduleSync();
     }
-    invalidateResponse(rb != nullptr);
+    invalidateResponse();
 }
 
 static_assert(sizeof(Collider) <= 216, "Collider layout regressed past compact CL1/CL2 packing");

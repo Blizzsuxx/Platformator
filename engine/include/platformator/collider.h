@@ -25,8 +25,7 @@ enum ColliderFlags : uint8_t {
     HAS_NONSTATIC_RIGIDBODY = 1 << 2,
     FAT_BOUNDS_VALID = 1 << 3,
     BROADPHASE_SYNC_NEEDED = 1 << 4,
-    RESPONSE_QUEUED = 1 << 5,
-    BODY_RESPONSE_CHANGED = 1 << 6
+    RESPONSE_QUEUED = 1 << 5
 };
 
 class Collider : public Component {
@@ -206,7 +205,7 @@ class Collider : public Component {
     void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
     void triggerCollisionExit(Collider* other, double timeDelta) const;
     void scheduleSync();
-    void invalidateResponse(bool bodyChanged = false);
+    void invalidateResponse();
     GridCellRange computeCellRange(float cellSize) const;
 
     enum Dirty : uint8_t { Geometry = 1, Filter = 2 };

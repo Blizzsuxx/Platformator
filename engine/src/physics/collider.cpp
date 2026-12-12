@@ -12,7 +12,6 @@
 #include "core/inputvalidation.h"
 #include "core/runtimeaccess.h"
 #include "platformator/rigidbody.h"
-#include "platformator/scriptcomponent.h"
 
 int Collider::computeCellIndex(float projection, float cellSize) {
     const double index = std::floor(projection / static_cast<double>(cellSize));
@@ -187,27 +186,6 @@ GridCellRange Collider::publishTightBounds(float minX, float maxX, float minY, f
     setFlag(FAT_BOUNDS_VALID, true);
     setFlag(BROADPHASE_SYNC_NEEDED, true);
     return nextRange;
-}
-
-void Collider::triggerCollisionEnter(const Collision* collision, Collider* other,
-                                     double timeDelta) const {
-    if (!getIsCallbackEligible()) {
-        return;
-    }
-    assert(!isRetired());
-    if (ScriptComponent* scriptComponent = getGameObject()->getComponent<ScriptComponent>()) {
-        scriptComponent->dispatchCollisionEnter(collision, other, timeDelta);
-    }
-}
-
-void Collider::triggerCollisionExit(Collider* other, double timeDelta) const {
-    if (!getIsCallbackEligible()) {
-        return;
-    }
-    assert(!isRetired());
-    if (ScriptComponent* scriptComponent = getGameObject()->getComponent<ScriptComponent>()) {
-        scriptComponent->dispatchCollisionExit(other, timeDelta);
-    }
 }
 
 void Collider::setCollisionGroup(const uint64_t collisionGroup) {

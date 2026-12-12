@@ -332,7 +332,8 @@ void PhysicsManager::clearAll() {
     colliderComponents.clear();
     pendingColliderResponses.clear();
     activeContactCount = 0;
-    clearPendingPhysicsEvents();
+    pendingPhysicsEvents.clear();
+    currentEventStage = 0;
 
     freeIslandIds.clear();
     activeIslandIds.clear();
@@ -347,13 +348,21 @@ void PhysicsManager::clearAll() {
 // Physics Events & Gravity
 // ============================================================================
 
-bool PhysicsManager::hasPotentialEventListener(const Collider* collider) noexcept {
-    if (collider == nullptr || !collider->getIsCallbackEligible()) {
-        return false;
+namespace {
+// Script registration can still be pending when a contact is recorded.
+ScriptComponent* collisionListener(const Collider* collider) noexcept {
+    if (!collider || !collider->getIsCallbackEligible()) {
+        return nullptr;
     }
     const auto* owner = collider->getGameObject();
-    return owner != nullptr && owner->getComponent<ScriptComponent>() != nullptr;
+    return owner ? owner->getComponent<ScriptComponent>() : nullptr;
 }
+
+bool hasEligibleListener(const Collider* collider) noexcept {
+    const auto* script = collisionListener(collider);
+    return script && script->getIsCallbackEligible();
+}
+}  // namespace
 
 void PhysicsManager::recordContactTransition(PhysicsEvent::EventType type, const ColliderPair* pair,
                                              const Collision* collision) {
@@ -363,8 +372,7 @@ void PhysicsManager::recordContactTransition(PhysicsEvent::EventType type, const
         PLATFORMATOR_BENCH_ADD_COUNTER(CollisionExitEventCount, 1);
     }
 
-    if (!hasPotentialEventListener(pair->getObjectA()) &&
-        !hasPotentialEventListener(pair->getObjectB())) {
+    if (!collisionListener(pair->getObjectA()) && !collisionListener(pair->getObjectB())) {
         return;
     }
 
@@ -378,28 +386,20 @@ const std::vector<PhysicsEvent>& PhysicsManager::getPendingPhysicsEvents() const
     return pendingPhysicsEvents;
 }
 
-void PhysicsManager::clearPendingPhysicsEvents() {
-    pendingPhysicsEvents.clear();
-    currentEventStage = 0;
-}
-
-bool PhysicsManager::hasEligibleListener(const Collider* collider) noexcept {
-    if (!collider->getIsCallbackEligible()) {
-        return false;
-    }
-    const auto* script = collider->getGameObject()->getComponent<ScriptComponent>();
-    return script != nullptr && script->getIsCallbackEligible();
-}
-
 void PhysicsManager::deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver,
                                          Collider* other, double timeDelta,
                                          std::exception_ptr& error) {
+    // The other endpoint's callback may have removed the collider or replaced its script.
+    auto* script = collisionListener(receiver);
+    if (!script) {
+        return;
+    }
     try {
         if (event.type == PhysicsEvent::COLLISION_ENTER) {
-            receiver->triggerCollisionEnter(event.collision ? &*event.collision : nullptr, other,
-                                            timeDelta);
+            script->dispatchCollisionEnter(event.collision ? &*event.collision : nullptr, other,
+                                           timeDelta);
         } else {
-            receiver->triggerCollisionExit(other, timeDelta);
+            script->dispatchCollisionExit(other, timeDelta);
         }
     } catch (...) {
         if (!error) {

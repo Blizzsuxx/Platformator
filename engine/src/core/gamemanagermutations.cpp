@@ -164,28 +164,6 @@ void GameManager::flushIfIdle() {
     }
 }
 
-void GameManager::runDestructionCallbacks(ScriptComponent* script, std::exception_ptr& error) {
-    if (script->destructionDelivered) {
-        return;
-    }
-    script->destructionDelivered = true;
-    const auto invokeDestroy = [&](Behavior* behavior) {
-        try {
-            behavior->onDestroy();
-        } catch (...) {
-            if (!error) {
-                error = std::current_exception();
-            }
-        }
-    };
-    for (auto* behavior : script->behaviors) {
-        invokeDestroy(behavior);
-    }
-    for (auto* behavior : script->pendingBehaviors) {
-        invokeDestroy(behavior);
-    }
-}
-
 void GameManager::reconcilePending(std::exception_ptr& error, GridFlush mode) {
     do {
         reconcileComponents(/*physicsOnly=*/false);
@@ -243,12 +221,12 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
 
     for (auto* component : retiredComponents) {
         if (component->getType() == ComponentType::SCRIPT) {
-            runDestructionCallbacks(static_cast<ScriptComponent*>(component), error);
+            static_cast<ScriptComponent*>(component)->dispatchDestroy(error);
         }
     }
     forEachRetiredObject(extraObjects, [&](GameObject* object) {
         if (auto* script = object->getComponent<ScriptComponent>()) {
-            runDestructionCallbacks(script, error);
+            script->dispatchDestroy(error);
         }
     });
 }

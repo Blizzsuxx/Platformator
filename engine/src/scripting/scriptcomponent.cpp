@@ -12,28 +12,27 @@ ScriptComponent::ScriptComponent() : Component(ComponentType::SCRIPT) {}
 ScriptComponent::ScriptComponent(GameObject* gameObject)
     : Component(gameObject, ComponentType::SCRIPT) {}
 
-ScriptComponent::~ScriptComponent() {
+template <typename Fn>
+void ScriptComponent::forEachOwnedBehavior(Fn&& invoke) const {
     for (auto* behavior : behaviors) {
-        delete behavior;
+        invoke(behavior);
     }
     for (auto* behavior : pendingBehaviors) {
-        delete behavior;
+        invoke(behavior);
     }
+}
+
+ScriptComponent::~ScriptComponent() {
+    forEachOwnedBehavior([](Behavior* behavior) { delete behavior; });
 }
 
 Component* ScriptComponent::clone() const {
     auto cloned = std::make_unique<ScriptComponent>();
-    const auto attachClone = [&](const Behavior* behavior) {
+    forEachOwnedBehavior([&](const Behavior* behavior) {
         std::unique_ptr<Behavior> copy(behavior->clone());
         cloned->addBehavior(copy.get());
         copy.release();
-    };
-    for (const auto* behavior : behaviors) {
-        attachClone(behavior);
-    }
-    for (const auto* behavior : pendingBehaviors) {
-        attachClone(behavior);
-    }
+    });
     return cloned.release();
 }
 
@@ -65,19 +64,26 @@ void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& 
                                                bool starting) {
     // Scene builds and template clones resolve inactive scripts too. Startup can be
     // interrupted by a callback and resumes at the first unresolved behavior.
-    while (hasUnresolvedPendingBehaviors() && (!starting || canDispatch())) {
+    while (resolvedPendingCount < pendingBehaviors.size() && (!starting || canDispatch())) {
         pendingBehaviors[resolvedPendingCount]->resolveReferences(resolver);
         ++resolvedPendingCount;
     }
 }
 
-void ScriptComponent::startPendingBehaviors() {
-    // Keep the batch pending on failure, but never repeat a successful start on retry.
-    while (startedPendingCount < resolvedPendingCount && canDispatch()) {
-        pendingBehaviors[startedPendingCount]->start();
-        ++startedPendingCount;
+void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver& resolver) {
+    while (!pendingBehaviors.empty() && canDispatch()) {
+        // A previous start callback may have appended more behaviors to this script.
+        resolvePendingReferences(resolver);
+        // On failure, resume at the throwing behavior without replaying successful starts.
+        while (startedPendingCount < resolvedPendingCount && canDispatch()) {
+            pendingBehaviors[startedPendingCount]->start();
+            ++startedPendingCount;
+        }
+        publishStartedBehaviors();
     }
+}
 
+void ScriptComponent::publishStartedBehaviors() {
     for (size_t i = 0; i < startedPendingCount; ++i) {
         auto* behavior = pendingBehaviors[i];
         const uint8_t mask = behavior->getUpdateMask();
@@ -126,13 +132,23 @@ void ScriptComponent::lateUpdate(double timeDelta) {
 
 void ScriptComponent::setGameObject(GameObject* gameObject) {
     Component::setGameObject(gameObject);
+    forEachOwnedBehavior([&](Behavior* behavior) { behavior->setGameObject(gameObject); });
+}
 
-    for (auto* behavior : behaviors) {
-        behavior->setGameObject(gameObject);
+void ScriptComponent::dispatchDestroy(std::exception_ptr& error) {
+    if (destructionDelivered) {
+        return;
     }
-    for (auto* behavior : pendingBehaviors) {
-        behavior->setGameObject(gameObject);
-    }
+    destructionDelivered = true;
+    forEachOwnedBehavior([&](Behavior* behavior) {
+        try {
+            behavior->onDestroy();
+        } catch (...) {
+            if (!error) {
+                error = std::current_exception();
+            }
+        }
+    });
 }
 
 void ScriptComponent::dispatchCollisionEnter(const Collision* collision, Collider* other,

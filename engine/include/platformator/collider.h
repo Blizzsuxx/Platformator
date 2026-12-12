@@ -9,7 +9,6 @@
 
 class Rigidbody;
 class GridCell;
-class Collision;
 class ColliderPair;
 class Grid;
 
@@ -202,8 +201,6 @@ class Collider : public Component {
     virtual float computeTightExtent() const noexcept = 0;
 
    private:
-    void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
-    void triggerCollisionExit(Collider* other, double timeDelta) const;
     void scheduleSync();
     bool rotationAffectsGeometry() const noexcept {
         return colliderType != ColliderType::CircleCollider || offset.x() != 0 || offset.y() != 0;

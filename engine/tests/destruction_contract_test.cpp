@@ -127,7 +127,7 @@ void subtreeOrderAndIsolation() {
             "Subtree destruction preserves reverse pre-order and stops at its root");
 }
 
-void slotsAndFailure() {
+void slotsAndFailure(bool startFirst) {
     int removed = 0, replaced = 0, cleaned = 0;
     platformator::Runtime runtime;
     auto* owner = runtime.createGameObject()->addComponent<ScriptComponent>();
@@ -145,7 +145,13 @@ void slotsAndFailure() {
         ++replaced;
         throw std::runtime_error("intentional teardown failure");
     }));
-    oldScript->addBehavior(new Teardown([&](GameObject*) { ++cleaned; }));
+    if (startFirst) {
+        runtime.simulateFrame(dt);
+    }
+    oldScript->addBehavior(new Teardown([&](GameObject*) {
+        require(replaced == 1, "Pending teardown follows the first behavior even after it throws");
+        ++cleaned;
+    }));
     ObjectReference<ScriptComponent> expired(oldScript);
     bool failed = false;
     try {
@@ -194,7 +200,8 @@ int main() {
             }
         }
         subtreeOrderAndIsolation();
-        slotsAndFailure();
+        slotsAndFailure(false);
+        slotsAndFailure(true);
         destroysHierarchyAfterCurrentReads();
         std::cout << "[PASS] destruction contracts\n";
         return 0;

@@ -22,7 +22,6 @@
 
 class Animator;
 class Asset;
-class Behavior;
 class ScriptComponent;
 
 namespace platformator {
@@ -217,7 +216,6 @@ class GameManager {
                                                std::span<GameObject* const> extraObjects = {});
     void deleteRetiredEntities(std::span<GameObject* const> extraObjects = {});
     void detachAndEraseComponent(Component* component);
-    void runDestructionCallbacks(ScriptComponent* script, std::exception_ptr& error);
     template <typename Fn>
     void forEachRetiredObject(std::span<GameObject* const> extraObjects, Fn&& fn) const;
 

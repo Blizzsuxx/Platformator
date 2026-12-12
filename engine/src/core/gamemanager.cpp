@@ -483,10 +483,11 @@ void GameManager::startPendingScripts() {
     if (pendingStartScripts.empty()) {
         return;
     }
+    // Resolve the whole queue before the first start. Callbacks can append or cancel
+    // scripts in either pass, so use indices and skip cancelled slots.
     platformator_detail::ActiveReferenceResolver resolver(*this);
     for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
-        auto* script = pendingStartScripts[i];
-        if (script && script->canDispatch()) {
+        if (auto* script = pendingStartScripts[i]) {
             script->resolvePendingReferences(resolver);
         }
     }
@@ -496,12 +497,7 @@ void GameManager::startPendingScripts() {
         if (!script) {
             continue;
         }
-        while (!script->pendingBehaviors.empty() && script->canDispatch()) {
-            if (script->hasUnresolvedPendingBehaviors()) {
-                script->resolvePendingReferences(resolver);
-            }
-            script->startPendingBehaviors();
-        }
+        script->startPendingBehaviors(resolver);
         if (script->canDispatch()) {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }
@@ -511,7 +507,7 @@ void GameManager::startPendingScripts() {
 }
 
 void GameManager::queueScriptStart(ScriptComponent* script) {
-    if (script->pendingBehaviors.empty() ||
+    if (script->getPendingBehaviors().empty() ||
         script->pendingStartIndex != ScriptComponent::INVALID_LIST_INDEX) {
         return;
     }

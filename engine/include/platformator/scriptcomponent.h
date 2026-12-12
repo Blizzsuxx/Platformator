@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <exception>
 #include <json.hpp>
 #include <type_traits>
 #include <typeinfo>
@@ -12,7 +13,7 @@ class Collision;
 class Collider;
 
 class ScriptComponent : public Component {
-    friend class Collider;
+    friend class PhysicsManager;
     friend class GameManager;
     friend class SceneBuildContext;
     friend class Template;
@@ -53,12 +54,13 @@ class ScriptComponent : public Component {
 
     bool canDispatch() const;
 
-    bool hasUnresolvedPendingBehaviors() const noexcept {
-        return resolvedPendingCount < pendingBehaviors.size();
-    }
-
     void resolvePendingReferences(platformator::ReferenceResolver& resolver, bool starting = true);
-    void startPendingBehaviors();
+    void startPendingBehaviors(platformator::ReferenceResolver& resolver);
+    void publishStartedBehaviors();
+    void dispatchDestroy(std::exception_ptr& error);
+
+    template <typename Fn>
+    void forEachOwnedBehavior(Fn&& invoke) const;
     template <typename Fn>
     void forEachDispatchableBehavior(Fn&& invoke);
     template <typename PhaseFn>

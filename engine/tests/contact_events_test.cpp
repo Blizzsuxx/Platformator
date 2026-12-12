@@ -361,6 +361,24 @@ void eligibilityAtDelivery() {
     require(first.exits == 1 && second.exits == 1, "Replacement receives the actual future ending");
 }
 
+void colliderReplacementDuringDelivery() {
+    Counts first, second;
+    platformator::Runtime runtime(physicsOnly());
+    auto* a = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
+    auto* b = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
+    auto* listener = attach(a, first);
+    attach(b, second);
+    listener->enterAction = [&] { b->addComponent<CircleCollider>(10); };
+
+    runtime.simulateFrame(dt);
+    require(first.enters == 1 && first.exits == 1 && second.enters == 0 && second.exits == 0,
+            "Replacing the second collider must skip its old callbacks even if its script is live");
+    listener->enterAction = {};
+    runtime.simulateFrame(dt);
+    require(first.enters == 2 && second.enters == 1,
+            "The replacement collider must receive its own contact on the next step");
+}
+
 void cleanupFailure() {
     Counts counts;
     platformator::Runtime runtime(physicsOnly());
@@ -800,6 +818,7 @@ int main(int argc, char** argv) {
             retirementDuringEnter();
             colliderReplacementBeforePhysics();
             eligibilityAtDelivery();
+            colliderReplacementDuringDelivery();
             cleanupFailure();
             mutationAndFailure();
             cleanupCallbackGeometryWriteSettledImmediately();

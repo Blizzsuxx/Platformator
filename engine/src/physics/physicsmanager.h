@@ -106,7 +106,6 @@ class PhysicsManager {
     void recordContactTransition(PhysicsEvent::EventType type, const ColliderPair* pair,
                                  const Collision* collision);
     const std::vector<PhysicsEvent>& getPendingPhysicsEvents() const;
-    void clearPendingPhysicsEvents();
     void handlePendingPhysicsEvents(double timeDelta);
 
     const Eigen::Vector2f& getGravityVector() const;
@@ -276,7 +275,6 @@ class PhysicsManager {
     void finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
                          GameManager& manager, bool& checkSpriteMovement);
     static void resetBodyState(Rigidbody& body) noexcept;
-    static bool hasEligibleListener(const Collider* collider) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);
     void commitMovedBodies(double timeDelta);
@@ -398,7 +396,6 @@ class PhysicsManager {
     void solveConstraintIterations(const SoftStepParams& params);
     void solveConstraintsSerial(const SoftStepParams& params);
     void solveIslands(const SoftStepParams& params, size_t totalContacts);
-    static bool hasPotentialEventListener(const Collider* collider) noexcept;
     bool resolveKinematicPairs();
     void resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
                                    Rigidbody* incBody);

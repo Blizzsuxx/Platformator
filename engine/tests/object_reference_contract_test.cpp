@@ -26,11 +26,42 @@ void requireThrow(const std::function<void()>& action, const std::string& messag
     }
     require(threw, message);
 }
+
+void failedAttachment() {
+    struct RejectOnce : ScriptComponent {
+        bool reject = true;
+
+        void setGameObject(GameObject* object) override {
+            ScriptComponent::setGameObject(object);
+            if (reject) {
+                reject = false;
+                throw std::runtime_error("attachment rejected");
+            }
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto* owner = runtime.createGameObject()->addComponent<ScriptComponent>();
+    auto* previous = owner->getComponent<ScriptComponent>();
+    auto replacement = std::make_unique<RejectOnce>();
+    requireThrow([&] { owner->addComponent(replacement.get()); }, "Owner binding must fail");
+    const int id = replacement->getId();
+    require(!replacement->getGameObject() && !replacement->getHandle() &&
+                replacement->getLifecycle() == ObjectLifecycle::Staged &&
+                runtime.getObjectById(id) == nullptr &&
+                owner->getComponent<ScriptComponent>() == previous,
+            "A failed attachment must leave neither an identity nor a replacement slot");
+    owner->addComponent(replacement.get());
+    auto* attached = replacement.release();
+    require(runtime.getObjectById(id) == attached && attached->getIsCallbackEligible(),
+            "The caller may retry attachment with the same component and ID");
+}
 }  // namespace
 
 int main() {
     headlessEnvironment();
     try {
+        failedAttachment();
         ObjectReference<GameObject> expired;
         require(!expired && !expired.resolve(), "No runtime must be an empty reference");
         {

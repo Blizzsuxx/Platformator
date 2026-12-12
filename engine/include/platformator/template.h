@@ -14,7 +14,6 @@ class GameManager;
 
 namespace platformator_detail {
 class AssetStore;
-struct AssetRetentionLedger;
 }
 
 class Template : public Asset {
@@ -35,9 +34,7 @@ class Template : public Asset {
     void freeFromRuntime() override;
 
    private:
-    struct ObjectDeleter {
-        void operator()(GameObject* object) const;
-    };
+    struct BuildContext;
     struct CloneContext;
 
     static GameObject* cloneSubtree(const GameObject& proto, GameObject* clonedParent,
@@ -48,8 +45,8 @@ class Template : public Asset {
                                 std::optional<float> worldRotation, GameObject* parent) const;
 
     std::optional<std::string> invalidInternalReferenceError;
-    std::unique_ptr<platformator_detail::AssetRetentionLedger> retainedAssets;
+    std::vector<Asset::Reference<Asset>> retainedAssets;
     // Destroy prototype GameObjects before the retained dependencies.
-    std::vector<std::unique_ptr<GameObject, ObjectDeleter>> objects;
+    std::vector<GameObject::Owned> objects;
     bool hasScripts = false;
 };

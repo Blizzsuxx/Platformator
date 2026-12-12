@@ -271,6 +271,13 @@ void headlessLoopDrainsQuit() {
     int serviceCalls = 0;
     runtime.run_with_owner_service([&] { return ++serviceCalls == 1; });
     require(serviceCalls == 1, "The headless loop must stop on SDL quit");
+    bool rejected = false;
+    try {
+        runtime.runWithOwnerService({});
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "The owner service requires a callback");
 }
 
 void componentIntegersRejectInvalidJson() {

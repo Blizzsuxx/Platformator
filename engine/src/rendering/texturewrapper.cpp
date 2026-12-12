@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "assets/assetstore.h"
 #include "core/runtimeaccess.h"
 
 TextureWrapper::TextureWrapper(SDL_Texture* texture, const std::string& filePath)
@@ -20,10 +21,7 @@ TextureWrapper::TextureWrapper(SDL_Texture* texture, const std::string& filePath
 TextureWrapper::~TextureWrapper() {
     if (texture != nullptr) {
         SDL_DestroyTexture(texture);
-        texture = nullptr;
     }
-    width = 0.0f;
-    height = 0.0f;
 }
 
 SDL_Texture* TextureWrapper::getTexture() const {
@@ -31,5 +29,5 @@ SDL_Texture* TextureWrapper::getTexture() const {
 }
 
 void TextureWrapper::freeFromRuntime() {
-    platformator_detail::RuntimeAccess::freeTexture(this);
+    platformator_detail::RuntimeAccess::assetStore().freeTexture(this);
 }

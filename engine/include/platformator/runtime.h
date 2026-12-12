@@ -47,6 +47,8 @@ class Runtime {
     // --- Objects & scenes --------------------------------------------------
     GameObject* createGameObject();
     void destroyGameObject(GameObject* gameObject);
+    // clearScene and loadScene commit immediately when idle. During a step they
+    // defer to cleanup. The request variants always defer, and the last request wins.
     void clearScene();
     void requestClearScene();
     void requestLoadScene(const std::string& sceneFilePath);
@@ -76,11 +78,12 @@ class Runtime {
     void run();
     // Runs the normal interactive loop and invokes a bounded, nonblocking
     // owner-thread service before each frame.
+    void runWithOwnerService(const std::function<bool()>& ownerThreadService);
+    // Original spelling retained for existing callers.
     void run_with_owner_service(const std::function<bool()>& ownerThreadService);
     void simulateFrame(double timeDelta);
     bool simulateAndRenderFrame(double timeDelta);
-    // Invokes prePhysicsStepHook as a pre-physics step hook (after pending script
-    // start() and before fixedUpdate/physics/update/lateUpdate/commitMutations).
+    // Both hooks run after pending scripts start and before fixedUpdate and physics.
     void simulateFrameWithCustomCallback(double timeDelta,
                                          const std::function<void(double)>& prePhysicsStepHook);
     bool simulateAndRenderFrameWithCustomCallback(
@@ -126,7 +129,6 @@ class Runtime {
     friend class platformator_detail::RuntimeAccess;
 
     static std::atomic<Runtime*>& activeRuntime();
-    GameManager& getGameManager() const;
 
     std::unique_ptr<PathManager> paths;
     std::unique_ptr<GameManager> gameManager;

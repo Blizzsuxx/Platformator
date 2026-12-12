@@ -52,15 +52,20 @@ void validateObjectSubtreeIdsImpl(const Json& record, std::unordered_set<int>& i
     }
 }
 
-GameObject* buildObjectSubtreeImpl(const Json& record, platformator::ReferenceResolver& resolver,
-                                   platformator_detail::SubtreeBuildSink& sink, GameObject* parent,
-                                   size_t depth) {
-    platformator_detail::validateSceneDepth(depth);
-    auto* object = sink.allocateStagedObject();
+}  // namespace
+
+namespace platformator_detail {
+void validateObjectSubtreeIds(const Json& record, std::unordered_set<int>& ids, int64_t& next) {
+    validateObjectSubtreeIdsImpl(record, ids, next, 0);
+}
+
+// Both loaders validate IDs, depth and component slots before allocating any objects.
+void SubtreeBuilder::build(const Json& record, GameObject* parent) {
+    auto* object = allocateStagedObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());
     object->setTag(record.at("tag").get<std::string>());
-    sink.addIdentity(*object, Kind::GameObject);
+    addIdentity(*object, Kind::GameObject);
     if (parent != nullptr) {
         parent->addChild(object);
     }
@@ -72,31 +77,19 @@ GameObject* buildObjectSubtreeImpl(const Json& record, platformator::ReferenceRe
     object->setScale(scale);
     object->setActive(record.at("active").get<bool>());
     for (const auto& entry : record.at("components")) {
-        auto component = platformator_detail::deserializeComponent(entry, resolver);
+        auto component = platformator_detail::deserializeComponent(entry, *this);
         object->addComponent(component.get());
         auto* raw = component.release();
-        sink.addIdentity(*raw, platformator_detail::componentObjectKind(*raw));
+        addIdentity(*raw, platformator_detail::componentObjectKind(*raw));
     }
     for (const auto& child : record.at("children")) {
-        buildObjectSubtreeImpl(child, resolver, sink, object, depth + 1);
+        build(child, object);
     }
-    return object;
-}
-}  // namespace
-
-namespace platformator_detail {
-void validateObjectSubtreeIds(const Json& record, std::unordered_set<int>& ids, int64_t& next) {
-    validateObjectSubtreeIdsImpl(record, ids, next, 0);
-}
-
-GameObject* buildObjectSubtree(const Json& record, platformator::ReferenceResolver& resolver,
-                               SubtreeBuildSink& sink, GameObject* parent) {
-    return buildObjectSubtreeImpl(record, resolver, sink, parent, 0);
 }
 }  // namespace platformator_detail
 
 SceneBuildContext::SceneBuildContext(GameManager& manager)
-    : SceneAssetRetentionStorage(), RetainingReferenceResolver(manager, ownedRetainedAssets) {}
+    : SubtreeBuilder(manager, retainedAssets) {}
 
 SceneBuildContext::~SceneBuildContext() {
     for (auto* object : objects) {
@@ -124,9 +117,9 @@ void SceneBuildContext::addIdentity(BaseObject& object, Kind kind) {
 }
 
 GameObject* SceneBuildContext::allocateStagedObject() {
-    auto* object = new GameObject();
-    objects.push_back(object);
-    return object;
+    GameObject::Owned object(new GameObject());
+    objects.push_back(object.get());
+    return object.release();
 }
 
 void SceneBuildContext::prepare(const std::string& sceneFilePath) {
@@ -148,14 +141,11 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
         ids.reserve(fileIds.size() + 2);
         objects.reserve(fileIds.size());
         for (const auto& record : document) {
-            platformator_detail::buildObjectSubtree(record, *this, *this);
+            build(record);
         }
         for (auto* object : objects) {
             if (auto* script = object->getComponent<ScriptComponent>()) {
-                for (Behavior* behavior : script->getPendingBehaviors()) {
-                    behavior->resolveReferences(*this);
-                }
-                script->markPendingReferencesResolved();
+                script->resolvePendingReferences(*this, /*starting=*/false);
             }
         }
         bool camera = false;

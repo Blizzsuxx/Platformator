@@ -110,7 +110,6 @@ bool GameManager::wantsSystemRegistration(const Component& component) {
 }
 
 void GameManager::queueReconciliation(Component* component) {
-    component->callbackEligible = false;
     if (component->reconcileQueued) {
         return;
     }
@@ -121,57 +120,42 @@ void GameManager::queueReconciliation(Component* component) {
     }
 }
 
-bool GameManager::reconcilePhysicsRegistration(Component* component) {
-    const ComponentType type = component->getType();
-    if (type != COLLIDER && type != RIGID_BODY) {
-        return false;
-    }
-    const bool registered = wantsSystemRegistration(*component);
-    if (registered != component->systemsRegistered) {
-        component->systemsRegistered = registered;
-        if (type == COLLIDER) {
-            if (registered) {
-                physicsManager->addColliderComponent(static_cast<Collider*>(component));
-            } else {
-                physicsManager->removeColliderComponent(static_cast<Collider*>(component));
-            }
-        } else {
-            if (registered) {
-                physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
-            } else {
-                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
-            }
-        }
-    }
-    component->callbackEligible = registered;
-    return true;
-}
-
-void GameManager::drainPhysicsReconciliations(std::vector<Component*>& pending) {
+void GameManager::reconcileComponents(bool physicsOnly) {
+    // Before physics retain the other components in enqueue order. An indexed walk
+    // also tolerates new work appended while registering a component.
     size_t keep = 0;
-    for (size_t current = 0; current < pending.size(); ++current) {
-        Component* component = pending[current];
-        if (reconcilePhysicsRegistration(component)) {
+    size_t current = 0;
+    try {
+        for (; current < reconciliations.size(); ++current) {
+            Component* component = reconciliations[current];
+            const auto type = component->getType();
+            if (physicsOnly && type != COLLIDER && type != RIGID_BODY) {
+                reconciliations[keep++] = component;
+                continue;
+            }
             PLATFORMATOR_WORK_ADD(reconciliations, 1);
+            const bool desired = wantsSystemRegistration(*component);
+            // A script can gain behaviors or finish startup during a disable/enable pair.
+            if (desired != component->systemsRegistered || (desired && type == SCRIPT)) {
+                applyRegistration(component, desired);
+                component->systemsRegistered = desired;
+            }
             component->reconcileQueued = false;
-        } else {
-            pending[keep++] = component;
         }
+    } catch (...) {
+        // Keep skipped entries, the failed registration (e.g. SDL audio) and its suffix.
+        reconciliations.erase(reconciliations.begin() + keep, reconciliations.begin() + current);
+        throw;
     }
-    pending.resize(keep);
-}
-
-void GameManager::reconcilePhysicsBeforeStep() {
-    drainPhysicsReconciliations(reconciliationDrain);
-    drainPhysicsReconciliations(reconciliations);
+    reconciliations.resize(keep);
 }
 
 void GameManager::retireComponent(Component* component) {
     assert(!component->isRetired());
-    registry.retire(*component);
-    idToObjectMap.erase(component->getId());
     retiredComponents.push_back(component);
     queueReconciliation(component);
+    registry.retire(*component);
+    idToObjectMap.erase(component->getId());
 }
 
 void GameManager::flushIfIdle() {
@@ -185,8 +169,6 @@ void GameManager::runDestructionCallbacks(ScriptComponent* script, std::exceptio
         return;
     }
     script->destructionDelivered = true;
-    PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
-    cancelScriptStart(script);
     const auto invokeDestroy = [&](Behavior* behavior) {
         try {
             behavior->onDestroy();
@@ -206,42 +188,7 @@ void GameManager::runDestructionCallbacks(ScriptComponent* script, std::exceptio
 
 void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
     do {
-        while (!reconciliationDrain.empty() || !reconciliations.empty()) {
-            if (reconciliationDrain.empty()) {
-                reconciliationDrain.swap(reconciliations);
-            }
-            for (auto current = reconciliationDrain.begin(); current != reconciliationDrain.end();
-                 ++current) {
-                auto* component = *current;
-                PLATFORMATOR_WORK_ADD(reconciliations, 1);
-                if (!reconcilePhysicsRegistration(component)) {
-                    const bool desired = wantsSystemRegistration(*component);
-                    if (desired != component->systemsRegistered) {
-                        if (component->getType() == ComponentType::AUDIO) {
-                            try {
-                                setComponentSystemsRegistration(component, desired);
-                            } catch (...) {
-                                // Audio registration can fail in SDL. Keep the rest of the batch
-                                // queued.
-                                reconciliationDrain.erase(reconciliationDrain.begin(), current);
-                                throw;
-                            }
-                        } else {
-                            setComponentSystemsRegistration(component, desired);
-                        }
-                        component->systemsRegistered = desired;
-                    } else if (desired && component->getType() == ComponentType::SCRIPT) {
-                        auto* script = static_cast<ScriptComponent*>(component);
-                        setScriptUpdateLists(script, script->activeUpdateMask);
-                        queueScriptStart(script);
-                    }
-                    component->callbackEligible = desired;
-                }
-                component->reconcileQueued = false;
-            }
-            reconciliationDrain.clear();
-        }
-
+        reconcileComponents(/*physicsOnly=*/false);
         synchronizeTransforms();
 
         // Advance stage so any retirement-triggered exits sort after earlier step enters on
@@ -272,20 +219,17 @@ void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
 }
 
 template <typename Fn>
-void GameManager::forEachRetiredObject(const std::vector<GameObject*>* extraObjects,
-                                       Fn&& fn) const {
+void GameManager::forEachRetiredObject(std::span<GameObject* const> extraObjects, Fn&& fn) const {
     for (auto* object : gameObjectsToDelete) {
         fn(object);
     }
-    if (extraObjects != nullptr) {
-        for (auto* object : *extraObjects) {
-            fn(object);
-        }
+    for (auto* object : extraObjects) {
+        fn(object);
     }
 }
 
-void GameManager::deliverRetirementDestructionCallbacks(
-    std::exception_ptr& error, const std::vector<GameObject*>* extraObjects) {
+void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& error,
+                                                        std::span<GameObject* const> extraObjects) {
     bool anyScripts =
         std::any_of(retiredComponents.begin(), retiredComponents.end(),
                     [](const Component* c) { return c->getType() == ComponentType::SCRIPT; });
@@ -298,6 +242,7 @@ void GameManager::deliverRetirementDestructionCallbacks(
         return;
     }
 
+    PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
     // Move the whole batch into the callback phase before invoking any script.
     for (auto* component : retiredComponents) {
         component->lifecycle = ObjectLifecycle::DestroyCallbacks;
@@ -330,7 +275,7 @@ void GameManager::detachAndEraseComponent(Component* component) {
     registry.erase(*component);
 }
 
-void GameManager::deleteRetiredEntities(const std::vector<GameObject*>* extraObjects) {
+void GameManager::deleteRetiredEntities(std::span<GameObject* const> extraObjects) {
     for (auto* component : retiredComponents) {
         detachAndEraseComponent(component);
         delete component;
@@ -350,9 +295,8 @@ void GameManager::deleteRetiredEntities(const std::vector<GameObject*>* extraObj
 }
 
 void GameManager::drainRetirements(std::exception_ptr& error,
-                                   const std::vector<GameObject*>* extraObjects) {
-    if (retiredComponents.empty() && gameObjectsToDelete.empty() &&
-        (extraObjects == nullptr || extraObjects->empty())) {
+                                   std::span<GameObject* const> extraObjects) {
+    if (retiredComponents.empty() && gameObjectsToDelete.empty() && extraObjects.empty()) {
         return;
     }
 

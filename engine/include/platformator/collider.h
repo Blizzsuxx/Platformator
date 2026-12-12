@@ -37,7 +37,7 @@ class Collider : public Component {
    public:
     Collider(GameObject* gameObject, ComponentType type, ColliderType colliderType);
     Collider(ComponentType type, ColliderType colliderType);
-    ~Collider();
+    ~Collider() override;
 
     ColliderType getColliderType() const {
         return colliderType;

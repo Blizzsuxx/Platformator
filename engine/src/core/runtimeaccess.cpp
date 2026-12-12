@@ -21,7 +21,7 @@ GameManager& RuntimeAccess::gameManager() {
         throw std::logic_error("Platformator runtime is not active.");
     }
 
-    return active->getGameManager();
+    return *active->gameManager;
 }
 
 PhysicsManager* RuntimeAccess::physicsManager() {
@@ -46,22 +46,10 @@ void RuntimeAccess::runWithOwnerService(
         throw std::logic_error(
             "owner-thread Runtime services cannot be combined with smoke-step mode");
     }
-    runtime.getGameManager().loop(ownerThreadService, afterSimulationStep);
+    runtime.gameManager->loop(ownerThreadService, afterSimulationStep);
 }
 
-void RuntimeAccess::freeTexture(TextureWrapper* textureWrapper) {
-    gameManager().assetStore().freeTexture(textureWrapper);
-}
-
-void RuntimeAccess::freeAudio(AudioWrapper* audioWrapper) {
-    gameManager().assetStore().freeAudio(audioWrapper);
-}
-
-void RuntimeAccess::freeAnimationClip(AnimationClip* animationClip) {
-    gameManager().assetStore().freeAnimationClip(animationClip);
-}
-
-void RuntimeAccess::freeTemplate(Template* tpl) {
-    gameManager().assetStore().freeTemplate(tpl);
+AssetStore& RuntimeAccess::assetStore() {
+    return gameManager().assetStore();
 }
 }  // namespace platformator_detail

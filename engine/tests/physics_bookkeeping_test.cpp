@@ -43,6 +43,28 @@ void baselineControls(size_t workers) {
             "A body without shape has no contact work");
 }
 
+void bodyTypeMassProperties() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* object =
+        runtime.createGameObject()->addComponent<BoxCollider>(4, 2)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* body = object->getComponent<Rigidbody>();
+    body->setMass(2)->setVelocity({3, 4})->setForce({1, 2})->setTorque(4)->setAngularVelocity(2);
+    body->setBodyType(KINEMATIC);
+    require(body->getInverseMass() == 0 && body->getInverseMomentOfInertia() == 0 &&
+                body->getVelocity() == Eigen::Vector2f(3, 4) && body->getAngularVelocity() == 2 &&
+                body->getForce().isZero() && body->getTorque() == 0,
+            "Kinematic transition preserves motion but clears forces and inverse mass");
+    body->setBodyType(STATIC);
+    require(body->getVelocity().isZero() && body->getAngularVelocity() == 0,
+            "Static transition stops both kinds of motion");
+    object->setScale({2, 3});
+    body->setMass(4)->setBodyType(DYNAMIC);
+    require(body->getInverseMass() == 0.25f &&
+                body->getInverseMomentOfInertia() == 1.0f / body->getMomentOfInertia(),
+            "Dynamic transition recomputes both cached inverses from the current shape and mass");
+}
+
 void queueLifecycle(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
@@ -1190,6 +1212,7 @@ void referenceFaceChangeClearsWarmStart() {
 int main() {
     headlessEnvironment();
     try {
+        bodyTypeMassProperties();
         const auto material = platformator_detail::mixContactMaterial(1e20f, 4e20f, 0.25f, 0.5f);
         require(std::abs(material.friction / 2e20f - 1.f) < 1e-6f && material.restitution == 0.5f,
                 "Friction mixing must retain a finite geometric mean when the product overflows");

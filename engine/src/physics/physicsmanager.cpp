@@ -14,7 +14,6 @@
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
-#include "physics/physicsraycast.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "platformator/scriptcomponent.h"
@@ -228,7 +227,7 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
         }
     }
     rigidBodyComponent->supportContactCount = 0;
-    cancelBodyParticipationChange(rigidBodyComponent);
+    membership(pendingBodyChanges, rigidBodyComponent, &Rigidbody::participationQueueIndex, false);
     reconcileBodyParticipation(rigidBodyComponent);
 }
 
@@ -301,38 +300,24 @@ void PhysicsManager::finishStep(double timeDelta) {
     PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
 }
 
-void PhysicsManager::resetBodyState(Rigidbody* body) noexcept {
-    if (body == nullptr) {
-        return;
-    }
-    body->activeBodyIndex = Rigidbody::INVALID_INDEX;
-    body->activeBodyList = Rigidbody::ActiveList::NONE;
-    body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-    body->supportContactCount = 0;
-    body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-    body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
-    body->solverColorMask = 0;
+void PhysicsManager::resetBodyState(Rigidbody& body) noexcept {
+    body.activeBodyIndex = Rigidbody::INVALID_INDEX;
+    body.activeBodyList = Rigidbody::ActiveList::NONE;
+    body.participationQueueIndex = Rigidbody::INVALID_INDEX;
+    body.supportContactCount = 0;
+    body.solverIslandId = ColliderPair::INVALID_ISLAND_ID;
+    body.solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+    body.solverColorMask = 0;
 }
 
 void PhysicsManager::clearAll() {
-    for (const auto* list : {&awakeDynamicBodies, &movingKinematicBodies, &pendingBodyChanges}) {
-        for (Rigidbody* body : *list) {
-            resetBodyState(body);
-        }
-    }
+    // The scene retirement pass has reset every body, including detached components.
     for (Collider* collider : colliderComponents) {
-        resetBodyState(collider->getAttachedRigidbody());
         collider->physicsManagerIndex = Collider::INVALID_INDEX;
-    }
-    for (const auto& island : scratch->persistentIslands) {
-        for (Rigidbody* body : island.bodies) {
-            resetBodyState(body);
-        }
     }
     for (Collider* collider : pendingColliderResponses) {
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
     }
-
     grid.clearAll();
     awakeDynamicBodies.clear();
     movingKinematicBodies.clear();
@@ -441,24 +426,12 @@ void PhysicsManager::handlePendingPhysicsEvents(double timeDelta) {
         });
     }
 
-    std::sort(
-        sortKeys.begin(), sortKeys.end(),
-        [&events](const platformator_detail::EventSortKey& a,
-                  const platformator_detail::EventSortKey& b) {
-            if (a.stageFamily != b.stageFamily) {
-                return a.stageFamily < b.stageFamily;
-            }
-            if (a.slotA != b.slotA) {
-                return a.slotA < b.slotA;
-            }
-            if (a.slotB != b.slotB) {
-                return a.slotB < b.slotB;
-            }
-            const PhysicsEvent& evA = events[a.index];
-            const PhysicsEvent& evB = events[b.index];
-            return std::tuple{evA.colliderA->getHandle(), evA.colliderB->getHandle(), a.index} <
-                   std::tuple{evB.colliderA->getHandle(), evB.colliderB->getHandle(), b.index};
-        });
+    // Slots cannot be reused until dispatch and retirement finish. Equal endpoint
+    // slots therefore identify the same pair, with enqueue order breaking ties.
+    std::sort(sortKeys.begin(), sortKeys.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.stageFamily, a.slotA, a.slotB, a.index) <
+               std::tie(b.stageFamily, b.slotA, b.slotB, b.index);
+    });
 
     std::exception_ptr error;
     for (const auto& entry : sortKeys) {
@@ -482,32 +455,4 @@ const Eigen::Vector2f& PhysicsManager::getGravityVector() const {
 
 const Eigen::Vector2f& PhysicsManager::getGravityVectorNormalized() const {
     return gravityVectorNormalized;
-}
-
-std::optional<platformator::RaycastHit> PhysicsManager::raycast(const Eigen::Vector2f& origin,
-                                                                const Eigen::Vector2f& direction,
-                                                                float maxDistance,
-                                                                uint64_t collisionMask,
-                                                                bool includeTriggers) const {
-    platformator::RaycastHit hit;
-    if (!raycast(origin, direction, maxDistance, hit, collisionMask, includeTriggers)) {
-        return std::nullopt;
-    }
-    return hit;
-}
-
-bool PhysicsManager::raycast(const Eigen::Vector2f& origin, const Eigen::Vector2f& direction,
-                             float maxDistance, platformator::RaycastHit& outHit,
-                             uint64_t collisionMask, bool includeTriggers) const {
-    return physics_raycast::raycastClosest(grid, origin, direction, maxDistance, outHit,
-                                           collisionMask, includeTriggers);
-}
-
-std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Vector2f& origin,
-                                                                 const Eigen::Vector2f& direction,
-                                                                 float maxDistance,
-                                                                 uint64_t collisionMask,
-                                                                 bool includeTriggers) const {
-    return physics_raycast::raycastAll(grid, origin, direction, maxDistance, collisionMask,
-                                       includeTriggers);
 }

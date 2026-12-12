@@ -100,6 +100,7 @@ int main() {
     try {
         platformator::registerScriptFactory("ThrowingResolver",
                                             []() -> ::Behavior* { return new ThrowingResolver(); });
+        AnimationClip clip;  // Must outlive the runtime's animator.
         platformator::Runtime runtime;
         const auto original = directory / "original.scene",
                    candidate = directory / "candidate.scene";
@@ -577,7 +578,6 @@ int main() {
 
         // Finished non-looping Animator::resume() and clone() contracts.
         {
-            AnimationClip clip;
             clip.loop = false;
             clip.frames.resize(2);
             clip.frames[0].duration = 0.05f;

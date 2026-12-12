@@ -75,7 +75,7 @@ class GameManager {
     ~GameManager();
 
     void assertCanMutate() const {
-        if (std::this_thread::get_id() != mainThread || shuttingDown ||
+        if (std::this_thread::get_id() != mainThread || phase == Phase::Shutdown ||
             phase == Phase::PreparingScene || phase == Phase::DestructionCallbacks ||
             phase == Phase::Saving) {
             throwCannotMutate();
@@ -168,8 +168,6 @@ class GameManager {
     Phase phase = Phase::Idle;
     std::thread::id mainThread = std::this_thread::get_id();
     platformator_detail::ObjectRegistry registry;
-    bool shutdownComplete = false;
-    bool shuttingDown = false;
     std::uint64_t simulationStepNumber = 0;
 
     std::optional<SceneRequest> pendingSceneRequest;
@@ -192,56 +190,49 @@ class GameManager {
 
     // Deferred mutation queues (drained by commitMutations)
     std::vector<Component*> reconciliations;
-    std::vector<Component*> reconciliationDrain;
     std::vector<Component*> retiredComponents;
     std::vector<GameObject*> gameObjectsToDelete;
     std::vector<ScriptComponent*> pendingStartScripts;
     std::vector<GameObject*> dirtyTransforms;
     uint64_t transformStamp = 0;
     std::vector<GameObject*> transformStack;
-    std::vector<GameObject*> destroySubtree;
 
     // AssetStore helpers
     void tagAssetRuntime(Asset& asset) const;
-    void loadTemplateDocument(Template& tpl, const nlohmann::json& document);
 
     // Object & scene lifecycle
     void assignFileId(BaseObject& object);
     void registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind);
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
-    GameObject* createGameObjectUnchecked();
     [[noreturn]] void throwCannotMutate() const;
     void registerGameObject(GameObject& object);
-    void registerGameObjectSubtree(std::span<GameObject* const> subtree);
+    void registerGameObjectSubtree(std::span<GameObject::Owned> subtree);
     void removeGameObject(GameObject* gameObject);
     void retireGameObjectNode(GameObject* node);
     void clearAllSceneObjects(std::exception_ptr& error);
-    static void silenceComponent(Component* component);
-    void silenceObjectComponents(GameObject* object, bool retire);
+    void retireSceneComponent(Component* component);
     void commitLocalMutations(bool flushGrid = true);
     void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
     void reconcilePending(std::exception_ptr& error, bool flushGrid = true);
-    void reconcilePhysicsBeforeStep();
-    void drainPhysicsReconciliations(std::vector<Component*>& pending);
+    void reconcileComponents(bool physicsOnly);
     void drainRetirements(std::exception_ptr& error,
-                          const std::vector<GameObject*>* extraObjects = nullptr);
-    void deliverRetirementDestructionCallbacks(
-        std::exception_ptr& error, const std::vector<GameObject*>* extraObjects = nullptr);
-    void deleteRetiredEntities(const std::vector<GameObject*>* extraObjects = nullptr);
+                          std::span<GameObject* const> extraObjects = {});
+    void deliverRetirementDestructionCallbacks(std::exception_ptr& error,
+                                               std::span<GameObject* const> extraObjects = {});
+    void deleteRetiredEntities(std::span<GameObject* const> extraObjects = {});
     void detachAndEraseComponent(Component* component);
     void runDestructionCallbacks(ScriptComponent* script, std::exception_ptr& error);
     template <typename Fn>
-    void forEachRetiredObject(const std::vector<GameObject*>* extraObjects, Fn&& fn) const;
+    void forEachRetiredObject(std::span<GameObject* const> extraObjects, Fn&& fn) const;
 
     // Component subsystem registration
     static bool wantsSystemRegistration(const Component& component);
-    void prepareComponentAttachment(GameObject& object, Component& component);
+    void prepareComponentAttachment(GameObject& object, Component& component, Component* old);
     void queueReconciliation(Component* component);
     void retireComponent(Component* component);
     void setScriptUpdateLists(ScriptComponent* script, uint8_t mask);
-    void setComponentSystemsRegistration(Component* component, bool registered);
-    bool reconcilePhysicsRegistration(Component* component);
+    void applyRegistration(Component* component, bool registered);
 
     // Transform synchronization
     void queueTransform(GameObject* object);
@@ -265,6 +256,4 @@ class GameManager {
     void startPendingScripts();
     void queueScriptStart(ScriptComponent* script);
     void cancelScriptStart(ScriptComponent* script);
-
-    const std::vector<GameObject*>& getGameObjects() const;
 };

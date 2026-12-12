@@ -32,10 +32,7 @@ GameManager::GameManager(const WindowSettings& windowSettings, const DebugSettin
 
 GameManager::~GameManager() {
     shutdown();
-    physicsManager.reset();
     window->attachAudioManager(nullptr);
-    audioManager.reset();
-    window.reset();
 }
 
 void GameManager::tagAssetRuntime(Asset& asset) const {
@@ -47,35 +44,30 @@ void GameManager::createMainCameraIfNoMainCameraExists() {
     if (window->getMainCamera()) {
         return;
     }
-    createGameObjectUnchecked()->setName("Main Camera")->addComponent<Camera>();
+    createGameObject()->setName("Main Camera")->addComponent<Camera>();
 }
 
 void GameManager::registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind) {
+    assignFileId(object);
     registry.add(object, kind);
     idToObjectMap.insertOrAssign(object.getId(), &object);
 }
 
 void GameManager::assertIdleMainThread() const {
-    if (std::this_thread::get_id() != mainThread || shuttingDown || !isIdle()) {
+    if (std::this_thread::get_id() != mainThread || !isIdle()) {
         throw std::logic_error("Simulation steps require an idle runtime on its main thread");
     }
 }
 
 void GameManager::registerGameObject(GameObject& object) {
-    assignFileId(object);
     registerIdentity(object, platformator_detail::ObjectKind::GameObject);
     gameObjects.push_back(&object);
-    object.setGameManagerIteratorIndex(gameObjects.size() - 1);
+    object.gameManagerIndex = gameObjects.size() - 1;
 }
 
 GameObject* GameManager::createGameObject() {
     assertCanMutate();
-    return createGameObjectUnchecked();
-}
-
-GameObject* GameManager::createGameObjectUnchecked() {
-    auto deleteObject = [](GameObject* object) { delete object; };
-    std::unique_ptr<GameObject, decltype(deleteObject)> gameObject(new GameObject(), deleteObject);
+    GameObject::Owned gameObject(new GameObject());
     registerGameObject(*gameObject);
     return gameObject.release();
 }
@@ -92,23 +84,51 @@ void GameManager::destroyGameObject(GameObject* gameObject) {
     flushIfIdle();
 }
 
-void GameManager::registerGameObjectSubtree(std::span<GameObject* const> subtree) {
-    for (GameObject* obj : subtree) {
-        obj->resolveWorldPosition();
-        registerGameObject(*obj);
-        for (Component* component : obj->components) {
-            if (component != nullptr) {
-                assignFileId(*component);
-                registerIdentity(*component, platformator_detail::componentObjectKind(*component));
-                queueReconciliation(component);
+void GameManager::registerGameObjectSubtree(std::span<GameObject::Owned> subtree) {
+    // No callbacks run during registration. The new identities and queues form a suffix
+    // that can be discarded without retiring or calling onDestroy on partial clones.
+    const auto firstObject = gameObjects.size();
+    const auto firstComponent = reconciliations.size();
+    const auto firstId = nextFileId;
+    try {
+        for (const auto& object : subtree) {
+            object->resolveWorldPosition();
+            registerGameObject(*object);
+            for (auto* component : object->components) {
+                if (component) {
+                    registerIdentity(*component,
+                                     platformator_detail::componentObjectKind(*component));
+                    queueReconciliation(component);
+                }
             }
         }
+    } catch (...) {
+        const auto discard = [&](BaseObject& object) {
+            idToObjectMap.erase(object.getId());
+            registry.erase(object);
+        };
+        while (gameObjects.size() > firstObject) {
+            auto* object = gameObjects.back();
+            gameObjects.pop_back();
+            for (auto* component : object->components) {
+                if (component && component->getHandle()) {
+                    discard(*component);
+                }
+            }
+            discard(*object);
+        }
+        reconciliations.resize(firstComponent);
+        nextFileId = firstId;
+        throw;
+    }
+    for (auto& object : subtree) {
+        object.release();
     }
 }
 
 void GameManager::retireGameObjectNode(GameObject* node) {
     node->detachFromParent();
-    membership(gameObjects, node, &GameObject::gameManagerIteratorIndex, false);
+    membership(gameObjects, node, &GameObject::gameManagerIndex, false);
     membership(dirtyTransforms, node, &GameObject::transformQueueIndex, false);
     idToObjectMap.erase(node->getId());
     registry.retire(*node);
@@ -124,34 +144,24 @@ void GameManager::retireGameObjectNode(GameObject* node) {
 }
 
 void GameManager::removeGameObject(GameObject* gameObject) {
-    if (!gameObject->getIsRegisteredInGameManager()) {
+    if (!gameObject->isLive()) {
         return;
     }
 
-    if (gameObject->getChildren().empty()) {
-        retireGameObjectNode(gameObject);
-        return;
-    }
-
-    destroySubtree.clear();
-    transformStack.clear();
-    transformStack.push_back(gameObject);
-    while (!transformStack.empty()) {
-        GameObject* node = transformStack.back();
-        transformStack.pop_back();
-        assert(node->getIsRegisteredInGameManager());
-        destroySubtree.push_back(node);
-        const auto& children = node->getChildren();
-        for (auto it = children.rbegin(); it != children.rend(); ++it) {
-            transformStack.push_back(*it);
+    // Detaching the last child exposes its previous sibling. This walks reverse
+    // pre-order without recursion or storing the subtree, and stops at the requested root.
+    auto* node = gameObject;
+    while (true) {
+        while (!node->children.empty()) {
+            node = node->children.back();
         }
+        auto* parent = node->parent;
+        retireGameObjectNode(node);
+        if (node == gameObject) {
+            return;
+        }
+        node = parent;
     }
-
-    // Reverse pre-order detaches and retires every descendant before its parent.
-    for (auto it = destroySubtree.rbegin(); it != destroySubtree.rend(); ++it) {
-        retireGameObjectNode(*it);
-    }
-    destroySubtree.clear();
 }
 
 GameObject* GameManager::getGameObject(const std::string& name) const {
@@ -161,10 +171,6 @@ GameObject* GameManager::getGameObject(const std::string& name) const {
         }
     }
     return nullptr;
-}
-
-const std::vector<GameObject*>& GameManager::getGameObjects() const {
-    return gameObjects;
 }
 
 PhysicsManager* GameManager::getPhysicsManager() const {
@@ -219,7 +225,7 @@ void GameManager::assignFileId(BaseObject& object) {
 void GameManager::runPhysicsStep(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(Physics);
     platformator_detail::runPhysicsWork([&] {
-        reconcilePhysicsBeforeStep();
+        reconcileComponents(/*physicsOnly=*/true);
         physicsManager->step(timeDelta);
     });
 }
@@ -379,14 +385,46 @@ void GameManager::finishRenderedFrame(bool ranSimulationStep) {
 // Component Subsystem Registration & Script Dispatch
 // ============================================================================
 
-void GameManager::prepareComponentAttachment(GameObject& object, Component& component) {
-    assignFileId(component);
+void GameManager::prepareComponentAttachment(GameObject& object, Component& component,
+                                             Component* old) {
+    auto* previousOwner = component.getGameObject();
     registerIdentity(component, platformator_detail::componentObjectKind(component));
-    component.setGameObject(&object);
+    try {
+        component.setGameObject(&object);
+    } catch (...) {
+        if (component.getType() == SCRIPT) {
+            static_cast<ScriptComponent&>(component).ScriptComponent::setGameObject(previousOwner);
+        } else {
+            component.gameObject = previousOwner;
+        }
+        idToObjectMap.erase(component.getId());
+        registry.erase(component);
+        throw;
+    }
+    if (old) {
+        retireComponent(old);
+    }
+    queueReconciliation(&component);
 }
 
-void GameManager::setComponentSystemsRegistration(Component* component, bool registered) {
+void GameManager::applyRegistration(Component* component, bool registered) {
     switch (component->getType()) {
+        case ComponentType::COLLIDER:
+            if (registered) {
+                physicsManager->addColliderComponent(static_cast<Collider*>(component));
+            } else {
+                physicsManager->removeColliderComponent(static_cast<Collider*>(component));
+            }
+            break;
+        case ComponentType::RIGID_BODY:
+            if (registered) {
+                physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
+            } else {
+                // Removal reconciles participation immediately against the new state.
+                component->systemsRegistered = false;
+                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
+            }
+            break;
         case ComponentType::ANIMATOR:
             membership(animatorComponents, static_cast<Animator*>(component),
                        &Animator::gameManagerIndex, registered);
@@ -486,7 +524,7 @@ void GameManager::startPendingScripts() {
             }
             script->startPendingBehaviors();
         }
-        if (script->isRegisteredWithSystems() && script->canDispatch()) {
+        if (script->canDispatch()) {
             setScriptUpdateLists(script, script->activeUpdateMask);
         }
         cancelScriptStart(script);

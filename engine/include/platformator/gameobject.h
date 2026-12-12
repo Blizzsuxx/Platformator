@@ -47,7 +47,7 @@ class Component : public BaseObject {
     }
 
     bool getIsCallbackEligible() const {
-        return callbackEligible;
+        return systemsRegistered && !reconcileQueued;
     }
 
    protected:
@@ -60,7 +60,6 @@ class Component : public BaseObject {
    private:
     bool reconcileQueued = false;
     bool systemsRegistered = false;
-    bool callbackEligible = false;
     GameObject* gameObject;
     ComponentType type;
 };
@@ -159,6 +158,14 @@ class GameObject : public BaseObject {
     GameObject();
     ~GameObject();
 
+    struct Deleter {
+        void operator()(GameObject* object) const {
+            delete object;
+        }
+    };
+
+    using Owned = std::unique_ptr<GameObject, Deleter>;
+
     float rotation;
     float sinRotation;
     float cosRotation;
@@ -175,7 +182,7 @@ class GameObject : public BaseObject {
 
     Component* components[COMPONENT_TYPE_COUNT];
     std::vector<GameObject*> children;
-    size_t gameManagerIteratorIndex;
+    size_t gameManagerIndex;
     bool active;
     mutable bool worldDirty = false;
     bool hasLargeDescendantPosition = false;
@@ -191,14 +198,11 @@ class GameObject : public BaseObject {
     void updateColliderForRotation();
     void queueTransform();
     void attachComponent(Component* component);
+    void finishAttachment(Component* component);
     void flushMutations();
     Component* getColliderByShape(bool box) const;
 
-    void setGameManagerIteratorIndex(size_t index) {
-        gameManagerIteratorIndex = index;
-    }
-
-    bool getIsRegisteredInGameManager() const {
+    bool isLive() const {
         return getLifecycle() == ObjectLifecycle::Live;
     }
 };
@@ -214,7 +218,7 @@ T* GameObject::getComponent() const {
         return static_cast<T*>(getColliderByShape(false));
     } else {
         Component* component = components[ComponentTypeFor<T>::value];
-        return component ? static_cast<T*>(component) : nullptr;
+        return static_cast<T*>(component);
     }
 }
 
@@ -232,8 +236,7 @@ GameObject* GameObject::addComponent(Args&&... args) {
     validateMutation();
     std::unique_ptr<T> component = std::make_unique<T>(this, std::forward<Args>(args)...);
     attachComponent(component.get());
-    component.release();
-    flushMutations();
+    finishAttachment(component.release());
 
     return this;
 }

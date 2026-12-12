@@ -7,13 +7,7 @@
 #include "core/gamemanager.h"
 #include "platformator/audio.h"
 #include "platformator/scene.h"
-#include "platformator/scriptcomponent.h"
-#include "platformator/template.h"
 #include "scene/scenebuilder.h"
-
-void GameManager::loadTemplateDocument(Template& tpl, const nlohmann::json& document) {
-    tpl.loadFromJsonDocument(document, *this);
-}
 
 // ============================================================================
 // Scene & Object Management
@@ -65,24 +59,14 @@ void GameManager::requestScene(std::optional<std::string> path) {
     pendingSceneRequest = SceneRequest{std::move(path)};
 }
 
-void GameManager::silenceComponent(Component* component) {
-    component->callbackEligible = false;
+void GameManager::retireSceneComponent(Component* component) {
+    registry.retire(*component);
     component->reconcileQueued = false;
     component->systemsRegistered = false;
-    if (component->getType() == ComponentType::AUDIO) {
+    if (component->getType() == ComponentType::RIGID_BODY) {
+        PhysicsManager::resetBodyState(static_cast<Rigidbody&>(*component));
+    } else if (component->getType() == ComponentType::AUDIO) {
         static_cast<Audio*>(component)->stop();
-    }
-}
-
-void GameManager::silenceObjectComponents(GameObject* object, bool retire) {
-    for (Component* component : object->components) {
-        if (!component) {
-            continue;
-        }
-        if (retire) {
-            registry.retire(*component);
-        }
-        silenceComponent(component);
     }
 }
 
@@ -90,41 +74,36 @@ void GameManager::clearAllSceneObjects(std::exception_ptr& error) {
     // Bulk whole-scene teardown: zero live survivors exist, so skip per-collider
     // broadphase removal, exit-event sorting, and per-sprite culling updates.
     for (Component* component : retiredComponents) {
-        silenceComponent(component);
+        retireSceneComponent(component);
     }
-    for (GameObject* object : gameObjectsToDelete) {
-        silenceObjectComponents(object, false);
-    }
-
     // Swap out gameObjects without allocating so shutdown/destructor teardown stays noexcept.
     std::vector<GameObject*> clearingObjects;
     clearingObjects.swap(gameObjects);
-    for (GameObject* object : clearingObjects) {
-        registry.retire(*object);
-        object->setGameManagerIteratorIndex(SIZE_MAX);
-        object->transformQueueIndex = SIZE_MAX;
-        silenceObjectComponents(object, true);
+    for (const auto* batch : {&gameObjectsToDelete, &clearingObjects}) {
+        for (GameObject* object : *batch) {
+            registry.retire(*object);
+            object->gameManagerIndex = SIZE_MAX;
+            object->transformQueueIndex = SIZE_MAX;
+            for (auto* component : object->components) {
+                if (component) {
+                    retireSceneComponent(component);
+                }
+            }
+        }
     }
     idToObjectMap.clear();
     dirtyTransforms.clear();
     reconciliations.clear();
-    reconciliationDrain.clear();
     fixedUpdateScripts.clear();
     updateScripts.clear();
     lateUpdateScripts.clear();
     animatorComponents.clear();
-    // Clear pendingStartIndex before drainRetirements() because onDestroy() calls
-    // cancelScriptStart().
-    for (ScriptComponent* script : pendingStartScripts) {
-        if (script) {
-            script->pendingStartIndex = ScriptComponent::INVALID_LIST_INDEX;
-        }
-    }
+    // Every queued script belongs to this batch and will be deleted.
     pendingStartScripts.clear();
 
     physicsManager->clearAll();
     window->clearSceneComponents();
-    drainRetirements(error, &clearingObjects);
+    drainRetirements(error, clearingObjects);
 }
 
 void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid) {
@@ -146,35 +125,27 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid) {
         }
     }
 
-    const bool clearing = !selected.path;
-    if (!clearing && !prepared) {
+    if (error) {
         // Preparation failed: preserve the current scene, but still drain ordinary
         // mutations/retirements. Any scene request queued by exit callbacks during retirement
         // commits on the following step.
         reconcilePending(error, flushGrid);
         drainRetirements(error);
-        if (error) {
-            std::rethrow_exception(error);
-        }
-        return;
+        std::rethrow_exception(error);
     }
 
     clearAllSceneObjects(error);
-
-    if (clearing) {
+    if (!prepared) {
         nextFileId = 0;
         currentSceneFilePath.clear();
-    }
-
-    if (prepared) {
+    } else {
         gameObjects.swap(prepared->objects);
         idToObjectMap.swap(prepared->ids);
         nextFileId = prepared->nextFileId;
         for (size_t i = 0; i < gameObjects.size(); ++i) {
             auto* object = gameObjects[i];
-            object->resolveWorldPosition();
             registry.publish(*object);
-            object->setGameManagerIteratorIndex(i);
+            object->gameManagerIndex = i;
             for (auto* component : object->components) {
                 if (component) {
                     registry.publish(*component);
@@ -191,12 +162,11 @@ void GameManager::commitSceneTransition(SceneRequest selected, bool flushGrid) {
 }
 
 void GameManager::shutdown() {
-    if (shutdownComplete) {
+    if (phase == Phase::Shutdown) {
         return;
     }
-    shuttingDown = true;
+    phase = Phase::Shutdown;
     pendingSceneRequest.reset();
-    PhaseGuard shutdownPhase(*this, Phase::Shutdown);
     std::exception_ptr error;
     clearAllSceneObjects(error);
     if (error) {
@@ -210,5 +180,4 @@ void GameManager::shutdown() {
     }
     audioManager->clearTransientAudio();
     assets.freeAll();
-    shutdownComplete = true;
 }

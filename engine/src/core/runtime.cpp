@@ -196,6 +196,10 @@ void Runtime::run() {
 }
 
 void Runtime::run_with_owner_service(const std::function<bool()>& ownerThreadService) {
+    runWithOwnerService(ownerThreadService);
+}
+
+void Runtime::runWithOwnerService(const std::function<bool()>& ownerThreadService) {
     if (!ownerThreadService) {
         throw std::invalid_argument("owner-thread Runtime service callback is required");
     }
@@ -261,12 +265,8 @@ std::atomic<Runtime*>& Runtime::activeRuntime() {
     return runtime;
 }
 
-GameManager& Runtime::getGameManager() const {
-    return *gameManager;
-}
-
 const std::vector<GameObject*>& Runtime::getAllGameObjects() const {
-    return gameManager->getGameObjects();
+    return gameManager->gameObjects;
 }
 
 std::optional<RaycastHit> Runtime::raycast(const Eigen::Vector2f& origin,

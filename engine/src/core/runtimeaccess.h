@@ -3,14 +3,10 @@
 #include <cstdint>
 #include <functional>
 
-struct AnimationClip;
 class AudioManager;
-class AudioWrapper;
 class GameManager;
 class PhysicsManager;
 class SDLWindow;
-class Template;
-class TextureWrapper;
 class PathManager;
 
 namespace platformator {
@@ -18,6 +14,8 @@ class Runtime;
 }
 
 namespace platformator_detail {
+class AssetStore;
+
 class RuntimeAccess {
    public:
     static platformator::Runtime& runtime();
@@ -30,9 +28,6 @@ class RuntimeAccess {
     static void runWithOwnerService(
         platformator::Runtime& runtime, const std::function<bool(SDLWindow&)>& ownerThreadService,
         const std::function<void(std::uint64_t)>& afterSimulationStep);
-    static void freeTexture(TextureWrapper* textureWrapper);
-    static void freeAudio(AudioWrapper* audioWrapper);
-    static void freeAnimationClip(AnimationClip* animationClip);
-    static void freeTemplate(Template* tpl);
+    static AssetStore& assetStore();
 };
 }  // namespace platformator_detail

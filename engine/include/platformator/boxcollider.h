@@ -9,7 +9,7 @@ class BoxCollider : public Collider {
    public:
     BoxCollider(GameObject* gameObject, float width, float height);
     BoxCollider();
-    ~BoxCollider();
+    ~BoxCollider() override;
     Component* clone() const override;
 
     float getWidth() const;

@@ -21,7 +21,7 @@ class Rigidbody : public Component {
     Rigidbody();
     Rigidbody(GameObject* gameObject);
     Rigidbody(GameObject* gameObject, BodyType bodyType, bool gravity);
-    ~Rigidbody();
+    ~Rigidbody() override;
     Component* clone() const override;
 
     const Eigen::Vector2f& getVelocity() const {
@@ -160,8 +160,8 @@ class Rigidbody : public Component {
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
 
-    Rigidbody* refreshMomentOfInertiaCache();
-    void initialize();
+    void refreshMomentOfInertiaCache();
+    void refreshMassProperties();
     bool wakeOrIgnore(const Eigen::Vector2f& linear);
     bool wakeOrIgnore(float angular);
     uint8_t integrateLocal(double timeDelta);

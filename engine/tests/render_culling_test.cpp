@@ -377,6 +377,18 @@ void checkStationaryVisibilityReuse() {
     test_support::require(moved.work.renderVisibilityChecks == 2 && moved.submissions.size() == 1 &&
                               moved.submissions.front() == SpriteIdentity{1, 0},
                           "Publishing a new position must invalidate cached visibility");
+
+    fixture.record(1).object->setPosition({600.0f, 60.0f});
+    captureFixtureFrame(fixture);
+    captureFixtureFrame(fixture);
+    const auto empty = captureFixtureFrame(fixture);
+    test_support::require(empty.submissions.empty() && empty.work.renderVisibilityChecks == 0,
+                          "An empty visible selection is reusable");
+    fixture.record(0).object->setPosition({80.0f, 60.0f});
+    const auto returned = captureFixtureFrame(fixture);
+    test_support::require(
+        returned.submissions == selected.submissions && returned.work.renderVisibilityChecks == 2,
+        "Moving a sprite back into view invalidates an empty selection");
 }
 
 FrameResult captureRenderOnlyFrame(RenderCullingFixture& fixture) {

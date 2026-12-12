@@ -92,6 +92,17 @@ int main() {
             options.assetRoot = root.string();
             platformator::Runtime runtime(options);
             exerciseClipTextureRebind(root);
+            platformator::TextureAssetRef first("assets/textures/missing.png");
+            auto* texture = first.resolve(runtime);
+            auto copy = first;
+            auto moved = std::move(first);
+            require(!first && !first.hasFilePath() && texture->getReferenceCount() == 2 &&
+                        moved.getFilePathView() == texture->getFilePath(),
+                    "Copy retains the asset and move transfers the binding");
+            copy.clear();
+            moved.setFilePath(texture->getFilePath());
+            require(!moved && moved.hasFilePath() && moved.resolve(runtime),
+                    "A reference can rebind using its last retained asset's own path");
         }
         fs::remove_all(root);
         std::cout << "[PASS] runtime asset alias shrink and clip texture rebind\n";

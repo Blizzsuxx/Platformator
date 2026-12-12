@@ -21,11 +21,11 @@ class SpriteRenderer {
     void orderChanged() noexcept;
 
     void invalidateVisibility() noexcept {
-        visibilityDirty = true;
+        nextPass = VisibilityPass::Scan;
     }
 
     bool isVisibilityDirty() const noexcept {
-        return visibilityDirty;
+        return nextPass == VisibilityPass::Scan;
     }
 
     void clear() noexcept;
@@ -52,16 +52,9 @@ class SpriteRenderer {
         uint64_t nextSequence = 1;
         bool orderDirty = false;
 
-        void invalidateForPopulationChange() noexcept {
+        void invalidate() noexcept {
             entries.clear();
             orderDirty = true;
-        }
-
-        void releaseStorage() noexcept {
-            orderDirty = false;
-            std::vector<uint64_t>().swap(sequenceBySlot);
-            std::vector<SpriteDrawEntry>().swap(entries);
-            nextSequence = 1;
         }
     };
 
@@ -70,14 +63,13 @@ class SpriteRenderer {
     std::vector<Sprite*> visibleSprites;
     SpriteRenderView previousView;
     bool renderingEnabled = false;
-    bool visibilityDirty = true;
-    bool visibleSelectionValid = false;
+    enum class VisibilityPass { Scan, Record, Reuse };
+    VisibilityPass nextPass = VisibilityPass::Scan;
     std::vector<SDL_Vertex> spriteBatchVertices;
     std::vector<int> spriteBatchIndices;
 
     void prepareDrawOrder();
     void renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwareRenderer, Camera& camera,
-                              const SpriteRenderView& view, bool reuseVisibility,
-                              bool recordVisibility);
+                              const SpriteRenderView& view, VisibilityPass pass);
 };
 }  // namespace platformator_detail

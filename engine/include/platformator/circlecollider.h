@@ -8,7 +8,7 @@ class CircleCollider : public Collider {
    public:
     CircleCollider();
     CircleCollider(GameObject* gameObject, float radius);
-    ~CircleCollider();
+    ~CircleCollider() override;
     Component* clone() const override;
 
     float getRadius() const;

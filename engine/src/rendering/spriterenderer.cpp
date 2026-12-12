@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "benchmark/workprobe.h"
+#include "core/membership.h"
 #include "platformator/camera.h"
 #include "platformator/sprite.h"
 #include "rendering/spriterendergeometry.h"
@@ -209,7 +210,6 @@ class SpriteBatcher {
 
 void SpriteRenderer::initialize() {
     assert(spriteComponents.empty());
-    spriteDrawOrder.releaseStorage();
     renderingEnabled = true;
     publishCapacityObservation();
 }
@@ -222,18 +222,18 @@ void SpriteRenderer::shutdown() noexcept {
 void SpriteRenderer::render(SDL_Renderer* renderer, bool isSoftwareRenderer, Camera& camera,
                             const SpriteRenderView& view) {
     prepareDrawOrder();
-    // Build a selection only after an unchanged frame, so moving views keep a single render pass.
-    const bool stableView = view.cullingEligible && !visibilityDirty && view == previousView;
-    const bool reuseVisibility = stableView && visibleSelectionValid;
-    if (!reuseVisibility) {
+    // Moving views only scan. The first stable frame records a selection for later frames.
+    const auto pass =
+        view.cullingEligible && view == previousView ? nextPass : VisibilityPass::Scan;
+    if (pass != VisibilityPass::Reuse) {
         visibleSprites.clear();
     }
-    visibleSelectionValid = false;
-    visibilityDirty = false;
-    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view, reuseVisibility,
-                         stableView && !reuseVisibility);
+    nextPass = VisibilityPass::Record;
+    renderSpritesBatched(renderer, isSoftwareRenderer, camera, view, pass);
     previousView = view;
-    visibleSelectionValid = stableView && !visibilityDirty;
+    if (pass != VisibilityPass::Scan && !isVisibilityDirty()) {
+        nextPass = VisibilityPass::Reuse;
+    }
 }
 
 // ============================================================================
@@ -260,7 +260,7 @@ void SpriteRenderer::prepareDrawOrder() {
     }
     PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderEntries, order.entries.size());
 
-    if (!sorted && order.entries.size() > 1) {
+    if (!sorted) {
         PLATFORMATOR_RENDER_CULLING_ADD(spriteOrderSorts, 1);
         std::sort(order.entries.begin(), order.entries.end(),
                   [](const SpriteDrawEntry& left, const SpriteDrawEntry& right) noexcept {
@@ -294,32 +294,25 @@ void SpriteRenderer::add(Sprite* spriteComponent) {
         return;
     }
 
-    const size_t newIndex = spriteComponents.size();
-    spriteComponents.push_back(spriteComponent);
+    membership(spriteComponents, spriteComponent, &Sprite::windowIndex, true);
     if (renderingEnabled) {
         auto& order = spriteDrawOrder;
-        const size_t capacity = spriteComponents.capacity();
+        const auto capacity = spriteComponents.capacity();
         if (order.sequenceBySlot.capacity() < capacity) {
             order.sequenceBySlot.reserve(capacity);
-        }
-        if (order.entries.capacity() < capacity) {
             order.entries.reserve(capacity);
-        }
-        if (visibleSprites.capacity() < capacity) {
             visibleSprites.reserve(capacity);
         }
-
         const uint64_t seq = order.nextSequence++;
         order.sequenceBySlot.push_back(seq);
         const std::int32_t zOrder = spriteComponent->getZOrder();
         if (!order.orderDirty && (order.entries.empty() || zOrder >= order.entries.back().zOrder)) {
             order.entries.push_back({spriteComponent, zOrder, seq});
         } else {
-            order.invalidateForPopulationChange();
+            order.invalidate();
         }
     }
     invalidateVisibility();
-    spriteComponent->windowIndex = static_cast<uint32_t>(newIndex);
     publishCapacityObservation();
 }
 
@@ -331,7 +324,6 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
     const size_t removeIndex = spriteComponent->windowIndex;
     assert(removeIndex < spriteComponents.size() &&
            spriteComponents[removeIndex] == spriteComponent);
-    const size_t lastIndex = spriteComponents.size() - 1;
 
     if (renderingEnabled) {
         auto& order = spriteDrawOrder;
@@ -343,30 +335,21 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
             if (entry != order.entries.end() && entry->sprite == spriteComponent) {
                 order.entries.erase(entry);
             } else {
-                order.invalidateForPopulationChange();
+                order.invalidate();
             }
-        } else {
-            order.invalidateForPopulationChange();
         }
         order.sequenceBySlot[removeIndex] = order.sequenceBySlot.back();
         order.sequenceBySlot.pop_back();
     }
 
-    if (removeIndex != lastIndex) {
-        Sprite* movedSprite = spriteComponents[lastIndex];
-        spriteComponents[removeIndex] = movedSprite;
-        movedSprite->windowIndex = static_cast<uint32_t>(removeIndex);
-    }
-
-    spriteComponents.pop_back();
-    spriteComponent->windowIndex = Sprite::INVALID_WINDOW_INDEX;
+    membership(spriteComponents, spriteComponent, &Sprite::windowIndex, false);
     invalidateVisibility();
     publishCapacityObservation();
 }
 
 void SpriteRenderer::orderChanged() noexcept {
     if (renderingEnabled) {
-        spriteDrawOrder.orderDirty = true;
+        spriteDrawOrder.invalidate();
     }
     invalidateVisibility();
 }
@@ -377,11 +360,8 @@ void SpriteRenderer::orderChanged() noexcept {
 
 void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwareRenderer,
                                           Camera& camera, const SpriteRenderView& view,
-                                          bool reuseVisibility, bool recordVisibility) {
-    if (spriteDrawOrder.entries.empty()) {
-        return;
-    }
-
+                                          VisibilityPass pass) {
+    const bool reuseVisibility = pass == VisibilityPass::Reuse;
     const size_t population =
         reuseVisibility ? visibleSprites.size() : spriteDrawOrder.entries.size();
     if (population == 0) {
@@ -445,7 +425,7 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         }
     } else {
         for (const auto& entry : spriteDrawOrder.entries) {
-            if (submit(entry.sprite, view.cullingEligible) && recordVisibility) {
+            if (submit(entry.sprite, view.cullingEligible) && pass == VisibilityPass::Record) {
                 visibleSprites.push_back(entry.sprite);
             }
         }
@@ -460,12 +440,11 @@ void SpriteRenderer::clear() noexcept {
     }
     spriteComponents.clear();
     invalidateVisibility();
-    visibleSelectionValid = false;
 
     std::vector<Sprite*>().swap(visibleSprites);
     std::vector<SDL_Vertex>().swap(spriteBatchVertices);
     std::vector<int>().swap(spriteBatchIndices);
-    spriteDrawOrder.releaseStorage();
+    spriteDrawOrder = {};
     publishCapacityObservation();
 }
 

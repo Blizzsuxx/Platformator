@@ -35,7 +35,7 @@ GameObject::GameObject()
       tag(),
       components(),
       children(),
-      gameManagerIteratorIndex(SIZE_MAX),
+      gameManagerIndex(SIZE_MAX),
       active(true) {}
 
 GameObject::~GameObject() {
@@ -85,7 +85,7 @@ GameObject* GameObject::setRotation(const float rotation) {
     this->rotation = wrapped;
     this->sinRotation = std::sin(this->rotation);
     this->cosRotation = std::cos(this->rotation);
-    if (getIsRegisteredInGameManager()) {
+    if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().invalidateSpriteVisibility(*this);
     }
     if (auto* body = getComponent<Rigidbody>()) {
@@ -101,9 +101,7 @@ GameObject* GameObject::setActive(const bool active) {
     if (this->active == active) {
         return this;
     }
-    auto* manager = getIsRegisteredInGameManager()
-                        ? &platformator_detail::RuntimeAccess::gameManager()
-                        : nullptr;
+    auto* manager = isLive() ? &platformator_detail::RuntimeAccess::gameManager() : nullptr;
     this->active = active;
     if (manager) {
         for (auto* component : components) {
@@ -192,7 +190,7 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
 }
 
 void GameObject::queueTransform() {
-    if (getIsRegisteredInGameManager()) {
+    if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().queueTransform(this);
     }
 }
@@ -219,7 +217,7 @@ GameObject* GameObject::setScale(const Eigen::Vector2f& scale) {
     }
     const bool shrunk = scale.x() < this->scale.x() || scale.y() < this->scale.y();
     this->scale = scale;
-    if (getIsRegisteredInGameManager()) {
+    if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().invalidateSpriteVisibility(*this);
     }
 
@@ -252,7 +250,7 @@ GameObject* GameObject::setTag(const std::string& tag) {
 
 void GameObject::addComponent(Component* component) {
     attachComponent(component);
-    flushMutations();
+    finishAttachment(component);
 }
 
 void GameObject::attachComponent(Component* component) {
@@ -271,25 +269,18 @@ void GameObject::attachComponent(Component* component) {
     if (auto* owner = component->getGameObject(); owner && owner->components[type] == component) {
         throw std::invalid_argument("Component is already attached");
     }
-    auto* manager = getIsRegisteredInGameManager()
-                        ? &platformator_detail::RuntimeAccess::gameManager()
-                        : nullptr;
-    if (manager) {
-        manager->prepareComponentAttachment(*this, *component);
+    if (isLive()) {
+        platformator_detail::RuntimeAccess::gameManager().prepareComponentAttachment(
+            *this, *component, old);
     } else {
         component->setGameObject(this);
+        delete old;
     }
-
-    if (old) {
-        if (manager) {
-            manager->retireComponent(old);
-        } else {
-            delete old;
-        }
-    }
-
     components[type] = component;
+}
 
+void GameObject::finishAttachment(Component* component) {
+    const auto type = component->getType();
     if (type == ComponentType::COLLIDER) {
         Rigidbody* rigidbodyComponent = getComponent<Rigidbody>();
         auto* collider = static_cast<Collider*>(component);
@@ -311,13 +302,11 @@ void GameObject::attachComponent(Component* component) {
             animator->applyCurrentFrame();
         }
     }
-    if (manager) {
-        manager->queueReconciliation(component);
-    }
+    flushMutations();
 }
 
 void GameObject::flushMutations() {
-    if (getIsRegisteredInGameManager()) {
+    if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
     }
 }
@@ -337,10 +326,11 @@ bool GameObject::removeComponent(ComponentType componentType) {
     if (!component) {
         return false;
     }
-    components[componentType] = nullptr;
-    if (getIsRegisteredInGameManager()) {
+    if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().retireComponent(component);
-    } else {
+    }
+    components[componentType] = nullptr;
+    if (!isLive()) {
         delete component;
     }
     if (componentType == ComponentType::COLLIDER) {
@@ -368,7 +358,7 @@ void GameObject::addChild(GameObject* child) {
             throw std::invalid_argument("Parenting would create a cycle");
         }
     }
-    if (getIsRegisteredInGameManager() != child->getIsRegisteredInGameManager() ||
+    if (isLive() != child->isLive() ||
         getHandle().runtimeSerial != child->getHandle().runtimeSerial) {
         throw std::invalid_argument("Parent and child must belong to the same runtime/build");
     }

@@ -1,5 +1,3 @@
-#include "physics/physicsraycast.h"
-
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -8,14 +6,15 @@
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 #include "benchmark/workprobe.h"
 #include "core/flatset.h"
 #include "physics/broadphase/grid.h"
+#include "physics/physicsmanager.h"
 #include "platformator/boxcollider.h"
 #include "platformator/circlecollider.h"
 
-namespace physics_raycast {
 namespace {
 // ============================================================================
 // Ray Validation & Slab / Primitive Intersection Helpers (Zero-Allocation)
@@ -84,8 +83,7 @@ bool rayIntersectsAABBInterval(const Eigen::Vector2f& origin, const Eigen::Vecto
 
 bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& center,
                         const Eigen::Vector2f& origin, const Eigen::Vector2d& dir, double maxDist,
-                        double maxTol, double pruneLimit, float& hitDistance,
-                        Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
+                        double maxTol, double pruneLimit, platformator::RaycastHit& hit) noexcept {
     const float radius = circle->getPublishedRadius();
     // Positive dimensions and scales can still underflow when multiplied.
     if (radius == 0.0f) {
@@ -101,9 +99,9 @@ bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& cen
     const double rSq = r * r;
     if (originDistSq <= rSq) {
         // Origin starts inside or on the boundary of the circle: immediate hit at t = 0.
-        hitDistance = 0.0f;
-        hitPoint = origin;
-        hitNormal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+        hit.distance = 0.0f;
+        hit.point = origin;
+        hit.normal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
         return true;
     }
 
@@ -130,21 +128,20 @@ bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& cen
     }
     const double exactHitX = static_cast<double>(origin.x()) + tHit * dirX;
     const double exactHitY = static_cast<double>(origin.y()) + tHit * dirY;
-    hitDistance = static_cast<float>(tHit);
-    hitPoint = Eigen::Vector2f(static_cast<float>(exactHitX), static_cast<float>(exactHitY));
+    hit.distance = static_cast<float>(tHit);
+    hit.point = Eigen::Vector2f(static_cast<float>(exactHitX), static_cast<float>(exactHitY));
     const double nx = exactHitX - static_cast<double>(center.x());
     const double ny = exactHitY - static_cast<double>(center.y());
     const double nLen = std::hypot(nx, ny);
-    hitNormal = nLen > 0.0
-                    ? Eigen::Vector2f(static_cast<float>(nx / nLen), static_cast<float>(ny / nLen))
-                    : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+    hit.normal = nLen > 0.0
+                     ? Eigen::Vector2f(static_cast<float>(nx / nLen), static_cast<float>(ny / nLen))
+                     : Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
     return true;
 }
 
 bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
                      const Eigen::Vector2f& origin, const Eigen::Vector2d& dir, double maxDist,
-                     double maxTol, double pruneLimit, float& hitDistance,
-                     Eigen::Vector2f& hitPoint, Eigen::Vector2f& hitNormal) noexcept {
+                     double maxTol, double pruneLimit, platformator::RaycastHit& hit) noexcept {
     const float halfW = box->getPublishedHalfWidth();
     const float halfH = box->getPublishedHalfHeight();
     if (halfW == 0.0f || halfH == 0.0f) {
@@ -165,9 +162,9 @@ bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
 
     if (std::abs(ox) <= dHalfW && std::abs(oy) <= dHalfH) {
         // Origin starts inside or on the boundary of the OBB: immediate hit at t = 0.
-        hitDistance = 0.0f;
-        hitPoint = origin;
-        hitNormal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
+        hit.distance = 0.0f;
+        hit.point = origin;
+        hit.normal = Eigen::Vector2f(static_cast<float>(-dirX), static_cast<float>(-dirY));
         return true;
     }
 
@@ -187,12 +184,12 @@ bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
     if (tMin > pruneLimit) {
         return false;
     }
-    hitDistance = static_cast<float>(tMin);
-    hitPoint = Eigen::Vector2f(static_cast<float>(static_cast<double>(origin.x()) + tMin * dirX),
-                               static_cast<float>(static_cast<double>(origin.y()) + tMin * dirY));
+    hit.distance = static_cast<float>(tMin);
+    hit.point = Eigen::Vector2f(static_cast<float>(static_cast<double>(origin.x()) + tMin * dirX),
+                                static_cast<float>(static_cast<double>(origin.y()) + tMin * dirY));
     const float sign = static_cast<float>(hitSign);
-    hitNormal = hitAxis == 0 ? Eigen::Vector2f(sign * xAxis.x(), sign * xAxis.y())
-                             : Eigen::Vector2f(-sign * xAxis.y(), sign * xAxis.x());
+    hit.normal = hitAxis == 0 ? Eigen::Vector2f(sign * xAxis.x(), sign * xAxis.y())
+                              : Eigen::Vector2f(-sign * xAxis.y(), sign * xAxis.x());
     return true;
 }
 
@@ -236,18 +233,14 @@ bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
     const Eigen::Vector2f& center = collider->getCachedWorldPosition();
 
     const double maxTol = maxDist > 0.0 ? 1e-8 * std::max(1.0, maxDist) : 0.0;
-    float hitDistance = 0.0f;
-    Eigen::Vector2f hitPoint{};
-    Eigen::Vector2f hitNormal{};
-
     const ColliderType shape = collider->getColliderType();
     bool hit = false;
     if (shape == ColliderType::CircleCollider) {
         hit = intersectCircleRay(static_cast<const CircleCollider*>(collider), center, origin, dir,
-                                 maxDist, maxTol, dLimit, hitDistance, hitPoint, hitNormal);
+                                 maxDist, maxTol, dLimit, outHit);
     } else if (shape == ColliderType::BoxCollider) {
         hit = intersectBoxRay(static_cast<const BoxCollider*>(collider), center, origin, dir,
-                              maxDist, maxTol, dLimit, hitDistance, hitPoint, hitNormal);
+                              maxDist, maxTol, dLimit, outHit);
     }
     if (!hit) {
         return false;
@@ -255,10 +248,7 @@ bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
 
     outHit.collider = collider;
     outHit.gameObject = obj;
-    outHit.point = hitPoint;
-    outHit.normal = hitNormal;
-    outHit.distance = hitDistance;
-    outHit.fraction = maxDistance > 0.0f ? (hitDistance / maxDistance) : 0.0f;
+    outHit.fraction = maxDistance > 0.0f ? (outHit.distance / maxDistance) : 0.0f;
     return true;
 }
 
@@ -283,8 +273,6 @@ struct RayGridSegment {
     double endY;
     std::int64_t startCx;
     std::int64_t startCy;
-    std::int64_t endCx;
-    std::int64_t endCy;
     std::int64_t maxSteps;
 
     double clampedEnd(double limit) const noexcept {
@@ -296,25 +284,18 @@ template <typename CellVisitor>
 void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBounds, double cellSize,
                       const RayGridSegment& seg, const double& limit,
                       const CellVisitor& visitCell) {
-    const int stepX = (seg.dx > 0.0) ? 1 : (seg.dx < 0.0 ? -1 : 0);
-    const int stepY = (seg.dy > 0.0) ? 1 : (seg.dy < 0.0 ? -1 : 0);
-    const double inf = std::numeric_limits<double>::infinity();
-    double tDeltaX = inf;
-    double tMaxX = inf;
-    if (stepX != 0) {
-        tDeltaX = cellSize / std::abs(seg.dx);
-        const double nextX =
-            static_cast<double>(stepX > 0 ? (seg.startCx + 1) : seg.startCx) * cellSize;
-        tMaxX = std::max(seg.tStart, (nextX - seg.ox) / seg.dx);
-    }
-    double tDeltaY = inf;
-    double tMaxY = inf;
-    if (stepY != 0) {
-        tDeltaY = cellSize / std::abs(seg.dy);
-        const double nextY =
-            static_cast<double>(stepY > 0 ? (seg.startCy + 1) : seg.startCy) * cellSize;
-        tMaxY = std::max(seg.tStart, (nextY - seg.oy) / seg.dy);
-    }
+    const auto axisStep = [&](double origin, double direction, std::int64_t cell) {
+        constexpr double inf = std::numeric_limits<double>::infinity();
+        if (direction == 0.0) {
+            return std::tuple{0, inf, inf};
+        }
+        const int step = direction > 0.0 ? 1 : -1;
+        const double next = static_cast<double>(step > 0 ? cell + 1 : cell) * cellSize;
+        return std::tuple{step, cellSize / std::abs(direction),
+                          std::max(seg.tStart, (next - origin) / direction)};
+    };
+    auto [stepX, tDeltaX, tMaxX] = axisStep(seg.ox, seg.dx, seg.startCx);
+    auto [stepY, tDeltaY, tMaxY] = axisStep(seg.oy, seg.dy, seg.startCy);
 
     const double maxAbsCoord = std::max(
         {1.0, std::abs(seg.startX), std::abs(seg.startY), std::abs(seg.endX), std::abs(seg.endY)});
@@ -398,10 +379,6 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
 
         const double postHitEnd = seg.clampedEnd(limit);
         const double postHitLimit = postHitEnd + tCornerEps;
-        if (cx == seg.endCx && cy == seg.endCy && tMaxX > postHitLimit && tMaxY > postHitLimit) {
-            break;
-        }
-
         const double tNext = std::min(tMaxX, tMaxY);
         if (!std::isfinite(tNext) || tNext > postHitLimit) {
             break;
@@ -493,8 +470,8 @@ void visitRayCells(const Grid& grid, const Eigen::Vector2f& origin, const Eigen:
     const std::int64_t sparseStepLimit =
         std::min<std::int64_t>(kMaxGridDdaSteps, static_cast<std::int64_t>(cells.size()) * 2 + 16);
     if (maxSteps <= sparseStepLimit) {
-        const RayGridSegment seg{ox,   oy,   dx,      dy,      tStart, tEnd,  startX,  startY,
-                                 endX, endY, startCx, startCy, endCx,  endCy, maxSteps};
+        const RayGridSegment seg{ox,     oy,   dx,   dy,      tStart,  tEnd,    startX,
+                                 startY, endX, endY, startCx, startCy, maxSteps};
         visitRayCellsDDA(cells, activeBounds, cellSize, seg, limit, visitCell);
         return;
     }
@@ -590,45 +567,55 @@ bool rayHitLess(const platformator::RaycastHit& left,
 }
 
 struct ClosestRayHitCollector {
-    float maxDistance;
     double limit;
-    bool hasHit = false;
     platformator::RaycastHit best;
 
     void operator()(const platformator::RaycastHit& candidate) noexcept {
-        if (hasHit && !rayHitLess(candidate, best)) {
+        if (best.collider && !rayHitLess(candidate, best)) {
             return;
         }
         best = candidate;
-        hasHit = true;
         // Preserve candidates whose distances could round to the same float.
         const float nextDistance =
             std::nextafter(best.distance, std::numeric_limits<float>::infinity());
         const double roundingLimit =
             0.5 * (static_cast<double>(best.distance) + static_cast<double>(nextDistance));
-        limit = std::min(static_cast<double>(maxDistance), roundingLimit);
+        limit = std::min(limit, roundingLimit);
     }
 };
 }  // namespace
 
-bool raycastClosest(const Grid& grid, const Eigen::Vector2f& origin,
-                    const Eigen::Vector2f& direction, float maxDistance,
-                    platformator::RaycastHit& outHit, uint64_t collisionMask,
-                    bool includeTriggers) {
-    const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
-    ClosestRayHitCollector collector{maxDistance, static_cast<double>(maxDistance)};
-    visitRayHits(grid, origin, dir, maxDistance, collector.limit, collisionMask, includeTriggers,
-                 collector);
-    if (collector.hasHit) {
-        outHit = collector.best;
+std::optional<platformator::RaycastHit> PhysicsManager::raycast(const Eigen::Vector2f& origin,
+                                                                const Eigen::Vector2f& direction,
+                                                                float maxDistance,
+                                                                uint64_t collisionMask,
+                                                                bool includeTriggers) const {
+    platformator::RaycastHit hit;
+    if (!raycast(origin, direction, maxDistance, hit, collisionMask, includeTriggers)) {
+        return std::nullopt;
     }
-    return collector.hasHit;
+    return hit;
 }
 
-std::vector<platformator::RaycastHit> raycastAll(const Grid& grid, const Eigen::Vector2f& origin,
-                                                 const Eigen::Vector2f& direction,
-                                                 float maxDistance, uint64_t collisionMask,
-                                                 bool includeTriggers) {
+bool PhysicsManager::raycast(const Eigen::Vector2f& origin, const Eigen::Vector2f& direction,
+                             float maxDistance, platformator::RaycastHit& outHit,
+                             uint64_t collisionMask, bool includeTriggers) const {
+    const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
+    ClosestRayHitCollector collector{maxDistance, {}};
+    visitRayHits(grid, origin, dir, maxDistance, collector.limit, collisionMask, includeTriggers,
+                 collector);
+    if (!collector.best.collider) {
+        return false;
+    }
+    outHit = collector.best;
+    return true;
+}
+
+std::vector<platformator::RaycastHit> PhysicsManager::raycastAll(const Eigen::Vector2f& origin,
+                                                                 const Eigen::Vector2f& direction,
+                                                                 float maxDistance,
+                                                                 uint64_t collisionMask,
+                                                                 bool includeTriggers) const {
     const Eigen::Vector2d dir = validateAndNormalizeRay(origin, direction, maxDistance);
 
     std::vector<platformator::RaycastHit> hits;
@@ -642,4 +629,3 @@ std::vector<platformator::RaycastHit> raycastAll(const Grid& grid, const Eigen::
            }) == hits.end());
     return hits;
 }
-}  // namespace physics_raycast

@@ -701,6 +701,7 @@ void wave2EdgeCaseRegressions() {
     // 2. Camera immediate worldToScreenPoint, null render guards, Animator empty clip,
     // AssetReference in-memory.
     {
+        AnimationClip inMemoryClip;
         platformator::Runtime runtime(test_support::physicsOnly());
         auto* camObj = runtime.createGameObject()->addComponent<Camera>(100.0f, 100.0f);
         auto* cam = camObj->getComponent<Camera>();
@@ -712,7 +713,6 @@ void wave2EdgeCaseRegressions() {
         require(std::abs(screen.x() - 20.0f) < 1e-4f && std::abs(screen.y() - 40.0f) < 1e-4f,
                 "Camera::worldToScreenPoint must reflect immediate owner position");
 
-        AnimationClip inMemoryClip;
         AssetReference<AnimationClip> clipRef(&inMemoryClip);
         require(!clipRef.hasFilePath() && !clipRef.getFilePath().has_value(),
                 "In-memory asset reference must not report a file path");

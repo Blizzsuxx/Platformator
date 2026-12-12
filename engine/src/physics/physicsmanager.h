@@ -40,7 +40,6 @@ struct SolverBodyState;
 struct SolverBodyBuffers;
 struct WritableSolverBody;
 struct SolverConstraint;
-struct BodyPrepCache;
 struct SolverPreStepJob;
 struct IslandSolverScratch;
 struct IslandColorGraph;
@@ -153,7 +152,6 @@ class PhysicsManager {
     using SolverBodyState = platformator_detail::SolverBodyState;
     using WritableSolverBody = platformator_detail::WritableSolverBody;
     using SolverConstraint = platformator_detail::SolverConstraint;
-    using BodyPrepCache = platformator_detail::BodyPrepCache;
     using SolverPreStepJob = platformator_detail::SolverPreStepJob;
     using IslandSolverScratch = platformator_detail::IslandSolverScratch;
     using IslandColorGraph = platformator_detail::IslandColorGraph;
@@ -276,7 +274,6 @@ class PhysicsManager {
     void detachColliderSupport(Collider* collider, Rigidbody* departingBody);
     std::vector<Rigidbody*>* activeListFor(Rigidbody::ActiveList list) noexcept;
     void queueBodyParticipationChange(Rigidbody* body);
-    void cancelBodyParticipationChange(Rigidbody* body);
     void reconcileBodyParticipation(Rigidbody* body);
     void reconcileChangedBodies();
 
@@ -284,7 +281,7 @@ class PhysicsManager {
                                      bool hasSolverDeltas, Collider*& outFastCollider) const;
     void finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
                          GameManager& manager, bool& checkSpriteMovement);
-    static void resetBodyState(Rigidbody* body) noexcept;
+    static void resetBodyState(Rigidbody& body) noexcept;
     static bool hasEligibleListener(const Collider* collider) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);

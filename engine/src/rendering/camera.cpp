@@ -19,15 +19,12 @@ float sanitizeCameraDimension(float value, const char* name) {
 }
 }  // namespace
 
-Camera::Camera() : Component(ComponentType::CAMERA), width(SCREEN_WIDTH), height(SCREEN_HEIGHT) {}
+Camera::Camera() : Camera(nullptr) {}
 
-Camera::Camera(GameObject* gameObject)
-    : Component(gameObject, CAMERA), width(SCREEN_WIDTH), height(SCREEN_HEIGHT) {}
+Camera::Camera(GameObject* gameObject) : Camera(gameObject, SCREEN_WIDTH, SCREEN_HEIGHT) {}
 
 Camera::Camera(GameObject* gameObject, float x, float y, float w, float h)
-    : Component(gameObject, CAMERA),
-      width(sanitizeCameraDimension(w, "width")),
-      height(sanitizeCameraDimension(h, "height")) {
+    : Camera(gameObject, w, h) {
     if (gameObject != nullptr) {
         gameObject->setPosition(Eigen::Vector2f(x, y));
     }

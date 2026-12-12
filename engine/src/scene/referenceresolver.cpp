@@ -10,19 +10,19 @@
 
 namespace platformator_detail {
 TextureWrapper* RuntimeReferenceResolver::loadTexture(const std::string& path) {
-    return manager.assetStore().loadTexture(path, true);
+    return retain(manager.assetStore().loadTexture(path, true));
 }
 
 AudioWrapper* RuntimeReferenceResolver::loadAudio(const std::string& path) {
-    return manager.assetStore().loadAudio(path, true);
+    return retain(manager.assetStore().loadAudio(path, true));
 }
 
 AnimationClip* RuntimeReferenceResolver::loadAnimationClip(const std::string& path) {
-    return manager.assetStore().loadAnimationClip(path, *this, true);
+    return retain(manager.assetStore().loadAnimationClip(path, *this, true));
 }
 
 Template* RuntimeReferenceResolver::loadTemplate(const std::string& path) {
-    return manager.assetStore().loadTemplate(path, true);
+    return retain(manager.assetStore().loadTemplate(path, true));
 }
 
 ActiveReferenceResolver::ActiveReferenceResolver(platformator::Runtime&)
@@ -36,21 +36,5 @@ BaseObject* ActiveReferenceResolver::findObject(int id, ObjectKind kind) {
 BaseObject* ActiveReferenceResolver::findHandle(platformator::ObjectHandle handle,
                                                 ObjectKind kind) {
     return manager.resolveHandle(handle, kind);
-}
-
-TextureWrapper* RetainingReferenceResolver::loadTexture(const std::string& path) {
-    return retainedAssets.retain(RuntimeReferenceResolver::loadTexture(path));
-}
-
-AudioWrapper* RetainingReferenceResolver::loadAudio(const std::string& path) {
-    return retainedAssets.retain(RuntimeReferenceResolver::loadAudio(path));
-}
-
-AnimationClip* RetainingReferenceResolver::loadAnimationClip(const std::string& path) {
-    return retainedAssets.retain(RuntimeReferenceResolver::loadAnimationClip(path));
-}
-
-Template* RetainingReferenceResolver::loadTemplate(const std::string& path) {
-    return retainedAssets.retain(RuntimeReferenceResolver::loadTemplate(path));
 }
 }  // namespace platformator_detail

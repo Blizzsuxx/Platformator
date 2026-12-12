@@ -23,32 +23,26 @@ class AssetReference {
                   "AssetReference can only store Asset-derived types.");
 
    public:
-    AssetReference() : object(nullptr), filePath(std::nullopt) {}
+    AssetReference() = default;
 
     AssetReference(const AssetReference& other)
-        : object(other.get()), filePath(other.filePath), runtimeSerial(other.runtimeSerial) {
-        retainObject();
-    }
+        : object(Asset::retain(other.get())),
+          pendingPath(other.pendingPath),
+          runtimeSerial(other.runtimeSerial) {}
 
     AssetReference(AssetReference&& other) noexcept
-        : object(other.object),
-          filePath(std::move(other.filePath)),
-          runtimeSerial(other.runtimeSerial) {
-        other.object = nullptr;
-        other.runtimeSerial = 0;
-        other.filePath = std::nullopt;
-    }
+        : object(std::move(other.object)),
+          pendingPath(std::exchange(other.pendingPath, {})),
+          runtimeSerial(std::exchange(other.runtimeSerial, 0)) {}
 
-    explicit AssetReference(T* object) : AssetReference() {
+    explicit AssetReference(T* object) {
         set(object);
     }
 
-    explicit AssetReference(const std::string& filePath)
-        : object(nullptr),
-          filePath(filePath.empty() ? std::nullopt : std::optional<std::string>(filePath)) {}
+    explicit AssetReference(const std::string& filePath) : pendingPath(filePath) {}
 
     ~AssetReference() {
-        releaseObject();
+        assertLifetime();
     }
 
     AssetReference& operator=(const AssetReference& other) {
@@ -65,45 +59,30 @@ class AssetReference {
             return *this;
         }
 
-        releaseObject();
-        object = other.object;
-        runtimeSerial = other.runtimeSerial;
-        filePath = std::move(other.filePath);
-        other.object = nullptr;
-        other.runtimeSerial = 0;
-        other.filePath = std::nullopt;
+        assertLifetime();
+        object = std::move(other.object);
+        pendingPath = std::exchange(other.pendingPath, {});
+        runtimeSerial = std::exchange(other.runtimeSerial, 0);
         return *this;
     }
 
     T* get() const {
         assertLifetime();
-        return object;
+        return object.get();
     }
 
     std::optional<std::string> getFilePath() const {
-        assertLifetime();
-        if (object != nullptr) {
-            const std::string& path = object->getFilePath();
-            return path.empty() ? std::nullopt : std::optional<std::string>(path);
-        }
-
-        return filePath;
+        const auto path = getFilePathView();
+        return path.empty() ? std::nullopt : std::optional<std::string>(path);
     }
 
     bool hasFilePath() const {
-        assertLifetime();
-        if (object != nullptr) {
-            return !object->getFilePath().empty();
-        }
-        return filePath.has_value();
+        return !getFilePathView().empty();
     }
 
     std::string_view getFilePathView() const {
         assertLifetime();
-        if (object != nullptr) {
-            return object->getFilePath();
-        }
-        return filePath ? std::string_view(*filePath) : std::string_view{};
+        return object ? object->getFilePath() : pendingPath;
     }
 
     uint64_t getRuntimeSerial() const {
@@ -113,41 +92,23 @@ class AssetReference {
 
     void set(T* value) {
         assertLifetime();
-        if (object == value) {
-            if (value == nullptr || value->getFilePath().empty()) {
-                filePath.reset();
-            } else if (!filePath || *filePath != value->getFilePath()) {
-                filePath = value->getFilePath();
-            }
-            return;
+        if (object.get() != value) {
+            object = Asset::retain(value);
+            runtimeSerial = value ? value->getRuntimeSerial() : 0;
         }
-
-        if (value) {
-            value->addReference();
-        }
-        releaseObject();
-        object = value;
-        runtimeSerial = value ? value->getRuntimeSerial() : 0;
-        if (value && !value->getFilePath().empty()) {
-            filePath = value->getFilePath();
-        } else {
-            filePath.reset();
-        }
+        pendingPath.clear();
     }
 
     void setFilePath(const std::string& value) {
-        if (value.empty()) {
-            clear();
-            return;
-        }
-        // The path may be owned by the asset that releaseObject() frees.
-        filePath = value;
-        releaseObject();
+        assertLifetime();
+        // Copy before releasing the asset, which may own the supplied path.
+        pendingPath = value;
+        object.reset();
+        runtimeSerial = 0;
     }
 
     void clear() {
-        releaseObject();
-        filePath = std::nullopt;
+        set(nullptr);
     }
 
     T* resolve() {
@@ -156,36 +117,28 @@ class AssetReference {
 
     T* resolve(platformator::Runtime& runtime) {
         assertLifetime();
-        if (object != nullptr) {
-            return object;
+        if (!pendingPath.empty()) {
+            set(loadFrom(runtime, pendingPath));
         }
-        if (!filePath.has_value()) {
-            return nullptr;
-        }
-
-        set(loadFrom(runtime, *filePath));
-        return object;
+        return object.get();
     }
 
     T* resolve(platformator::ReferenceResolver& resolver) {
         assertLifetime();
-        if (object != nullptr) {
-            return object;
+        if (pendingPath.empty()) {
+            return object.get();
         }
-        if (!filePath.has_value()) {
-            return nullptr;
-        }
-        T* asset = loadFrom(resolver, *filePath);
+        T* asset = loadFrom(resolver, pendingPath);
         if constexpr (std::is_same_v<T, Template>) {
-            if (!asset && resolver.allowDeferredTemplate(*filePath)) {
+            if (!asset && resolver.allowDeferredTemplate(pendingPath)) {
                 return nullptr;
             }
         }
         if (!asset) {
-            throw std::runtime_error("Required asset failed to load: " + *filePath);
+            throw std::runtime_error("Required asset failed to load: " + pendingPath);
         }
         set(asset);
-        return object;
+        return object.get();
     }
 
     T& operator*() const {
@@ -201,23 +154,6 @@ class AssetReference {
     }
 
    private:
-    void retainObject() {
-        assertLifetime();
-        if (object != nullptr) {
-            object->addReference();
-        }
-    }
-
-    void releaseObject() {
-        assertLifetime();
-        if (object != nullptr) {
-            T* currentObject = object;
-            object = nullptr;
-            runtimeSerial = 0;
-            currentObject->removeReferenceAndFreeIfNoReferences();
-        }
-    }
-
     template <typename Loader>
     static T* loadFrom(Loader& loader, const std::string& assetPath) {
         if constexpr (std::is_same_v<T, TextureWrapper>) {
@@ -244,8 +180,9 @@ class AssetReference {
 #endif
     }
 
-    T* object;
-    std::optional<std::string> filePath;
+    Asset::Reference<T> object;
+    // Only unresolved references own a path. A bound asset supplies its canonical path.
+    std::string pendingPath;
     uint64_t runtimeSerial = 0;
 };
 

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <utility>
 
+#include "assets/assetstore.h"
 #include "core/runtimeaccess.h"
 
 AnimationClip::AnimationClip() : Asset(), frames(), loop(true) {}
@@ -25,5 +26,5 @@ bool AnimationClip::getLoop() const {
 }
 
 void AnimationClip::freeFromRuntime() {
-    platformator_detail::RuntimeAccess::freeAnimationClip(this);
+    platformator_detail::RuntimeAccess::assetStore().freeAnimationClip(this);
 }

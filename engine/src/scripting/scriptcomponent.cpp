@@ -53,7 +53,7 @@ Behavior* ScriptComponent::addBehavior(Behavior* behavior) {
         throw std::invalid_argument("Behavior already has an owner");
     }
     pendingBehaviors.push_back(behavior);
-    if (isRegisteredWithSystems() && getIsCallbackEligible()) {
+    if (getIsCallbackEligible()) {
         platformator_detail::RuntimeAccess::gameManager().queueScriptStart(this);
     }
     behavior->scriptComponent = this;
@@ -61,8 +61,11 @@ Behavior* ScriptComponent::addBehavior(Behavior* behavior) {
     return behavior;
 }
 
-void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& resolver) {
-    while (hasUnresolvedPendingBehaviors() && canDispatch()) {
+void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& resolver,
+                                               bool starting) {
+    // Scene builds and template clones resolve inactive scripts too. Startup can be
+    // interrupted by a callback and resumes at the first unresolved behavior.
+    while (hasUnresolvedPendingBehaviors() && (!starting || canDispatch())) {
         pendingBehaviors[resolvedPendingCount]->resolveReferences(resolver);
         ++resolvedPendingCount;
     }

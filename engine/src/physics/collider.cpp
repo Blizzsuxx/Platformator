@@ -120,7 +120,7 @@ void Collider::markDirty(Dirty change) {
 void Collider::prepareSync() {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
     const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    (void)prepareSyncFromCache(physics ? physics->getGridCellSize() : GRID_CELL_SIZE);
+    (void)prepareSyncFromCache(physics->getGridCellSize());
 }
 
 GridCellRange Collider::prepareSyncFromCache(float cellSize) {
@@ -237,10 +237,9 @@ void Collider::invalidateResponse() {
 }
 
 void Collider::updateAttachedRigidbody(Rigidbody* rb) {
-    if (attachedRigidbody != rb && attachedRigidbody != nullptr) {
-        if (auto* physics = platformator_detail::RuntimeAccess::physicsManager()) {
-            physics->detachColliderSupport(this, attachedRigidbody);
-        }
+    if (attachedRigidbody != rb && attachedRigidbody && !adjacentPairs.empty()) {
+        platformator_detail::RuntimeAccess::physicsManager()->detachColliderSupport(
+            this, attachedRigidbody);
     }
     const bool wasNonStatic = hasNonStaticRigidbody();
     const bool nextNonStatic = rb != nullptr && rb->getBodyType() != BodyType::STATIC;

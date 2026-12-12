@@ -29,10 +29,13 @@ Rigidbody::Rigidbody(GameObject* gameObject, BodyType bodyType, bool gravity)
       supportContactCount(0),
       mass(1.0f),
       sleepTimer(0.0) {
-    initialize();
+    if (bodyType > KINEMATIC) {
+        throw std::invalid_argument("Unknown body type");
+    }
+    refreshMassProperties();
 }
 
-Rigidbody::~Rigidbody() {}
+Rigidbody::~Rigidbody() = default;
 
 static_assert(sizeof(Rigidbody) <= 152, "Rigidbody layout regressed past compact CL1/CL2 packing");
 
@@ -50,23 +53,9 @@ Component* Rigidbody::clone() const {
     return cloned.release();
 }
 
-void Rigidbody::initialize() {
-    if (bodyType > KINEMATIC) {
-        throw std::invalid_argument("Unknown body type");
-    }
-    inverseMass = (bodyType == BodyType::DYNAMIC && mass > 0.0f) ? 1.0f / mass : 0.0f;
+void Rigidbody::refreshMassProperties() {
+    inverseMass = bodyType == DYNAMIC ? 1.0f / mass : 0.0f;
     refreshMomentOfInertiaCache();
-
-    if (bodyType != BodyType::DYNAMIC) {
-        force = Eigen::Vector2f::Zero();
-        torque = 0.0f;
-        sleepTimer = 0.0;
-
-        if (bodyType == BodyType::STATIC) {
-            velocity = Eigen::Vector2f::Zero();
-            angularVelocity = 0.0f;
-        }
-    }
 }
 
 float Rigidbody::getMomentOfInertia() const {
@@ -101,12 +90,10 @@ float Rigidbody::getMomentOfInertia() const {
     }
 }
 
-Rigidbody* Rigidbody::refreshMomentOfInertiaCache() {
+void Rigidbody::refreshMomentOfInertiaCache() {
     const float inertia = getMomentOfInertia();
     inverseMomentOfInertia =
         (bodyType == BodyType::DYNAMIC && inertia > 0.0f) ? 1.0f / inertia : 0.0f;
-
-    return this;
 }
 
 bool Rigidbody::wakeOrIgnore(const Eigen::Vector2f& linear) {
@@ -173,9 +160,8 @@ Rigidbody* Rigidbody::setMass(const float mass) {
     }
     this->mass = mass > 0.0f ? mass : 0.0f;
     wakeUp();
-    this->inverseMass =
-        (bodyType == BodyType::DYNAMIC && this->mass > 0.0f) ? 1.0f / this->mass : 0.0f;
-    return refreshMomentOfInertiaCache();
+    refreshMassProperties();
+    return this;
 }
 
 Rigidbody* Rigidbody::setAngularVelocity(const float angularVelocity) {
@@ -234,16 +220,20 @@ Rigidbody* Rigidbody::setBodyType(const BodyType bodyType) {
     if (bodyType == DYNAMIC) {
         platformator_detail::positive(mass, "dynamic mass");
     }
-    const bool wasNonDynamic = this->bodyType != BodyType::DYNAMIC;
     this->bodyType = bodyType;
-    queueParticipationChange();
-    if (bodyType != BodyType::DYNAMIC) {
-        setIsSleeping(false);
-    } else if (wasNonDynamic) {
-        force = Eigen::Vector2f::Zero();
-        torque = 0.0f;
+    // Every type transition clears accumulated forces. Only static bodies lose velocity.
+    force.setZero();
+    torque = 0.0f;
+    if (bodyType != DYNAMIC) {
+        sleeping = false;
+        sleepTimer = 0.0;
     }
-    initialize();
+    if (bodyType == STATIC) {
+        velocity.setZero();
+        angularVelocity = 0.0f;
+    }
+    refreshMassProperties();
+    queueParticipationChange();
     if (auto* object = getGameObject()) {
         if (auto* collider = object->getComponent<Collider>();
             collider && collider->getAttachedRigidbody() == this) {

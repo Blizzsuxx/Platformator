@@ -1,5 +1,6 @@
 #include "platformator/audiowrapper.h"
 
+#include "assets/assetstore.h"
 #include "core/runtimeaccess.h"
 
 AudioWrapper::AudioWrapper(MIX_Audio* audio, const std::string& filePath)
@@ -8,7 +9,6 @@ AudioWrapper::AudioWrapper(MIX_Audio* audio, const std::string& filePath)
 AudioWrapper::~AudioWrapper() {
     if (audio != nullptr) {
         MIX_DestroyAudio(audio);
-        audio = nullptr;
     }
 }
 
@@ -17,5 +17,5 @@ MIX_Audio* AudioWrapper::getAudio() const {
 }
 
 void AudioWrapper::freeFromRuntime() {
-    platformator_detail::RuntimeAccess::freeAudio(this);
+    platformator_detail::RuntimeAccess::assetStore().freeAudio(this);
 }

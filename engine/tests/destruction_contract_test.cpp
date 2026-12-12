@@ -96,6 +96,37 @@ void hierarchy(bool childFirst, bool shutdown) {
     require(calls == 2 && rejected == 20, "Shutdown must obey the same readable teardown contract");
 }
 
+void subtreeOrderAndIsolation() {
+    std::vector<int> order;
+    platformator::Runtime runtime(physicsOnly());
+    auto* survivor = runtime.createGameObject();
+    auto* root = runtime.createGameObject();
+    auto* left = runtime.createGameObject();
+    auto* right = runtime.createGameObject();
+    auto* leaf = runtime.createGameObject();
+    survivor->addChild(root);
+    survivor->addChild(runtime.createGameObject());
+    root->addChild(left);
+    root->addChild(right);
+    right->addChild(leaf);
+    int id = 0;
+    for (auto* object : {root, left, right, leaf}) {
+        object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+            new Teardown([&, id](GameObject* owner) {
+                require(!owner->getParent() && owner->getChildren().empty() &&
+                            leaf->getLifecycle() == ObjectLifecycle::DestroyCallbacks &&
+                            !root->getComponent<ScriptComponent>()->getIsCallbackEligible(),
+                        "The entire subtree remains readable and silent during teardown");
+                order.push_back(id);
+            }));
+        ++id;
+    }
+    root->destroy();
+    require(order == std::vector<int>{3, 2, 1, 0} && survivor->getChildren().size() == 1 &&
+                runtime.getAllGameObjects().size() == 2,
+            "Subtree destruction preserves reverse pre-order and stops at its root");
+}
+
 void slotsAndFailure() {
     int removed = 0, replaced = 0, cleaned = 0;
     platformator::Runtime runtime;
@@ -162,6 +193,7 @@ int main() {
                 hierarchy(order, shutdown);
             }
         }
+        subtreeOrderAndIsolation();
         slotsAndFailure();
         destroysHierarchyAfterCurrentReads();
         std::cout << "[PASS] destruction contracts\n";

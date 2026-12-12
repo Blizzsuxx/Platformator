@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <new>
 #include <unordered_map>
 #include <vector>
@@ -841,6 +842,19 @@ void testTemplateRollbackAfterReconciliationFailure() {
                 clone->getComponent<Animator>()->getIsCallbackEligible() &&
                 runtime.getAllGameObjects().size() == originalCount + 1,
             "Retry must publish one fully reconciled clone");
+
+    auto last = std::make_unique<ScriptComponent>();
+    last->setId(std::numeric_limits<int>::max() - 1);
+    parent->addComponent(last.get());
+    last.release();
+    const auto before = runtime.getAllGameObjects().size();
+    requireThrow([&] { tpl->instantiate(parent); }, "Only the clone root has an available ID");
+    require(runtime.getAllGameObjects().size() == before && parent->getChildren().size() == 1 &&
+                !runtime.getObjectById(std::numeric_limits<int>::max()),
+            "ID exhaustion during registration must discard the partial clone");
+    require(runtime.createGameObject()->getId() == std::numeric_limits<int>::max(),
+            "The failed registration must return its reserved file IDs");
+    runtime.simulateFrame(dt);
 }
 
 void testUs4CyclesMidStepCollisionAndCleanup() {

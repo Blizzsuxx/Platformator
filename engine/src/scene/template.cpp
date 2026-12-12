@@ -1,6 +1,7 @@
 #include "platformator/template.h"
 
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "core/gamemanager.h"
@@ -12,17 +13,18 @@
 #include "scene/referenceresolver.h"
 #include "scene/scenebuilder.h"
 
-namespace {
-class TemplateBuildResolver final : public platformator_detail::RetainingReferenceResolver {
-   public:
-    TemplateBuildResolver(
-        GameManager& manager,
-        const std::unordered_map<int, platformator_detail::ObjectKind>& protoKinds,
-        std::optional<std::string>& invalidInternalReferenceError,
-        platformator_detail::AssetRetentionLedger& retainedAssets)
-        : RetainingReferenceResolver(manager, retainedAssets),
-          protoKinds(protoKinds),
-          invalidInternalReferenceError(invalidInternalReferenceError) {}
+struct Template::BuildContext final : platformator_detail::SubtreeBuilder {
+    BuildContext(GameManager& manager, Template& target)
+        : SubtreeBuilder(manager, target.retainedAssets), target(target) {}
+
+    GameObject* allocateStagedObject() override {
+        target.objects.push_back(GameObject::Owned(new GameObject()));
+        return target.objects.back().get();
+    }
+
+    void addIdentity(BaseObject& object, platformator_detail::ObjectKind kind) override {
+        protoKinds.emplace(object.getId(), kind);
+    }
 
     bool allowDeferredInternalReferenceError() const override {
         return true;
@@ -36,8 +38,8 @@ class TemplateBuildResolver final : public platformator_detail::RetainingReferen
         const auto it = protoKinds.find(id);
         if (it != protoKinds.end() &&
             !platformator_detail::objectKindMatches(it->second, expected) &&
-            !invalidInternalReferenceError.has_value()) {
-            invalidInternalReferenceError =
+            !target.invalidInternalReferenceError.has_value()) {
+            target.invalidInternalReferenceError =
                 "Missing reference target or wrong kind for ID " + std::to_string(id);
         }
         return nullptr;
@@ -54,19 +56,19 @@ class TemplateBuildResolver final : public platformator_detail::RetainingReferen
             deferredCyclicPaths.insert(path);
             return nullptr;
         }
-        return retainedAssets.retain(loaded);
+        return retain(loaded);
     }
 
     bool allowDeferredTemplate(const std::string& path) override {
         return deferredCyclicPaths.contains(path);
     }
 
-   private:
-    const std::unordered_map<int, platformator_detail::ObjectKind>& protoKinds;
-    std::optional<std::string>& invalidInternalReferenceError;
+    Template& target;
+    std::unordered_map<int, platformator_detail::ObjectKind> protoKinds;
     std::unordered_set<std::string> deferredCyclicPaths;
 };
 
+namespace {
 class CloneReferenceResolver final : public platformator_detail::RuntimeReferenceResolver {
    public:
     CloneReferenceResolver(GameManager& manager,
@@ -96,29 +98,17 @@ class CloneReferenceResolver final : public platformator_detail::RuntimeReferenc
 }  // namespace
 
 struct Template::CloneContext {
-    std::vector<GameObject*> rawClones;
+    std::vector<GameObject::Owned> clones;
     platformator_detail::FlatIdMap protoIdToClone;
     std::vector<ScriptComponent*> clonedScripts;
     bool trackIds = false;
-    bool ownsClones = true;
-
-    ~CloneContext() noexcept {
-        if (!ownsClones) {
-            return;
-        }
-        for (GameObject* clone : rawClones) {
-            delete clone;
-        }
-    }
 };
 
 GameObject* Template::cloneSubtree(const GameObject& proto, GameObject* clonedParent,
                                    const Eigen::Vector2f& localPosition, float rotation,
                                    CloneContext& context) {
-    std::unique_ptr<GameObject, Template::ObjectDeleter> cloneObj(new GameObject());
-    GameObject* rawClone = cloneObj.get();
-    context.rawClones.push_back(rawClone);
-    cloneObj.release();
+    context.clones.push_back(GameObject::Owned(new GameObject()));
+    auto* rawClone = context.clones.back().get();
 
     rawClone->setName(proto.getName());
     rawClone->setTag(proto.getTag());
@@ -160,15 +150,11 @@ GameObject* Template::cloneSubtree(const GameObject& proto, GameObject* clonedPa
     return rawClone;
 }
 
-void Template::ObjectDeleter::operator()(GameObject* object) const {
-    delete object;
-}
-
 Template::Template() = default;
 Template::~Template() = default;
 
 void Template::freeFromRuntime() {
-    platformator_detail::RuntimeAccess::freeTemplate(this);
+    platformator_detail::RuntimeAccess::assetStore().freeTemplate(this);
 }
 
 void Template::loadFromJsonDocument(const nlohmann::json& document, GameManager& manager) {
@@ -195,41 +181,15 @@ void Template::loadFromJsonDocument(const nlohmann::json& document, GameManager&
     platformator_detail::validateObjectSubtreeIds(rootRecord, fileIds, nextFileId);
     objects.reserve(fileIds.size());
 
-    struct TemplateObjectSink final : platformator_detail::SubtreeBuildSink {
-        explicit TemplateObjectSink(
-            std::vector<std::unique_ptr<GameObject, ObjectDeleter>>& objects)
-            : objects(objects) {}
-
-        GameObject* allocateStagedObject() override {
-            std::unique_ptr<GameObject, ObjectDeleter> object(new GameObject());
-            GameObject* raw = object.get();
-            objects.push_back(std::move(object));
-            return raw;
-        }
-
-        void addIdentity(BaseObject& object, platformator_detail::ObjectKind kind) override {
-            protoKinds.emplace(object.getId(), kind);
-        }
-
-        std::vector<std::unique_ptr<GameObject, ObjectDeleter>>& objects;
-        std::unordered_map<int, platformator_detail::ObjectKind> protoKinds;
-    };
-
-    TemplateObjectSink sink(objects);
-    sink.protoKinds.reserve(fileIds.size());
-
-    retainedAssets = std::make_unique<platformator_detail::AssetRetentionLedger>();
-    TemplateBuildResolver buildResolver(manager, sink.protoKinds, invalidInternalReferenceError,
-                                        *retainedAssets);
-    platformator_detail::buildObjectSubtree(rootRecord, buildResolver, sink);
+    BuildContext builder(manager, *this);
+    builder.protoKinds.reserve(fileIds.size());
+    builder.build(rootRecord);
 
     hasScripts = false;
     for (const auto& object : objects) {
         if (auto* script = object->getComponent<ScriptComponent>()) {
             hasScripts = true;
-            for (Behavior* behavior : script->getPendingBehaviors()) {
-                behavior->resolveReferences(buildResolver);
-            }
+            script->resolvePendingReferences(builder, /*starting=*/false);
         }
     }
 }
@@ -284,7 +244,7 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     const float initialRootRot = worldRotation.value_or(protoRoot.getRotation());
 
     CloneContext context;
-    context.rawClones.reserve(objects.size());
+    context.clones.reserve(objects.size());
     context.trackIds = hasScripts;
     if (hasScripts) {
         context.protoIdToClone.reserve(objects.size() * 2);
@@ -304,8 +264,7 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
 
     std::vector<platformator::ObjectHandle> scriptHandles;
     scriptHandles.reserve(context.clonedScripts.size());
-    manager.registerGameObjectSubtree(std::span<GameObject* const>(context.rawClones));
-    context.ownsClones = false;
+    manager.registerGameObjectSubtree(context.clones);
     for (const auto* script : context.clonedScripts) {
         scriptHandles.push_back(script->getHandle());
     }
@@ -349,10 +308,7 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     }
 
     for (ScriptComponent* script : context.clonedScripts) {
-        for (Behavior* behavior : script->getPendingBehaviors()) {
-            behavior->resolveReferences(cloneResolver);
-        }
-        script->markPendingReferencesResolved();
+        script->resolvePendingReferences(cloneResolver, /*starting=*/false);
     }
 
     manager.flushIfIdle();

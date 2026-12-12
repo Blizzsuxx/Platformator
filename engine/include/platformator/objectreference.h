@@ -27,7 +27,7 @@ class ObjectReference {
         set(object);
     }
 
-    explicit ObjectReference(int id) : objectId(id) {}
+    explicit ObjectReference(int id) : pendingId(id) {}
 
     platformator::ObjectHandle getHandle() const {
         return handle;
@@ -42,7 +42,7 @@ class ObjectReference {
 
     std::optional<int> getReferencedId() const {
         if (!handle) {
-            return objectId;
+            return pendingId;
         }
         auto* object = get();
         return object ? std::optional<int>(object->getId()) : std::nullopt;
@@ -50,18 +50,20 @@ class ObjectReference {
 
     void set(T* object) {
         handle = object ? object->getHandle() : platformator::ObjectHandle{};
-        objectId =
-            (object && object->getId() >= 0) ? std::optional<int>(object->getId()) : std::nullopt;
+        pendingId.reset();
+        if (!handle && object && object->getId() >= 0) {
+            pendingId = object->getId();
+        }
     }
 
     void setReferencedId(int id) {
         handle = {};
-        objectId = id;
+        pendingId = id;
     }
 
     void clear() {
         handle = {};
-        objectId.reset();
+        pendingId.reset();
     }
 
     T* resolve() {
@@ -74,10 +76,10 @@ class ObjectReference {
             return static_cast<T*>(
                 runtime.resolveHandle(handle, platformator_detail::objectKind<T>()));
         }
-        if (!objectId) {
+        if (!pendingId) {
             return nullptr;
         }
-        auto* target = runtime.getObjectById(*objectId);
+        auto* target = runtime.getObjectById(*pendingId);
         if (!target) {
             return nullptr;
         }
@@ -85,33 +87,35 @@ class ObjectReference {
             runtime.resolveHandle(target->getHandle(), platformator_detail::objectKind<T>());
         if (typed) {
             handle = typed->getHandle();
+            pendingId.reset();
         }
         return static_cast<T*>(typed);
     }
 
     T* resolve(platformator::ReferenceResolver& resolver) {
-        if (!handle && !objectId) {
+        constexpr auto kind = platformator_detail::objectKind<T>();
+        if (handle) {
+            auto* target = static_cast<T*>(resolver.findHandle(handle, kind));
+            if (target) {
+                set(target);
+            }
+            return target;
+        }
+        if (!pendingId) {
             return nullptr;
         }
-        if (!handle && resolver.isExternalObjectId(*objectId)) {
+        if (resolver.isExternalObjectId(*pendingId)) {
             clear();
             return nullptr;
         }
-        auto* target = handle
-                           ? resolver.findHandle(handle, platformator_detail::objectKind<T>())
-                           : resolver.findObject(*objectId, platformator_detail::objectKind<T>());
-        if (!target) {
-            if (handle) {
-                return nullptr;
-            }
-            if (resolver.allowDeferredInternalReferenceError()) {
-                return nullptr;
-            }
+        auto* target = resolver.findObject(*pendingId, kind);
+        if (!target && !resolver.allowDeferredInternalReferenceError()) {
             throw std::runtime_error("Missing reference target or wrong kind for ID " +
-                                     std::to_string(*objectId));
+                                     std::to_string(*pendingId));
         }
-        handle = target->getHandle();
-        objectId = target->getId();
+        if (target) {
+            set(static_cast<T*>(target));
+        }
         return static_cast<T*>(target);
     }
 
@@ -133,7 +137,8 @@ class ObjectReference {
 
    private:
     platformator::ObjectHandle handle;
-    std::optional<int> objectId;
+    // Only unbound references use a file ID. Expired handles must never rebind by ID.
+    std::optional<int> pendingId;
 };
 
 template <typename T>

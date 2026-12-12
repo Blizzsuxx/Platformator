@@ -7,45 +7,31 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace platformator_detail {
 template <typename IntT>
 bool tryParseJsonInt(const nlohmann::json& value, IntT& out) noexcept {
     static_assert(std::is_integral_v<IntT> && !std::is_same_v<IntT, bool>,
                   "IntT must be a non-bool integer type");
-    if (value.is_boolean() || !value.is_number_integer()) {
+    if (!value.is_number_integer()) {
         return false;
     }
-    if (value.is_number_unsigned()) {
-        const auto unsignedValue = value.get<std::uint64_t>();
-        if (unsignedValue > static_cast<std::uint64_t>(std::numeric_limits<IntT>::max())) {
+    const auto assign = [&](auto number) {
+        if (!std::in_range<IntT>(number)) {
             return false;
         }
-        out = static_cast<IntT>(unsignedValue);
+        out = static_cast<IntT>(number);
         return true;
-    }
-    const auto signedValue = value.get<std::int64_t>();
-    if constexpr (std::is_unsigned_v<IntT>) {
-        if (signedValue < 0 ||
-            static_cast<std::uint64_t>(signedValue) > std::numeric_limits<IntT>::max()) {
-            return false;
-        }
-        out = static_cast<IntT>(signedValue);
-        return true;
-    } else {
-        if (signedValue < static_cast<std::int64_t>(std::numeric_limits<IntT>::min()) ||
-            signedValue > static_cast<std::int64_t>(std::numeric_limits<IntT>::max())) {
-            return false;
-        }
-        out = static_cast<IntT>(signedValue);
-        return true;
-    }
+    };
+    return value.is_number_unsigned() ? assign(value.get<std::uint64_t>())
+                                      : assign(value.get<std::int64_t>());
 }
 
 template <typename IntT>
 IntT parseCheckedJsonInt(const nlohmann::json& value, const std::string& fieldName,
                          const char* rangeText) {
-    if (value.is_boolean() || !value.is_number_integer()) {
+    if (!value.is_number_integer()) {
         throw std::invalid_argument(fieldName + " must be an integer in " + rangeText);
     }
     IntT parsed{};

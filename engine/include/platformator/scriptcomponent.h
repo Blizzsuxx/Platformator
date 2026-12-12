@@ -53,15 +53,11 @@ class ScriptComponent : public Component {
 
     bool canDispatch() const;
 
-    void markPendingReferencesResolved() {
-        resolvedPendingCount = pendingBehaviors.size();
-    }
-
     bool hasUnresolvedPendingBehaviors() const noexcept {
         return resolvedPendingCount < pendingBehaviors.size();
     }
 
-    void resolvePendingReferences(platformator::ReferenceResolver& resolver);
+    void resolvePendingReferences(platformator::ReferenceResolver& resolver, bool starting = true);
     void startPendingBehaviors();
     template <typename Fn>
     void forEachDispatchableBehavior(Fn&& invoke);

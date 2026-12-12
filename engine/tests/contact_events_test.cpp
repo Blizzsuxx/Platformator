@@ -554,8 +554,11 @@ void sceneClearUnbindsBeforeOnDestroy() {
 
 void sceneClearAfterRemovingSleepingIslandBody() {
     struct RemoveSleepingBodyAndClear : test_support::Behavior {
-        GameObject* sleepingObj = nullptr;
-        bool triggered = false;
+        RemoveSleepingBodyAndClear(GameObject* sleepingObj, bool& triggered)
+            : sleepingObj(sleepingObj), triggered(triggered) {}
+
+        GameObject* sleepingObj;
+        bool& triggered;
 
         void update(double) override {
             if (triggered || sleepingObj == nullptr) {
@@ -572,6 +575,7 @@ void sceneClearAfterRemovingSleepingIslandBody() {
         }
     };
 
+    bool triggered = false;
     platformator::Runtime runtime(physicsOnly());
     auto* sleeper = runtime.createGameObject()
                         ->setName("Sleeper")
@@ -586,15 +590,13 @@ void sceneClearAfterRemovingSleepingIslandBody() {
                       ->addComponent<Rigidbody>(DYNAMIC, false);
     mover->getComponent<Rigidbody>()->setVelocity({-720.0f, 0.0f});
 
-    auto* driver = new RemoveSleepingBodyAndClear;
-    driver->sleepingObj = sleeper;
     runtime.createGameObject()
         ->addComponent<ScriptComponent>()
         ->getComponent<ScriptComponent>()
-        ->addBehavior(driver);
+        ->addBehavior(new RemoveSleepingBodyAndClear(sleeper, triggered));
 
     runtime.simulateFrame(dt);
-    require(driver->triggered && runtime.getGameObject("Sleeper") == nullptr,
+    require(triggered && runtime.getGameObject("Sleeper") == nullptr,
             "Clearing a scene after removing a sleeping island body must reset its island state "
             "cleanly");
 }

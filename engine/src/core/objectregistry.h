@@ -57,6 +57,10 @@ class ObjectRegistry {
         slot.nextFree = freeHead;
         freeHead = index;
         object.handle = {};
+        if (object.lifecycle == ObjectLifecycle::Live) {
+            // A failed attachment leaves the caller in control of a staged object.
+            object.lifecycle = ObjectLifecycle::Staged;
+        }
     }
 
     BaseObject* get(platformator::ObjectHandle handle, ObjectKind expected,

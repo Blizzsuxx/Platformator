@@ -78,13 +78,12 @@ Resource* AssetStore::Cache<Resource>::replace(const std::string& request,
         return it->second.get();
     }
     aliases.rebind(request, canonical);
-    std::unique_ptr<Resource> previous = std::move(found->second);
-    found->second = std::move(replacement);
-    Resource* published = found->second.get();
-    if (previous->getReferenceCount() != 0) {
-        retired.push_back(std::move(previous));
+    if (found->second->getReferenceCount() != 0) {
+        // Grow before replacing the entry. Allocation failure must leave retained assets alive.
+        retired.push_back(std::move(found->second));
     }
-    return published;
+    found->second.swap(replacement);
+    return found->second.get();
 }
 
 template <typename Resource>
@@ -118,7 +117,7 @@ void AssetStore::Cache<Resource>::clear() {
         // Keep both sets of templates alive while releasing all nested references.
         const auto releaseDependencies = [](Template& asset) {
             asset.objects.clear();
-            asset.retainedAssets.reset();
+            asset.retainedAssets.clear();
         };
         for (auto& entry : cached) {
             releaseDependencies(*entry.second);
@@ -414,7 +413,7 @@ Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
 
             auto tpl = std::make_unique<Template>();
             try {
-                owner.loadTemplateDocument(*tpl, nlohmann::json::parse(file));
+                tpl->loadFromJsonDocument(nlohmann::json::parse(file), owner);
             } catch (const std::exception& error) {
                 throw std::runtime_error("Template '" + filePath + "': " + error.what());
             }

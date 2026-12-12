@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Plot the scenario charts and overview from a completed cross-engine capture."""
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 
 from run_cross_engine import DEFAULT_OUTPUT, POPULATIONS, REPORT_NAME
@@ -29,6 +31,10 @@ TEXT = {
     "en": {
         "scenarios": {
             "broad_phase": ("Broad Phase (Coherent Moving Lanes)", "Moving boxes (N)"),
+            "broad_phase_dynamic": ("Broad Phase (Dynamic Lanes)", "Dynamic bodies (N)"),
+            "broad_phase_clusters": ("Broad Phase (Clustered Circles)", "Dynamic bodies (N)"),
+            "broad_phase_sizes": ("Broad Phase (Mixed Box Widths)", "Dynamic bodies (N)"),
+            "broad_phase_churn": ("Broad Phase (Body Replacement)", "Dynamic bodies (N)"),
             "rigid_body_container": ("Rigid Body Container (Dense Single Island)", "Dynamic bodies (N)"),
             "ideal_world": ("Ideal Distributed World (Disjoint 20-Body Chambers)", "Dynamic bodies (N)"),
         },
@@ -40,6 +46,10 @@ TEXT = {
     "sr": {
         "scenarios": {
             "broad_phase": ("Široka faza (koherentno kretanje)", "Broj pokretnih tela (N)"),
+            "broad_phase_dynamic": ("Široka faza (Dinamičke trake)", "Broj dinamičnih tela (N)"),
+            "broad_phase_clusters": ("Široka faza (Grupe krugova)", "Broj dinamičnih tela (N)"),
+            "broad_phase_sizes": ("Široka faza (Različite širine pravougaonika)", "Broj dinamičnih tela (N)"),
+            "broad_phase_churn": ("Široka faza (Ciklična zamena tela)", "Broj dinamičnih tela (N)"),
             "rigid_body_container": ("Dinamična tela u posudi (jedno ostrvo)", "Broj dinamičnih tela (N)"),
             "ideal_world": ("Idealan raspoređeni svet (komore po 20 tela)", "Broj dinamičnih tela (N)"),
         },
@@ -84,7 +94,7 @@ def plot_footer(data, lang):
             "Timing boundaries and solver settings vary by engine")
 
 
-def plot_scenario(data: dict, scenario: str, lang: str, out_path: Path, series_order):
+def plot_scenario(data: dict, scenario: str, lang: str, series_order):
     t = TEXT[lang]
     title, xlabel = t["scenarios"][scenario]
     rows = data["sweeps"][scenario]
@@ -120,19 +130,21 @@ def plot_scenario(data: dict, scenario: str, lang: str, out_path: Path, series_o
 
     fig.text(0.5, 0.01, plot_footer(data, lang), ha="center", fontsize=8.2, color="#555555")
     plt.tight_layout(rect=[0, 0.035, 1, 0.83])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=300)
-    plt.close(fig)
+    return fig
 
 
-def plot_overview(data, lang, out_path, series_order):
+def plot_overview(data, lang, series_order):
     points = [(scenario, max(rows, key=lambda row: row["n"])) for scenario, rows in data["sweeps"].items()]
     baseline = "platformator_w6" if "platformator_w6" in series_order else "platformator_w1"
     if not points or baseline not in series_order:
         raise ValueError("Overview requires a Platformator series at each selected population")
 
     x = np.arange(len(points))
-    labels = [f"{TEXT[lang]['scenarios'][s][0].split(' (')[0]}\n(N = {row['n']:,})" for s, row in points]
+    labels = []
+    for scene, row in points:
+        name, _, detail = TEXT[lang]["scenarios"][scene][0].partition(" (")
+        short = detail.rstrip(")") if scene.startswith("broad_phase_") else name
+        labels.append(f"{short}\n(N = {row['n']:,})")
     width = 0.82 / len(series_order)
     fig, (step, ratio) = plt.subplots(1, 2, figsize=(14, 5.8), dpi=300)
     title = "Cross-engine 2D physics overview" if lang == "en" else "Poređenje 2D fizike"
@@ -150,27 +162,36 @@ def plot_overview(data, lang, out_path, series_order):
     relative_label = "Observed time relative to" if lang == "en" else "Izmereno vreme u odnosu na"
     ratio.set(title=f"{relative_label} {data['engines'][baseline]['label']}", yscale="log")
     for ax in (step, ratio):
-        ax.set_xticks(x, labels)
+        ax.set_xticks(x, labels, rotation=20 if len(points) > 3 else 0,
+                      ha="right" if len(points) > 3 else "center")
     handles, names = step.get_legend_handles_labels()
     fig.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, 0.945), ncol=4,
                frameon=True, fontsize=8.4)
     fig.text(0.5, 0.02, plot_footer(data, lang), ha="center", fontsize=8.2, color="#555555")
     fig.tight_layout(rect=(0, 0.06, 1, 0.84))
-    fig.savefig(out_path, dpi=300)
-    plt.close(fig)
+    return fig
 
 
-def plot_comparison(data, output_dir, languages=("en",)):
+def plot_comparison(data, output_dir, languages=("en",), pdf=False):
     require_schema(data)
     series = list(data["engines"])
     setup_style()
     for lang in languages:
         folder = output_dir / lang
         folder.mkdir(parents=True, exist_ok=True)
-        for index, scenario in enumerate(POPULATIONS, 1):
-            if scenario in data["sweeps"]:
-                plot_scenario(data, scenario, lang, folder / f"{index:02d}_{scenario}_cross_engine.png", series)
-        plot_overview(data, lang, folder / "04_summary_overview_cross_engine.png", series)
+        with PdfPages(folder / "comparison.pdf") if pdf else nullcontext() as document:
+            def save(fig, name):
+                try:
+                    fig.savefig(folder / name, dpi=300)
+                    if document is not None:
+                        document.savefig(fig)
+                finally:
+                    plt.close(fig)
+
+            for index, scenario in enumerate(POPULATIONS, 1):
+                if scenario in data["sweeps"]:
+                    save(plot_scenario(data, scenario, lang, series), f"{index:02d}_{scenario}_cross_engine.png")
+            save(plot_overview(data, lang, series), "04_summary_overview_cross_engine.png")
 
 
 def main(argv=None):
@@ -178,12 +199,13 @@ def main(argv=None):
     parser.add_argument("--input", type=Path, default=DEFAULT_OUTPUT / REPORT_NAME,
                         help="Cross-engine report (default: build/cross-engine/cross_engine_comparison.json)")
     parser.add_argument("--output-dir", type=Path, help="Plot directory (default: plots beside the report)")
+    parser.add_argument("--pdf", action="store_true", help="Also save each language's figures as a vector PDF")
     parser.add_argument("--lang", choices=TEXT, action="append", help="Output language (default: en)")
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
         output = args.output_dir or args.input.parent / "plots"
-        plot_comparison(data, output, args.lang or ("en",))
+        plot_comparison(data, output, args.lang or ("en",), args.pdf)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Plotting failed. {error}\n")
     print(f"Saved plots in {output}")

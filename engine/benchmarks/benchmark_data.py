@@ -16,7 +16,8 @@ COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pend
             "collision_exit_event_count", "pre_solve_geometry_pairs",
             "kinematic_correction_geometry_pairs", "post_solve_geometry_pairs",
             "broad_phase_pass_count", "narrow_phase_pass_count")
-SCENARIOS = ("broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove",
+DYNAMIC_BROAD_PHASE = ("broad_phase_dynamic", "broad_phase_clusters", "broad_phase_sizes", "broad_phase_churn")
+SCENARIOS = (*DYNAMIC_BROAD_PHASE, "broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove",
              "moving_add_and_remove", "persistent_contacts", "ideal_world", "render_culling")
 RENDER_PROFILES = ("all_visible", "half_visible", "ten_percent_visible", "none_visible",
                    "moving_camera", "moving_sprites", "moving_both")
@@ -42,7 +43,7 @@ def is_add_remove_scenario(scenario):
 
 
 def is_broad_phase_scenario(scenario):
-    return scenario in {"broad_phase", "broad_phase_stress"}
+    return scenario in DYNAMIC_BROAD_PHASE or scenario in {"broad_phase", "broad_phase_stress"}
 
 
 def _number(value, field):

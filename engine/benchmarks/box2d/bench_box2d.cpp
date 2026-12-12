@@ -1,5 +1,6 @@
 #ifdef BOX2D_BENCHMARK_V3
 #include "box2d_v3_world.h"
+#include "../../src/benchmark/broadphaseworkload.h"
 #else
 #include <box2d/box2d.h>
 #endif
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -49,6 +51,7 @@ struct Options
     int positionIterations = 3;  // Box2D v2 only
     bool enableSleep = true;
     bool rawSamples = false;
+    bool validate = false;
 };
 
 Options parseOptions(int argc, char **argv)
@@ -83,6 +86,10 @@ Options parseOptions(int argc, char **argv)
             opts.velocityIterations = std::max(1, std::stoi(nextValue("--velocity-iterations")));
         else if (arg == "--position-iterations")
             opts.positionIterations = std::max(1, std::stoi(nextValue("--position-iterations")));
+#ifdef BOX2D_BENCHMARK_V3
+        else if (arg == "--validate-invariants")
+            opts.validate = true;
+#endif
         else if (arg == "--raw-samples")
             opts.rawSamples = true;
         else if (arg == "--can-sleep")
@@ -95,11 +102,20 @@ Options parseOptions(int argc, char **argv)
             throw std::runtime_error("Unknown argument: " + arg);
         }
     }
+    if (opts.count <= 0 || opts.warmupFrames < 0 || opts.measureFrames <= 0 || opts.physicsFps <= 0 ||
+        opts.warmupFrames > std::numeric_limits<int>::max() - opts.measureFrames)
+        throw std::invalid_argument("Invalid population, step count or frequency");
     return opts;
 }
 
+struct Profile
+{
+    double pairsMs = 0.0;
+    double refitMs = 0.0;
+};
+
 void printSummaryJson(const char *engineLabel, const Options &opts, const std::vector<double> &samplesMs,
-                             int dynamicBodies, int staticBodies, double avgAwake, double avgContacts)
+                             int dynamicBodies, int staticBodies, double avgAwake, double avgContacts, const Profile &profile)
 {
     std::vector<double> sorted = samplesMs;
     std::sort(sorted.begin(), sorted.end());
@@ -119,6 +135,21 @@ void printSummaryJson(const char *engineLabel, const Options &opts, const std::v
         "\"avg_awake_bodies\":%.1f,\"avg_contacts\":%.1f",
         engineLabel, opts.scenario.c_str(), opts.count, opts.workers, opts.warmupFrames, opts.measureFrames,
         opts.physicsFps, UNIT_SCALE, dynamicBodies, staticBodies, meanMs, medianMs, p95Ms, avgAwake, avgContacts);
+#ifdef BOX2D_BENCHMARK_V3
+    std::printf(",\"avg_pairs_ms\":%.9f,\"avg_refit_ms\":%.9f,\"substeps\":%d,"
+                "\"avx2_available\":%s,\"validated_each_step\":%s",
+                profile.pairsMs / opts.measureFrames, profile.refitMs / opts.measureFrames,
+                opts.subSteps, b2IsAVX2Available() ? "true" : "false", opts.validate ? "true" : "false");
+    if (broad_workload::matches(opts.scenario))
+    {
+        const broad_workload::Layout layout(opts.scenario, opts.count);
+        std::printf(",\"replacements_per_step\":%zu,\"half_period_steps\":%zu,"
+                    "\"timed_scope\":\"input edits + b2World_Step\"",
+                    layout.replacements, layout.halfPeriod);
+    }
+#else
+    (void)profile;
+#endif
     if (opts.rawSamples)
     {
         std::printf(",\"step_samples_ms\":[");
@@ -178,7 +209,7 @@ class World
   public:
     World(float gravity, const Options &opts) : world(worldDef(gravity, opts)) {}
 
-    void add(const Body &body)
+    b2BodyId add(const Body &body)
     {
         b2BodyDef bodyDef = b2DefaultBodyDef();
         bodyDef.type = body.type;
@@ -209,13 +240,29 @@ class World
             const b2Polygon box = b2MakeBox(body.shape.halfWidth, body.shape.halfHeight);
             b2CreatePolygonShape(id, &shapeDef, &box);
         }
+        return id;
+    }
+
+    void recordProfile(Profile &result) const
+    {
+        const b2Profile profile = b2World_GetProfile(world.id);
+        result.pairsMs += profile.pairs;
+        result.refitMs += profile.refit;
     }
 
     void step(float dt, const Options &opts) { b2World_Step(world.id, dt, opts.subSteps); }
 
-    Counters counters() const
+    Counters counters(bool checkSeparation) const
     {
         const b2Counters counts = b2World_GetCounters(world.id);
+        if (checkSeparation)
+        {
+            // The contact pool includes non-touching pairs. Only constraints in the
+            // graph imply actual contact here (all bodies awake, no joints).
+            for (int count : counts.colorCounts)
+                if (count != 0)
+                    throw std::runtime_error("Unexpected touching pair in broad-phase workload");
+        }
         return {b2World_GetAwakeBodyCount(world.id), counts.contactCount};
     }
 
@@ -287,7 +334,7 @@ class World
 
     void step(float dt, const Options &opts) { world.Step(dt, opts.velocityIterations, opts.positionIterations); }
 
-    Counters counters() const
+    Counters counters(bool) const
     {
         const auto awake = std::count_if(movingBodies.begin(), movingBodies.end(),
                                          [](const b2Body *body) { return body->IsAwake(); });
@@ -456,6 +503,47 @@ Population buildIdealWorld(World &world, const Options &opts)
     return {static_cast<int>(spawned), static_cast<int>(4 * chamberCount)};
 }
 
+#ifdef BOX2D_BENCHMARK_V3
+struct DynamicBroadPhase
+{
+    broad_workload::Layout layout;
+    std::vector<b2BodyId> bodies;
+
+    b2BodyId spawn(World &world, size_t i, size_t step, float dt) const
+    {
+        const auto b = layout.body(i, step);
+        const Geometry shape = b.circle ? circleGeometry(b.width / 2) : boxGeometry(b.width, b.height);
+        return world.add({.type = b2_dynamicBody, .position = scaled({b.x, b.y}), .shape = shape,
+                          .velocity = scaled({b.dx / dt, 0}), .enableSleep = false});
+    }
+
+    void advance(World &world, size_t step, float dt)
+    {
+        if (step && step % layout.halfPeriod == 0)
+            for (size_t i = 0; i < bodies.size(); ++i)
+                b2Body_SetLinearVelocity(bodies[i], scaled({layout.body(i, step).dx / dt, 0}));
+        for (size_t j = 0; j < layout.replacements; ++j)
+        {
+            const size_t i = layout.replacement(step, j);
+            b2DestroyBody(bodies[i]);
+            bodies[i] = spawn(world, i, step, dt);
+        }
+    }
+
+    void validate(size_t step) const
+    {
+        for (size_t i = 0; i < bodies.size(); ++i)
+        {
+            const auto expected = layout.body(i, step);
+            const auto actual = b2Body_GetPosition(bodies[i]);
+            if (!b2Body_IsAwake(bodies[i]) || std::abs(actual.x - expected.x * UNIT_SCALE) > 0.01f ||
+                std::abs(actual.y - expected.y * UNIT_SCALE) > 0.01f)
+                throw std::runtime_error("Unexpected Box2D trajectory at slot " + std::to_string(i));
+        }
+    }
+};
+#endif
+
 Population buildScene(World &world, const Options &opts)
 {
     if (opts.scenario == "broad_phase")
@@ -477,9 +565,25 @@ int main(int argc, char **argv)
         if constexpr (singleThreaded)
             opts.workers = 1;
 
-        World world(opts.scenario == "broad_phase" ? 0.0f : GRAVITY_Y, opts);
-        const Population population = buildScene(world, opts);
         const float dt = 1.0f / static_cast<float>(opts.physicsFps);
+#ifdef BOX2D_BENCHMARK_V3
+        const bool dynamicBroad = broad_workload::matches(opts.scenario);
+#else
+        constexpr bool dynamicBroad = false;
+#endif
+        World world(dynamicBroad || opts.scenario == "broad_phase" ? 0.0f : GRAVITY_Y, opts);
+        const Population population = dynamicBroad ? Population{opts.count, 0} : buildScene(world, opts);
+        Profile profile;
+#ifdef BOX2D_BENCHMARK_V3
+        DynamicBroadPhase broad;
+        if (dynamicBroad)
+        {
+            broad.layout = broad_workload::Layout(opts.scenario, opts.count);
+            broad.bodies.reserve(opts.count);
+            for (int i = 0; i < opts.count; ++i)
+                broad.bodies.push_back(broad.spawn(world, i, 0, dt));
+        }
+#endif
         std::vector<double> samplesMs;
         samplesMs.reserve(static_cast<size_t>(opts.measureFrames));
 
@@ -489,20 +593,33 @@ int main(int argc, char **argv)
         for (int step = 0; step < totalSteps; ++step)
         {
             const auto start = std::chrono::steady_clock::now();
+#ifdef BOX2D_BENCHMARK_V3
+            if (dynamicBroad)
+                broad.advance(world, step, dt);
+#endif
             world.step(dt, opts);
             const auto end = std::chrono::steady_clock::now();
 
+#ifdef BOX2D_BENCHMARK_V3
+            if (opts.validate && dynamicBroad)
+                broad.validate(step + 1);
+#endif
             if (step >= opts.warmupFrames)
             {
                 samplesMs.push_back(std::chrono::duration<double, std::milli>(end - start).count());
-                const Counters counters = world.counters();
+#ifdef BOX2D_BENCHMARK_V3
+                world.recordProfile(profile);
+#endif
+                const Counters counters = world.counters(dynamicBroad);
+                if (dynamicBroad && counters.awake != opts.count)
+                    throw std::runtime_error("Broad-phase population changed");
                 awakeSum += counters.awake;
                 contactSum += counters.contacts;
             }
         }
 
         printSummaryJson(engineLabel, opts, samplesMs, population.dynamicBodies, population.staticBodies,
-                         awakeSum / opts.measureFrames, contactSum / opts.measureFrames);
+                         awakeSum / opts.measureFrames, contactSum / opts.measureFrames, profile);
         return 0;
     }
     catch (const std::exception &error)

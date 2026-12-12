@@ -24,6 +24,10 @@ SCENARIO_TITLES: Dict[str, Dict[str, str]] = {
     "en": {
         "render_culling": "Render Culling",
         "broad_phase": "Broad Phase (Coherent Lanes)",
+        "broad_phase_dynamic": "Broad Phase (Dynamic Lanes)",
+        "broad_phase_clusters": "Broad Phase (Clustered Circles)",
+        "broad_phase_sizes": "Broad Phase (Mixed Box Widths)",
+        "broad_phase_churn": "Broad Phase (Body Replacement)",
         "broad_phase_stress": "Broad Phase Stress (Single-Cell Teleport)",
         "narrow_phase": "Narrow Phase Saturation (4N Colliders)",
         "rigid_body_container": "Rigid Body Container (Single Island)",
@@ -35,6 +39,10 @@ SCENARIO_TITLES: Dict[str, Dict[str, str]] = {
     "sr": {
         "render_culling": "Odsecanje renderovanja",
         "broad_phase": "Široka faza (koherentno kretanje)",
+        "broad_phase_dynamic": "Široka faza (Dinamičke trake)",
+        "broad_phase_clusters": "Široka faza (Grupe krugova)",
+        "broad_phase_sizes": "Široka faza (Različite širine pravougaonika)",
+        "broad_phase_churn": "Široka faza (Ciklična zamena tela)",
         "broad_phase_stress": "Opterećenje široke faze (teleportovanje u jednu ćeliju)",
         "narrow_phase": "Zasićenje uske faze (4N kolidera)",
         "rigid_body_container": "Dinamična tela u posudi (jedno ostrvo)",

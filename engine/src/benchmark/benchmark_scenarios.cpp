@@ -144,9 +144,14 @@ bool isAddRemoveScenario(const BenchmarkScenario scenario) {
 }
 
 namespace {
-constexpr std::array<std::pair<BenchmarkScenario, const char*>, 12> kScenarioNames{{
+constexpr std::array<std::pair<BenchmarkScenario, const char*>, 16> kScenarioNames{{
     {BenchmarkScenario::BroadPhase, "broad_phase"},
     {BenchmarkScenario::BroadPhaseStress, "broad_phase_stress"},
+    {BenchmarkScenario::BroadPhaseDynamic, broad_workload::lanes.data()},
+    {BenchmarkScenario::BroadPhaseClusters, broad_workload::clusters.data()},
+    {BenchmarkScenario::BroadPhaseSizes, broad_workload::sizes.data()},
+    {BenchmarkScenario::BroadPhaseChurn, broad_workload::churn.data()},
+
     {BenchmarkScenario::NarrowPhase, "narrow_phase"},
     {BenchmarkScenario::RigidBodyContainer, "rigid_body_container"},
     {BenchmarkScenario::AddAndRemove, "add_and_remove"},
@@ -185,12 +190,19 @@ std::string formatIndexedName(const std::string& prefix, const size_t index) {
 GameObject* createBenchmarkBody(platformator::Runtime& runtime, const BenchmarkBodySpec& spec) {
     GameObject* object = runtime.createGameObject()->setName(spec.name)->addComponent<Rigidbody>(
         spec.bodyType, spec.gravity);
+    // Attachment can flush an idle runtime. Publish the intended pose and velocity
+    // before the collider computes its first bounds, with or without a sprite.
+    object->setPosition({spec.x, spec.y});
+    object->getComponent<Rigidbody>()
+        ->setVelocity(spec.velocity)
+        ->setAngularVelocity(spec.angularVelocity)
+        ->setFriction(spec.friction)
+        ->setRestitution(spec.restitution);
     if (spec.radius > 0.0f) {
         object->addComponent<CircleCollider>(spec.radius);
     } else {
         object->addComponent<BoxCollider>(spec.width, spec.height);
     }
-    object->setPosition(Eigen::Vector2f(spec.x, spec.y));
 
     if (spec.attachSprite) {
         const char* texturePath = spec.radius > 0.0f ? "assets/textures/red_circle.png"
@@ -199,12 +211,6 @@ GameObject* createBenchmarkBody(platformator::Runtime& runtime, const BenchmarkB
         const float spriteH = spec.radius > 0.0f ? spec.radius * 2.0f : spec.height;
         object->addComponent<Sprite>(texturePath, spriteW, spriteH);
     }
-
-    object->getComponent<Rigidbody>()
-        ->setVelocity(spec.velocity)
-        ->setAngularVelocity(spec.angularVelocity)
-        ->setFriction(spec.friction)
-        ->setRestitution(spec.restitution);
     object->getComponent<Collider>()->setIsTrigger(spec.isTrigger);
     return object;
 }
@@ -438,6 +444,19 @@ void createEnclosureWalls(platformator::Runtime& runtime, float cx, float cy, fl
     addWall(leftName, cx - halfWidth - wallThickness * 0.5f, cy, wallThickness, verticalWallHeight);
     addWall(rightName, cx + halfWidth + wallThickness * 0.5f, cy, wallThickness,
             verticalWallHeight);
+}
+
+GameObject* createBroadPhaseBody(platformator::Runtime& runtime,
+                                 const BenchmarkRunnerOptions& options,
+                                 const broad_workload::Body& body) {
+    return createBenchmarkBody(runtime, {.x = body.x,
+                                         .y = body.y,
+                                         .width = body.width,
+                                         .height = body.height,
+                                         .radius = body.circle ? body.width / 2 : 0,
+                                         .bodyType = DYNAMIC,
+                                         .velocity = {float(body.dx / options.timeDelta), 0},
+                                         .attachSprite = options.renderFrames});
 }
 
 void buildBroadPhaseScenario(platformator::Runtime& runtime,
@@ -916,6 +935,27 @@ const char* scenarioName(const BenchmarkScenario scenario) {
     return "scene";
 }
 
+void advanceDynamicBroadPhase(platformator::Runtime& runtime, const BenchmarkRunnerOptions& options,
+                              DynamicBroadPhaseState& state) {
+    const auto& layout = state.layout;
+    const size_t step = state.step++;
+    if (step && step % layout.halfPeriod == 0) {
+        for (size_t i = 0; i < layout.count; ++i) {
+            state.objects[i]->getComponent<Rigidbody>()->setVelocity(
+                {float(layout.body(i, step).dx / options.timeDelta), 0});
+        }
+    }
+    for (size_t j = 0; j < layout.replacements; ++j) {
+        const size_t i = layout.replacement(step, j);
+        runtime.destroyGameObject(state.objects[i]);
+        state.objects[i] = createBroadPhaseBody(runtime, options, layout.body(i, step));
+        // Alternate opacity on consecutive sweeps so replacement is visible in demos.
+        if (options.renderFrames && ((step * layout.replacements + j) / layout.count) % 2 == 0) {
+            state.objects[i]->getComponent<Sprite>()->setColor(255, 255, 255, 100);
+        }
+    }
+}
+
 void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState& state) {
     state.phaseIndex = (state.phaseIndex + 1) % 4;
     const Eigen::Vector2f phaseCenter =
@@ -971,6 +1011,18 @@ void applyAddRemoveScenarioChurn(platformator::Runtime& runtime, AddRemoveScenar
 void buildScenario(platformator::Runtime& runtime, const BenchmarkRunnerOptions& options,
                    ResolvedScenario& scenario) {
     switch (options.scenario) {
+        case BenchmarkScenario::BroadPhaseDynamic:
+        case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseSizes:
+        case BenchmarkScenario::BroadPhaseChurn: {
+            auto& state = scenario.dynamicBroadPhase;
+            state.objects.reserve(state.layout.count);
+            for (size_t i = 0; i < state.layout.count; ++i) {
+                state.objects.push_back(
+                    createBroadPhaseBody(runtime, options, state.layout.body(i, 0)));
+            }
+            return;
+        }
         case BenchmarkScenario::BroadPhase:
             buildBroadPhaseScenario(runtime, options);
             return;
@@ -1054,6 +1106,13 @@ void configureScenarioCamera(platformator::Runtime& runtime, const BenchmarkRunn
     };
 
     switch (options.scenario) {
+        case BenchmarkScenario::BroadPhaseDynamic:
+        case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseSizes:
+        case BenchmarkScenario::BroadPhaseChurn:
+            applyCentered(scenario.dynamicBroadPhase.layout.width + 64,
+                          scenario.dynamicBroadPhase.layout.height + 64);
+            return;
         case BenchmarkScenario::BroadPhase: {
             const float laneCount = static_cast<float>(std::max(1, options.broadPhaseElementCount));
             applyCentered(5200.0f, std::max(600.0f, laneCount * 80.0f + 320.0f));
@@ -1129,6 +1188,10 @@ namespace {
 size_t expectedPopulation(const BenchmarkRunnerOptions& options) {
     const size_t camera = options.renderFrames ? 1 : 0;
     switch (options.scenario) {
+        case BenchmarkScenario::BroadPhaseDynamic:
+        case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseSizes:
+        case BenchmarkScenario::BroadPhaseChurn:
         case BenchmarkScenario::BroadPhase:
         case BenchmarkScenario::BroadPhaseStress:
             return options.broadPhaseElementCount + camera;
@@ -1163,6 +1226,13 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions& options) {
     ResolvedScenario scenario;
     scenario.expectedPopulation = expectedPopulation(options);
     switch (options.scenario) {
+        case BenchmarkScenario::BroadPhaseDynamic:
+        case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseSizes:
+        case BenchmarkScenario::BroadPhaseChurn:
+            scenario.dynamicBroadPhase.layout = broad_workload::Layout(
+                scenarioName(options.scenario), options.broadPhaseElementCount, options.seed);
+            break;
         case BenchmarkScenario::BroadPhaseStress:
             scenario.broadPhaseStress.settings = makeBroadPhaseStressScenarioSettings(options);
             scenario.broadPhaseStress.layout =
@@ -1210,7 +1280,16 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions& options,
         {"solver_substeps", COLLISION_SOLVER_SUBSTEPS},
         {"seed_policy",
          "deterministic velocity/pattern phase; seed zero preserves historical layouts"}};
-    if (options.scenario == BenchmarkScenario::BroadPhase) {
+    if (const auto& layout = scenario.dynamicBroadPhase.layout; layout.count) {
+        result.update({{"body_count", layout.count},
+                       {"body_type", "dynamic"},
+                       {"gravity", {0, 0}},
+                       {"layout_size", {layout.width, layout.height}},
+                       {"columns", layout.columns},
+                       {"half_period_steps", layout.halfPeriod},
+                       {"replacements_per_step", layout.replacements},
+                       {"seed_policy", "direction parity and width pattern"}});
+    } else if (options.scenario == BenchmarkScenario::BroadPhase) {
         result.update({{"body_count", options.broadPhaseElementCount},
                        {"lane_width", 48},
                        {"lane_height", 48},

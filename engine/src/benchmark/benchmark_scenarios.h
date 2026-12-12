@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "benchmark/broadphaseworkload.h"
 #include "core/constants.h"
 #include "platformator/rigidbody.h"
 #include "platformator/runtimeoptions.h"
@@ -36,6 +37,11 @@ enum class BenchmarkScenario {
     None,
     BroadPhase,
     BroadPhaseStress,
+    BroadPhaseDynamic,
+    BroadPhaseClusters,
+    BroadPhaseSizes,
+    BroadPhaseChurn,
+
     NarrowPhase,
     RigidBodyContainer,
     AddAndRemove,
@@ -221,7 +227,14 @@ struct RenderScenarioState {
     uint64_t frame = 0;
 };
 
+struct DynamicBroadPhaseState {
+    broad_workload::Layout layout;
+    std::vector<GameObject*> objects;
+    size_t step = 0;
+};
+
 struct ResolvedScenario {
+    DynamicBroadPhaseState dynamicBroadPhase;
     BroadPhaseStressScenarioState broadPhaseStress;
     AddRemoveScenarioState addRemove;
     NarrowPhaseScenarioState narrowPhase;
@@ -248,6 +261,8 @@ void configureScenarioCamera(platformator::Runtime& runtime, const BenchmarkRunn
 void advanceRenderScenario(RenderScenarioState& state);
 void applyAddRemoveScenarioChurn(platformator::Runtime& runtime, AddRemoveScenarioState& state,
                                  bool attachSprites);
+void advanceDynamicBroadPhase(platformator::Runtime& runtime, const BenchmarkRunnerOptions& options,
+                              DynamicBroadPhaseState& state);
 void applyBroadPhaseStressScenarioMotion(BroadPhaseStressScenarioState& state);
 void applyNarrowPhaseScenarioMotion(NarrowPhaseScenarioState& state);
 }  // namespace platformator_benchmark

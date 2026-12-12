@@ -456,6 +456,10 @@ void runBenchmark(const BenchmarkRunnerOptions& options) {
         callback = [&](double) {
             applyAddRemoveScenarioChurn(runtime, scenario.addRemove, options.renderFrames);
         };
+    } else if (scenario.dynamicBroadPhase.layout.count) {
+        callback = [&](double) {
+            advanceDynamicBroadPhase(runtime, options, scenario.dynamicBroadPhase);
+        };
     } else if (options.scenario == BenchmarkScenario::BroadPhaseStress) {
         callback = [&](double) { applyBroadPhaseStressScenarioMotion(scenario.broadPhaseStress); };
     } else if (options.scenario == BenchmarkScenario::NarrowPhase) {
@@ -485,6 +489,17 @@ void runBenchmark(const BenchmarkRunnerOptions& options) {
         }
         if (options.validateInvariants && running) {
             validatePhysicalState(runtime, options, scenario.expectedPopulation);
+            const auto& state = scenario.dynamicBroadPhase;
+            for (size_t i = 0; i < state.objects.size(); ++i) {
+                const auto expected = state.layout.body(i, state.step);
+                const auto* object = state.objects[i];
+                if (std::abs(object->getX() - expected.x) > 0.01f ||
+                    std::abs(object->getY() - expected.y) > 0.01f ||
+                    object->getComponent<Rigidbody>()->getIsSleeping()) {
+                    throw std::runtime_error("Unexpected broad-phase trajectory at slot " +
+                                             std::to_string(i));
+                }
+            }
         }
         if (paceFrames && running) {
             std::this_thread::sleep_until(frameStart + frameInterval);
@@ -572,7 +587,9 @@ void printUsage(FILE* output) {
     std::fprintf(
         output,
         "Usage: platformator_benchmark_runner [scene] [--scene path | --scenario "
-        "broad_phase|broad_phase_stress|narrow_phase|rigid_body_container|add_and_remove|moving_"
+        "broad_phase|broad_phase_stress|broad_phase_dynamic|broad_phase_clusters|"
+        "broad_phase_sizes|broad_phase_churn|narrow_phase|rigid_body_container|add_and_remove|"
+        "moving_"
         "add_and_remove|"
         "persistent_contacts|ideal_world|render_culling|large_pyramid|many_pyramids|smash] "
         "[--warmup-frames N] [--measure-frames N] [--dt seconds] [--box-count N] [--circle-count "

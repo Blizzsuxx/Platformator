@@ -64,3 +64,12 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME platformator_benchmark_sweep_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -v)
 set_tests_properties(platformator_benchmark_sweep_test PROPERTIES LABELS "platformator;benchmark")
+
+set(broad_phase_test_runners $<TARGET_FILE:platformator_benchmark_runner>)
+if(TARGET box2d_v3_benchmark_runner)
+    list(APPEND broad_phase_test_runners $<TARGET_FILE:box2d_v3_benchmark_runner>)
+endif()
+add_test(NAME platformator_benchmark_broad_phase
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_broad_phase.py" ${broad_phase_test_runners})
+set_tests_properties(platformator_benchmark_broad_phase PROPERTIES
+    LABELS "platformator;benchmark" WORKING_DIRECTORY "$<TARGET_FILE_DIR:platformator_benchmark_runner>")

@@ -1,0 +1,80 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+// Shared by the native runners and the grid correctness test. Coordinates are Platformator units.
+// Motion is specified per step so both engines follow the same bounded, periodic paths.
+namespace broad_workload {
+inline constexpr std::string_view lanes = "broad_phase_dynamic";
+inline constexpr std::string_view clusters = "broad_phase_clusters";
+inline constexpr std::string_view sizes = "broad_phase_sizes";
+inline constexpr std::string_view churn = "broad_phase_churn";
+
+inline bool matches(std::string_view name) {
+    return name == lanes || name == clusters || name == sizes || name == churn;
+}
+
+struct Body {
+    float x, y, width, height, dx;
+    bool circle;
+};
+
+struct Layout {
+    size_t count = 0;
+    size_t columns = 0;
+    size_t replacements = 0;
+    size_t halfPeriod = 0;
+    float width = 0, height = 0;
+    std::string_view name;
+    uint64_t seed = 0;
+
+    Layout() = default;
+
+    Layout(std::string_view scene, size_t n, uint64_t seed = 0)
+        : count(n), name(scene), seed(seed) {
+        const bool grouped = name == clusters;
+        const size_t cells = grouped ? (n + 15) / 16 : n;
+        const float pitchX = grouped ? 384 : 512;
+        const float pitchY = grouped ? 160 : 64;
+        columns = std::max<size_t>(1, std::ceil(std::sqrt(cells * 16.0 / 9 * pitchY / pitchX)));
+        width = columns * pitchX;
+        height = ((cells + columns - 1) / columns) * pitchY;
+        halfPeriod = grouped ? 24 : 48;
+        replacements = name == churn ? std::max<size_t>(1, n / 100) : 0;
+    }
+
+    Body body(size_t i, size_t step) const {
+        const bool grouped = name == clusters;
+        const size_t tile = grouped ? i / 16 : i;
+        const float cx = (tile % columns + 0.5f) * (grouped ? 384 : 512) - width / 2;
+        const float cy = (tile / columns + 0.5f) * (grouped ? 160 : 64) - height / 2;
+        const float sign = (tile + seed) % 2 ? -1.f : 1.f;
+        const bool reverse = (step / halfPeriod) % 2;
+        const float phase = (reverse ? -1.f : 1.f) * (float(step % halfPeriod) - halfPeriod / 2.f);
+        if (grouped) {
+            // Stagger adjacent rows by 32 +/- 12. At closest approach the centers
+            // are sqrt(20^2 + 25^2) apart, but their 30-unit AABBs can overlap.
+            const size_t row = (i / 4) % 4;
+            const float speed = sign * (row % 2 ? 4.5f : 3.5f);
+            return {cx + 64 * (i % 4) + 32 * (row % 2) - 112 + speed * phase,
+                    cy + row * 25 - 37.5f,
+                    30,
+                    30,
+                    reverse ? -speed : speed,
+                    true};
+        }
+        constexpr float widths[] = {240, 12, 32, 12, 64, 32, 12, 32};
+        const float w = name == sizes ? widths[(i + seed) % 8] : 32;
+        return {cx + sign * 5 * phase, cy, w, 32, sign * (reverse ? -5.f : 5.f), false};
+    }
+
+    // Replace a rotating subset, keeping the trajectory of each occupied slot.
+    size_t replacement(size_t step, size_t j) const {
+        return (step * replacements + j) % count;
+    }
+};
+}  // namespace broad_workload

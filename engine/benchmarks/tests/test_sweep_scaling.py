@@ -106,6 +106,21 @@ class SweepContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "provenance"):
                 capture_engine.compare(root, root)
 
+    def test_dynamic_broad_phase_commands_use_matched_populations(self):
+        args = SimpleNamespace(platformator=Path("runner"), box2d_dir=Path("."), native=True,
+                               godot=None, worker_cores=None)
+        engines = cross.engines_for(args)
+        self.assertEqual(set(engines), {"platformator_w1", "box2d_v3_w1"})
+        for scenario in data.DYNAMIC_BROAD_PHASE:
+            self.assertEqual(sweep.sweep_parameter_name(scenario), "broad_count")
+            for key, engine in engines.items():
+                cmd = cross.command_for(key, engine, {1: "0"}, scenario, 209, 0, Path("raw"),
+                                        cross.Timing(120, 96, 3))
+                flag = "--broad-count" if key.startswith("platformator") else "--count"
+                self.assertEqual(cmd[cmd.index(flag) + 1], "209")
+                self.assertEqual(cmd[cmd.index("--measure-frames") + 1], "96")
+                self.assertEqual(cross.wall_count(scenario, 209), 0)
+
     def test_comparison_drivers_validate_the_same_platformator_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "run.csv"
@@ -114,11 +129,12 @@ class SweepContract(unittest.TestCase):
             manifest = data.load_manifest(source)
             manifest["resolved_parameters"] = {"body_count": 1}
             path.write_text(json.dumps(manifest))
-            with patch.multiple(cross, WARMUP=0, MEASURE=10, REPS=5):
-                _, times, _, _ = cross.read_platformator(SimpleNamespace(workers=1), "broad_phase", 1, 0, source)
-                self.assertEqual(times, [1.0] * 10)
-                with self.assertRaisesRegex(ValueError, "population"):
-                    cross.read_platformator(SimpleNamespace(workers=1), "broad_phase", 2, 0, source)
+            timing = cross.Timing(0, 10, 5)
+            engine = SimpleNamespace(workers=1)
+            _, times, _, _ = cross.read_platformator(engine, "broad_phase", 1, 0, source, timing)
+            self.assertEqual(times, [1.0] * 10)
+            with self.assertRaisesRegex(ValueError, "population"):
+                cross.read_platformator(engine, "broad_phase", 2, 0, source, timing)
             args = SimpleNamespace(scenario="smash", workers=1, warmup_steps=0, measure_steps=10, repetitions=5)
             manifest.update(scenario=args.scenario, dt=1 / 60,
                             resolved_parameters={"box2d_release": "v3.2.0", "dynamic_body_count": 9601,

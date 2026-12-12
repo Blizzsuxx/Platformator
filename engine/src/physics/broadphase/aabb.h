@@ -75,7 +75,10 @@ class AABB {
     void remove(Collider* element);
     void repair(Collider* element);
     ColliderBinding* getBinding(Collider* element);
-    SegmentedIntervalList* getIntervalListX();
+
+    const SegmentedIntervalList& getIntervalListX() const noexcept {
+        return intervalListX;
+    }
 
     template <typename Fn>
     void forEachRegisteredCollider(Fn&& fn) const {

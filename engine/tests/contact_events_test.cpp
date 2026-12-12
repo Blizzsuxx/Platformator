@@ -757,7 +757,7 @@ void fixedUpdateRetirementPreventsGhostSolveAndUpdateMoveSkipsCleanupFlush() {
         "A wall destroyed in FixedUpdate must unbind before Solve so it produces no ghost impulse");
     require(mover->getX() == 300.0f &&
                 mover->getComponent<Collider>()->getCachedWorldPosition().x() == 200.0f &&
-                grid.getPendingNarrowPhasePairs()->empty(),
+                grid.getPendingNarrowPhasePairs().empty(),
             "An Update move must remain queued across retirement-only cleanup without triggering "
             "an extra Grid flush");
 

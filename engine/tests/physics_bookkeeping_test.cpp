@@ -32,14 +32,14 @@ void baselineControls(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGrid().getPendingNarrowPhasePairs()->empty(),
+    require(physics->getGrid().getPendingNarrowPhasePairs().empty(),
             "Empty runtime has no pair work");
     auto* object = runtime.createGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
     runtime.simulateFrame(dt);
     require(object->getComponent<Rigidbody>()->getIsRegisteredInPhysicsManager(),
             "The live body is registered before physical consumers run");
     require(object->getPosition().isZero(), "A zero-velocity gravity-free body stays at rest");
-    require(physics->getGrid().getPendingNarrowPhasePairs()->empty(),
+    require(physics->getGrid().getPendingNarrowPhasePairs().empty(),
             "A body without shape has no contact work");
 }
 
@@ -49,7 +49,7 @@ void queueLifecycle(size_t workers) {
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
     const auto pending = [&]() -> const auto& {
-        return *physics->getGrid().getPendingNarrowPhasePairs();
+        return physics->getGrid().getPendingNarrowPhasePairs();
     };
     const auto verifyQueue = [&] {
         std::unordered_set<const ColliderPair*> distinct;
@@ -423,7 +423,7 @@ SolverResult solveWithCancelledCaller(size_t workers, bool cancel) {
     physics.checkForCollisions();
     require(physics.getActiveContactCount() == count * 2,
             "Cancellation fixture starts with 256 cached contacts");
-    require(physics.getGrid().getPendingNarrowPhasePairs()->empty(),
+    require(physics.getGrid().getPendingNarrowPhasePairs().empty(),
             "Narrow phase needs no worker batch");
 
     tbb::task_group caller;
@@ -485,7 +485,7 @@ void cancellationPreservesMotionAndPendingContacts(size_t workers) {
 
     const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     const auto& grid = physics.getGrid();
-    const auto queued = *grid.getPendingNarrowPhasePairs();
+    const auto queued = grid.getPendingNarrowPhasePairs();
     require(queued.size() == cancellationTriggerPairs,
             "Trigger contacts are queued before the cancelled step");
     simulateWithCancelledCaller(runtime);
@@ -498,7 +498,7 @@ void cancellationPreservesMotionAndPendingContacts(size_t workers) {
             "The physics phase integrates forces and movement for all bodies");
     require(physics.getActiveContactCount() == cancellationTriggerPairs,
             "Narrow phase processes all pending pairs");
-    require(grid.getPendingNarrowPhasePairs()->empty() &&
+    require(grid.getPendingNarrowPhasePairs().empty() &&
                 std::ranges::none_of(
                     queued, [](const auto* pair) { return pair->getIsQueuedForNarrowPhase(); }),
             "The consumed queue and its per-pair markers agree");
@@ -532,7 +532,7 @@ void cancellationPreservesDeferredGridFlush(size_t workers) {
     simulateWithCancelledCaller(runtime);
     const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     require(physics.getGrid().hasPendingOperations() &&
-                physics.getGrid().getPendingNarrowPhasePairs()->empty(),
+                physics.getGrid().getPendingNarrowPhasePairs().empty(),
             "Retirement-only cleanup leaves newly added pairs queued until the next step");
     simulateWithCancelledCaller(runtime);
     require(physics.getActiveContactCount() == deferredPairCount,

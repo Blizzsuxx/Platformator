@@ -140,10 +140,6 @@ AABB::ColliderBinding* AABB::getBinding(Collider* element) {
     return bindingMap.find(element);
 }
 
-SegmentedIntervalList* AABB::getIntervalListX() {
-    return &intervalListX;
-}
-
 void AABB::axisOverlapBegin(Collider* colliderA, Collider* colliderB) {
     if (!colliderA->overlapsFatBounds(*colliderB)) {
         return;

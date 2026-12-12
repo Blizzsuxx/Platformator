@@ -142,7 +142,7 @@ struct SolverBodyBuffers {
     std::vector<uint32_t> localIndices;
     std::vector<std::pair<Rigidbody*, uint32_t>> kinematics;
 
-    void reset(size_t expectedDynamicBodies, size_t localSlots, bool withPrep) {
+    void reset(size_t bodyCount, bool withPrep) {
         states.clear();
         forces.clear();
         if (withPrep) {
@@ -151,11 +151,11 @@ struct SolverBodyBuffers {
         writable.clear();
         kinematics.clear();
 
-        states.reserve(expectedDynamicBodies + 1);
-        forces.reserve(expectedDynamicBodies + 1);
-        writable.reserve(expectedDynamicBodies);
+        states.reserve(bodyCount + 1);
+        forces.reserve(bodyCount + 1);
+        writable.reserve(bodyCount);
         if (withPrep) {
-            prep.reserve(expectedDynamicBodies + 1);
+            prep.reserve(bodyCount + 1);
         }
 
         // STATIC_SOLVER_BODY_SLOT (0): shared read-only zero-velocity body for static/sleeping
@@ -166,7 +166,7 @@ struct SolverBodyBuffers {
             prep.push_back(BodyPrepCache{});
         }
 
-        localIndices.assign(localSlots, UNMAPPED_SOLVER_BODY);
+        localIndices.assign(bodyCount, UNMAPPED_SOLVER_BODY);
     }
 
     uint32_t appendDynamic(Rigidbody* body, const Eigen::Vector2f& gravityVector, bool withPrep) {

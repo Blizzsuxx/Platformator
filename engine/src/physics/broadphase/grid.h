@@ -3,6 +3,7 @@
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
 #include <functional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -84,8 +85,8 @@ class Grid {
 
     void clearPendingNarrowPhasePairs();
 
-    const std::vector<ColliderPair*>* getPendingNarrowPhasePairs() const noexcept {
-        return &pendingNarrowPhasePairs;
+    const std::vector<ColliderPair*>& getPendingNarrowPhasePairs() const noexcept {
+        return pendingNarrowPhasePairs;
     }
 
     void flushDeferredPairDeltas();
@@ -192,9 +193,11 @@ class Grid {
                               GridCell* const* cached, uint8_t cachedCount) noexcept;
 
     // Pair tracking & narrow-phase queueing
-    static bool pairNeedsNarrowPhaseCheck(const ColliderPair* pair) noexcept;
-    void queuePairsForCollider(Collider* collider);
-    const std::vector<ColliderPair*>* getTouchingPairs(Collider* collider) const;
+    template <typename Overlaps>
+    static bool prepareNarrowPhasePair(ColliderPair* pair, const Collider* changed,
+                                       bool bothChanged, Overlaps&& overlaps) noexcept;
+    void queuePairIfNeeded(ColliderPair* pair, const Collider* changed);
+    std::span<ColliderPair* const> adjacentPairs(const Collider* collider) const noexcept;
     void recordPairDelta(Collider* colliderA, Collider* colliderB, int delta);
     void applyCollectedPairDeltas();
     void applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int delta);

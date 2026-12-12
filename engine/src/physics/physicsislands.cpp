@@ -601,14 +601,7 @@ void PhysicsManager::wakePersistentIslandEndpoints() {
         Rigidbody* woken = wakeQueue[head];
         GameObject* owner = woken->getGameObject();
         Collider* collider = owner != nullptr ? owner->getComponent<Collider>() : nullptr;
-        if (collider == nullptr) {
-            continue;
-        }
-        auto* pairs = grid.getTouchingPairs(collider);
-        if (pairs == nullptr) {
-            continue;
-        }
-        for (ColliderPair* pair : *pairs) {
+        for (ColliderPair* pair : grid.adjacentPairs(collider)) {
             const Collision* collision = pair->getCollision();
             if (collision == nullptr || collision->getResolutionType() != Collision::DYNAMIC) {
                 continue;

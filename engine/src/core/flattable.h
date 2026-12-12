@@ -149,22 +149,17 @@ class FlatHashTable {
    private:
     template <typename MakeSlot>
     std::pair<Slot*, bool> probeOrInsert(const Key& key, MakeSlot&& makeSlot) {
+        size_t idx = 0;
         if (!slots.empty()) {
-            const size_t idx = findSlot(key);
+            idx = findSlot(key);
             if (!Traits::isEmpty(slots[idx])) {
                 return {&slots[idx], false};
             }
-            if (!exceedsLoadFactor(count + 1)) {
-                Slot slot = makeSlot();
-                assert(!Traits::isEmpty(slot));
-                slots[idx] = std::move(slot);
-                ++count;
-                return {&slots[idx], true};
-            }
         }
-
-        rehash(slots.empty() ? InitialCapacity : slots.size() * 2);
-        const size_t idx = findEmptySlot(slots, key);
+        if (slots.empty() || exceedsLoadFactor(count + 1)) {
+            rehash(slots.empty() ? InitialCapacity : slots.size() * 2);
+            idx = findEmptySlot(slots, key);
+        }
         Slot slot = makeSlot();
         assert(!Traits::isEmpty(slot));
         slots[idx] = std::move(slot);

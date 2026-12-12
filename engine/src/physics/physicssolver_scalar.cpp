@@ -31,7 +31,7 @@ void PhysicsManager::solvePersistentIsland(const PersistentIsland& island,
     auto& buf = solverScratch.bodies;
     local.clear();
     local.reserve(island.contacts.size());
-    buf.reset(island.bodies.size(), island.bodies.size(), false);
+    buf.reset(island.bodies.size(), false);
 
     bool anyRestitution = false;
     for (ColliderPair* pair : island.contacts) {

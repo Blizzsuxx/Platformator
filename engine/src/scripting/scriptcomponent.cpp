@@ -88,15 +88,22 @@ void ScriptComponent::startPendingBehaviors() {
     startedPendingCount = 0;
 }
 
-template <typename PhaseFn>
-void ScriptComponent::dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn&& invoke) {
-    // Dispatch only the behaviors present at the start of this phase.
+template <typename Fn>
+void ScriptComponent::forEachDispatchableBehavior(Fn&& invoke) {
+    // Callbacks can add behaviors or disable the component during dispatch.
     const size_t count = behaviors.size();
     for (size_t i = 0; i < count && canDispatch(); ++i) {
-        if ((behaviors[i]->detectedUpdateMask & phaseMask) != 0) {
-            invoke(*behaviors[i]);
-        }
+        invoke(*behaviors[i]);
     }
+}
+
+template <typename PhaseFn>
+void ScriptComponent::dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn&& invoke) {
+    forEachDispatchableBehavior([&](Behavior& behavior) {
+        if ((behavior.detectedUpdateMask & phaseMask) != 0) {
+            invoke(behavior);
+        }
+    });
 }
 
 void ScriptComponent::update(double timeDelta) {
@@ -126,17 +133,12 @@ void ScriptComponent::setGameObject(GameObject* gameObject) {
 
 void ScriptComponent::dispatchCollisionEnter(const Collision* collision, Collider* other,
                                              double timeDelta) {
-    const size_t count = behaviors.size();
-    for (size_t i = 0; i < count && canDispatch(); ++i) {
-        behaviors[i]->onCollisionEnter(collision, other, timeDelta);
-    }
+    forEachDispatchableBehavior(
+        [&](Behavior& b) { b.onCollisionEnter(collision, other, timeDelta); });
 }
 
 void ScriptComponent::dispatchCollisionExit(Collider* other, double timeDelta) {
-    const size_t count = behaviors.size();
-    for (size_t i = 0; i < count && canDispatch(); ++i) {
-        behaviors[i]->onCollisionExit(other, timeDelta);
-    }
+    forEachDispatchableBehavior([&](Behavior& b) { b.onCollisionExit(other, timeDelta); });
 }
 
 bool ScriptComponent::canDispatch() const {

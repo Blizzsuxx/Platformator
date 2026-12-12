@@ -21,6 +21,26 @@ static constexpr size_t PARALLEL_BODY_SUBSTEP_THRESHOLD = 512;
 // Graph-Colored Large-Island Soft Step Solver (Deterministic w=1 == w=N on same ISA)
 // ============================================================================
 
+void PhysicsManager::integrateColoredVelocities(float h, bool allowParallel,
+                                                tbb::task_group_context& context) {
+    auto& buf = scratch->colored.bodies;
+    platformator_detail::parallelOrSerialRange(
+        1, buf.states.size(), PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
+        [&](size_t begin, size_t end) {
+            integrateSolverVelocities(buf.states.data(), buf.forces.data(), begin, end, h);
+        });
+}
+
+void PhysicsManager::integrateColoredPositions(float h, bool allowParallel,
+                                               tbb::task_group_context& context) {
+    auto& buf = scratch->colored.bodies;
+    platformator_detail::parallelOrSerialRange(
+        1, buf.states.size(), PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
+        [&](size_t begin, size_t end) {
+            integrateSolverPositions(buf.states.data(), begin, end, h);
+        });
+}
+
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
 static constexpr size_t PARALLEL_WIDE_COLOR_THRESHOLD = 32;
 
@@ -85,10 +105,7 @@ void PhysicsManager::emitColoredWideOrTailBatch(
     wide.resetMasks();
     for (size_t lane = 0; lane < 8; ++lane) {
         if (lane < count) {
-            const SolverPreStepJob& job = batch[lane];
-            localRestitution |= packWideContactLane(
-                wide, cold, lane, job.collision, job.rbA, job.rbB, job.bodyIndexA, job.bodyIndexB,
-                buf.states.data(), buf.forces.data(), buf.prep.data(), params);
+            localRestitution |= packWideContactLane(wide, cold, lane, batch[lane], buf, params);
         } else {
             clearWideLane(wide, cold, lane);
         }
@@ -260,22 +277,13 @@ void PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
     }
 
     SolverBodyState* bodyData = buf.states.data();
-    const SolverBodyForce* forceData = buf.forces.data();
-    const size_t bodyCount = buf.states.size();
-    const float h = params.h;
     const uint32_t restMask = restitutionColorMask.load(std::memory_order_relaxed);
     const bool hasRestitution = restMask != 0;
 
     constexpr uint32_t allColorsMask = ~uint32_t{0};
     platformator_detail::runSoftSteps(
         params, hasRestitution,
-        [&] {
-            platformator_detail::parallelOrSerialRange(
-                1, bodyCount, PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
-                [=](size_t begin, size_t end) {
-                    integrateSolverVelocities(bodyData, forceData, begin, end, h);
-                });
-        },
+        [&] { integrateColoredVelocities(params.h, allowParallel, context); },
         [&] {
             runColoredWidePass(
                 activeColors.data(), activeColorCount, allColorsMask, allowParallel, context,
@@ -298,13 +306,7 @@ void PhysicsManager::solveColoredIslandWideAVX2(const PersistentIsland& island,
                                                                   bodyData[sc.bodyIndexB], params);
                 });
         },
-        [&] {
-            platformator_detail::parallelOrSerialRange(
-                1, bodyCount, PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
-                [=](size_t begin, size_t end) {
-                    integrateSolverPositions(bodyData, begin, end, h);
-                });
-        },
+        [&] { integrateColoredPositions(params.h, allowParallel, context); },
         [&] {
             runColoredWidePass(
                 activeColors.data(), activeColorCount, restMask, allowParallel, context,
@@ -411,18 +413,9 @@ void PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
         anyRestitution = atomicRestitution.load(std::memory_order_relaxed);
     }
 
-    const size_t bodyCount = buf.states.size();
-    const float h = params.h;
-
     platformator_detail::runSoftSteps(
         params, anyRestitution,
-        [&] {
-            platformator_detail::parallelOrSerialRange(
-                1, bodyCount, PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
-                [=](size_t begin, size_t end) {
-                    integrateSolverVelocities(bodyData, forceData, begin, end, h);
-                });
-        },
+        [&] { integrateColoredVelocities(params.h, allowParallel, context); },
         [&] {
             runColoredScalarPass(colorBegin.data(), colorEnd.data(), allowParallel, context,
                                  [&](SolverConstraint& sc) {
@@ -438,13 +431,7 @@ void PhysicsManager::solveColoredIslandScalar(const PersistentIsland& island,
                                          params);
                                  });
         },
-        [&] {
-            platformator_detail::parallelOrSerialRange(
-                1, bodyCount, PARALLEL_BODY_SUBSTEP_THRESHOLD, 256, allowParallel, context,
-                [=](size_t begin, size_t end) {
-                    integrateSolverPositions(bodyData, begin, end, h);
-                });
-        },
+        [&] { integrateColoredPositions(params.h, allowParallel, context); },
         [&] {
             runColoredScalarPass(colorBegin.data(), colorEnd.data(), false, context,
                                  [&](SolverConstraint& sc) {
@@ -476,7 +463,7 @@ void PhysicsManager::solveColoredIsland(PersistentIsland& island, const SoftStep
              return (rbA && rbA->isMovingKinematic()) || (rbB && rbB->isMovingKinematic());
          }));
     if (wideEligible) {
-        buf.reset(bodyCount, bodyCount, true);
+        buf.reset(bodyCount, true);
         for (size_t bi = 0; bi < bodyCount; ++bi) {
             Rigidbody* rb = island.bodies[bi];
             if (rb->isAwakeDynamic()) {
@@ -487,6 +474,6 @@ void PhysicsManager::solveColoredIsland(PersistentIsland& island, const SoftStep
         return;
     }
 #endif
-    buf.reset(bodyCount, bodyCount, false);
+    buf.reset(bodyCount, false);
     solveColoredIslandScalar(island, params, allowParallel, hasMovingKinematic);
 }

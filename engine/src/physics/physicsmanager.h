@@ -70,7 +70,7 @@ class PhysicsManager {
     PhysicsManager();
     ~PhysicsManager();
 
-    void advanceBodies(double timeDelta);
+    void step(double timeDelta);
     void finishStep(double timeDelta);
 
     void advanceEventStage() noexcept {
@@ -80,7 +80,8 @@ class PhysicsManager {
         }
     }
 
-    void checkForCollisions();
+    enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
+    void checkForCollisions(CollisionPhase phase = CollisionPhase::PostSolve);
     void solveDynamics(double timeDelta);
     const Grid& getGrid() const;
 
@@ -173,9 +174,6 @@ class PhysicsManager {
     void removeColliderComponent(Collider* colliderComponent);
     void flushPendingColliderOperations();
     void flushRetiredColliders();
-    void prepareForSolve();
-    enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
-    void synchronizeCollisions(CollisionPhase phase);
     void queueColliderResponse(Collider* collider);
     void flushColliderResponses();
 
@@ -248,7 +246,7 @@ class PhysicsManager {
     };
 
     void broadPhase();
-    void narrowPhase();
+    void narrowPhase(CollisionPhase phase);
     template <typename OnTransition>
     void processNarrowPhaseRange(const std::vector<ColliderPair*>& pendingPairs, size_t start,
                                  size_t end, bool noPendingBodyChanges,
@@ -259,9 +257,16 @@ class PhysicsManager {
                                                          uint8_t changedEndpoints);
     void applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact, Rigidbody* sleeper);
     void emitNarrowPhaseDebugDraw() const;
-    static bool isLiveContact(const ColliderPair* pair) noexcept;
-    void refreshContactParticipation(ColliderPair* pair, bool live);
-    void refreshSolverParticipation(ColliderPair* pair, bool live);
+
+    // A live overlap can have no physical response (for example, two static bodies).
+    struct ContactResponse {
+        bool live = false;
+        Collision::CollisionType type = Collision::NONE_COLLISIONS;
+    };
+
+    static ContactResponse classifyContact(const ColliderPair* pair);
+    void refreshContactParticipation(ColliderPair* pair, ContactResponse response);
+    void refreshSolverParticipation(ColliderPair* pair, Collision::CollisionType response);
     void refreshSolverPairs(Collider* collider);
     void refreshResponse(Collider* collider);
     void removePair(ColliderPair* pair);
@@ -360,6 +365,8 @@ class PhysicsManager {
     template <typename ScalarFn>
     void runColoredScalarPass(const size_t* colorBegin, const size_t* colorEnd, bool allowParallel,
                               tbb::task_group_context& context, ScalarFn&& fn);
+    void integrateColoredVelocities(float h, bool allowParallel, tbb::task_group_context& context);
+    void integrateColoredPositions(float h, bool allowParallel, tbb::task_group_context& context);
     void solveColoredIslandWideAVX2(const PersistentIsland& island, const SoftStepParams& params,
                                     bool allowParallel);
     void solveColoredIslandScalar(const PersistentIsland& island, const SoftStepParams& params,
@@ -373,11 +380,8 @@ class PhysicsManager {
                                      float posBy, float nX, float nY) noexcept;
     static bool packWideContactLane(platformator_solver_simd::WideConstraint8& wide,
                                     platformator_solver_simd::WideConstraint8Cold& cold,
-                                    size_t lane, Collision* collision, const Rigidbody* rbA,
-                                    const Rigidbody* rbB, uint32_t idxA, uint32_t idxB,
-                                    const SolverBodyState* bodies,
-                                    const SolverBodyForce* bodyForces,
-                                    const BodyPrepCache* bodyPrep,
+                                    size_t lane, const SolverPreStepJob& job,
+                                    const platformator_detail::SolverBodyBuffers& buf,
                                     const SoftStepParams& params) noexcept;
     static void applyLinearImpulsePair(SolverBodyState& bodyA, SolverBodyState& bodyB, float impX,
                                        float impY, float wA, float wB) noexcept;

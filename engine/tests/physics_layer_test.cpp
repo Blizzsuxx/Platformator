@@ -233,7 +233,7 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
     physics.addColliderComponent(collider);
     // Exercise the narrow-phase fast path before a queued response refresh can fix the pair.
     physics.grid.flushPendingCellUpdates();
-    physics.narrowPhase();
+    physics.narrowPhase(PhysicsManager::CollisionPhase::PreSolve);
     require(physics.getActiveContactCount() == 1 && !pair->isInSolver() &&
                 pair->getCollision()->getResolutionType() == Collision::TRIGGER,
             "A re-registered trigger must keep its contact and leave the solid solver");
@@ -242,7 +242,7 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
     physics.removeColliderComponent(collider);
     collider->setIsTrigger(false);
     physics.addColliderComponent(collider);
-    physics.prepareForSolve();
+    physics.checkForCollisions(PhysicsManager::CollisionPhase::PreSolve);
     require(physics.getActiveContactCount() == 1 && pair->isInSolver(),
             "Becoming solid again must restore solver membership before the next solve");
 }

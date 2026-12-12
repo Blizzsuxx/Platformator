@@ -5,6 +5,7 @@
 #include <platformator/scriptcomponent.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <new>
@@ -79,6 +80,32 @@ void rotationWork(bool parented) {
                 work.geometryPairs == 0,
             "Script and physics rotations of a centered circle must skip collision work");
 
+    auto* body = object->getComponent<Rigidbody>();
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { body->setAngularVelocity(2); });
+    require(platformator_test::work.bodyParticipationEnqueues == 0 &&
+                platformator_test::work.solverRefreshPairs == 0 &&
+                platformator_test::work.geometryPairs == 0,
+            "Changing angular speed alone keeps a spinning circle in the moving list");
+
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        body->setVelocity({1, 0});
+        body->setAngularVelocity(0);
+    });
+    require(platformator_test::work.bodyParticipationEnqueues == 0 &&
+                platformator_test::work.solverRefreshPairs == 0,
+            "Switching from rotation to translation keeps the body moving");
+
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        body->setAngularVelocity(1);
+        body->setVelocity({0, 0});
+    });
+    require(platformator_test::work.bodyParticipationEnqueues == 0 &&
+                platformator_test::work.solverRefreshPairs == 0,
+            "Switching from translation to rotation keeps the body moving");
+
     circle->setOffset({2, 0});
     runtime.simulateFrame(dt);
     platformator_test::work = {};
@@ -113,6 +140,42 @@ void isolatedRotationWork() {
     require(work.colliderSyncRequests == 2 && work.broadPhasePasses == 2 &&
                 work.narrowPhasePasses == 0 && box->getRotation() > 0.5f,
             "An isolated box must publish both rotations without a narrow phase");
+}
+
+void kinematicParticipationWork() {
+    platformator::Runtime runtime(physicsOnly());
+    constexpr size_t count = 64;
+    auto* platform =
+        runtime.createGameObject()->addComponent<BoxCollider>(1400, 10)->addComponent<Rigidbody>(
+            KINEMATIC, false);
+    for (size_t i = 0; i < count; ++i) {
+        runtime.createGameObject()
+            ->setPosition({20.f * i - 630.f, 10})
+            ->addComponent<BoxCollider>(10, 10)
+            ->addComponent<Rigidbody>(STATIC, false);
+    }
+    auto* body = platform->getComponent<Rigidbody>();
+    body->setVelocity({12, 0});
+    runtime.simulateFrame(dt);
+    runtime.simulateFrame(dt);
+
+    const auto check = [&](float speed, bool changedParticipation) {
+        const float before = platform->getX();
+        platformator_test::work = {};
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { body->setVelocity({speed, 0}); });
+        const auto work = platformator_test::work;
+        require(work.bodyParticipationEnqueues == (changedParticipation ? 1u : 0u) &&
+                    work.solverRefreshPairs == (changedParticipation ? count : 0),
+                "Only starting or stopping a platform should refresh its solver contacts");
+        require(work.geometryPairs == (speed == 0 ? 0 : count) &&
+                    std::abs(platform->getX() - before - speed * dt) < 1e-5,
+                "Changes to platform velocity must still affect movement and geometry immediately");
+    };
+    check(12.f, false);
+    check(24.f, false);
+    check(-24.f, false);
+    check(0.f, true);
+    check(12.f, true);
 }
 
 void collisionPassWork() {
@@ -226,6 +289,7 @@ int main(int argc, char** argv) {
         rotationWork(false);
         rotationWork(true);
         isolatedRotationWork();
+        kinematicParticipationWork();
         collisionPassWork();
         platformator::Runtime runtime(physicsOnly());
         auto* root = runtime.createGameObject();

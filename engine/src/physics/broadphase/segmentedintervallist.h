@@ -73,7 +73,7 @@ class SegmentedIntervalList {
         }
 
         if (low > 0) {
-            for (Collider* collider : *chunks[low - 1]->getCheckpoints()) {
+            for (Collider* collider : chunks[low - 1]->getCheckpoints()) {
                 visitor(collider);
             }
         }

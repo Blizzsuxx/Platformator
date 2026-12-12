@@ -745,13 +745,13 @@ void testSegmentedIntervalListEndpointTieOrdering() {
                 aabb.add(collider);
             }
         }
-        auto* intervals = aabb.getIntervalListX();
-        require(intervals->getChunkCount() > 1, "Tied endpoints must span multiple chunks.");
+        const auto& intervals = aabb.getIntervalListX();
+        require(intervals.getChunkCount() > 1, "Tied endpoints must span multiple chunks.");
 
         const auto checkOrder = [&] {
             std::vector<Collider*> visited;
-            intervals->forEachOverlappingInterval(90.0f, 110.0f,
-                                                  [&](Collider* c) { visited.push_back(c); });
+            intervals.forEachOverlappingInterval(90.0f, 110.0f,
+                                                 [&](Collider* c) { visited.push_back(c); });
             require(visited == colliders, "Coincident minima must be ordered by handle slot.");
         };
         const auto moveOutAndBack = [&](Collider* collider, float outsideX) {
@@ -844,7 +844,7 @@ void testSegmentedIntervalListAgainstBruteForce() {
             return a->getLastEndpoint() < b->getLastEndpoint();
         });
         chunks.erase(std::unique(chunks.begin(), chunks.end()), chunks.end());
-        check(chunks.size() == aabb.getIntervalListX()->getChunkCount(), "Missing chunk");
+        check(chunks.size() == aabb.getIntervalListX().getChunkCount(), "Missing chunk");
         open.clear();
         const platformator_detail::ProjectionEndpoint* previous = nullptr;
         for (const auto* chunk : chunks) {
@@ -859,9 +859,9 @@ void testSegmentedIntervalListAgainstBruteForce() {
                     check(open.insert(collider).second, "Duplicate minimum");
                 }
             }
-            check(chunk->getCheckpoints()->size() == open.size(), "Checkpoint count mismatch");
+            check(chunk->getCheckpoints().size() == open.size(), "Checkpoint count mismatch");
             for (auto* collider : open) {
-                check(chunk->getCheckpoints()->contains(collider), "Missing checkpoint");
+                check(chunk->getCheckpoints().contains(collider), "Missing checkpoint");
             }
         }
         check(open.empty(), "Unclosed interval");
@@ -915,13 +915,13 @@ void testSegmentedIntervalListFastMotionCheckpoints() {
     require(mover != nullptr, "Fast-motion test lost mover collider.");
     addColliderToLocalAabb(grid, aabb, mover);
 
-    require(aabb.getIntervalListX()->getChunkCount() >= 4,
+    require(aabb.getIntervalListX().getChunkCount() >= 4,
             "Fast-motion test requires at least 4 chunks in intervalListX.");
 
     const auto& moverProjection = aabb.getBinding(mover)->xBinding;
     const LocalSortArray* middleChunk = aabb.getBinding(anchors[24])->xBinding.minProxy.getChunk();
     const auto verifyMiddleCheckpoint = [&](bool expectMover) {
-        const auto& checkpoints = *middleChunk->getCheckpoints();
+        const auto& checkpoints = middleChunk->getCheckpoints();
         require(checkpoints.contains(mover) == expectMover,
                 "Middle checkpoint has incorrect membership for the mover.");
         require(checkpoints.contains(spanner), "Middle checkpoint lost the spanning collider.");
@@ -1146,10 +1146,10 @@ void testSegmentedIntervalListMergesUnderfullChunks() {
     SceneScope sceneScope(gameManager);
     Grid localGrid;
     AABB localAabb(&localGrid);
-    SegmentedIntervalList* xIntervalList = localAabb.getIntervalListX();
+    const auto& xIntervalList = localAabb.getIntervalListX();
 
     require(
-        xIntervalList->getChunkCount() == 1,
+        xIntervalList.getChunkCount() == 1,
         "Chunk-merge regression expected a fresh segmented interval list to start with one chunk.");
 
     std::vector<Collider*> fillerColliders;
@@ -1166,7 +1166,7 @@ void testSegmentedIntervalListMergesUnderfullChunks() {
         addColliderToLocalAabb(localGrid, localAabb, fillerCollider);
     }
 
-    require(xIntervalList->getChunkCount() > 1,
+    require(xIntervalList.getChunkCount() > 1,
             "Chunk-merge regression expected enough colliders to split the segmented interval list "
             "into multiple chunks.");
     require(localGrid.getCandidatePairCount() == 0,
@@ -1176,7 +1176,7 @@ void testSegmentedIntervalListMergesUnderfullChunks() {
         removeColliderFromLocalAabb(localGrid, localAabb, fillerColliders[index]);
     }
 
-    require(xIntervalList->getChunkCount() == 1,
+    require(xIntervalList.getChunkCount() == 1,
             "Chunk-merge regression expected removing enough colliders to merge "
             "neighboring underfull chunks back into one chunk.");
     require(localGrid.getCandidatePairCount() == 0,
@@ -1194,7 +1194,7 @@ void testSegmentedIntervalListMergesUnderfullChunks() {
     Collider* probeCollider = probe->getComponent<Collider>();
     addColliderToLocalAabb(localGrid, localAabb, probeCollider);
 
-    require(xIntervalList->getChunkCount() == 1,
+    require(xIntervalList.getChunkCount() == 1,
             "Chunk-merge regression expected the merged list to stay within one "
             "chunk during the post-merge overlap scenario.");
     require(localGrid.getCandidatePairCount() == 1,
@@ -1204,7 +1204,7 @@ void testSegmentedIntervalListMergesUnderfullChunks() {
     bridge->setPosition(Eigen::Vector2f(250.0f, 100.0f));
     syncColliderInLocalAabb(localGrid, localAabb, bridgeCollider);
 
-    require(xIntervalList->getChunkCount() == 1,
+    require(xIntervalList.getChunkCount() == 1,
             "Chunk-merge regression expected the list to remain merged after the post-merge bridge "
             "moved away.");
     require(localGrid.getCandidatePairCount() == 0,

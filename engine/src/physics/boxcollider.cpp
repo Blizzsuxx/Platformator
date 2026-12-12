@@ -14,14 +14,7 @@ BoxCollider::BoxCollider(GameObject* gameObject, const float width, const float 
     platformator_detail::positive(height, "box.height");
 }
 
-BoxCollider::BoxCollider()
-    : Collider(ComponentType::COLLIDER, ColliderType::BoxCollider),
-      width(1.0f),
-      height(1.0f),
-      publishedHalfWidth(0.5f),
-      publishedHalfHeight(0.5f),
-      vertices(),
-      xAxis(Eigen::Vector2f::UnitX()) {}
+BoxCollider::BoxCollider() : BoxCollider(nullptr, 1.0f, 1.0f) {}
 
 BoxCollider::~BoxCollider() = default;
 

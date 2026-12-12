@@ -2,10 +2,7 @@
 
 #include "core/inputvalidation.h"
 
-CircleCollider::CircleCollider()
-    : Collider(ComponentType::COLLIDER, ColliderType::CircleCollider),
-      radius(1.0f),
-      publishedRadius(1.0f) {}
+CircleCollider::CircleCollider() : CircleCollider(nullptr, 1.0f) {}
 
 CircleCollider::CircleCollider(GameObject* gameObject, const float radius)
     : Collider(gameObject, ComponentType::COLLIDER, ColliderType::CircleCollider),

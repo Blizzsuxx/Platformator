@@ -55,14 +55,7 @@ Collider::Collider(GameObject* gameObject, ComponentType type, ColliderType coll
 }
 
 Collider::Collider(ComponentType type, ColliderType colliderType)
-    : Component(type),
-      physicsManagerIndex(INVALID_INDEX),
-      colliderType(colliderType),
-      flags(BROADPHASE_SYNC_NEEDED),
-      offset(Eigen::Vector2f::Zero()),
-      collisionGroup(1),
-      collisionMask(1),
-      gridCellRange() {}
+    : Collider(nullptr, type, colliderType) {}
 
 Collider::~Collider() = default;
 

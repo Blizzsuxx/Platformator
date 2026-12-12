@@ -267,33 +267,33 @@ void Grid::recomputeActiveCellBounds() noexcept {
     });
 }
 
-bool Grid::pairNeedsNarrowPhaseCheck(const ColliderPair* pair) noexcept {
-    return pair->getCollision() != nullptr ||
-           pair->getObjectA()->overlapsTightBounds(*pair->getObjectB());
+template <typename Overlaps>
+bool Grid::prepareNarrowPhasePair(ColliderPair* pair, const Collider* changed, bool bothChanged,
+                                  Overlaps&& overlaps) noexcept {
+    const bool hasContact = pair->getCollision() != nullptr;
+    // Record all edits to existing contacts, even when the pair is already queued.
+    if (hasContact && changed != nullptr) {
+        pair->geometryChangedMask |=
+            bothChanged ? ColliderPair::ENDPOINT_BIT_A | ColliderPair::ENDPOINT_BIT_B
+                        : pair->endpointBit(changed);
+    }
+    return !pair->getIsQueuedForNarrowPhase() && (hasContact || overlaps());
 }
 
-void Grid::queuePairsForCollider(Collider* collider) {
-    const std::vector<ColliderPair*>* touchingPairs = getTouchingPairs(collider);
-    if (touchingPairs == nullptr) {
-        return;
-    }
-
-    for (ColliderPair* pair : *touchingPairs) {
-        if (pair->getCollision() != nullptr) {
-            pair->geometryChangedMask |= pair->endpointBit(collider);
-        }
-        if (!pair->getIsQueuedForNarrowPhase() && pairNeedsNarrowPhaseCheck(pair)) {
-            membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
-        }
+void Grid::queuePairIfNeeded(ColliderPair* pair, const Collider* changed) {
+    const auto overlaps = [pair] {
+        return pair->getObjectA()->overlapsTightBounds(*pair->getObjectB());
+    };
+    if (prepareNarrowPhasePair(pair, changed, false, overlaps)) {
+        membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
     }
 }
 
-const std::vector<ColliderPair*>* Grid::getTouchingPairs(Collider* collider) const {
-    if (collider == nullptr || collider->adjacentPairs.empty()) {
-        return nullptr;
+std::span<ColliderPair* const> Grid::adjacentPairs(const Collider* collider) const noexcept {
+    if (collider == nullptr) {
+        return {};
     }
-
-    return &collider->adjacentPairs;
+    return collider->adjacentPairs;
 }
 
 void Grid::clearPendingNarrowPhasePairs() {
@@ -342,9 +342,7 @@ void Grid::registerCandidatePair(ColliderPair* pair) {
         pair->setAdjacencyIndex(endpoint, adjacency.size() - 1);
     }
 
-    if (pairNeedsNarrowPhaseCheck(pair)) {
-        membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
-    }
+    queuePairIfNeeded(pair, nullptr);
 }
 
 void Grid::unregisterCandidatePair(ColliderPair* pair) {
@@ -559,7 +557,8 @@ void Grid::runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCo
 size_t Grid::preparePendingColliders(bool hasWorkers) {
     const size_t opCount = pendingColliderOperations.size();
     const bool runPrepParallel = hasWorkers && opCount >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD;
-    const size_t prepChunkCount = runPrepParallel ? std::min<size_t>(32, (opCount + 63) / 64) : 1;
+    const size_t prepChunkCount =
+        runPrepParallel ? platformator_detail::balancedChunkCount(opCount) : 1;
     if (scratch.structuralWorkChunks.size() < prepChunkCount) {
         scratch.structuralWorkChunks.resize(prepChunkCount);
     }
@@ -637,7 +636,9 @@ void Grid::queueNarrowPhasePairsSerial() {
         Collider* collider = pendingColliderOperations[i];
         assert(collider->getIsRegisteredInPhysicsManager());
         if ((collider->dirty & Collider::Geometry) != 0) {
-            queuePairsForCollider(collider);
+            for (ColliderPair* pair : adjacentPairs(collider)) {
+                queuePairIfNeeded(pair, collider);
+            }
         }
         collider->gridQueueIndex = Collider::INVALID_INDEX;
         collider->dirty = 0;
@@ -657,13 +658,19 @@ void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs
     const size_t opCount = pendingColliderOperations.size();
     scratch.pairQueueRanges.clear();
     if (useUniformChunks) {
-        const size_t chunkCount = std::min<size_t>(32, (opCount + 127) / 128);
+        constexpr size_t operationsPerChunk = 128;
+        const size_t chunkCount =
+            platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
         for (size_t c = 0; c < chunkCount; ++c) {
             scratch.pairQueueRanges.push_back(
                 platformator_detail::balancedChunkRange(c, opCount, chunkCount));
         }
     } else {
-        const size_t targetPerChunk = std::max<size_t>(2048, (totalAdjacentPairs + 31) / 32);
+        constexpr size_t minPairsPerChunk = 2048;
+        constexpr size_t targetChunks = 32;
+        constexpr size_t maxChunks = 64;
+        const size_t targetPerChunk =
+            std::max(minPairsPerChunk, (totalAdjacentPairs + targetChunks - 1) / targetChunks);
         size_t chunkStart = 0;
         size_t chunkWeight = 0;
         for (size_t idx = 0; idx < opCount; ++idx) {
@@ -672,7 +679,7 @@ void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs
             if ((collider->dirty & Collider::Geometry) != 0) {
                 chunkWeight += collider->adjacentPairs.size();
             }
-            if (chunkWeight >= targetPerChunk && scratch.pairQueueRanges.size() < 63) {
+            if (chunkWeight >= targetPerChunk && scratch.pairQueueRanges.size() < maxChunks - 1) {
                 scratch.pairQueueRanges.emplace_back(chunkStart, idx + 1);
                 chunkStart = idx + 1;
                 chunkWeight = 0;
@@ -716,16 +723,10 @@ void Grid::collectNarrowPhasePairs() {
                 if (otherChanged && static_cast<size_t>(other->gridQueueIndex) < idx) {
                     continue;
                 }
-                const bool hasContact = pair->getCollision() != nullptr;
-                if (hasContact) {
-                    // The owning endpoint records both edits, including pairs already queued.
-                    pair->geometryChangedMask |=
-                        otherChanged ? ColliderPair::ENDPOINT_BIT_A | ColliderPair::ENDPOINT_BIT_B
-                                     : pair->endpointBit(collider);
-                }
-                if (!pair->getIsQueuedForNarrowPhase() &&
-                    (hasContact ||
-                     other->overlapsTightBounds(cMinX, cMaxX, cMinY, cMaxY))) {
+                const auto overlaps = [&] {
+                    return other->overlapsTightBounds(cMinX, cMaxX, cMinY, cMaxY);
+                };
+                if (prepareNarrowPhasePair(pair, collider, otherChanged, overlaps)) {
                     local.push_back(pair);
                 }
             }
@@ -802,7 +803,8 @@ void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers) 
         queueNarrowPhasePairsSerial();
         return;
     }
-    if (operationCount >= 1024) {
+    constexpr size_t uniformChunkThreshold = 1024;
+    if (operationCount >= uniformChunkThreshold) {
         queueNarrowPhasePairsParallel(/*useUniformChunks=*/true, 0);
         return;
     }

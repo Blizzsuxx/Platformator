@@ -137,8 +137,9 @@ Rigidbody* Rigidbody::setVelocity(const Eigen::Vector2f& velocity) {
     if (bodyType == BodyType::STATIC || wakeOrIgnore(velocity) || this->velocity == velocity) {
         return this;
     }
+    const bool wasMoving = isMovingKinematic();
     this->velocity = velocity;
-    if (bodyType == KINEMATIC) {
+    if (wasMoving != isMovingKinematic()) {
         queueParticipationChange();
     }
     return this;
@@ -183,8 +184,9 @@ Rigidbody* Rigidbody::setAngularVelocity(const float angularVelocity) {
         this->angularVelocity == angularVelocity) {
         return this;
     }
+    const bool wasMoving = isMovingKinematic();
     this->angularVelocity = angularVelocity;
-    if (bodyType == KINEMATIC) {
+    if (wasMoving != isMovingKinematic()) {
         queueParticipationChange();
     }
     return this;

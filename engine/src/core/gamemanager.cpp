@@ -220,10 +220,7 @@ void GameManager::runPhysicsStep(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(Physics);
     platformator_detail::runPhysicsWork([&] {
         reconcilePhysicsBeforeStep();
-        physicsManager->prepareForSolve();
-        physicsManager->advanceBodies(timeDelta);
-        physicsManager->checkForCollisions();
-        physicsManager->finishStep(timeDelta);
+        physicsManager->step(timeDelta);
     });
 }
 

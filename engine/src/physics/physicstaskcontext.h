@@ -11,6 +11,12 @@
 #include <utility>
 
 namespace platformator_detail {
+inline constexpr size_t MAX_BALANCED_CHUNKS = 32;
+
+inline size_t balancedChunkCount(size_t total, size_t grain = 64) noexcept {
+    return std::min(MAX_BALANCED_CHUNKS, (total + grain - 1) / grain);
+}
+
 inline std::pair<size_t, size_t> balancedChunkRange(size_t chunkIdx, size_t total,
                                                     size_t chunkCount) noexcept {
     const size_t base = total / chunkCount;

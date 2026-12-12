@@ -63,6 +63,8 @@ class ScriptComponent : public Component {
 
     void resolvePendingReferences(platformator::ReferenceResolver& resolver);
     void startPendingBehaviors();
+    template <typename Fn>
+    void forEachDispatchableBehavior(Fn&& invoke);
     template <typename PhaseFn>
     void dispatchBehaviorPhase(uint8_t phaseMask, PhaseFn&& invoke);
     std::vector<Behavior*> behaviors;

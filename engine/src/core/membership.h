@@ -4,16 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <type_traits>
 #include <vector>
 
-// Indexed dense-list membership helper supporting const pointers with mutable index fields.
+// Indexed dense-list membership helper.
 template <typename T, typename IndexT>
-inline bool membership(std::vector<T*>& list, T* item, IndexT std::remove_const_t<T>::* index,
-                       bool desired) {
+inline bool membership(std::vector<T*>& list, T* item, IndexT T::* index, bool desired) {
     constexpr IndexT invalid = std::numeric_limits<IndexT>::max();
-    using Mutable = std::remove_const_t<T>;
-    auto& position = const_cast<Mutable*>(item)->*index;
+    auto& position = item->*index;
     if (desired == (position != invalid)) {
         return false;
     }
@@ -25,7 +22,7 @@ inline bool membership(std::vector<T*>& list, T* item, IndexT std::remove_const_
         assert(static_cast<size_t>(position) < list.size() && list[position] == item);
         auto* moved = list.back();
         list[position] = moved;
-        const_cast<Mutable*>(moved)->*index = position;
+        moved->*index = position;
         list.pop_back();
         position = invalid;
     }

@@ -53,8 +53,8 @@ class LocalSortArray {
         checkpoints.erase(collider);
     }
 
-    const FlatPointerSet<Collider>* getCheckpoints() const noexcept {
-        return &checkpoints;
+    const FlatPointerSet<Collider>& getCheckpoints() const noexcept {
+        return checkpoints;
     }
 
     void initFromSplit(LocalSortArray* other, bool isPrimary);

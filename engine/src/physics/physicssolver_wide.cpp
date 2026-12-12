@@ -37,19 +37,18 @@ void PhysicsManager::packWideContactPoint(platformator_solver_simd::WideConstrai
 
 bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstraint8& wide,
                                          platformator_solver_simd::WideConstraint8Cold& cold,
-                                         size_t lane, Collision* collision, const Rigidbody* rbA,
-                                         const Rigidbody* rbB, uint32_t idxA, uint32_t idxB,
-                                         const SolverBodyState* bodies,
-                                         const SolverBodyForce* bodyForces,
-                                         const BodyPrepCache* bodyPrep,
+                                         size_t lane, const SolverPreStepJob& job,
+                                         const platformator_detail::SolverBodyBuffers& buf,
                                          const SoftStepParams& params) noexcept {
+    const auto& [collision, rbA, rbB, idxA, idxB] = job;
+    const auto& bodyPrep = buf.prep;
     ClipPointsWithData& contactPoints = collision->getContactPoints();
     const uint8_t pointCount = static_cast<uint8_t>(std::min<size_t>(contactPoints.count, 2));
     assert(pointCount > 0);
 
     const uint8_t laneBit = static_cast<uint8_t>(1u << lane);
-    const SolverBodyState& bA = bodies[idxA];
-    const SolverBodyState& bB = bodies[idxB];
+    const SolverBodyState& bA = buf.states[idxA];
+    const SolverBodyState& bB = buf.states[idxB];
     const float posAx = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].posX : 0.0f;
     const float posAy = idxA != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxA].posY : 0.0f;
     const float posBx = idxB != STATIC_SOLVER_BODY_SLOT ? bodyPrep[idxB].posX : 0.0f;
@@ -105,7 +104,7 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
 
     if (material.restitution > 0.0f) {
         const auto predicted = platformator_detail::predictContactVelocity(
-            bA, bodyForces[idxA], bB, bodyForces[idxB], nX, nY, params.h);
+            bA, buf.forces[idxA], bB, buf.forces[idxB], nX, nY, params.h);
         const float rv0 = platformator_detail::contactPointNormalVelocity(
             predicted.dvN, predicted.wA, predicted.wB, wide.points[0].rnA[lane],
             wide.points[0].rnB[lane]);
@@ -154,7 +153,7 @@ void PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_
     }
     assert(maxPossibleSteps > 0);
 
-    buf.reset(totalLaneBodies, totalLaneBodies, true);
+    buf.reset(totalLaneBodies, true);
 
     wideSteps.resize(maxPossibleSteps);
     wideCold.resize(maxPossibleSteps);
@@ -202,9 +201,9 @@ void PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_
             const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, bodyBase, true);
             const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, bodyBase, true);
 
-            anyRestitution |= packWideContactLane(
-                wide, cold, lane, contact.collision, contact.refBody, contact.incBody, idxA, idxB,
-                buf.states.data(), buf.forces.data(), buf.prep.data(), params);
+            const SolverPreStepJob job{contact.collision, contact.refBody, contact.incBody, idxA,
+                                       idxB};
+            anyRestitution |= packWideContactLane(wide, cold, lane, job, buf, params);
         }
 
         if (!anyLaneActive) {

@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <numbers>
+#include <span>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
@@ -116,31 +117,7 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState* states, size_t be
 // Dynamics Entry Points
 // ============================================================================
 
-void PhysicsManager::advanceBodies(double timeDelta) {
-    solveDynamics(timeDelta);
-    commitMovedBodies(timeDelta);
-}
-
-void PhysicsManager::finishStep(double timeDelta) {
-    updateSleepingStates(timeDelta);
-    emitNarrowPhaseDebugDraw();
-
-#if PLATFORMATOR_ENABLE_BENCHMARKS
-    PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
-#endif
-}
-
 void PhysicsManager::solveDynamics(double timeDelta) {
-    if (resolveKinematicPairs()) {
-        // Corrections can both create and separate dynamic contacts. Refresh only after
-        // finishing the traversal, since a refresh can change kinematicSolverPairs itself.
-        synchronizeCollisions(CollisionPhase::KinematicCorrection);
-        advanceEventStage();
-    } else {
-        // A velocity-only change can still affect participation.
-        reconcileChangedBodies();
-    }
-
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     splitDirtyIslands();
     wakePersistentIslandEndpoints();
@@ -170,6 +147,45 @@ void PhysicsManager::solveDynamics(double timeDelta) {
 // Island Work-Unit Bucketing & Dispatch
 // ============================================================================
 
+namespace {
+constexpr size_t MIN_WIDE_ISLANDS = 4;
+
+platformator_detail::IslandWorkUnit nextIslandWorkUnit(
+    const std::vector<platformator_detail::PersistentIsland>& islands,
+    std::span<const int32_t> bucketed, size_t begin) {
+    constexpr size_t lanes = 8;
+    constexpr size_t minContacts = 2;
+    constexpr size_t contactSlack = 12;
+    const auto contactCount = [&](size_t offset) {
+        return islands[static_cast<size_t>(bucketed[begin + offset])].contacts.size();
+    };
+
+    const size_t firstCount = contactCount(0);
+    const size_t limit = std::min(lanes, bucketed.size() - begin);
+    if (limit >= MIN_WIDE_ISLANDS && firstCount >= minContacts) {
+        size_t smallest = firstCount;
+        size_t largest = firstCount;
+        size_t weight = firstCount;
+        size_t count = 1;
+        for (; count < limit; ++count) {
+            const size_t contacts = contactCount(count);
+            // The final bucket is clamped, so counts within it can be out of order.
+            smallest = std::min(smallest, contacts);
+            largest = std::max(largest, contacts);
+            if (smallest < minContacts || largest > 2 * smallest + contactSlack) {
+                break;
+            }
+            weight += contacts;
+        }
+        if (count >= MIN_WIDE_ISLANDS) {
+            return {static_cast<uint32_t>(begin), static_cast<uint8_t>(count),
+                    static_cast<uint32_t>(weight)};
+        }
+    }
+    return {static_cast<uint32_t>(begin), 1, static_cast<uint32_t>(firstCount)};
+}
+}  // namespace
+
 void PhysicsManager::buildIslandWorkUnits() {
     const auto& persistentIslands = scratch->persistentIslands;
     auto& bucketed = scratch->schedule.bucketedIslandIds;
@@ -178,10 +194,10 @@ void PhysicsManager::buildIslandWorkUnits() {
     assert(n > 0);
     bucketed.resize(n);
     workUnits.clear();
+    workUnits.reserve(n);
 
     const bool useAVX2 = platformator_solver_simd::cpuSupportsAVX2();
-    if (!useAVX2 || n < 4) {
-        workUnits.reserve(n);
+    if (!useAVX2 || n < MIN_WIDE_ISLANDS) {
         for (size_t i = 0; i < n; ++i) {
             const int32_t islandId = activeIslandIds[i];
             bucketed[i] = islandId;
@@ -213,39 +229,10 @@ void PhysicsManager::buildIslandWorkUnits() {
         bucketed[offsets[c]++] = islandId;
     }
 
-    workUnits.reserve(n);
-    size_t idx = 0;
-    while (idx < n) {
-        const size_t remaining = n - idx;
-        if (remaining >= 4) {
-            const size_t maxGroupSize = std::min<size_t>(8, remaining);
-            size_t groupSize = 0;
-            size_t minCount = SIZE_MAX;
-            size_t maxCount = 0;
-            size_t sumCount = 0;
-            for (; groupSize < maxGroupSize; ++groupSize) {
-                const size_t c =
-                    persistentIslands[static_cast<size_t>(bucketed[idx + groupSize])].contacts.size();
-                minCount = std::min(minCount, c);
-                maxCount = std::max(maxCount, c);
-                // The range can only widen as this prefix grows.
-                if (minCount < 2 || maxCount > minCount * 2 + 12) {
-                    break;
-                }
-                sumCount += c;
-            }
-            if (groupSize >= 4) {
-                workUnits.push_back(platformator_detail::IslandWorkUnit{
-                    static_cast<uint32_t>(idx), static_cast<uint8_t>(groupSize),
-                    static_cast<uint32_t>(sumCount)});
-                idx += groupSize;
-                continue;
-            }
-        }
-        const size_t c = persistentIslands[static_cast<size_t>(bucketed[idx])].contacts.size();
-        workUnits.push_back(platformator_detail::IslandWorkUnit{static_cast<uint32_t>(idx), 1,
-                                                                static_cast<uint32_t>(c)});
-        ++idx;
+    for (size_t begin = 0; begin < n;) {
+        const auto unit = nextIslandWorkUnit(persistentIslands, bucketed, begin);
+        workUnits.push_back(unit);
+        begin += unit.count;
     }
 }
 
@@ -313,7 +300,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 }
 
 void PhysicsManager::solveConstraintsSerial(const SoftStepParams& params) {
-    if (!platformator_solver_simd::cpuSupportsAVX2() || activeIslandIds.size() < 4) {
+    if (!platformator_solver_simd::cpuSupportsAVX2() || activeIslandIds.size() < MIN_WIDE_ISLANDS) {
         const auto& persistentIslands = scratch->persistentIslands;
         for (int32_t islandId : activeIslandIds) {
             solvePersistentIsland(persistentIslands[static_cast<size_t>(islandId)], params,

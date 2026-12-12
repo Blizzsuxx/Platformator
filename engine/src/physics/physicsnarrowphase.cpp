@@ -46,7 +46,6 @@ void PhysicsManager::broadPhase() {
     PLATFORMATOR_BENCH_SCOPE(BroadPhase);
 
     grid.flushPendingCellUpdates();
-    flushColliderResponses();
 
     PLATFORMATOR_WORK_ADD(broadPhasePasses, 1);
     PLATFORMATOR_BENCH_ADD_COUNTER(BroadPhasePassCount, 1);
@@ -94,7 +93,7 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadCont
     if (sleeper != nullptr) {
         sleeper->wakeUp();
     }
-    refreshContactParticipation(pair, isLiveContact(pair));
+    refreshContactParticipation(pair, classifyContact(pair));
 }
 
 void PhysicsManager::emitNarrowPhaseDebugDraw() const {
@@ -143,17 +142,32 @@ void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair*>& p
     }
 }
 
-void PhysicsManager::narrowPhase() {
+void PhysicsManager::narrowPhase(CollisionPhase phase) {
     PLATFORMATOR_BENCH_SCOPE(NarrowPhase);
 
-    const auto& pendingPairs = *grid.getPendingNarrowPhasePairs();
+    const auto& pendingPairs = grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();
     const bool noPendingBodyChanges = pendingBodyChanges.empty();
 
     assert(pairCount != 0);
+    switch (phase) {
+        case CollisionPhase::PreSolve:
+            PLATFORMATOR_WORK_ADD(preSolveGeometryPairs, pairCount);
+            PLATFORMATOR_BENCH_ADD_COUNTER(PreSolveGeometryPairs, pairCount);
+            break;
+        case CollisionPhase::KinematicCorrection:
+            PLATFORMATOR_WORK_ADD(kinematicCorrectionGeometryPairs, pairCount);
+            PLATFORMATOR_BENCH_ADD_COUNTER(KinematicCorrectionGeometryPairs, pairCount);
+            break;
+        case CollisionPhase::PostSolve:
+            PLATFORMATOR_WORK_ADD(postSolveGeometryPairs, pairCount);
+            PLATFORMATOR_BENCH_ADD_COUNTER(PostSolveGeometryPairs, pairCount);
+            break;
+    }
+
     const bool runParallel =
         pairCount >= NARROW_PHASE_PARALLEL_THRESHOLD && hasParallelPhysicsWorkers();
-    const size_t chunkCount = runParallel ? std::min<size_t>(32, (pairCount + 63) / 64) : 1;
+    const size_t chunkCount = runParallel ? platformator_detail::balancedChunkCount(pairCount) : 1;
     auto& transitionChunks = scratch->narrow.transitionChunks;
     if (transitionChunks.size() < chunkCount) {
         transitionChunks.resize(chunkCount);

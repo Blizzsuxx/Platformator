@@ -143,17 +143,17 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     const bool hasSolverDeltas = !activeIslandIds.empty();
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
-        for (auto* body : awakeDynamicBodies) {
+        const auto moveBody = [&](Rigidbody* body, bool isDynamic) {
             Collider* fastCollider = nullptr;
             const uint8_t flags =
-                integrateAndClassifyBody(body, true, timeDelta, hasSolverDeltas, fastCollider);
+                integrateAndClassifyBody(body, isDynamic, timeDelta, hasSolverDeltas, fastCollider);
             finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
+        };
+        for (auto* body : awakeDynamicBodies) {
+            moveBody(body, true);
         }
         for (auto* body : movingKinematicBodies) {
-            Collider* fastCollider = nullptr;
-            const uint8_t flags =
-                integrateAndClassifyBody(body, false, timeDelta, hasSolverDeltas, fastCollider);
-            finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
+            moveBody(body, false);
         }
         return;
     }
@@ -256,44 +256,49 @@ void PhysicsManager::flushRetiredColliders() {
     reconcileChangedBodies();
 }
 
-void PhysicsManager::synchronizeCollisions(CollisionPhase phase) {
+void PhysicsManager::checkForCollisions(CollisionPhase phase) {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
     if (grid.hasPendingOperations()) {
         broadPhase();
-    } else {
-        flushColliderResponses();
     }
+    flushColliderResponses();
 
     // Setup can leave pairs pending even when there is no new grid work.
-    const size_t pairs = grid.getPendingNarrowPhasePairs()->size();
-    if (pairs != 0) {
-        if (phase == CollisionPhase::PreSolve) {
-            PLATFORMATOR_WORK_ADD(preSolveGeometryPairs, pairs);
-            PLATFORMATOR_BENCH_ADD_COUNTER(PreSolveGeometryPairs, pairs);
-        } else if (phase == CollisionPhase::KinematicCorrection) {
-            PLATFORMATOR_WORK_ADD(kinematicCorrectionGeometryPairs, pairs);
-            PLATFORMATOR_BENCH_ADD_COUNTER(KinematicCorrectionGeometryPairs, pairs);
-        } else {
-            PLATFORMATOR_WORK_ADD(postSolveGeometryPairs, pairs);
-            PLATFORMATOR_BENCH_ADD_COUNTER(PostSolveGeometryPairs, pairs);
-        }
-        narrowPhase();
+    if (!grid.getPendingNarrowPhasePairs().empty()) {
+        narrowPhase(phase);
     }
     reconcileChangedBodies();
 }
 
-void PhysicsManager::prepareForSolve() {
-    // A pending wake can reactivate a contact. Apply edits before solving even in a sleeping world.
-    synchronizeCollisions(CollisionPhase::PreSolve);
+void PhysicsManager::step(double timeDelta) {
+    checkForCollisions(CollisionPhase::PreSolve);
     advanceEventStage();
+
+    if (resolveKinematicPairs()) {
+        // Corrections can create or separate contacts. Refresh after traversal because
+        // this may change kinematicSolverPairs itself.
+        checkForCollisions(CollisionPhase::KinematicCorrection);
+        advanceEventStage();
+    } else {
+        // A velocity-only change can still affect participation.
+        reconcileChangedBodies();
+    }
+
+    solveDynamics(timeDelta);
+    commitMovedBodies(timeDelta);
+    checkForCollisions(CollisionPhase::PostSolve);
+    finishStep(timeDelta);
 }
 
-void PhysicsManager::checkForCollisions() {
-    synchronizeCollisions(CollisionPhase::PostSolve);
+void PhysicsManager::finishStep(double timeDelta) {
     // End-of-physics snapshots must also be recorded on steps with empty queues.
     PLATFORMATOR_BENCH_SET_COUNTER(OccupiedCellCount, grid.getCells().size());
     PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());
     PLATFORMATOR_BENCH_SET_COUNTER(ActiveCollisionCount, activeContactCount);
+
+    updateSleepingStates(timeDelta);
+    emitNarrowPhaseDebugDraw();
+    PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
 }
 
 void PhysicsManager::resetBodyState(Rigidbody* body) noexcept {

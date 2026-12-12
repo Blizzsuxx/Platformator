@@ -249,6 +249,7 @@ Rigidbody* Rigidbody::setGravity(const bool gravity) {
     }
     this->gravity = gravity;
     wakeUp();
+    setSleepTimer(0.0);
     return this;
 }
 

@@ -16,7 +16,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "engine/benchmarks"))
 sys.path.insert(0, str(REPOSITORY_ROOT / "editor/benchmarks"))
 
-from sweep_scaling import BudgetExceeded, CaptureLimits  # noqa: E402
+from capture_limits import BudgetExceeded, CaptureLimits  # noqa: E402
 import capture_gui  # noqa: E402
 
 
@@ -170,7 +170,7 @@ class CaptureGuiTest(unittest.TestCase):
             # Leave enough startup time for the child to flush its first line on
             # loaded CI hosts; the ten-second sleep still proves budget teardown.
             budget = CaptureLimits([root], max_mib=1, max_seconds=1.0)
-            with mock.patch.object(capture_gui.subprocess, "Popen", side_effect=record_child):
+            with mock.patch.object(subprocess, "Popen", side_effect=record_child):
                 with self.assertRaises(BudgetExceeded):
                     capture_gui._run_probe([sys.executable, "-c",
                                             "import time; print('partial', flush=True); time.sleep(10)"],

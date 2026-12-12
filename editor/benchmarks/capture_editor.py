@@ -10,8 +10,6 @@ import math
 import os
 from pathlib import Path
 import platform
-import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -19,7 +17,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine/benchmarks"))
 
-from sweep_scaling import BudgetExceeded, CaptureLimits
+from capture_limits import BudgetExceeded, CaptureLimits
+from probe_support import CaptureError, atomic_write_json, hash_paths, run_probe, sha256_file
 
 
 SCHEMA_VERSION = 1
@@ -58,45 +57,11 @@ SOURCE_PATHS = (
     "editor/benchmarks/editor_probe.cpp", "engine/src", "engine/include", "vendored/imgui-1.92.9b",
 )
 HARNESS_PATHS = (
-    "editor/benchmarks/capture_editor.py", "engine/benchmarks/sweep_scaling.py",
+    "editor/benchmarks/probe_support.py",
+    "editor/benchmarks/capture_editor.py", "engine/benchmarks/capture_limits.py",
     "editor/benchmarks/editor_probe.cpp",
     "editor/CMakeLists.txt", "editor/tests/CMakeLists.txt",
 )
-
-
-class CaptureError(RuntimeError):
-    pass
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _hash_paths(root: Path, paths: tuple[str, ...]) -> str:
-    digest = hashlib.sha256()
-    files: list[Path] = []
-    for name in paths:
-        path = root / name
-        if path.is_file():
-            files.append(path)
-        elif path.is_dir():
-            files.extend(candidate for candidate in path.rglob("*")
-                         if candidate.is_file() and not candidate.is_symlink() and
-                         candidate.suffix not in (".pyc", ".o", ".a", ".so"))
-        else:
-            raise CaptureError(f"Identity input is missing: {path}")
-    for path in sorted(set(files), key=lambda item: item.relative_to(root).as_posix()):
-        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        digest.update(b"\0")
-    return digest.hexdigest()
 
 
 def _workload_identity() -> str:
@@ -117,9 +82,9 @@ def compute_identity(root: Path, probe: Path, build_label: str) -> dict[str, Any
         pass
     affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
     return {
-        "source_sha256": _hash_paths(root, SOURCE_PATHS),
-        "harness_sha256": _hash_paths(root, HARNESS_PATHS),
-        "probe_binary_sha256": _sha256_file(resolved_probe),
+        "source_sha256": hash_paths(root, SOURCE_PATHS),
+        "harness_sha256": hash_paths(root, HARNESS_PATHS),
+        "probe_binary_sha256": sha256_file(resolved_probe),
         "probe_path": str(resolved_probe),
         "build_label": build_label,
         "host": {"system": platform.system(), "release": platform.release(),
@@ -128,16 +93,6 @@ def compute_identity(root: Path, probe: Path, build_label: str) -> dict[str, Any
         "workload_sha256": _workload_identity(),
         "workload": WORKLOAD,
     }
-
-
-def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, sort_keys=True, indent=2)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
 
 
 def _load_session(path: Path) -> dict[str, Any]:
@@ -210,7 +165,7 @@ def _new_session(path: Path, capture_root: Path, identity: dict[str, Any], max_o
         "commands": [],
     }
     validate_session(session)
-    _atomic_write_json(path, session)
+    atomic_write_json(path, session)
     return session
 
 
@@ -230,61 +185,10 @@ def validate_identity(expected: dict[str, Any], current: dict[str, Any]) -> None
         raise CaptureError("Source, harness, workload, build, or probe identity changed after the resource phase")
 
 
-def _baseline_identity_values(path: Path) -> dict[str, str]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as error:
-        raise CaptureError(f"Frozen baseline identity is unavailable: {path}") from error
-    values = {}
-    for line in lines:
-        if not line.startswith("|"):
-            continue
-        cells = [cell.strip().replace("`", "") for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 2:
-            values[cells[0]] = cells[1]
-    return values
-
-
-def validate_frozen_identity(identity: dict[str, Any], baseline_path: Path) -> None:
-    values = _baseline_identity_values(baseline_path)
-    expected = {
-        "Source SHA-256": identity.get("source_sha256"),
-        "Harness SHA-256": identity.get("harness_sha256"),
-        "Workload SHA-256": identity.get("workload_sha256"),
-        "Probe binary SHA-256": identity.get("probe_binary_sha256"),
-    }
-    for label, current in expected.items():
-        if not isinstance(current, str) or values.get(label) != current:
-            raise CaptureError(f"Current {label.lower()} does not match the pre-capture baseline freeze")
-    probe_path = Path(str(identity.get("probe_path", "")))
-    build_row = values.get("Probe build", "")
-    if (probe_path.name != "platformator_editor_probe" or identity.get("build_label") != "benchmark" or
-            identity.get("expected_configuration") != "Release" or
-            not build_row.startswith(("build/benchmark/platformator_editor_probe, Release,",
-                                      "bin/editor-release/platformator_editor_probe, Release,"))):
-        raise CaptureError("Current probe build does not match the frozen Release build identity")
-    host = identity.get("host")
-    if not isinstance(host, dict):
-        raise CaptureError("Current host identity is missing")
-    affinity = host.get("cpu_affinity")
-    if isinstance(affinity, list) and affinity:
-        cpu_range = f"CPUs {affinity[0]}–{affinity[-1]}" if affinity == list(range(affinity[0], affinity[-1] + 1)) else \
-                    "CPUs " + ",".join(str(cpu) for cpu in affinity)
-    else:
-        cpu_range = "CPUs unknown"
-    host_row = f"{host.get('system')} {host.get('machine')}, kernel {host.get('release')}, " \
-               f"{host.get('cpu_model')}, {cpu_range}"
-    if values.get("Host") != host_row:
-        raise CaptureError("Current host/CPU identity does not match the pre-capture baseline freeze")
-
-
-def validate_fixed_session_path(root: Path, session_path: Path) -> None:
-    evidence_root = (root / "specs/011-add-imgui-editor/evidence").resolve()
-    resolved = session_path.resolve()
-    if resolved.parent != evidence_root or not (
-            resolved.name == "editor-pilot.session.json" or
-            (resolved.name.startswith("editor-pilot-") and resolved.name.endswith(".session.json"))):
-        raise CaptureError("Session journals must use a fresh editor-pilot[-label].session.json path under feature evidence")
+def session_directory(root: Path, session_path: Path) -> Path:
+    if not session_path.is_relative_to((root / "build").resolve()) or not session_path.name.endswith(".session.json"):
+        raise CaptureError("Choose a fresh *.session.json under build/")
+    return session_path.with_suffix("").with_suffix(".capture")
 
 
 def fail_timing_session(session_path: Path, session: dict[str, Any], error: CaptureError) -> None:
@@ -323,39 +227,7 @@ def _update_accounting(session_path: Path, session: dict[str, Any]) -> None:
                 output_bytes += path.stat().st_size
     session["accounting"]["output_bytes"] = output_bytes
     session["accounting"]["elapsed_seconds"] = max(0.0, time.monotonic() - session["budget"]["started_monotonic"])
-    _atomic_write_json(session_path, session)
-
-
-def _terminate_owned(process: subprocess.Popen) -> None:
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGINT)
-        elif process.poll() is None:
-            process.send_signal(signal.SIGINT)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGTERM)
-        elif process.poll() is None:
-            process.terminate()
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        try:
-            if os.name == "posix":
-                os.killpg(process.pid, signal.SIGKILL)
-            else:
-                process.kill()
-        except ProcessLookupError:
-            pass
-        process.wait()
+    atomic_write_json(session_path, session)
 
 
 def _run_command(command: list[str], output_path: Path, stderr_path: Path, budget: CaptureLimits,
@@ -365,15 +237,7 @@ def _run_command(command: list[str], output_path: Path, stderr_path: Path, budge
               "started_epoch": time.time(), "exit_code": None}
     session["commands"].append(record)
     try:
-        with output_path.open("xb") as stdout, stderr_path.open("x", encoding="utf-8") as stderr:
-            process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
-                                       cwd=session["identity"].get("project_root"),
-                                       start_new_session=(os.name == "posix"))
-            try:
-                return_code = budget.wait(process)
-            except BaseException:
-                _terminate_owned(process)
-                raise
+        return_code = run_probe(command, session["identity"].get("project_root"), output_path, stderr_path, budget)
         record["exit_code"] = return_code
         record["completed_epoch"] = time.time()
         if return_code != 0:
@@ -395,7 +259,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _validate_probe_identity(value: dict[str, Any], expected_configuration: str) -> None:
-    if value.get("probe") != "platformator-editor-probe" or value.get("schema_version") != 1:
+    if value.get("probe") != "platformator-editor-probe" or value.get("schema_version") != SCHEMA_VERSION:
         raise CaptureError("Editor probe identity kind or schema is unsupported")
     if str(value.get("configuration", "")).lower() != expected_configuration.lower():
         raise CaptureError("Editor probe build configuration differs from the requested identity")
@@ -404,7 +268,7 @@ def _validate_probe_identity(value: dict[str, Any], expected_configuration: str)
 
 
 def _validate_resource_output(value: dict[str, Any]) -> None:
-    if value.get("schema_version") != 1 or value.get("mode") != "resources" or value.get("cycles") != RESOURCE_CYCLES:
+    if value.get("schema_version") != SCHEMA_VERSION or value.get("mode") != "resources" or value.get("cycles") != RESOURCE_CYCLES:
         raise CaptureError("Resource probe output does not match the frozen cycle workload")
     if value.get("warmup_cycles") != WORKLOAD["resource_warmup_cycles"]:
         raise CaptureError("Resource probe did not report the declared warmup cycle")
@@ -466,7 +330,7 @@ def _validate_resource_progress(path: Path, value: dict[str, Any]) -> None:
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     except (OSError, json.JSONDecodeError) as error:
         raise CaptureError(f"Resource progress checkpoint is unreadable: {path}") from error
-    expected_header = {"schema_version": 1, "mode": "resources-progress",
+    expected_header = {"schema_version": SCHEMA_VERSION, "mode": "resources-progress",
                        "warmup_cycles": WORKLOAD["resource_warmup_cycles"],
                        "cycles": RESOURCE_CYCLES}
     if not rows or rows[0] != expected_header or rows[1:] != value.get("observations"):
@@ -474,7 +338,7 @@ def _validate_resource_progress(path: Path, value: dict[str, Any]) -> None:
 
 
 def _validate_timing_output(value: dict[str, Any]) -> None:
-    if value.get("schema_version") != 1 or value.get("mode") != "timing" or \
+    if value.get("schema_version") != SCHEMA_VERSION or value.get("mode") != "timing" or \
             value.get("repetitions") != REPETITIONS or value.get("warmup_frames") != WARMUP_FRAMES or \
             value.get("measured_frames") != MEASURED_FRAMES:
         raise CaptureError("Timing probe parameters differ from the frozen pilot")
@@ -494,10 +358,7 @@ def _validate_timing_output(value: dict[str, Any]) -> None:
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=__doc__)
     command.add_argument("--mode", choices=("resources", "timing"), required=True)
-    command.add_argument("--session", type=Path, required=True)
-    command.add_argument("--baseline", type=Path,
-                         default=Path("specs/011-add-imgui-editor/evidence/BASELINE.md"),
-                         help="Identity freeze for a new resource session (must already exist)")
+    command.add_argument("--session", type=Path, required=True, help="Shared *.session.json under build/")
     command.add_argument("--probe", type=Path, default=Path("build/benchmark/platformator_editor_probe"))
     command.add_argument("--build-label", default="benchmark")
     command.add_argument("--expected-configuration", default="Release")
@@ -510,8 +371,7 @@ def parser() -> argparse.ArgumentParser:
 
 def execute(args: argparse.Namespace, root: Path) -> None:
     session_path = args.session.resolve()
-    validate_fixed_session_path(root, session_path)
-    capture_root = session_path.with_name(session_path.stem + ".capture")
+    capture_root = session_directory(root, session_path)
     if not math.isfinite(args.max_output_mib) or not 0 < args.max_output_mib <= DEFAULT_MAX_OUTPUT_MIB:
         raise CaptureError(f"--max-output-mib must be positive and at most {DEFAULT_MAX_OUTPUT_MIB:g}")
     if not math.isfinite(args.max_seconds) or not 0 < args.max_seconds <= DEFAULT_MAX_SECONDS:
@@ -519,20 +379,16 @@ def execute(args: argparse.Namespace, root: Path) -> None:
     if args.cycles != RESOURCE_CYCLES:
         raise CaptureError(f"The frozen resource workload requires exactly {RESOURCE_CYCLES} cycles")
 
+    identity = compute_identity(root, args.probe, args.build_label)
+    identity["project_root"] = str(root.resolve())
+    identity["expected_configuration"] = args.expected_configuration
     if args.mode == "resources":
         if session_path.exists() or capture_root.exists():
-            raise CaptureError("Resource capture requires a fresh session and capture root; automatic retries are disabled")
-        probe_identity = compute_identity(root, args.probe, args.build_label)
-        probe_identity["project_root"] = str(root.resolve())
-        probe_identity["expected_configuration"] = args.expected_configuration
-        baseline_path = args.baseline.resolve()
-        if baseline_path.parent != (root / "specs/011-add-imgui-editor/evidence").resolve() or \
-                not baseline_path.name.startswith("BASELINE") or baseline_path.suffix != ".md":
-            raise CaptureError("--baseline must name a pre-frozen BASELINE*.md under feature evidence")
-        validate_frozen_identity(probe_identity, baseline_path)
+            raise CaptureError("Resource capture requires a fresh session and capture root")
+        # Freeze the measured build, host and workload in the journal before launching the probe.
         session_path.parent.mkdir(parents=True, exist_ok=True)
         capture_root.mkdir(parents=True)
-        session = _new_session(session_path, capture_root, probe_identity,
+        session = _new_session(session_path, capture_root, identity,
                                args.max_output_mib, args.max_seconds)
     else:
         if not session_path.is_file():
@@ -541,15 +397,9 @@ def execute(args: argparse.Namespace, root: Path) -> None:
         validate_phase_transition(session, "timing")
         if args.max_output_mib != session["budget"]["max_output_mib"] or args.max_seconds != session["budget"]["max_seconds"]:
             raise CaptureError("Timing must retain the original session limits")
-        current_identity = compute_identity(root, args.probe, args.build_label)
-        current_identity["project_root"] = str(root.resolve())
-        current_identity["expected_configuration"] = args.expected_configuration
-        try:
-            validate_frozen_identity(current_identity, root / "specs/011-add-imgui-editor/evidence/BASELINE.md")
-        except CaptureError as error:
-            fail_timing_session(session_path, session, error)
-        reject_identity_mismatch(session_path, session, current_identity)
-        capture_root = Path(session["capture_root"])
+        if session.get("session_path") != str(session_path) or session["capture_root"] != str(capture_root):
+            raise CaptureError("Timing requires the original journal and capture directory")
+        reject_identity_mismatch(session_path, session, identity)
         if not capture_root.is_dir():
             raise CaptureError("The original session capture root is missing")
 
@@ -559,7 +409,7 @@ def execute(args: argparse.Namespace, root: Path) -> None:
         raise CaptureError(f"{args.mode} phase is not pending; no automatic retry is allowed")
     phase["status"] = "running"
     phase["started_epoch"] = time.time()
-    _atomic_write_json(session_path, session)
+    atomic_write_json(session_path, session)
     budget = _make_budget(session_path, session)
     try:
         budget.check()
@@ -610,14 +460,14 @@ def execute(args: argparse.Namespace, root: Path) -> None:
         try:
             _update_accounting(session_path, session)
         except Exception:
-            _atomic_write_json(session_path, session)
+            atomic_write_json(session_path, session)
         raise
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
-        root = Path(__file__).resolve().parent.parent
+        root = Path(__file__).resolve().parents[2]
         execute(args, root)
         return 0
     except (BudgetExceeded, CaptureError, OSError, ValueError, KeyError, json.JSONDecodeError) as error:

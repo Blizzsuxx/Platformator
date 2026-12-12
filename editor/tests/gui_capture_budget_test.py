@@ -14,7 +14,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "engine/benchmarks"))
 sys.path.insert(0, str(REPOSITORY_ROOT / "editor/benchmarks"))
 
-from sweep_scaling import BudgetExceeded, CaptureLimits  # noqa: E402
+from capture_limits import BudgetExceeded, CaptureLimits  # noqa: E402
 import capture_editor  # noqa: E402
 
 
@@ -107,7 +107,7 @@ class GuiCaptureBudgetTest(unittest.TestCase):
                 children.append(child)
                 return child
 
-            with mock.patch.object(capture_editor.subprocess, "Popen", side_effect=record_child):
+            with mock.patch.object(subprocess, "Popen", side_effect=record_child):
                 with self.assertRaises(BudgetExceeded):
                     capture_editor._run_command(
                         [sys.executable, "-c", "import time; print('partial', flush=True); time.sleep(10)"],

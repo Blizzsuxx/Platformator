@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from run_cross_engine import DEFAULT_OUTPUT, POPULATIONS, REPORT_NAME
-from sweep_scaling import SCHEMA_VERSION
+from benchmark_data import require_schema
 
 
 SERIES_STYLE = {
@@ -161,8 +161,7 @@ def plot_overview(data, lang, out_path, series_order):
 
 
 def plot_comparison(data, output_dir, languages=("en",)):
-    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"Expected a cross-engine report with schema_version {SCHEMA_VERSION}")
+    require_schema(data)
     series = list(data["engines"])
     setup_style()
     for lang in languages:
@@ -174,13 +173,13 @@ def plot_comparison(data, output_dir, languages=("en",)):
         plot_overview(data, lang, folder / "04_summary_overview_cross_engine.png", series)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=DEFAULT_OUTPUT / REPORT_NAME,
                         help="Cross-engine report (default: build/cross-engine/cross_engine_comparison.json)")
     parser.add_argument("--output-dir", type=Path, help="Plot directory (default: plots beside the report)")
     parser.add_argument("--lang", choices=TEXT, action="append", help="Output language (default: en)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
         output = args.output_dir or args.input.parent / "plots"

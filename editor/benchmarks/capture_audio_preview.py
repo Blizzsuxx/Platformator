@@ -79,7 +79,7 @@ def main() -> int:
         parser.error("ffmpeg is required to create temporary WAV/OGG/MP3/FLAC fixtures")
 
     run_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    artifact_dir = args.output_dir or ROOT / "editor/benchmarks/results" / f"audio-preview-{run_stamp}"
+    artifact_dir = args.output_dir or ROOT / "build/editor-audio" / f"audio-preview-{run_stamp}"
     artifact_dir = artifact_dir.resolve()
     if artifact_dir.exists():
         parser.error(f"refusing to replace an existing artifact directory: {artifact_dir}")

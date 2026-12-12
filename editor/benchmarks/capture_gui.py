@@ -10,15 +10,14 @@ import math
 import os
 from pathlib import Path
 import platform
-import signal
-import subprocess
 import sys
 import time
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine/benchmarks"))
 
-from sweep_scaling import BudgetExceeded, CaptureLimits
+from capture_limits import BudgetExceeded, CaptureLimits
+from probe_support import CaptureError, atomic_write_json, hash_paths, run_probe, sha256_file
 
 
 SCHEMA_VERSION = 1
@@ -34,47 +33,13 @@ SOURCE_PATHS = (
     "engine/include", "engine/src", "vendored/imgui-1.92.9b", "vendored/SDL3_image-3.4.8/src",
 )
 HARNESS_PATHS = (
-    "editor/benchmarks/capture_gui.py", "engine/benchmarks/sweep_scaling.py", "editor/benchmarks/gui_probe.cpp",
+    "editor/benchmarks/probe_support.py",
+    "editor/benchmarks/capture_gui.py", "engine/benchmarks/capture_limits.py", "editor/benchmarks/gui_probe.cpp",
     "editor/src/editorapp.cpp", "editor/src/editorapp.h", "editor/tests/CMakeLists.txt",
 )
 METRIC_NAMES = {
     "GUI_ACTIVE_FRAME_US", "GUI_WAIT_INCLUSIVE_US", "GUI_IDLE_CPU_US",
 }
-
-
-class CaptureError(RuntimeError):
-    pass
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _hash_paths(root: Path, paths: tuple[str, ...]) -> str:
-    digest = hashlib.sha256()
-    files: list[Path] = []
-    for name in paths:
-        path = root / name
-        if path.is_file():
-            files.append(path)
-        elif path.is_dir():
-            files.extend(candidate for candidate in path.rglob("*")
-                         if candidate.is_file() and not candidate.is_symlink() and
-                         candidate.suffix not in (".pyc", ".o", ".a", ".so", ".dll", ".dylib"))
-        else:
-            raise CaptureError(f"Identity input is missing: {path}")
-    for path in sorted(set(files), key=lambda item: item.relative_to(root).as_posix()):
-        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        digest.update(b"\0")
-    return digest.hexdigest()
 
 
 def _workload_identity(workload: str, project_root: Path, asset_root: Path,
@@ -92,7 +57,7 @@ def _workload_identity(workload: str, project_root: Path, asset_root: Path,
         "backend": {"video_driver": "dummy", "renderer": "software"},
     }
     if scene is not None:
-        result["scene_sha256"] = _sha256_file(scene.resolve(strict=True))
+        result["scene_sha256"] = sha256_file(scene.resolve(strict=True))
     return result
 
 
@@ -103,9 +68,9 @@ def _identity(source_root: Path, probe: Path, build_label: str,
         raise CaptureError(f"GUI probe is not executable: {resolved_probe}")
     return {
         "source_root": str(source_root.resolve(strict=True)),
-        "source_sha256": _hash_paths(source_root.resolve(strict=True), SOURCE_PATHS),
-        "harness_sha256": _hash_paths(Path(__file__).resolve().parents[2], HARNESS_PATHS),
-        "probe_binary_sha256": _sha256_file(resolved_probe),
+        "source_sha256": hash_paths(source_root.resolve(strict=True), SOURCE_PATHS),
+        "harness_sha256": hash_paths(Path(__file__).resolve().parents[2], HARNESS_PATHS),
+        "probe_binary_sha256": sha256_file(resolved_probe),
         "probe_path": str(resolved_probe),
         "build_label": build_label,
         "host": {"system": platform.system(), "release": platform.release(),
@@ -195,61 +160,12 @@ def _nonnegative_int(value: str, label: str) -> int:
     return result
 
 
-def _write_report(path: Path, report: dict[str, Any]) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
-        json.dump(report, stream, sort_keys=True, indent=2)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
-
-
-def _terminate_owned(process: subprocess.Popen) -> None:
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGINT)
-        elif process.poll() is None:
-            process.send_signal(signal.SIGINT)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGTERM)
-        elif process.poll() is None:
-            process.terminate()
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        try:
-            if os.name == "posix":
-                os.killpg(process.pid, signal.SIGKILL)
-            else:
-                process.kill()
-        except ProcessLookupError:
-            pass
-        process.wait()
-
-
 def _run_probe(command: list[str], cwd: Path, stdout_path: Path, stderr_path: Path,
                budget: CaptureLimits) -> None:
     env = dict(os.environ)
     env.update({"SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software",
                 "SDL_AUDIODRIVER": "dummy"})
-    with stdout_path.open("xb") as stdout, stderr_path.open("x", encoding="utf-8") as stderr:
-        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout, stderr=stderr,
-                                   start_new_session=(os.name == "posix"))
-        try:
-            return_code = budget.wait(process)
-        except BaseException:
-            _terminate_owned(process)
-            raise
+    return_code = run_probe(command, cwd, stdout_path, stderr_path, budget, env)
     if return_code != 0:
         raise CaptureError(f"GUI probe failed with exit code {return_code}; see {stderr_path}")
     budget.check()
@@ -300,7 +216,7 @@ def run_capture(args: argparse.Namespace) -> dict[str, Any]:
     }
     budget = CaptureLimits([output], max_mib=args.max_output_mib,
                            max_seconds=args.max_seconds)
-    _write_report(report_path, report)
+    atomic_write_json(report_path, report)
     try:
         for side, identity, source_root in (
             ("baseline", baseline, args.baseline_source_root.resolve(strict=True)),
@@ -317,7 +233,7 @@ def run_capture(args: argparse.Namespace) -> dict[str, Any]:
                        "stderr": stderr_path.name, "exit_code": None,
                        "started_epoch": time.time()}
                 report["runs"].append(run)
-                _write_report(report_path, report)
+                atomic_write_json(report_path, report)
                 _run_probe(command, source_root, stdout_path, stderr_path, budget)
                 run["exit_code"] = 0
                 run["completed_epoch"] = time.time()
@@ -336,13 +252,13 @@ def run_capture(args: argparse.Namespace) -> dict[str, Any]:
                         {"side": side, "repetition": repetition, **event})
                 stdout_path.unlink()
                 stderr_path.unlink()
-                _write_report(report_path, report)
+                atomic_write_json(report_path, report)
                 budget.check()
         report["status"] = "complete"
         report["budget"]["completed_epoch"] = time.time()
         report["budget"]["elapsed_seconds"] = time.monotonic() - budget.deadline + budget.max_seconds
         budget.check()
-        _write_report(report_path, report)
+        atomic_write_json(report_path, report)
         budget.check()
         return report
     except BaseException as error:
@@ -351,7 +267,7 @@ def run_capture(args: argparse.Namespace) -> dict[str, Any]:
         report["budget"]["failed_epoch"] = time.time()
         report["budget"]["elapsed_seconds"] = time.monotonic() - (budget.deadline - budget.max_seconds)
         try:
-            _write_report(report_path, report)
+            atomic_write_json(report_path, report)
         except (OSError, BudgetExceeded):
             pass
         raise

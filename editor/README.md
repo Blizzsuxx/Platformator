@@ -58,7 +58,7 @@ Use **File → Open Scene** or **Ctrl+O** to open a scene. The native picker sta
 
 Use **File → Open Project Folder** to select another project or assets folder. A `CMakeLists.txt` is optional; folders without one can be edited and offer **Generate CMakeLists.txt** in Project Settings before building. Save, Discard, and Cancel resolve dirty documents and layer settings before a project change. Replacement retires the outgoing tabs and undo histories, cancels old project work, rejects stale dialog results, and loads the incoming project's preferences. A failed or cancelled change keeps the previous project context usable.
 
-Duplicate operations allocate new object/component IDs but preserve serialized numeric references to their existing targets, including targets in the duplicated subtree. These compatibility choices are deliberate and are recorded in the [parity inventory](../specs/011-add-imgui-editor/parity.md).
+Duplicate operations allocate new object/component IDs but preserve serialized numeric references to their existing targets, including targets in the duplicated subtree.
 
 **Edit → Project Settings → Build & Run** discovers configure/build presets, built executable targets, and executable artifacts from an existing CMake File API reply. Select a discovered executable or browse to one; advanced manual overrides remain available. The panel also configures runtime window options and debug overlays. The Production profile uses Release settings. Game builds disable tests, benchmark products and their observation counters. Debug logging and drawing follow the build type by default. The selected target is built explicitly. Runtime overlay and start-paused options are disabled in the Production profile. Build and Run launches a separate game process. The editor stops only processes it owns.
 
@@ -80,8 +80,18 @@ Scene files remain ordinary JSON arrays and unknown fields are preserved. Scene 
 
 The editor uses the vendored Dear ImGui 1.92.9b implementation and SDL3 renderer/platform backends; the ImGui MIT license is in `vendored/imgui-1.92.9b/LICENSE.txt`. It adds no raster icon or font package. Engine dependencies and their licenses remain as listed with their vendored sources. Linux/GCC is the exercised platform; other SDL platforms and actual desktop-provider behavior need their own verification.
 
-For build, test and desktop review steps for this cleanup, see [the final editor cleanup quickstart](../specs/016-final-editor-cleanup/quickstart.md). Native tests do not replace visual review of monitor DPI, detached-host workflows, text focus, or OS file dialogs. The legacy Python/Qt interface is not part of this repository checkout; it can coexist with the editor executable as a separate tool and its results should be compared semantically through shared scene files.
+## Tests and measurements
 
-For embedded input, `getRuntime().isKeyDown(SDL_SCANCODE_...)` and `getRuntime().getMouseState(&x, &y)` include editor-forwarded state. Raw SDL keyboard and mouse polling sees the child process's native input state; forwarded SDL events are also available to event listeners. Rebuild the game target when adopting these APIs.
+The [test preset](../README.md#build-and-test) includes the editor tests on Linux. Monitor DPI, detached windows, text focus, screen readers and native file dialogs still need manual desktop checks.
 
-Decimal property displays use two decimal places while text editing preserves authored precision. Animation source rectangles use the same toggle and vertically arranged pixel fields as Sprite.
+For a resource and timing capture, build the editor probe with the benchmark preset. Use a fresh session name under `build/`. Both phases share one time and output budget. The journal records the build, machine and workload before the resource phase. Timing requires the same identity and a successful resource phase.
+
+```sh
+cmake --preset benchmark
+cmake --build --preset benchmark --target platformator_editor_probe
+session=build/editor-check.session.json
+python3 editor/benchmarks/capture_editor.py --session "$session" --mode resources &&
+  python3 editor/benchmarks/capture_editor.py --session "$session" --mode timing
+```
+
+The [GUI comparison](benchmarks/capture_gui.py) and [audio preview](benchmarks/capture_audio_preview.py) probes have separate workloads. Use `--help` for their inputs.

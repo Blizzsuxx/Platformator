@@ -1,18 +1,16 @@
 """Capture one paired Box2D v3.2.0 and Platformator physics workload."""
 
 import argparse
-import csv
-import hashlib
 import json
 import os
 from pathlib import Path
 import platform
-import shlex
 import statistics
 import subprocess
 import sys
 
-from sweep_scaling import BENCHMARK_BUILD_DIR, SCHEMA_VERSION, CaptureLimits, load_manifest, parse_benchmark_csv
+from benchmark_data import BENCHMARK_BUILD_DIR, SDL_ENV, digest, read_run, write_report
+from capture_limits import CaptureLimits
 
 
 ENGINES = ("Box2D v3.2.0", "Platformator")
@@ -24,14 +22,7 @@ def capture_run(budget, command, output, environment):
     budget.check()
     diagnostics = output.with_suffix(".stderr.log")
     with output.open("xb") as stdout, diagnostics.open("xb") as stderr:
-        with subprocess.Popen(command, stdout=stdout, stderr=stderr, env=environment) as process:
-            try:
-                returncode = budget.wait(process)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-    if returncode:
-        raise RuntimeError(f"Exit {returncode} from {shlex.join(command)}. See {diagnostics}")
+        budget.run(command, stdout=stdout, stderr=stderr, env=environment)
     if diagnostics.stat().st_size == 0:
         diagnostics.unlink()
 
@@ -63,25 +54,17 @@ def read_box2d_run(path, args):
 
 
 def read_platformator_run(path, args, repetition):
-    manifest = load_manifest(path)
     expected = {"scenario": args.scenario, "workers": args.workers, "effective_workers": args.workers, "dt": 1 / 60,
                 "warmup_steps": args.warmup_steps, "measured_steps": args.measure_steps,
                 "repetitions": args.repetitions, "repetition_index": repetition - 1,
                 "rendering": False, "render_samples": 0, "timing_eligible": True}
-    if any(manifest.get(key) != value for key, value in expected.items()):
-        raise RuntimeError("Unexpected Platformator run settings")
-    build = manifest["build"]
-    if build["configuration"] != "Release" or build["sanitizer"] != "none" or build["work_probes"] or build["debug_tools"]:
-        raise RuntimeError("Build Platformator in Release without sanitizers, work probes or debug tools for timing")
-    resolved = manifest["resolved_parameters"]
+    run = read_run(path, expected=expected, collect_steps=True)
+    resolved = run.manifest["resolved_parameters"]
     dynamic, static = SCENES[args.scenario]
     if (resolved["box2d_release"] != "v3.2.0" or resolved["dynamic_body_count"] != dynamic
             or resolved["static_body_count"] != static):
         raise RuntimeError("Unexpected Platformator Box2D scene layout")
-    parse_benchmark_csv(path)
-    with path.with_suffix(".samples.csv").open(newline="", encoding="utf-8") as raw:
-        samples = [int(row["complete_step_ns"]) for row in csv.DictReader(raw)]
-    return {**build, "engine": "Platformator", "timed_scope": "complete_step"}, samples
+    return {**run.manifest["build"], "engine": "Platformator", "timed_scope": "complete_step"}, run.step_ns
 
 
 def capture(args):
@@ -92,11 +75,10 @@ def capture(args):
     output.mkdir(parents=True, exist_ok=False)
     budget = CaptureLimits([output])
     settings = ["--scenario", args.scenario, "--workers", str(args.workers)]
-    sdl = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
     commands = {engine: [] for engine in ENGINES}
-    report = {"schema_version": SCHEMA_VERSION, "scenario": args.scenario, "workers": args.workers, "warmup_steps": args.warmup_steps,
+    report = {"scenario": args.scenario, "workers": args.workers, "warmup_steps": args.warmup_steps,
               "measure_steps": args.measure_steps, "repetitions": args.repetitions,
-              "capture_command": sys.argv, "commands": commands, "sdl_environment": sdl,
+              "capture_command": sys.argv, "commands": commands, "sdl_environment": SDL_ENV,
               "system": platform.platform(), "cpu_affinity": sorted(os.sched_getaffinity(0))
               if hasattr(os, "sched_getaffinity") else None, "engines": {}}
     cpu_info = Path("/proc/cpuinfo")
@@ -104,9 +86,7 @@ def capture(args):
         report["cpu_model"] = next((line.partition(":")[2].strip() for line in cpu_info.read_text().splitlines()
                                     if line.startswith("model name")), None)
     for engine, path in runners.items():
-        with path.open("rb") as executable:
-            digest = hashlib.file_digest(executable, "sha256").hexdigest()
-        report["engines"][engine] = {"executable_sha256": digest, "runs": []}
+        report["engines"][engine] = {"executable_sha256": digest(path), "runs": []}
 
     # Alternate process order between repetitions on the same inherited CPU affinity.
     for repetition in range(1, args.repetitions + 1):
@@ -115,7 +95,7 @@ def capture(args):
             if engine == "Box2D v3.2.0":
                 raw = output / f"box2d-{repetition}.json"
                 command += ["--warmup-steps", str(args.warmup_steps), "--measure-steps", str(args.measure_steps)]
-                capture_run(budget, command, raw, {**os.environ, **sdl})
+                capture_run(budget, command, raw, os.environ | SDL_ENV)
                 identity, samples = read_box2d_run(raw, args)
             else:
                 raw = output / f"platformator-{repetition}.csv"
@@ -123,7 +103,7 @@ def capture(args):
                 command += ["--warmup-frames", str(args.warmup_steps), "--measure-frames", str(args.measure_steps),
                             "--dt", str(1 / 60), "--repetitions", str(args.repetitions),
                             "--run-index", str(repetition - 1), "--csv-output", str(raw)]
-                capture_run(budget, command, stdout, {**os.environ, **sdl})
+                capture_run(budget, command, stdout, os.environ | SDL_ENV)
                 identity, samples = read_platformator_run(raw, args, repetition)
                 stdout.unlink()
             if len(samples) != args.measure_steps or any(type(sample) is not int or sample <= 0 for sample in samples):
@@ -136,14 +116,12 @@ def capture(args):
                                           "median_ms": statistics.median(samples) / 1e6})
     for engine_report in report["engines"].values():
         engine_report["median_of_run_medians_ms"] = statistics.median(run["median_ms"] for run in engine_report["runs"])
-    contents = json.dumps(report, indent=2) + "\n"
-    budget.check(reserve_bytes=len(contents.encode()))
-    (output / "report.json").write_text(contents, encoding="utf-8")
+    write_report(output / "report.json", report, budget)
     for engine, result in report["engines"].items():
         print(f"{engine}: {result['median_of_run_medians_ms']:.3f} ms/step (median of run medians)")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platformator", type=Path, default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
     parser.add_argument("--box2d", type=Path, default=BENCHMARK_BUILD_DIR / "box2d_upstream_reference_runner")
@@ -153,7 +131,7 @@ def main():
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--warmup-steps", type=int, help="Warmup steps (default 65 for smash, 5 otherwise)")
     parser.add_argument("--measure-steps", type=int, default=30)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.output is None:
         args.output = BENCHMARK_BUILD_DIR.parent / "box2d-native" / args.scenario
     if args.warmup_steps is None:
@@ -164,7 +142,7 @@ def main():
         parser.error("Provide positive repetitions and measured steps, and 0–100000 warmup steps")
     try:
         capture(args)
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Capture stopped. {error}\n")
 
 

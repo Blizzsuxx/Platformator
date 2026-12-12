@@ -1,10 +1,23 @@
 # Platformator
 
-A C++20 2D game engine using SDL3, Eigen and oneTBB, with component-based objects, script behaviors, scene serialization and parallel collision detection. The C++ runtime can be embedded or run through the desktop runner. The native scene editor builds by default on Linux and can be disabled; Linux is the only exercised editor platform, and its native desktop, accessibility and performance acceptance remains in progress.
+Platformator is a C++20 2D game engine with a component model, script behaviors, scene serialization and parallel collision detection. Embed the runtime in a game or launch a scene with the desktop runner.
+
+[Build and test](#build-and-test) · [Examples](examples/) · [Public API](engine/include/platformator/) · [Editor](editor/README.md) · [Benchmarks](engine/benchmarks/README.md)
+
+## Reading the engine
+
+| Start with | Follow the code | Check the behavior |
+| --- | --- | --- |
+| One simulation step | [Runtime](engine/src/core/runtime.cpp) → [GameManager::runSimulationStep](engine/src/core/gamemanager.cpp) → [deferred changes](engine/src/core/gamemanagermutations.cpp) | [Runtime steps](engine/tests/runtime_step_test.cpp), [callback mutations](engine/tests/callback_mutation_test.cpp) |
+| Collision detection | [PhysicsManager::step](engine/src/physics/physicsmanager.cpp) → [grid](engine/src/physics/broadphase/grid.cpp) → [segmented interval list](engine/src/physics/broadphase/segmentedintervallist.cpp) → [narrow phase](engine/src/physics/physicsnarrowphase.cpp) | [Interval and pair tests](engine/tests/regression_tests.cpp), [work counters](engine/tests/runtime_work_test.cpp) |
+| Contact response | [Solver](engine/src/physics/physicssolver.cpp) → [substeps](engine/src/physics/physicssolvertypes.h) | [Support and sleep](engine/tests/physics_support_test.cpp), [contact events](engine/tests/contact_events_test.cpp) |
+| Scenes and assets | [Scene transitions](engine/src/core/gamemanagerscene.cpp) → [serialization](engine/src/scene/) → [assets](engine/src/assets/) | [Scene transitions](engine/tests/scene_transition_contract_test.cpp), [asset roots](engine/tests/asset_root_contract_test.cpp) |
+
+The [reference paper](paper/) describes the broad-phase algorithm. The [thesis draft](diplomski/) describes an earlier revision.
 
 ## Build and test
 
-Use a C++20 compiler, CMake 3.21+ with presets, Ninja, and SDL system development prerequisites. Dependencies are bundled. Python 3 is used by benchmark tooling/tests; the Python GUI is unnecessary.
+Use a C++20 compiler, CMake 3.21+ with presets, Ninja, and SDL system development prerequisites. SDL3, Eigen, oneTBB and the other library sources are bundled. Benchmark tools use Python 3.11+.
 
 The default preset builds an optimized Release engine with debug logging and drawing disabled. On Linux it also builds the editor.
 
@@ -23,7 +36,7 @@ Each CMake setting defaults to `AUTO`, which enables the feature in `Debug` and
 to override its default independently. For example, `cmake --preset debug -DPLATFORMATOR_ENABLE_DEBUG_LOGGING=OFF`
 keeps the debug overlays available in a quieter build.
 
-Tests and benchmarks have separate build directories:
+The test and benchmark presets use separate build directories.
 
 ```sh
 cmake --preset test
@@ -40,7 +53,9 @@ The benchmark profile uses Release without those counters and builds the bundled
 excludes the heavyweight SDK installation/relocation smoke test; run it explicitly
 with `ctest --test-dir build/test -R platformator_package_smoke --output-on-failure`.
 
-The generic scene runner is an explicit target:
+## Run a scene
+
+Build the generic scene runner explicitly.
 
 ```sh
 cmake --build --preset default --target main --parallel 4
@@ -64,9 +79,11 @@ add_subdirectory(path/to/Platformator platformator)
 target_link_libraries(my_game PRIVATE Platformator::platformator)
 ```
 
-The default build enables installation: `cmake --install build/default --prefix /path/to/sdk`. For an engine-only SDK, configure with `cmake --preset default -DPLATFORMATOR_BUILD_EDITOR=OFF` before building and installing. Consumers use `find_package(Platformator CONFIG REQUIRED)` with that prefix in `CMAKE_PREFIX_PATH`, then the same target. Public headers are under `engine/include/platformator`; consumers do not need private source paths or hand-written dependency link lists. The installed SDK and example support prefix relocation.
+Install the default build with `cmake --install build/default --prefix /path/to/sdk`. For an engine-only SDK, configure with `cmake --preset default -DPLATFORMATOR_BUILD_EDITOR=OFF` before building and installing. Consumers use `find_package(Platformator CONFIG REQUIRED)` with that prefix in `CMAKE_PREFIX_PATH`, then the same target. Public headers are under `engine/include/platformator`; consumers do not need private source paths or hand-written dependency link lists. The installed SDK and example support prefix relocation.
 
 On Linux, configure and build the `default` preset, then install to add `bin/platformator_editor` plus its SDK runtime libraries, editor resources and license notices. The editor can also be cross-built and installed for Windows x64 with MinGW-w64. The default docking layout is compiled into the editor. See [editor installation instructions](editor/README.md#build-and-launch). A relocated Linux CLI launch is covered, and the Windows runtime layout can be checked from the cross-build. Native Windows launch and a live installed GUI launch remain unverified.
+
+## Runtime lifecycle
 
 ```cpp
 #include <platformator/runtime.h>
@@ -89,21 +106,8 @@ Behaviors added at runtime resolve their references immediately before their fir
 
 All asset references use case-preserving `assets/...` paths beneath the configured asset root. Scene-relative, animation-relative and absolute asset paths are unsupported. `onDestroy` can read attached components but cannot perform structural edits. Interactive running uses fixed 1/120 steps. Explicit stepping executes one caller-specified tick.
 
-The lifecycle contract covers startup, ownership, scene transitions and asset roots. [Runtime lifecycle](specs/001-cpp-engine-cleanup/contracts/runtime-lifecycle.md)
+## Editor and benchmarks
 
-The validation guide covers sanitizer, work-counter and package commands. [Validation guide](specs/001-cpp-engine-cleanup/quickstart.md) · [Recorded evidence](specs/001-cpp-engine-cleanup/validation.md)
+The optional [native editor](editor/README.md) edits the same scene files as the runner. Linux is the primary development platform. See the editor guide for platform limitations and controls.
 
-The optional [native editor](editor/README.md) uses SDL3 and Dear ImGui, edits shared `.scene` files, and remains outside runtime-only builds. See the [GUI cleanup quickstart](specs/012-gui-cleanup/quickstart.md) for implemented checks, desktop-review steps and open acceptance items.
-
-The editor's current Linux workflow includes `W/E/R` Scene tools, Hierarchy rename/delete/duplicate, `F6` validation and `Ctrl+,` preferences. It stops only the foreground process tree it launched; embedded Game view is bounded, read-only and does not forward gameplay input. Detached SDL window/renderer hosts and cross-host panel movement have Linux headless coverage; physical two-host, monitor-scale and screen-reader walkthroughs remain open. Windows/macOS adapter compilation and verification, plus matched GUI performance evidence, remain open; see [editor limitations and controls](editor/README.md).
-
-## Benchmarks
-
-```sh
-cmake --preset benchmark
-cmake --build --preset benchmark --target cross_engine_benchmarks
-python3 engine/benchmarks/run_cross_engine.py
-python3 engine/benchmarks/plot_cross_engine.py
-```
-
-The benchmark documentation covers Godot and plotting dependencies, Platformator scaling, and native Box2D workloads. [Benchmark documentation](engine/benchmarks/README.md)
+For workload definitions, plotting and comparisons, see the [benchmark guide](engine/benchmarks/README.md). List commands without running a capture with `python3 engine/benchmarks --help`.

@@ -13,7 +13,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "engine/benchmarks"))
 sys.path.insert(0, str(REPOSITORY_ROOT / "editor/benchmarks"))
 
-from sweep_scaling import BudgetExceeded, CaptureLimits  # noqa: E402
+from capture_limits import BudgetExceeded, CaptureLimits  # noqa: E402
 import capture_editor  # noqa: E402
 
 
@@ -98,7 +98,7 @@ class CaptureBudgetContractTest(unittest.TestCase):
             session_path, capture_root, session = self.create_session(root)
             original_budget = dict(session["budget"])
             session["phases"]["resources"]["status"] = "complete"
-            capture_editor._atomic_write_json(session_path, session)
+            capture_editor.atomic_write_json(session_path, session)
             loaded = capture_editor._load_session(session_path)
             capture_editor.validate_phase_transition(loaded, "timing")
             self.assertEqual(loaded["budget"], original_budget)
@@ -158,31 +158,13 @@ class CaptureBudgetContractTest(unittest.TestCase):
             capture_editor.validate_identity(IDENTITY, changed)
         capture_editor.validate_identity(IDENTITY, dict(IDENTITY))
 
-    def test_frozen_baseline_identity_includes_binary_workload_host_and_harness(self):
-        identity = dict(IDENTITY)
-        identity.update({
-            "build_label": "benchmark",
-            "expected_configuration": "Release",
-            "probe_path": "/repo/build/benchmark/platformator_editor_probe",
-            "host": {"system": "Linux", "machine": "x86_64", "release": "6.0",
-                     "cpu_model": "CPU Model", "cpu_affinity": [0, 1]},
-        })
-        rows = {
-            "Source SHA-256": "source",
-            "Harness SHA-256": "harness",
-            "Workload SHA-256": "workload",
-            "Probe build": "build/benchmark/platformator_editor_probe, Release, GNU 16, C++20",
-            "Probe binary SHA-256": "binary",
-            "Host": "Linux x86_64, kernel 6.0, CPU Model, CPUs 0–1",
-        }
+    def test_session_freezes_probe_host_workload_and_harness(self):
         with tempfile.TemporaryDirectory() as temporary:
-            baseline = Path(temporary) / "BASELINE.md"
-            baseline.write_text("\n".join(f"| {key} | {value} |" for key, value in rows.items()))
-            capture_editor.validate_frozen_identity(identity, baseline)
-            rows["Harness SHA-256"] = "stale-harness"
-            baseline.write_text("\n".join(f"| {key} | {value} |" for key, value in rows.items()))
-            with self.assertRaises(capture_editor.CaptureError):
-                capture_editor.validate_frozen_identity(identity, baseline)
+            path, _, _ = self.create_session(Path(temporary))
+            frozen = capture_editor._load_session(path)["identity"]
+            for field in ("host", "probe_binary_sha256", "workload_sha256", "harness_sha256"):
+                with self.subTest(field=field), self.assertRaises(capture_editor.CaptureError):
+                    capture_editor.validate_identity(frozen, dict(frozen, **{field: "changed"}))
 
     def test_identity_mismatch_marks_original_timing_phase_terminal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -197,18 +179,14 @@ class CaptureBudgetContractTest(unittest.TestCase):
             self.assertEqual(stored["status"], "failed")
             self.assertEqual(stored["phases"]["timing"]["status"], "failed")
 
-    def test_fixed_session_path_rejects_replacement_journals(self):
+    def test_session_outputs_stay_under_build(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with self.assertRaises(capture_editor.CaptureError):
-                capture_editor.validate_fixed_session_path(root, root / "replacement.json")
-            evidence = root / "specs/011-add-imgui-editor/evidence"
-            evidence.mkdir(parents=True)
-            capture_editor.validate_fixed_session_path(
-                root, evidence / "editor-pilot-converged.session.json")
-            with self.assertRaises(capture_editor.CaptureError):
-                capture_editor.validate_fixed_session_path(
-                    root, evidence / "editor-pilot-converged.json")
+            for invalid in ("other.session.json", "build/test.json"):
+                with self.assertRaises(capture_editor.CaptureError):
+                    capture_editor.session_directory(root, root / invalid)
+            self.assertEqual(capture_editor.session_directory(root, root / "build/test.session.json"),
+                             root / "build/test.capture")
 
     def test_nonzero_subprocess_is_retained_and_reported_as_failure(self):
         with tempfile.TemporaryDirectory() as temporary:

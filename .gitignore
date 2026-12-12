@@ -60,6 +60,11 @@ Thumbs.db
 *.gz
 *.tar.xz
 
-# Persistent linear-render evidence bundles are local artifacts, not source changes.
-/engine/benchmarks/artifacts/linear-render-culling/
+# Local benchmark captures
+/engine/benchmarks/artifacts/
+/engine/benchmarks/results/
+/editor/benchmarks/results/
+*.runs/
+*.samples.csv
+/benchmark_scaling.*
 .vscode/

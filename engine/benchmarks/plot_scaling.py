@@ -3,9 +3,10 @@ import argparse
 import csv
 import json
 import math
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from sweep_scaling import SCHEMA_VERSION, SCOPES, is_add_remove_scenario
+from benchmark_data import COUNTERS, SCENARIOS, SCHEMA_VERSION, SCOPES, is_add_remove_scenario
 
 
 STRING_COLUMNS = {"scenario", "sweep_parameter", "raw_directory", "validation_mode", "timing_eligible",
@@ -21,6 +22,7 @@ COMPLEXITY_SPECS: Dict[str, Tuple[str, Callable[[float], float], str]] = {
 
 SCENARIO_TITLES: Dict[str, Dict[str, str]] = {
     "en": {
+        "render_culling": "Render Culling",
         "broad_phase": "Broad Phase (Coherent Lanes)",
         "broad_phase_stress": "Broad Phase Stress (Single-Cell Teleport)",
         "narrow_phase": "Narrow Phase Saturation (4N Colliders)",
@@ -31,6 +33,7 @@ SCENARIO_TITLES: Dict[str, Dict[str, str]] = {
         "ideal_world": "Ideal Distributed World (Parallel Islands)",
     },
     "sr": {
+        "render_culling": "Odsecanje renderovanja",
         "broad_phase": "Široka faza (koherentno kretanje)",
         "broad_phase_stress": "Opterećenje široke faze (teleportovanje u jednu ćeliju)",
         "narrow_phase": "Zasićenje uske faze (4N kolidera)",
@@ -44,6 +47,7 @@ SCENARIO_TITLES: Dict[str, Dict[str, str]] = {
 
 SWEEP_LABELS: Dict[str, Dict[str, str]] = {
     "en": {
+        "sprite_count": "Sprites (N)",
         "broad_count": "Requested broad-phase object count (N)",
         "contact_pair_count": "Persistent confirmed contact pairs (N)",
         "narrow_count": "Requested narrow-phase element count (N; 4N colliders)",
@@ -53,6 +57,7 @@ SWEEP_LABELS: Dict[str, Dict[str, str]] = {
         "steady_count": "Steady live object count (N)",
     },
     "sr": {
+        "sprite_count": "Broj sprajtova (N)",
         "broad_count": "Broj objekata u širokoj fazi (N)",
         "contact_pair_count": "Broj trajnih kontaktnih parova (N)",
         "narrow_count": "Broj elemenata u uskoj fazi (N; ukupno 4N kolidera)",
@@ -65,6 +70,7 @@ SWEEP_LABELS: Dict[str, Dict[str, str]] = {
 
 SERIES_LABELS: Dict[str, Dict[str, str]] = {
     "en": {
+        "render_avg_ms": "Render mean",
         "complete_step_avg_ms": "Complete step mean",
         "complete_step_p95_ms": "Complete step p95",
         "broad_phase_avg_ms": "Broad Phase Avg",
@@ -79,6 +85,7 @@ SERIES_LABELS: Dict[str, Dict[str, str]] = {
         "deferred_grid_flush_avg_ms": "Deferred Grid Flush Avg",
     },
     "sr": {
+        "render_avg_ms": "Renderovanje (prosek)",
         "complete_step_avg_ms": "Ukupan korak (prosek)",
         "complete_step_p95_ms": "Ukupan korak (p95)",
         "broad_phase_avg_ms": "Široka faza (prosek)",
@@ -110,17 +117,6 @@ UI_STRINGS: Dict[str, Dict[str, str]] = {
         "slope": "slope α",
         "budget_120": "120 Hz budget (8.33 ms)",
         "budget_60": "60 Hz budget (16.67 ms)",
-        "render_suptitle": "Platformator Render Order & Culling",
-        "render_left_title": "Render Culling & Z-Ordering CPU Subscopes (unpaced by VSync)",
-        "render_left_y": "Isolated CPU Time (µs / frame, symlog)",
-        "render_right_title": "Render Culling Work & Controls",
-        "render_right_y": "Work Counter (total over run, symlog)",
-        "render_sel": "Visible selection (µs)",
-        "render_prep": "Draw-order prepare (µs)",
-        "render_step": "Complete step (µs)",
-        "render_full": "Full-population visits",
-        "render_cand": "Candidate visits",
-        "measured_frames": "measured frames",
     },
     "sr": {
         "title_prefix": "Skaliranje sistema Platformator",
@@ -137,17 +133,6 @@ UI_STRINGS: Dict[str, Dict[str, str]] = {
         "slope": "nagib α",
         "budget_120": "Budžet 120 Hz (8,33 ms)",
         "budget_60": "Budžet 60 Hz (16,67 ms)",
-        "render_suptitle": "Sortiranje po Z-osi i odsecanje renderovanja (Platformator)",
-        "render_left_title": "CPU podfaze odsecanja i Z-sortiranja (bez VSync čekanja)",
-        "render_left_y": "Izolovano CPU vreme (µs / frejm, symlog)",
-        "render_right_title": "Brojači rada za odsecanje renderovanja",
-        "render_right_y": "Ukupan broj operacija tokom merenja (symlog)",
-        "render_sel": "Izbor vidljivih sprajtova (µs)",
-        "render_prep": "Priprema redosleda crtanja (µs)",
-        "render_step": "Ukupan simulacioni korak (µs)",
-        "render_full": "Obilasci cele populacije",
-        "render_cand": "Obilasci kandidata",
-        "measured_frames": "merenih frejmova",
     },
 }
 
@@ -157,15 +142,19 @@ def load_rows(csv_path):
         reader = csv.DictReader(handle)
         columns = set(reader.fieldnames or ())
         required = {"schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "seed", "repetitions",
-                    "validation_mode", "timing_eligible", "steady_count", "object_count_avg", "comparison_workload"}
+                    "validation_mode", "timing_eligible", "steady_count", "add_count", "remove_count", "scripted_endpoints",
+                    "comparison_workload"}
+        required |= {f"{counter}_{suffix}" for counter in COUNTERS for suffix in ("avg", "min", "max")}
         required |= {f"{scope}_{suffix}" for scope in SCOPES for suffix in
                      ("avg_ms", "p95_ms", "run_median_ms", "run_stdev_ms", "run_min_ms", "run_max_ms")}
-        if not required <= columns:
+        if not required <= columns or len(columns) != len(reader.fieldnames or ()):
             raise ValueError(f"Expected benchmark aggregate schema {SCHEMA_VERSION}")
         rows = []
         for row in reader:
             if row["schema_version"] != str(SCHEMA_VERSION) or row["validation_mode"] != "boundary-only" or row["timing_eligible"] != "True":
                 raise ValueError("Unknown schema or instrumented validation data cannot be plotted as performance")
+            if row["scenario"] not in SCENARIOS:
+                raise ValueError("Unknown benchmark scenario")
             parsed = {}
             for key, value in row.items():
                 parsed[key] = value if key in STRING_COLUMNS else float(value)
@@ -206,14 +195,14 @@ def select_x_axis(rows: List[Dict[str, Union[str, float]]], lang: str = "en") ->
 
 def validate_comparison(rows, compare_rows) -> None:
     for field in ("scenario", "sweep_parameter", "seed", "steady_count", "scripted_endpoints"):
-        if field == rows[0]["sweep_parameter"]:
-            continue
-        if {row.get(field, 0.0) for row in rows} != {row.get(field, 0.0) for row in compare_rows}:
+        if {row[field] for row in rows} != {row[field] for row in compare_rows}:
             raise ValueError(f"Compare CSV must use the same {field} as --input")
-    controls = ("dt", "rendering")
+    controls = ("dt", "rendering", "warmup_steps", "measured_steps")
     if is_add_remove_scenario(rows[0]["scenario"]):
         controls += ("box_count", "circle_count")
 
+    if rows[0]["scenario"] == "render_culling":
+        controls += ("render_profile", "render_layout_version", "render_backend", "render_culling_policy")
     try:
         workloads = [json.loads(row["comparison_workload"]) for row in rows + compare_rows]
     except (KeyError, json.JSONDecodeError) as error:
@@ -221,7 +210,7 @@ def validate_comparison(rows, compare_rows) -> None:
     if any(not isinstance(config, dict) or not all(field in config for field in controls) for config in workloads):
         raise ValueError("Comparison requires resolved workload settings for both inputs")
     for field in controls:
-        if len({config[field] for config in workloads}) != 1:
+        if any(config[field] != workloads[0][field] for config in workloads[1:]):
             raise ValueError(f"Compare CSV must use the same resolved {field} as --input")
 
 
@@ -236,19 +225,19 @@ def build_title(
     compare_rows: Optional[List[Dict[str, Union[str, float]]]] = None,
     lang: str = "en",
 ) -> str:
-    scenario = str(rows[0].get("scenario", "unknown"))
-    workers_primary = int(float(rows[0].get("workers", 1)))
+    scenario = str(rows[0]["scenario"])
+    workers_primary = int(float(rows[0]["workers"]))
     ui = UI_STRINGS[lang]
     scenario_display = SCENARIO_TITLES.get(lang, {}).get(scenario, scenario)
 
     if compare_rows:
-        workers_compare = int(float(compare_rows[0].get("workers", 1)))
+        workers_compare = int(float(compare_rows[0]["workers"]))
         worker_suffix = f" [{_worker_tag(workers_primary, lang)} vs {_worker_tag(workers_compare, lang)}]"
     else:
         worker_suffix = f" [{_worker_tag(workers_primary, lang)}]"
 
-    if scenario in {"add_and_remove", "moving_add_and_remove"}:
-        steady_counts = {float(row.get("steady_count", 0.0)) for row in rows}
+    if is_add_remove_scenario(scenario):
+        steady_counts = {float(row["steady_count"]) for row in rows}
         if len(steady_counts) == 1:
             steady_count = next(iter(steady_counts))
             return f"{ui['title_prefix']}: {scenario_display} ({ui['steady']}={int(steady_count)}){worker_suffix}"
@@ -309,44 +298,35 @@ def fit_power_law_slope(counts: Sequence[float], values: Sequence[float], tail_f
     return numer / denom
 
 
-def apply_deferred_grid_merge(
-    rows: List[Dict[str, Union[str, float]]],
-) -> List[Dict[str, Union[str, float]]]:
-    """Combine broad_phase + deferred_grid_flush into a single total grid-update series
-    and subtract deferred_grid_flush from cleanup to avoid nested double-counting."""
-    merged: List[Dict[str, Union[str, float]]] = []
-    for row in rows:
-        out = dict(row)
-        bp = float(row.get("broad_phase_avg_ms", 0.0))
-        dgf = float(row.get("deferred_grid_flush_avg_ms", 0.0))
-        cln = float(row.get("cleanup_avg_ms", 0.0))
-        out["broad_phase_grid_avg_ms"] = bp + dgf
-        bp_sd = float(row.get("broad_phase_run_stdev_ms", 0.0))
-        dgf_sd = float(row.get("deferred_grid_flush_run_stdev_ms", 0.0))
-        out["broad_phase_grid_run_stdev_ms"] = math.hypot(bp_sd, dgf_sd)
-        out["cleanup_non_grid_avg_ms"] = max(0.0, cln - dgf)
-        merged.append(out)
-    return merged
-
-
 def _default_series(
     include_cleanup: bool,
     include_physics: bool,
+    rendering: bool,
     lang: str = "en",
     merge_deferred_grid: bool = False,
 ) -> List[Tuple[str, str, str]]:
     labels = SERIES_LABELS.get(lang, SERIES_LABELS["en"])
     bp_key = "broad_phase_grid_avg_ms" if merge_deferred_grid else "broad_phase_avg_ms"
     cln_key = "cleanup_non_grid_avg_ms" if merge_deferred_grid else "cleanup_avg_ms"
-    series = [
-        ("complete_step_avg_ms", labels["complete_step_avg_ms"], "o"),
-        ("complete_step_p95_ms", labels["complete_step_p95_ms"], "s"),
-        (bp_key, labels[bp_key], "^"),
-        ("narrow_phase_avg_ms", labels["narrow_phase_avg_ms"], "D"),
-        ("resolve_collisions_avg_ms", labels["resolve_collisions_avg_ms"], "v"),
-    ]
+    if rendering:
+        series = [("render_avg_ms", labels["render_avg_ms"], "o"),
+                  ("complete_step_avg_ms", labels["complete_step_avg_ms"], "s")]
+    else:
+        series = [
+            ("complete_step_avg_ms", labels["complete_step_avg_ms"], "o"),
+            ("complete_step_p95_ms", labels["complete_step_p95_ms"], "s"),
+            (bp_key, labels[bp_key], "^"),
+            ("narrow_phase_avg_ms", labels["narrow_phase_avg_ms"], "D"),
+            ("resolve_collisions_avg_ms", labels["resolve_collisions_avg_ms"], "v"),
+        ]
     if include_cleanup:
-        series.append((cln_key, labels[cln_key], "P"))
+        series.extend([
+            (cln_key, labels[cln_key], "P"),
+            ("step_hook_avg_ms", labels["step_hook_avg_ms"], "<"),
+            ("retirement_avg_ms", labels["retirement_avg_ms"], ">"),
+        ])
+        if not merge_deferred_grid:
+            series.append(("deferred_grid_flush_avg_ms", labels["deferred_grid_flush_avg_ms"], "h"))
     if include_physics:
         series.append(("physics_avg_ms", labels["physics_avg_ms"], "X"))
     return series
@@ -552,7 +532,7 @@ def parse_references(raw: Optional[str]) -> List[str]:
     return refs
 
 
-def main() -> int:
+def main(argv=None) -> int:
     import matplotlib.pyplot as plt
 
     parser = argparse.ArgumentParser(description="Plot Platformator benchmark scaling CSV or render culling report.")
@@ -560,7 +540,7 @@ def main() -> int:
     parser.add_argument("--compare", help=f"Optional second schema-v{SCHEMA_VERSION} CSV (e.g. multi-worker sweep) to overlay")
     parser.add_argument("--primary-label", default="", help="Label prefix for primary CSV when --compare is used")
     parser.add_argument("--compare-label", default="", help="Label prefix for compare CSV when --compare is used")
-    parser.add_argument("--output", default="benchmark_scaling.png", help="Output image path (PNG).")
+    parser.add_argument("--output", help="Output PNG (default: beside the input CSV).")
     parser.add_argument("--lang", choices=("en", "sr"), default="en", help="Plot label language (en or sr).")
     parser.add_argument("--dpi", type=int, default=180, help="Output PNG DPI (default: 180; 300 recommended for print).")
     parser.add_argument("--thesis-style", action="store_true", help="Use larger print-friendly typography and clean styling.")
@@ -576,39 +556,36 @@ def main() -> int:
     parser.add_argument("--include-cleanup", action="store_true", help="Include cleanup and lifecycle timing series.")
     parser.add_argument("--include-physics", action="store_true", help="Include physics_avg_ms series.")
     parser.add_argument("--references", default="", help="Comma-separated reference complexity curves: 1,logN,N,NlogN,N2")
-    parser.add_argument("--ref-target", default="complete_step_avg_ms", help="Metric key to anchor reference curves to.")
+    parser.add_argument("--ref-target", help="Metric key to anchor reference curves to.")
     parser.add_argument("--ref-anchor", choices=("first", "mid", "last", "fit"), default="mid", help="How to anchor reference curves.")
     parser.add_argument("--title", default="", help="Optional custom figure title.")
     parser.add_argument("--x-tick-step", type=float, default=100.0, help="Major tick step for a linear X axis (default: 100).")
     parser.add_argument("--show", action="store_true", help="Show interactive window in addition to saving file.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
+    args.output = args.output or Path(args.input).with_suffix(".png")
     rows = load_rows(args.input)
     compare_rows = load_rows(args.compare) if args.compare else None
     if compare_rows is not None:
         validate_comparison(rows, compare_rows)
 
     x_axis_key, x_axis_label = select_x_axis(rows, lang=args.lang)
-    rows.sort(key=lambda item: float(item.get(x_axis_key, item["requested_count"])))
+    rows.sort(key=lambda item: float(item[x_axis_key]))
     if compare_rows is not None:
-        compare_rows.sort(key=lambda item: float(item.get(x_axis_key, item["requested_count"])))
+        compare_rows.sort(key=lambda item: float(item[x_axis_key]))
 
     merge_grid = args.merge_deferred_grid
     if merge_grid:
-        rows = apply_deferred_grid_merge(rows)
-        if compare_rows is not None:
-            compare_rows = apply_deferred_grid_merge(compare_rows)
+        for row in rows + (compare_rows or []):
+            for scope in ("broad_phase_grid", "cleanup_non_grid"):
+                if any(f"{scope}_{field}" not in row for field in ("avg_ms", "run_stdev_ms")):
+                    raise ValueError("Merged plots require paired grid and cleanup statistics from the sweeper")
 
-    counts = [float(row.get(x_axis_key, row["requested_count"])) for row in rows]
-    series = _default_series(args.include_cleanup, args.include_physics, lang=args.lang, merge_deferred_grid=merge_grid)
-    if args.include_cleanup and "step_hook_avg_ms" in rows[0]:
-        labels = SERIES_LABELS.get(args.lang, SERIES_LABELS["en"])
-        series.extend([
-            ("step_hook_avg_ms", labels["step_hook_avg_ms"], "<"),
-            ("retirement_avg_ms", labels["retirement_avg_ms"], ">"),
-        ])
-        if not merge_grid:
-            series.append(("deferred_grid_flush_avg_ms", labels["deferred_grid_flush_avg_ms"], "h"))
+    counts = [float(row[x_axis_key]) for row in rows]
+    rendering = rows[0]["scenario"] == "render_culling"
+    series = _default_series(args.include_cleanup, args.include_physics, rendering, args.lang, merge_grid)
+    if not args.ref_target:
+        args.ref_target = "render_avg_ms" if rendering else "complete_step_avg_ms"
     references = parse_references(args.references)
     log_x = args.log_x or args.log_log
     log_y = args.log_y or args.log_log

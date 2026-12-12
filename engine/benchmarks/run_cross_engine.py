@@ -2,24 +2,21 @@
 """Capture a focused headless Platformator, Box2D, Godot and optional Unity comparison."""
 
 import argparse
-import csv
 from dataclasses import dataclass
-import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import platform
-import shlex
 import shutil
-import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
 
-from sweep_scaling import BENCHMARK_BUILD_DIR, SCHEMA_VERSION, CaptureLimits, load_manifest, parse_benchmark_csv
+from benchmark_data import BENCHMARK_BUILD_DIR, SDL_ENV, digest, read_run, write_report
+from capture_limits import CaptureLimits
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +29,6 @@ POPULATIONS = {
     "ideal_world": (200, 1000, 5000),
 }
 WARMUP, MEASURE, REPS, FPS = 120, 30, 3, 120
-SDL_ENV = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
 
 
 @dataclass(frozen=True)
@@ -67,11 +63,6 @@ def engines_for(args):
     return engines
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def wall_count(scenario, count):
     return {"broad_phase": 0, "rigid_body_container": 4, "ideal_world": 4 * ((count + 19) // 20)}[scenario]
 
@@ -101,51 +92,23 @@ def command_for(key, engine, cpus, scenario, count, repeat, raw):
     return ["taskset", "-c", cpus[engine.workers], str(engine.binary.resolve()), *flags]
 
 
-def execute(command, cwd, log, limits, env):
-    limits.check()
-    with log.open("xb") as stdout:
-        with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout,
-                              stderr=subprocess.STDOUT, start_new_session=True) as child:
-            try:
-                code = limits.wait(child)
-            finally:
-                if child.poll() is None:
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-    if code:
-        raise RuntimeError(f"Exit {code} from {shlex.join(command)}. See {log}")
-
-
 def read_platformator(engine, scenario, count, repeat, raw):
-    manifest = load_manifest(raw)
     expected = {"scenario": scenario, "seed": 0, "workers": engine.workers, "effective_workers": engine.workers,
                 "dt": 1 / FPS, "warmup_steps": WARMUP,
                 "measured_steps": MEASURE, "repetitions": REPS, "repetition_index": repeat, "rendering": False,
                 "timing_eligible": True}
-    build = manifest["build"]
     walls = wall_count(scenario, count)
     resolved = {
         "broad_phase": {"body_count": count},
         "rigid_body_container": {"box_count": count // 2, "circle_count": count - count // 2},
         "ideal_world": {"dynamic_body_count": count, "static_wall_count": walls},
     }[scenario]
-    if any(manifest.get(k) != v for k, v in expected.items()) or any(
-            manifest["resolved_parameters"][k] != v for k, v in resolved.items()):
+    run = read_run(raw, expected=expected, collect_steps=True, object_count=count + walls)
+    if any(run.manifest["resolved_parameters"].get(k) != v for k, v in resolved.items()):
         raise ValueError(f"Unexpected Platformator settings in {raw}")
-    if (build["configuration"] != "Release" or build["sanitizer"] != "none"
-            or build["work_probes"] or build["debug_tools"]):
-        raise ValueError("Expected an uninstrumented Release Platformator build")
-    parse_benchmark_csv(raw)
-    sample_file = raw.with_suffix(".samples.csv")
-    with sample_file.open(newline="", encoding="utf-8") as stream:
-        rows = list(csv.DictReader(stream))
-    if any(int(row["object_count"]) != count + walls for row in rows):
-        raise ValueError(f"Unexpected Platformator population in {raw}")
-    observations = {"mean_active_collisions": statistics.fmean(int(row["active_collision_count"]) for row in rows),
-                    "mean_awake_dynamic_bodies": statistics.fmean(int(row["awake_dynamic_body_count"]) for row in rows)}
-    return build, [int(row["complete_step_ns"]) / 1e6 for row in rows], observations, sample_file
+    observations = {"mean_active_collisions": run.metrics["counter.active_collision_count.avg"],
+                    "mean_awake_dynamic_bodies": run.metrics["counter.awake_dynamic_body_count.avg"]}
+    return run.manifest["build"], [ns / 1e6 for ns in run.step_ns], observations, raw.with_suffix(".samples.csv")
 
 
 def read_external(key, engine, scenario, count, raw, log):
@@ -191,7 +154,8 @@ def capture_point(engines, cpus, scenario, count, output, commands, limits, env,
             command = command_for(key, engine, cpus, scenario, count, repeat, raw)
             commands.write(json.dumps({"command": command, "log": str(log.relative_to(output))}) + "\n")
             commands.flush()
-            execute(command, cwd, log, limits, env)
+            with log.open("xb") as stream:
+                limits.run(command, stdout=stream, cwd=cwd, env=env, process_group=True)
             if is_platformator:
                 identity, samples, observations, sample_file = read_platformator(engine, scenario, count, repeat, raw)
             else:
@@ -243,8 +207,8 @@ def capture(args):
     output.mkdir(parents=True, exist_ok=False)
     limits = CaptureLimits([output])
     start = time.monotonic()
-    sweeps = {s: POPULATIONS[s] for s in (args.scenario or POPULATIONS)}
-    sources = ("run_cross_engine.py", "sweep_scaling.py", "box2d/CMakeLists.txt",
+    sweeps = {s: POPULATIONS[s] for s in (args.scenario or ["broad_phase"])}
+    sources = ("run_cross_engine.py", "benchmark_data.py", "capture_limits.py", "box2d/CMakeLists.txt",
                "box2d/bench_box2d.cpp", "box2d/box2d_v3_world.h",
                "godot/comparison/bench.gd", "godot/comparison/bench.tscn", "godot/comparison/project.godot")
     if args.unity_player:
@@ -265,7 +229,7 @@ def capture(args):
     }
     identities = {key: {"label": engine.label, "executable_sha256": digest(engine.binary),
                         "workers": engine.workers, "timed_scope": engine.timed_scope} for key, engine in engines.items()}
-    result = {"schema_version": SCHEMA_VERSION, "meta": meta, "engines": identities, "sweeps": {}}
+    result = {"meta": meta, "engines": identities, "sweeps": {}}
     with tempfile.TemporaryDirectory(dir=output) as user_data, (output / "commands.jsonl").open("x", encoding="utf-8") as commands:
         env = os.environ | SDL_ENV | {"XDG_DATA_HOME": user_data, "XDG_CONFIG_HOME": user_data}
         for scenario, counts in sweeps.items():
@@ -275,13 +239,11 @@ def capture(args):
                 result["sweeps"][scenario].append(
                     capture_point(engines, cpus, scenario, count, output, commands, limits, env, identities, cwd))
     meta["elapsed_seconds"] = time.monotonic() - start
-    report = json.dumps(result, indent=2) + "\n"
-    limits.check(reserve_bytes=len(report.encode()))
-    (output / REPORT_NAME).write_text(report, encoding="utf-8")
+    write_report(output / REPORT_NAME, result, limits)
     print(f"Saved report, commands and raw samples in {output}")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platformator", type=Path, default=BENCHMARK_BUILD_DIR / "platformator_benchmark_runner")
     parser.add_argument("--box2d-dir", type=Path, default=BENCHMARK_BUILD_DIR)
@@ -289,9 +251,9 @@ def main():
     parser.add_argument("--unity-player", type=Path, help="Optional Unity 6000.3.22f1 benchmark player")
     parser.add_argument("--single-core", type=int, help="Pin one-worker variants to this logical CPU")
     parser.add_argument("--worker-cores", help="Enable six-worker variants on six comma-separated logical CPUs")
-    parser.add_argument("--scenario", choices=POPULATIONS, action="append", help="Select scenarios (default: all three)")
+    parser.add_argument("--scenario", choices=POPULATIONS, action="append", help="Select scenarios (default: broad_phase, repeat to include more)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Fresh capture directory (default: build/cross-engine)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.godot is None:
         godot = shutil.which("godot") or shutil.which("godot4")
         if godot is None:
@@ -299,7 +261,7 @@ def main():
         args.godot = Path(godot)
     try:
         capture(args)
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Capture stopped. {error}\n")
 
 

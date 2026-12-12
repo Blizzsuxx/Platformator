@@ -12,9 +12,11 @@
 #include <iostream>
 #include <json.hpp>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -769,6 +771,112 @@ void testSegmentedIntervalListEndpointTieOrdering() {
             aabb.remove(collider);
         }
         grid.flushDeferredPairDeltas();
+    }
+}
+
+void testSegmentedIntervalListAgainstBruteForce() {
+    Runtime& runtime = Runtime::current();
+    SceneScope scene(runtime);
+    Grid grid;
+    AABB aabb(&grid);
+    std::mt19937 random(3907);
+    std::vector<Collider*> pool;
+    const auto edit = [&](Collider* collider) {
+        // Quantized positions produce ties. Wide intervals span several checkpoints.
+        auto* object = collider->getGameObject();
+        object->setPosition({float(random() % 80) * 4, float(random() % 8) * 4});
+        object->setScale({float(random() % 10 == 0 ? 80 : 1 + random() % 6), 1});
+        collider->prepareSync();
+    };
+    for (int i = 0; i < 96; ++i) {
+        // Only the local grid should own these colliders' pair lists.
+        auto* object =
+            runtime.createGameObject()->setActive(false)->addComponent<BoxCollider>(4, 6);
+        scene.add(object);
+        auto* collider = object->getComponent<Collider>();
+        edit(collider);
+        pool.push_back(collider);
+    }
+    aabb.addBatch(pool);
+    auto live = pool;
+    std::vector<const LocalSortArray*> chunks;
+    std::unordered_set<Collider*> open, hits;
+    for (int step = 0; step < 4000; ++step) {
+        auto* target = pool[random() % pool.size()];
+        auto found = std::find(live.begin(), live.end(), target);
+        if (found == live.end()) {
+            edit(target);
+            aabb.add(target);
+            live.push_back(target);
+        } else if (random() % 5 == 0) {
+            aabb.remove(target);
+            live.erase(found);
+        } else {
+            edit(target);
+            aabb.repair(target);
+        }
+        grid.flushDeferredPairDeltas();
+        const auto check = [step](bool ok, const char* message) {
+            if (!ok) {
+                throw std::runtime_error(std::string(message) + " at edit " + std::to_string(step));
+            }
+        };
+        chunks.clear();
+        for (auto* collider : live) {
+            const auto* binding = aabb.getBinding(collider);
+            check(binding != nullptr, "Missing interval binding");
+            chunks.push_back(binding->xBinding.minProxy.getChunk());
+            chunks.push_back(binding->xBinding.maxProxy.getChunk());
+        }
+        size_t expectedPairs = 0;
+        for (size_t i = 0; i < live.size(); ++i) {
+            for (size_t j = 0; j < i; ++j) {
+                if (live[i]->overlapsFatBounds(*live[j])) {
+                    check(grid.containsCandidatePair(live[i], live[j]), "Missing candidate");
+                    ++expectedPairs;
+                }
+            }
+        }
+        check(grid.getCandidatePairCount() == expectedPairs, "Unexpected candidate count");
+
+        // Reconstruct every checkpoint independently from the ordered endpoints.
+        std::sort(chunks.begin(), chunks.end(), [](const auto* a, const auto* b) {
+            return a->getLastEndpoint() < b->getLastEndpoint();
+        });
+        chunks.erase(std::unique(chunks.begin(), chunks.end()), chunks.end());
+        check(chunks.size() == aabb.getIntervalListX()->getChunkCount(), "Missing chunk");
+        open.clear();
+        const platformator_detail::ProjectionEndpoint* previous = nullptr;
+        for (const auto* chunk : chunks) {
+            for (size_t i = 0; i < chunk->getSize(); ++i) {
+                const auto& endpoint = chunk->getEndpoint(i);
+                check(!previous || *previous < endpoint, "Unsorted endpoints");
+                previous = &endpoint;
+                auto* collider = endpoint.proxy->getCollider();
+                if (endpoint.maximum) {
+                    check(open.erase(collider) == 1, "Maximum without minimum");
+                } else {
+                    check(open.insert(collider).second, "Duplicate minimum");
+                }
+            }
+            check(chunk->getCheckpoints()->size() == open.size(), "Checkpoint count mismatch");
+            for (auto* collider : open) {
+                check(chunk->getCheckpoints()->contains(collider), "Missing checkpoint");
+            }
+        }
+        check(open.empty(), "Unclosed interval");
+
+        const float x = float(random() % 80) * 4;
+        hits.clear();
+        aabb.forEachOverlappingAABB(x, x + 5, -100, 100,
+                                    [&](Collider* c, float, float, float, float) {
+                                        check(hits.insert(c).second, "Duplicate query result");
+                                    });
+        for (auto* collider : live) {
+            check((hits.erase(collider) == 1) == collider->overlapsTightBounds(x, x + 5, -100, 100),
+                  "Query disagrees with brute force");
+        }
+        check(hits.empty(), "Query returned a removed collider");
     }
 }
 
@@ -2398,6 +2506,7 @@ int main() {
          testGridRejectsOutOfRangeColliderPositions},
         {"segmented_interval_list_fast_motion_checkpoints",
          testSegmentedIntervalListFastMotionCheckpoints},
+        {"segmented_interval_list_against_brute_force", testSegmentedIntervalListAgainstBruteForce},
         {"local_sort_array_full_chunk_polarity", testLocalSortArrayFullChunkPolarity},
         {"segmented_interval_list_endpoint_tie_ordering",
          testSegmentedIntervalListEndpointTieOrdering},

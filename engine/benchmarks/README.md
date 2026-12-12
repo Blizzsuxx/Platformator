@@ -26,7 +26,7 @@ python3 engine/benchmarks/run_cross_engine.py
 python3 engine/benchmarks/plot_cross_engine.py
 ```
 
-The default capture writes `build/cross-engine/cross_engine_comparison.json`, commands, and raw timing samples. The plotter reads that report and writes the scenario charts and overview to `build/cross-engine/plots/en/`. Use `--lang sr` for Serbian plots. Schema 4 is the current format for engine benchmark data.
+The default capture writes `build/cross-engine/cross_engine_comparison.json`, commands, and raw timing samples. The plotter reads that report and writes the scenario charts and overview to `build/cross-engine/plots/en/`. Use `--lang sr` for Serbian plots. Schema 5 is the current format for engine benchmark data.
 
 Each scenario uses three fresh processes per point, with 120 warmup steps and 30 measured steps at 120 Hz.
 
@@ -86,11 +86,11 @@ python3 engine/benchmarks/plot_scaling.py \
   --two-panel --output "$output/scaling-w1-vs-w6.png"
 ```
 
-The sweeper writes a schema-4 aggregate CSV and a sibling `.runs/` directory with each process's summary, raw samples, and manifest. The `complete_step` scope covers simulation through retirement and transient cleanup. The `physics` scope is nested inside it. For per-step correctness checks, use a separate output with `--validate-invariants --repetitions 1`. Plot the timing capture with at least five independent repetitions.
+The sweeper writes a schema-5 aggregate CSV and a sibling `.runs/` directory with each process's summary, raw samples, and manifest. The `complete_step` scope covers simulation through retirement and transient cleanup. The `physics` scope is nested inside it. For per-step correctness checks, use a separate output with `--validate-invariants --repetitions 1`. Plot the timing capture with at least five independent repetitions.
 
-Schema 4 records collision work at both synchronization points in each physics step. `pre_solve_geometry_pairs` counts pairs checked after queued edits and `post_solve_geometry_pairs` counts pairs checked after movement. Their sum is `pending_narrow_phase_pair_count`. A pair checked twice contributes twice. Earlier schemas recorded only the last pass in this field.
+Schema 5 adds `kinematic_correction_geometry_pairs` to the per-step counters. It counts pairs refreshed when kinematic corrections move bodies before the dynamic solve. `pre_solve_geometry_pairs` counts pairs checked after queued edits and `post_solve_geometry_pairs` counts pairs checked after integration. Their three counts sum to `pending_narrow_phase_pair_count`. A pair checked twice contributes twice. Schema 4 counted two stages and older schemas recorded only the last pass.
 
-`broad_phase_pass_count` counts nonempty grid updates during physics. `narrow_phase_pass_count` counts batches with queued pairs. Each ranges from zero to two. A pending pair from setup can require a narrow phase without a new grid update. Response changes alone do not count as grid updates. Occupied cell, candidate pair and active collision counts describe the final physics state even on idle steps.
+`broad_phase_pass_count` counts nonempty grid updates during physics. `narrow_phase_pass_count` counts batches with queued pairs. Each ranges from zero to three. The optional refresh contributes to the broad and narrow phase timings. The `resolve_collisions` scope measures kinematic and dynamic solving separately from that refresh. A pending pair from setup can require a narrow phase without a new grid update. Response changes alone do not count as grid updates. Occupied cell, candidate pair and active collision counts describe the final physics state even on idle steps.
 
 The manifest records `workers` as the requested cap and `effective_workers` as the cap available to the physics runtime under the current CPU affinity and oneTBB limits. Scaling captures require both caps to match the requested worker count. Individual stages can still run serially below their parallel thresholds.
 

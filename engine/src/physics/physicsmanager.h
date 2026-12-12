@@ -174,7 +174,7 @@ class PhysicsManager {
     void flushPendingColliderOperations();
     void flushRetiredColliders();
     void prepareForSolve();
-    enum class CollisionPhase { PreSolve, PostSolve };
+    enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
     void synchronizeCollisions(CollisionPhase phase);
     void queueColliderResponse(Collider* collider);
     void flushColliderResponses();
@@ -404,7 +404,7 @@ class PhysicsManager {
     void solveConstraintsSerial(const SoftStepParams& params);
     void solveIslands(const SoftStepParams& params, size_t totalContacts);
     static bool hasPotentialEventListener(const Collider* collider) noexcept;
-    void resolveKinematicPairs();
+    bool resolveKinematicPairs();
     void resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
                                    Rigidbody* incBody);
 

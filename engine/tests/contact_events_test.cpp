@@ -599,6 +599,53 @@ void sceneClearAfterRemovingSleepingIslandBody() {
             "cleanly");
 }
 
+enum class CorrectionResult { Separation, NewContact, TransientTrigger };
+
+void kinematicCorrection(CorrectionResult result) {
+    Counts counts;
+    std::vector<PhysicsEvent::EventType> events;
+    platformator::Runtime runtime(physicsOnly());
+    auto box = [&](float x, BodyType type, uint64_t group, uint64_t mask) {
+        auto* object = runtime.createGameObject()
+                           ->setPosition({x, 0})
+                           ->addComponent<BoxCollider>(10, 10)
+                           ->addComponent<Rigidbody>(type, false);
+        auto* collider = object->getComponent<Collider>();
+        collider->setCollisionGroup(group);
+        collider->setCollisionMask(mask);
+        return object;
+    };
+    // The wall pushes the kinematic box left by 1.99. Only the box can touch the probe.
+    auto* mover = box(0, KINEMATIC, 1, 2 | 4);
+    box(8, STATIC, 2, 1);
+    auto* probe = box(result == CorrectionResult::Separation ? 10.f : -11.f, DYNAMIC, 4, 1);
+    auto* body = probe->getComponent<Rigidbody>();
+    auto* listener = attach(probe, counts);
+    listener->enterAction = [&] { events.push_back(PhysicsEvent::COLLISION_ENTER); };
+    listener->exitAction = [&] { events.push_back(PhysicsEvent::COLLISION_EXIT); };
+    if (result == CorrectionResult::TransientTrigger) {
+        probe->getComponent<Collider>()->setIsTrigger(true);
+        // Move another 22 units left after correction to clear the far side of the trigger.
+        mover->getComponent<Rigidbody>()->setVelocity({-22.f / float(dt), 0});
+    } else if (result == CorrectionResult::Separation) {
+        body->setVelocity({-30, 0});
+    }
+    runtime.simulateFrame(dt);
+    if (result == CorrectionResult::TransientTrigger) {
+        require(events == std::vector{PhysicsEvent::COLLISION_ENTER, PhysicsEvent::COLLISION_EXIT},
+                "Correction Enter must precede movement Exit in the same step");
+    } else if (result == CorrectionResult::NewContact) {
+        require(body->getVelocity().x() < 0 && probe->getX() < -11.f &&
+                    events == std::vector{PhysicsEvent::COLLISION_ENTER},
+                "A contact created by correction must push the dynamic body immediately");
+    } else {
+        require(
+            body->getVelocity().x() == -30.f && std::abs(probe->getX() - 9.75f) < 1e-5f &&
+                events == std::vector{PhysicsEvent::COLLISION_ENTER, PhysicsEvent::COLLISION_EXIT},
+            "A contact separated by correction must exit without a stale impulse");
+    }
+}
+
 enum class ContactEdit { MoveWall, DisableMask, Teleport, CrossTrigger };
 
 void preSolveEdits(ContactEdit edit, bool distantContact) {
@@ -734,6 +781,9 @@ int main(int argc, char** argv) {
         if (argc < 2 || std::string(argv[1]) != "--transitions-only") {
             for (auto workers : {size_t(1), size_t(6)}) {
                 tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+                kinematicCorrection(CorrectionResult::Separation);
+                kinematicCorrection(CorrectionResult::NewContact);
+                kinematicCorrection(CorrectionResult::TransientTrigger);
                 for (auto edit : {ContactEdit::MoveWall, ContactEdit::DisableMask,
                                   ContactEdit::Teleport, ContactEdit::CrossTrigger}) {
                     preSolveEdits(edit, false);

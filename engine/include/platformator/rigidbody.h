@@ -9,6 +9,9 @@
 
 enum BodyType : uint8_t { DYNAMIC, STATIC, KINEMATIC };
 
+// Body velocity is local. Parent translation affects world position, but the solver
+// does not inherit parent velocity or transfer impulses between parent and child.
+// Keep bodies that need solid collision response under stationary ancestors or at the root.
 class Rigidbody : public Component {
     friend class PhysicsManager;
     friend class GameObject;

@@ -270,6 +270,9 @@ void PhysicsManager::synchronizeCollisions(CollisionPhase phase) {
         if (phase == CollisionPhase::PreSolve) {
             PLATFORMATOR_WORK_ADD(preSolveGeometryPairs, pairs);
             PLATFORMATOR_BENCH_ADD_COUNTER(PreSolveGeometryPairs, pairs);
+        } else if (phase == CollisionPhase::KinematicCorrection) {
+            PLATFORMATOR_WORK_ADD(kinematicCorrectionGeometryPairs, pairs);
+            PLATFORMATOR_BENCH_ADD_COUNTER(KinematicCorrectionGeometryPairs, pairs);
         } else {
             PLATFORMATOR_WORK_ADD(postSolveGeometryPairs, pairs);
             PLATFORMATOR_BENCH_ADD_COUNTER(PostSolveGeometryPairs, pairs);

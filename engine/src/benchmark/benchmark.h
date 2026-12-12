@@ -38,6 +38,7 @@ enum class BenchmarkCounterId : uint8_t {
     CollisionEnterEventCount,
     CollisionExitEventCount,
     PreSolveGeometryPairs,
+    KinematicCorrectionGeometryPairs,
     PostSolveGeometryPairs,
     BroadPhasePassCount,
     NarrowPhasePassCount,

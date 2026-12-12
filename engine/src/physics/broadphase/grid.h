@@ -104,9 +104,6 @@ class Grid {
     void clearAll();
 
     const GridCellRange& getActiveCellBounds() const noexcept {
-        if (activeCellBoundsDirty) {
-            recomputeActiveCellBounds();
-        }
         return activeCellBounds;
     }
 
@@ -166,7 +163,7 @@ class Grid {
     void rebuildGridForCellSize(float newCellSize);
     static bool rangeFitsCellCache(const GridCellRange& range) noexcept;
     void expandActiveCellBounds(const GridCellRange& range) noexcept;
-    void recomputeActiveCellBounds() const noexcept;
+    void recomputeActiveCellBounds() noexcept;
 
     // Collider cell membership
     template <typename Fn>
@@ -223,8 +220,7 @@ class Grid {
     PairDeltaCollector activePairDeltaCollector;
     float cellSize;
     uint32_t resizeCooldown = 0;
-    mutable GridCellRange activeCellBounds{};
-    mutable bool activeCellBoundsDirty = false;
+    GridCellRange activeCellBounds{};
     // Only the serial path sets this flag. Cell workers write to their local sinks.
     bool pairDeltasPending = false;
 };

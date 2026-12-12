@@ -131,9 +131,17 @@ void PhysicsManager::finishStep(double timeDelta) {
 }
 
 void PhysicsManager::solveDynamics(double timeDelta) {
+    if (resolveKinematicPairs()) {
+        // Corrections can both create and separate dynamic contacts. Refresh only after
+        // finishing the traversal, since a refresh can change kinematicSolverPairs itself.
+        synchronizeCollisions(CollisionPhase::KinematicCorrection);
+        advanceEventStage();
+    } else {
+        // A velocity-only change can still affect participation.
+        reconcileChangedBodies();
+    }
+
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
-    resolveKinematicPairs();
-    reconcileChangedBodies();
     splitDirtyIslands();
     wakePersistentIslandEndpoints();
     reconcileChangedBodies();
@@ -354,17 +362,19 @@ void PhysicsManager::solveIslands(const SoftStepParams& params, size_t totalCont
 // Kinematic Collision Resolution
 // ============================================================================
 
-void PhysicsManager::resolveKinematicPairs() {
+bool PhysicsManager::resolveKinematicPairs() {
     if (kinematicSolverPairs.empty()) {
-        return;
+        return false;
     }
+    PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     for (ColliderPair* pair : kinematicSolverPairs) {
         SolverContactPair contact;
         if (extractSolverContactPair(pair, contact)) {
             resolveKinematicCollision(contact.collision, contact.refBody, contact.incBody);
         }
     }
-    platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
+    // Pre-solve synchronization drained this queue. applyLocalPosition queues only real moves.
+    return !platformator_detail::RuntimeAccess::gameManager().dirtyTransforms.empty();
 }
 
 void PhysicsManager::resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,

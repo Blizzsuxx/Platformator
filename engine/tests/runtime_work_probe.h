@@ -28,6 +28,7 @@ struct WorkCounters {
     size_t reconciliations = 0;
     size_t geometryPairs = 0;
     size_t preSolveGeometryPairs = 0;
+    size_t kinematicCorrectionGeometryPairs = 0;
     size_t postSolveGeometryPairs = 0;
     size_t broadPhasePasses = 0;
     size_t narrowPhasePasses = 0;

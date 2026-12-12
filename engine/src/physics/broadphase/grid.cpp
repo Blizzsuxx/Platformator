@@ -176,7 +176,6 @@ void Grid::rebuildGridForCellSize(float newCellSize) {
     cells.clear();
     potentiallyEmptyCells.clear();
     activeCellBounds = GridCellRange{};
-    activeCellBoundsDirty = false;
     cellSize = newCellSize;
 
     for (size_t i = 0; i < registered.size(); ++i) {
@@ -252,16 +251,13 @@ void Grid::removeColliderInternal(Collider* collider) {
 }
 
 void Grid::expandActiveCellBounds(const GridCellRange& range) noexcept {
-    if (activeCellBoundsDirty) {
-        return;
-    }
     activeCellBounds.minX = std::min(activeCellBounds.minX, range.minX);
     activeCellBounds.maxX = std::max(activeCellBounds.maxX, range.maxX);
     activeCellBounds.minY = std::min(activeCellBounds.minY, range.minY);
     activeCellBounds.maxY = std::max(activeCellBounds.maxY, range.maxY);
 }
 
-void Grid::recomputeActiveCellBounds() const noexcept {
+void Grid::recomputeActiveCellBounds() noexcept {
     activeCellBounds = GridCellRange{};
     cells.forEach([this](const GridCellKey& key, const GridCell&) {
         activeCellBounds.minX = std::min(activeCellBounds.minX, key.x);
@@ -269,7 +265,6 @@ void Grid::recomputeActiveCellBounds() const noexcept {
         activeCellBounds.minY = std::min(activeCellBounds.minY, key.y);
         activeCellBounds.maxY = std::max(activeCellBounds.maxY, key.y);
     });
-    activeCellBoundsDirty = false;
 }
 
 bool Grid::pairNeedsNarrowPhaseCheck(const ColliderPair* pair) noexcept {
@@ -602,17 +597,22 @@ void Grid::applyStructuralColliderOps(size_t prepChunkCount) {
 }
 
 void Grid::reclaimEmptyCells() {
+    bool removedBoundary = false;
     for (auto* cell : potentiallyEmptyCells) {
         const GridCellKey key = cell->getCellKey();
         cell->queuedForEmpty = false;
         if (cell->getAABB()->getIsEmpty() &&
-            cells.eraseAndMaybeRecycle(key, MAX_RECYCLED_GRID_CELLS) && !activeCellBoundsDirty &&
+            cells.eraseAndMaybeRecycle(key, MAX_RECYCLED_GRID_CELLS) && !removedBoundary &&
             (key.x <= activeCellBounds.minX || key.x >= activeCellBounds.maxX ||
              key.y <= activeCellBounds.minY || key.y >= activeCellBounds.maxY)) {
-            activeCellBoundsDirty = true;
+            removedBoundary = true;
         }
     }
     potentiallyEmptyCells.clear();
+    // Publish final bounds here for both movement and retirement so concurrent rays only read.
+    if (removedBoundary) {
+        recomputeActiveCellBounds();
+    }
 }
 
 void Grid::maybeResizeGrid() {
@@ -863,7 +863,6 @@ void Grid::clearAll() {
         local.clear();
     }
     activeCellBounds = GridCellRange{};
-    activeCellBoundsDirty = false;
     pairDeltasPending = false;
     cellSize = GRID_CELL_SIZE;
     resizeCooldown = 0;

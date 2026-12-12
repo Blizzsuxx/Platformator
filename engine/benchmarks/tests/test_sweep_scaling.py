@@ -22,7 +22,8 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
         for scope in SCOPES:
             metric = 0 if scope == "render" else value
             writer.writerow([sweep.SCHEMA_VERSION, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
-        counts = [0 if name == "pre_solve_geometry_pairs" else 1 for name in COUNTERS]
+        counts = [0 if name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs")
+                  else 1 for name in COUNTERS]
         for counter, count in zip(COUNTERS, counts):
             writer.writerow([sweep.SCHEMA_VERSION, "counter", counter, 10, count, "", "", "", count, count, "count"])
     path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": sweep.SCHEMA_VERSION, "workers": workers, "effective_workers": workers, "seed": seed,
@@ -58,7 +59,7 @@ class SweepContract(unittest.TestCase):
     def test_current_schema_rejects_historical_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "run.csv"
-            for version in (2, 3, sweep.SCHEMA_VERSION):
+            for version in (2, 3, 4, sweep.SCHEMA_VERSION):
                 fixture(path)
                 manifest_path = path.with_suffix(".manifest.json")
                 manifest = json.loads(manifest_path.read_text())
@@ -80,6 +81,26 @@ class SweepContract(unittest.TestCase):
                     manifest_path.write_text(json.dumps(manifest))
                     with self.assertRaises(ValueError):
                         sweep.parse_benchmark_csv(path)
+
+    def test_three_collision_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.csv"
+            fixture(path)
+            raw = path.with_suffix(".samples.csv")
+            with raw.open() as handle:
+                rows = list(csv.reader(handle))
+            for name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs"):
+                rows[1][rows[0].index(name)] = "1"
+            for name in ("pending_narrow_phase_pair_count", "narrow_phase_pass_count", "broad_phase_pass_count"):
+                rows[1][rows[0].index(name)] = "3"
+            with raw.open("w", newline="") as handle:
+                csv.writer(handle).writerows(rows)
+            sweep.parse_benchmark_csv(path)
+            rows[1][rows[0].index("narrow_phase_pass_count")] = "2"
+            with raw.open("w", newline="") as handle:
+                csv.writer(handle).writerows(rows)
+            with self.assertRaisesRegex(ValueError, "Inconsistent collision pass counters"):
+                sweep.parse_benchmark_csv(path)
 
     def test_inconsistent_collision_pass_counters_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

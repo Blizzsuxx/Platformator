@@ -140,6 +140,9 @@ void SegmentedIntervalList::eraseChunkAt(size_t chunkIndex) {
     }
 }
 
+// Tracy et al. §3.2.2 use a pending-removal set R when endpoints temporarily invert.
+// Moving the maximum first on rightward expansion, otherwise the minimum first, keeps
+// min <= max even mid-repair. Each checkpoint insertion therefore precedes its removal.
 void SegmentedIntervalList::repair(ProjectionAxisBinding& binding, float newMin, float newMax) {
     assert(newMin <= newMax);
     LocalSortArray* minChunk = binding.minProxy.getChunk();
@@ -151,8 +154,6 @@ void SegmentedIntervalList::repair(ProjectionAxisBinding& binding, float newMin,
     const float oldMin = minChunk->getEndpoint(binding.minProxy.getChunkIndex()).position;
     const float oldMax = maxChunk->getEndpoint(binding.maxProxy.getChunkIndex()).position;
 
-    // Move the leading endpoint first so fast motion never inverts [min, max]
-    // mid-repair.
     if (newMax > oldMax) {
         repairProjection(binding.maxProxy, newMax, true);
         if (newMin != oldMin) {

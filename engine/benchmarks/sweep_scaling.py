@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent schema-v4 runs; raw artifacts are retained beside the aggregate."""
+"""Independent schema-v5 runs; raw artifacts are retained beside the aggregate."""
 import argparse
 import csv
 import io
@@ -11,12 +11,13 @@ import subprocess
 import time
 
 BENCHMARK_BUILD_DIR = Path(__file__).resolve().parents[2] / "build/benchmark"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCOPES = ("complete_step", "physics", "cleanup", "scene_transition", "render", "broad_phase", "narrow_phase",
           "resolve_collisions", "step_hook", "retirement", "deferred_grid_flush")
 COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pending_narrow_phase_pair_count", "active_collision_count",
             "awake_dynamic_body_count", "queued_add_count", "queued_sync_count", "queued_remove_count", "collision_enter_event_count",
-            "collision_exit_event_count", "pre_solve_geometry_pairs", "post_solve_geometry_pairs",
+            "collision_exit_event_count", "pre_solve_geometry_pairs",
+            "kinematic_correction_geometry_pairs", "post_solve_geometry_pairs",
             "broad_phase_pass_count", "narrow_phase_pass_count")
 SCENARIOS = ("broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove",
              "moving_add_and_remove", "persistent_contacts", "ideal_world", "render_culling")
@@ -176,10 +177,11 @@ def parse_benchmark_csv(csv_path):
                     totals[name] += value
             counters = {name: _number(row[name], name) for name in COUNTERS}
             pre = counters["pre_solve_geometry_pairs"]
+            correction = counters["kinematic_correction_geometry_pairs"]
             post = counters["post_solve_geometry_pairs"]
-            if (counters["pending_narrow_phase_pair_count"] != pre + post
-                    or counters["narrow_phase_pass_count"] != (pre > 0) + (post > 0)
-                    or counters["broad_phase_pass_count"] not in (0, 1, 2)):
+            if (counters["pending_narrow_phase_pair_count"] != pre + correction + post
+                    or counters["narrow_phase_pass_count"] != (pre > 0) + (correction > 0) + (post > 0)
+                    or counters["broad_phase_pass_count"] not in (0, 1, 2, 3)):
                 raise ValueError("Inconsistent collision pass counters")
     if raw_counts != {"step": manifest["measured_steps"], "render": manifest["render_samples"]}:
         raise ValueError("Raw sample count does not match its manifest")

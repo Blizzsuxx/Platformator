@@ -131,10 +131,10 @@ void collisionPassWork() {
         runtime.createGameObject()->setPosition({x, 8})->addComponent<CircleCollider>(5);
     }
     // Keep an unrelated solver contact active throughout the measurements.
-    runtime.createGameObject()
-        ->setPosition({5000, 0})
-        ->addComponent<BoxCollider>(10, 10)
-        ->addComponent<Rigidbody>(KINEMATIC, false);
+    auto* box = runtime.createGameObject()
+                    ->setPosition({5000, 0})
+                    ->addComponent<BoxCollider>(10, 10)
+                    ->addComponent<Rigidbody>(KINEMATIC, false);
     runtime.createGameObject()
         ->setPosition({5000, 10})
         ->addComponent<BoxCollider>(10, 10)
@@ -167,6 +167,15 @@ void collisionPassWork() {
     check(count, true);
     check(1, false);
     check(count, false);
+
+    // Only the corrected contact should be checked between the two normal passes.
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { box->setPosition({5000, 2}); });
+    const auto work = platformator_test::work;
+    require(work.preSolveGeometryPairs == 1 && work.kinematicCorrectionGeometryPairs == 1 &&
+                work.postSolveGeometryPairs == count && work.geometryPairs == count + 2 &&
+                work.broadPhasePasses == 3 && work.narrowPhasePasses == 3,
+            "A kinematic correction must leave unrelated moving pairs for the movement pass");
 }
 
 Eigen::Vector2f runHeadlessCullingIsolation(bool callRenderedPath) {

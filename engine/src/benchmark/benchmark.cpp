@@ -24,7 +24,7 @@
 
 namespace {
 using namespace platformator_detail;
-constexpr int schemaVersion = 4;
+constexpr int schemaVersion = 5;
 constexpr std::array<const char*, BENCHMARK_SCOPE_COUNT> scopeNames = {"complete_step",
                                                                        "physics",
                                                                        "cleanup",
@@ -49,6 +49,7 @@ constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "collision_enter_event_count",
     "collision_exit_event_count",
     "pre_solve_geometry_pairs",
+    "kinematic_correction_geometry_pairs",
     "post_solve_geometry_pairs",
     "broad_phase_pass_count",
     "narrow_phase_pass_count"};
@@ -318,10 +319,10 @@ nlohmann::json BenchmarkRecorder::manifest() const {
         {"scene_transition",
          "selected request preparation through replacement/clear publication; nested in cleanup"},
         {"render", "independent render calls after cleanup; not nested in complete_step"},
-        {"broad_phase", "nonempty grid updates before and after solving, nested in physics"},
+        {"broad_phase", "nonempty grid updates for edits, kinematic corrections and movement"},
         {"narrow_phase",
-         "queued pairs before and after solving, including support and event transitions"},
-        {"resolve_collisions", "contact solving before movement and sleep evaluation, nested in physics"}};
+         "queued pairs for edits, kinematic corrections and movement, including transitions"},
+        {"resolve_collisions", "kinematic and dynamic solving, excluding the contact refresh between them"}};
     if (!result.contains("physical_invariants")) {
         result["physical_invariants"] = {{"validation", "not_run"}};
     }

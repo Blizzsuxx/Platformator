@@ -476,6 +476,44 @@ void testBoundedSpatialTraversalAndSameFrameMovement() {
             "Bounded traversal must find collider at its new synced position");
 }
 
+void testConcurrentRaycastsAfterBoundaryRemoval() {
+    struct RetireBoundary : test_support::Behavior {
+        void update(double) override {
+            getGameObject()->destroy();
+        }
+    };
+
+    platformator::Runtime runtime(physicsOnly());
+    auto* target = runtime.createGameObject()->addComponent<BoxCollider>(10, 10);
+    auto* boundary =
+        runtime.createGameObject()->setPosition({100000, 0})->addComponent<BoxCollider>(10, 10);
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    // Retain a reference so checking publication cannot itself refresh a lazy cache.
+    const auto& bounds = grid.getActiveCellBounds();
+    const int initialMax = bounds.maxX;
+    const auto check = [&] {
+        tbb::parallel_for(size_t{0}, size_t{256}, [&](size_t i) {
+            const Eigen::Vector2f origin{-50, float(i % 9) - 4};
+            const auto hit = runtime.raycast(origin, {1, 0}, 100);
+            const auto all = runtime.raycastAll(origin, {1, 0}, 100);
+            require(hit && hit->gameObject == target && nearFloat(hit->distance, 45) &&
+                        all.size() == 1 && all.front().gameObject == target,
+                    "Concurrent first queries must see the surviving collider");
+        });
+    };
+    boundary->setPosition({10000, 0});
+    runtime.simulateFrame(dt);
+    require(bounds.maxX < initialMax, "Movement must publish the smaller grid before any query");
+    check();
+
+    boundary->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        new RetireBoundary);
+    runtime.simulateFrame(dt);
+    require(bounds == target->getComponent<Collider>()->getGridCellRange(),
+            "Update retirement must publish the smaller grid before any query");
+    check();
+}
+
 void testConcurrentRaycastsAndZeroPositionWrites() {
     platformator::Runtime runtime(physicsOnly());
 
@@ -1136,6 +1174,7 @@ int main() {
         testLargeDirectionNormalization();
         testDistantCirclePrecisionAndNearParallelSlab();
         testBoundedSpatialTraversalAndSameFrameMovement();
+        testConcurrentRaycastsAfterBoundaryRemoval();
         testConcurrentRaycastsAndZeroPositionWrites();
         testGridAabbChunksMultiCellAndLongEmptyRay();
         testDeduplicationAfterMultiCellCacheFills();

@@ -14,6 +14,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
 
 #include "buildconfig.h"
@@ -358,6 +359,13 @@ int main() {
                 ->addBehavior(new Trace(trace));
             runtime.simulateFrameWithCustomCallback(0.02, [&](double actual) {
                 require(actual == 0.02, "Explicit host dt passes through unchanged");
+                bool rejected = false;
+                try {
+                    runtime.simulateFrame(dt);
+                } catch (const std::logic_error&) {
+                    rejected = true;
+                }
+                require(rejected && trace == "S", "Step hooks cannot reenter simulation");
                 trace += 'H';
             });
             require(trace == "SHFUL",

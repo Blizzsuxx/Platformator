@@ -160,7 +160,7 @@ void GameManager::retireComponent(Component* component) {
 
 void GameManager::flushIfIdle() {
     if (isIdle()) {
-        commitLocalMutations();
+        commitLocalMutations(GridFlush::All);
     }
 }
 
@@ -186,36 +186,21 @@ void GameManager::runDestructionCallbacks(ScriptComponent* script, std::exceptio
     }
 }
 
-void GameManager::reconcilePending(std::exception_ptr& error, bool flushGrid) {
+void GameManager::reconcilePending(std::exception_ptr& error, GridFlush mode) {
     do {
         reconcileComponents(/*physicsOnly=*/false);
         synchronizeTransforms();
+        physicsManager->flushDeferredChanges(mode);
 
-        // Advance stage so any retirement-triggered exits sort after earlier step enters on
-        // failure.
-        physicsManager->advanceEventStage();
-
-        // Pending physics work may still refer to components awaiting retirement.
-        if (flushGrid) {
-            physicsManager->flushPendingColliderOperations();
-        } else {
-            physicsManager->flushRetiredColliders();
-        }
-
-        if (!physicsManager->getPendingPhysicsEvents().empty()) {
-            try {
-                PhaseGuard exitPhase(*this, Phase::CollisionDispatch);
-                physicsManager->handlePendingPhysicsEvents(0.0);
-            } catch (...) {
-                if (!error) {
-                    error = std::current_exception();
-                }
+        try {
+            physicsManager->handlePendingPhysicsEvents(0.0);
+        } catch (...) {
+            if (!error) {
+                error = std::current_exception();
             }
         }
     } while (!reconciliations.empty() || !dirtyTransforms.empty() ||
-             !physicsManager->getPendingPhysicsEvents().empty() ||
-             (flushGrid ? physicsManager->hasPendingColliderOperations()
-                        : physicsManager->hasPendingRetirements()));
+             physicsManager->hasPendingCommitWork(mode));
 }
 
 template <typename Fn>
@@ -306,11 +291,11 @@ void GameManager::drainRetirements(std::exception_ptr& error,
     deleteRetiredEntities(extraObjects);
 }
 
-void GameManager::commitLocalMutations(bool flushGrid) {
+void GameManager::commitLocalMutations(GridFlush mode) {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try {
-        reconcilePending(error, flushGrid);
+        reconcilePending(error, mode);
     } catch (...) {
         if (error) {
             std::rethrow_exception(error);
@@ -323,13 +308,13 @@ void GameManager::commitLocalMutations(bool flushGrid) {
     }
 }
 
-void GameManager::commitMutations(bool flushGrid) {
+void GameManager::commitMutations(GridFlush mode) {
     if (!pendingSceneRequest) {
-        commitLocalMutations(flushGrid);
+        commitLocalMutations(mode);
     }
     if (pendingSceneRequest) {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
-        commitSceneTransition(std::move(selected), flushGrid);
+        commitSceneTransition(std::move(selected), mode);
     }
 }

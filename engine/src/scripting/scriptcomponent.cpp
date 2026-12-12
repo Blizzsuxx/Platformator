@@ -93,7 +93,8 @@ void ScriptComponent::startPendingBehaviors() {
 
 template <typename Fn>
 void ScriptComponent::forEachDispatchableBehavior(Fn&& invoke) {
-    // Callbacks can add behaviors or disable the component during dispatch.
+    // Update lists stay fixed during a step. Check eligibility before the first callback
+    // and after each one, since a callback can retire this script or disable its owner.
     const size_t count = behaviors.size();
     for (size_t i = 0; i < count && canDispatch(); ++i) {
         invoke(*behaviors[i]);

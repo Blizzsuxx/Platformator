@@ -31,7 +31,13 @@ AudioManager::AudioManager(bool headless) {
     }
     mixerInitialized = true;
 
-    mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+    // SDL_mixer uses float samples. Request them up front so it doesn't change the
+    // stream format while SDL's playback thread is already reading it.
+    SDL_AudioSpec spec{};
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr)) {
+        spec.format = SDL_AUDIO_F32;
+        mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+    }
     if (mixer == nullptr) {
         PLATFORMATOR_LOG("SDL_mixer could not create a mixer device! SDL_mixer Error: %s\n",
                          SDL_GetError());

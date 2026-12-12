@@ -72,13 +72,6 @@ class PhysicsManager {
     void step(double timeDelta);
     void finishStep(double timeDelta);
 
-    void advanceEventStage() noexcept {
-        if (!pendingPhysicsEvents.empty()) {
-            assert(currentEventStage < UINT8_MAX);
-            ++currentEventStage;
-        }
-    }
-
     enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
     void checkForCollisions(CollisionPhase phase = CollisionPhase::PostSolve);
     void solveDynamics(double timeDelta);
@@ -170,18 +163,19 @@ class PhysicsManager {
     void addColliderComponent(Collider* colliderComponent);
     void removeRigidBodyComponent(Rigidbody* rigidBodyComponent);
     void removeColliderComponent(Collider* colliderComponent);
-    void flushPendingColliderOperations();
-    void flushRetiredColliders();
+
+    void advanceEventStage() noexcept {
+        if (!pendingPhysicsEvents.empty()) {
+            assert(currentEventStage < UINT8_MAX);
+            ++currentEventStage;
+        }
+    }
+
+    enum class GridFlush { All, RetirementsOnly };
+    void flushDeferredChanges(GridFlush mode);
+    bool hasPendingCommitWork(GridFlush mode) const noexcept;
     void queueColliderResponse(Collider* collider);
     void flushColliderResponses();
-
-    bool hasPendingRetirements() const noexcept {
-        return grid.hasPendingRetirements() || !pendingColliderResponses.empty();
-    }
-
-    bool hasPendingColliderOperations() const noexcept {
-        return grid.hasPendingOperations() || !pendingColliderResponses.empty();
-    }
 
     void clearAll();
 

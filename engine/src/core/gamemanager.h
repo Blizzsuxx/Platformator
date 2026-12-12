@@ -49,17 +49,12 @@ class GameManager {
     friend class PhysicsManager;
     friend class platformator_editor_detail::EditorPreviewAccess;
 
+    using GridFlush = PhysicsManager::GridFlush;
+
    public:
     enum class Phase {
         Idle,
-        Starting,
-        StepHook,
-        FixedUpdate,
-        Physics,
-        CollisionDispatch,
-        Update,
-        Animation,
-        LateUpdate,
+        Simulation,
         MutationCommit,
         PreparingScene,
         DestructionCallbacks,
@@ -82,7 +77,7 @@ class GameManager {
         }
     }
 
-    void commitMutations(bool flushGrid = true);
+    void commitMutations(GridFlush mode = GridFlush::All);
     void flushIfIdle();
     void shutdown();
     void clearObjects();
@@ -212,9 +207,9 @@ class GameManager {
     void retireGameObjectNode(GameObject* node);
     void clearAllSceneObjects(std::exception_ptr& error);
     void retireSceneComponent(Component* component);
-    void commitLocalMutations(bool flushGrid = true);
-    void commitSceneTransition(SceneRequest selected, bool flushGrid = true);
-    void reconcilePending(std::exception_ptr& error, bool flushGrid = true);
+    void commitLocalMutations(GridFlush mode);
+    void commitSceneTransition(SceneRequest selected, GridFlush mode);
+    void reconcilePending(std::exception_ptr& error, GridFlush mode);
     void reconcileComponents(bool physicsOnly);
     void drainRetirements(std::exception_ptr& error,
                           std::span<GameObject* const> extraObjects = {});
@@ -249,9 +244,6 @@ class GameManager {
     void runPhysicsStep(double timeDelta);
     void finishRenderedFrame(bool ranSimulationStep);
     PhysicsManager* getPhysicsManager() const;
-    template <typename MemberFn>
-    static void dispatchScriptUpdate(const std::vector<ScriptComponent*>& scripts, MemberFn fn,
-                                     double timeDelta);
     void updateAnimatorComponents(double timeDelta);
     void startPendingScripts();
     void queueScriptStart(ScriptComponent* script);

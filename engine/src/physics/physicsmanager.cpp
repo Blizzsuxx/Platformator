@@ -237,21 +237,28 @@ void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {
     membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, false);
 }
 
-void PhysicsManager::flushPendingColliderOperations() {
-    if (grid.hasPendingOperations() || !pendingColliderResponses.empty()) {
-        PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
-        grid.flushPendingCellUpdates();
-        flushColliderResponses();
-    }
-    reconcileChangedBodies();
+bool PhysicsManager::hasPendingCommitWork(GridFlush mode) const noexcept {
+    return !pendingPhysicsEvents.empty() || !pendingColliderResponses.empty() ||
+           (mode == GridFlush::All ? grid.hasPendingOperations() : grid.hasPendingRetirements());
 }
 
-void PhysicsManager::flushRetiredColliders() {
-    if (grid.hasPendingRetirements()) {
-        PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
-        grid.flushRetiredColliders();
+void PhysicsManager::flushDeferredChanges(GridFlush mode) {
+    // Retirement exits follow any step events still queued after a failure.
+    advanceEventStage();
+    if (mode == GridFlush::All) {
+        if (grid.hasPendingOperations() || !pendingColliderResponses.empty()) {
+            PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
+            grid.flushPendingCellUpdates();
+            flushColliderResponses();
+        }
+    } else {
+        // Late geometry edits wait for the next solve. No queue may retain a retired collider.
+        if (grid.hasPendingRetirements()) {
+            PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
+            grid.flushRetiredColliders();
+        }
+        flushColliderResponses();
     }
-    flushColliderResponses();
     reconcileChangedBodies();
 }
 

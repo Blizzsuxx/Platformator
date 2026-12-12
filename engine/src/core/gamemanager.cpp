@@ -242,47 +242,35 @@ void GameManager::runSimulationStep(double timeDelta,
     window->clearDebugObjects();
     PLATFORMATOR_BENCH_FRAME_BEGIN();
     try {
-        {
-            PhaseGuard guard(*this, Phase::Starting);
-            startPendingScripts();
-        }
+        // Callbacks can edit objects throughout the step. Registration and deletion are deferred.
+        PhaseGuard simulation(*this, Phase::Simulation);
+        startPendingScripts();
         if (customCallback) {
-            PhaseGuard guard(*this, Phase::StepHook);
             PLATFORMATOR_BENCH_SCOPE(StepHook);
             customCallback(timeDelta);
         }
-        {
-            PhaseGuard guard(*this, Phase::FixedUpdate);
-            dispatchScriptUpdate(fixedUpdateScripts, &ScriptComponent::fixedUpdate, timeDelta);
+
+        for (auto* script : fixedUpdateScripts) {
+            script->fixedUpdate(timeDelta);
         }
-        {
-            PhaseGuard guard(*this, Phase::Physics);
-            runPhysicsStep(timeDelta);
+        runPhysicsStep(timeDelta);
+        physicsManager->handlePendingPhysicsEvents(timeDelta);
+
+        for (auto* script : updateScripts) {
+            script->update(timeDelta);
         }
-        {
-            PhaseGuard guard(*this, Phase::CollisionDispatch);
-            physicsManager->handlePendingPhysicsEvents(timeDelta);
+        updateAnimatorComponents(timeDelta);
+        for (auto* script : lateUpdateScripts) {
+            script->lateUpdate(timeDelta);
         }
-        {
-            PhaseGuard guard(*this, Phase::Update);
-            dispatchScriptUpdate(updateScripts, &ScriptComponent::update, timeDelta);
-        }
-        {
-            PhaseGuard guard(*this, Phase::Animation);
-            updateAnimatorComponents(timeDelta);
-        }
-        {
-            PhaseGuard guard(*this, Phase::LateUpdate);
-            dispatchScriptUpdate(lateUpdateScripts, &ScriptComponent::lateUpdate, timeDelta);
-            audioManager->update(window->isSimulationPaused());
-        }
+        audioManager->update(window->isSimulationPaused());
     } catch (...) {
         error = std::current_exception();
     }
 
     try {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        commitMutations(/*flushGrid=*/false);
+        commitMutations(GridFlush::RetirementsOnly);
     } catch (...) {
         if (!error) {
             error = std::current_exception();
@@ -479,16 +467,6 @@ void GameManager::setScriptUpdateLists(ScriptComponent* script, uint8_t mask) {
                (mask & BEHAVIOR_UPDATE_FRAME) != 0);
     membership(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex,
                (mask & BEHAVIOR_UPDATE_LATE) != 0);
-}
-
-template <typename MemberFn>
-void GameManager::dispatchScriptUpdate(const std::vector<ScriptComponent*>& scripts, MemberFn fn,
-                                       double timeDelta) {
-    for (ScriptComponent* scriptComponent : scripts) {
-        if (scriptComponent->canDispatch()) {
-            (scriptComponent->*fn)(timeDelta);
-        }
-    }
 }
 
 void GameManager::updateAnimatorComponents(double timeDelta) {

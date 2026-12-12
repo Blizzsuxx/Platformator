@@ -3,6 +3,7 @@
 #include <platformator/circlecollider.h>
 #include <platformator/scriptcomponent.h>
 
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <string_view>
@@ -444,8 +445,7 @@ void cleanupCallbackGeometryWriteSettledImmediately() {
         "Cleanup exit must sync transform without running an extra Grid flush for moved colliders");
     runtime.simulateFrame(dt);
     require(runtime.raycast({180.0f, 0.0f}, {1.0f, 0.0f}, 40.0f).has_value(),
-            "Transform write queued by cleanup collision exit must publish on the next step's "
-            "single broad-phase pass");
+            "Transform write queued by cleanup collision exit must publish before the next solve");
 }
 
 void postStepSeparationExitBeforeUpdateWithStepDt() {
@@ -599,6 +599,63 @@ void sceneClearAfterRemovingSleepingIslandBody() {
             "cleanly");
 }
 
+enum class ContactEdit { MoveWall, DisableMask, Teleport, CrossTrigger };
+
+void preSolveEdits(ContactEdit edit, bool distantContact) {
+    Counts counts;
+    std::vector<PhysicsEvent::EventType> events;
+    platformator::Runtime runtime(physicsOnly());
+    auto box = [&](float x, float y, BodyType type) {
+        return runtime.createGameObject()
+            ->setPosition({x, y})
+            ->addComponent<BoxCollider>(10, 10)
+            ->addComponent<Rigidbody>(type, false);
+    };
+    if (distantContact) {
+        box(5000, 0, KINEMATIC);
+        box(5000, 10, STATIC);
+    }
+
+    const bool waking = edit == ContactEdit::MoveWall || edit == ContactEdit::DisableMask;
+    const bool trigger = edit == ContactEdit::CrossTrigger;
+    auto* mover = box(waking ? 0.f : -100.f, 0, DYNAMIC);
+    auto* wall = box(10, 0, STATIC);
+    auto* body = mover->getComponent<Rigidbody>();
+    mover->getComponent<Collider>()->setIsTrigger(trigger);
+    auto* listener = attach(mover, counts);
+    listener->enterAction = [&] { events.push_back(PhysicsEvent::COLLISION_ENTER); };
+    listener->exitAction = [&] { events.push_back(PhysicsEvent::COLLISION_EXIT); };
+    for (int i = 0; i < (waking ? 40 : 2); ++i) {
+        runtime.simulateFrame(dt);
+    }
+    if (waking) {
+        require(body->getIsSleeping() && counts.enters == 1, "Expected a sleeping wall contact");
+    }
+    events.clear();
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        if (edit == ContactEdit::MoveWall) {
+            wall->setPosition({100, 0});
+        } else if (edit == ContactEdit::DisableMask) {
+            wall->getComponent<Collider>()->setCollisionMask(0);
+        } else {
+            mover->setPosition({1, 0});
+        }
+        body->setVelocity({trigger ? -600.f : 120.f, 0});
+    });
+
+    if (waking) {
+        require(std::abs(mover->getX() - 1.f) < 1e-5f && body->getVelocity().x() == 120.f &&
+                    events == std::vector{PhysicsEvent::COLLISION_EXIT},
+                "A removed contact must not apply an impulse when the body wakes");
+    } else if (trigger) {
+        require(events == std::vector{PhysicsEvent::COLLISION_ENTER, PhysicsEvent::COLLISION_EXIT},
+                "A transient trigger overlap must enter before exiting in the same step");
+    } else {
+        require(mover->getX() < 1.f && body->getVelocity().x() <= 0 && counts.enters == 1,
+                "A teleported body must resolve its new contact immediately");
+    }
+}
+
 void fixedUpdateRetirementPreventsGhostSolveAndUpdateMoveSkipsCleanupFlush() {
     struct Driver : test_support::Behavior {
         GameObject* wall = nullptr;
@@ -659,7 +716,7 @@ void fixedUpdateRetirementPreventsGhostSolveAndUpdateMoveSkipsCleanupFlush() {
 
     runtime.simulateFrame(dt);
     require(mover->getComponent<Collider>()->getCachedWorldPosition().x() == 300.0f,
-            "The queued Update move must publish on the next step's single broad-phase pass");
+            "The queued Update move must publish before the next solve");
 }
 }  // namespace
 
@@ -675,6 +732,14 @@ int main(int argc, char** argv) {
             }
         }
         if (argc < 2 || std::string(argv[1]) != "--transitions-only") {
+            for (auto workers : {size_t(1), size_t(6)}) {
+                tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+                for (auto edit : {ContactEdit::MoveWall, ContactEdit::DisableMask,
+                                  ContactEdit::Teleport, ContactEdit::CrossTrigger}) {
+                    preSolveEdits(edit, false);
+                    preSolveEdits(edit, true);
+                }
+            }
             mixedTransitionOrder();
             eventsRecordedDuringDispatch();
             movingBodyKeepsIslandAwakeAcrossSleeper();

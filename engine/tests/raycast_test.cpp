@@ -823,7 +823,7 @@ void testFixedUpdateBehaviorRaycasts() {
     runtime.simulateFrame(dt);
     require(driver->sawPriorBodyInFixed && driver->sawAllSyncedInUpdate &&
                 nearFloat(static_cast<float>(driver->observedDt), static_cast<float>(dt), 1e-6f),
-            "Single-flush Update must observe post-solve movement and coalesced prior Update and "
+            "Update must observe post-solve movement and coalesced prior Update and "
             "FixedUpdate edits");
     require(runtime.getGameObject("ScriptTarget") == nullptr &&
                 !runtime.raycast({70.0f, 100.0f}, {1.0f, 0.0f}, 50.0f).has_value(),

@@ -1,5 +1,6 @@
 #include <oneapi/tbb/global_control.h>
 #include <platformator/boxcollider.h>
+#include <platformator/circlecollider.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
@@ -7,6 +8,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <vector>
 
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
@@ -53,6 +55,120 @@ void operator delete[](void* memory, size_t) noexcept {
 
 #if PLATFORMATOR_ENABLE_WORK_PROBES
 namespace {
+void rotationWork(bool parented) {
+    platformator::Runtime runtime(physicsOnly());
+    auto* object =
+        runtime.createGameObject()->addComponent<CircleCollider>(5)->addComponent<Rigidbody>(
+            KINEMATIC, false);
+    if (parented) {
+        runtime.createGameObject()->addChild(object);
+    }
+    auto* circle = object->getComponent<CircleCollider>();
+    circle->setIsTrigger(true);
+    runtime.createGameObject()->setPosition({0, 8})->addComponent<CircleCollider>(5);
+    runtime.simulateFrame(dt);
+
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        object->setRotation(0.5f);
+        object->getComponent<Rigidbody>()->setAngularVelocity(1);
+    });
+    const auto work = platformator_test::work;
+    require(object->getRotation() > 0.5f && work.colliderSyncRequests == 0 &&
+                work.broadPhasePasses == 0 && work.narrowPhasePasses == 0 &&
+                work.geometryPairs == 0,
+            "Script and physics rotations of a centered circle must skip collision work");
+
+    circle->setOffset({2, 0});
+    runtime.simulateFrame(dt);
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { object->setRotation(1.f); });
+    require(platformator_test::work.preSolveGeometryPairs == 1 &&
+                platformator_test::work.postSolveGeometryPairs == 1 &&
+                circle->getCachedWorldPosition().isApprox(circle->getWorldPosition()),
+            "Rotating an offset circle must publish both changes to its center");
+}
+
+void isolatedRotationWork() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* circle =
+        runtime.createGameObject()->addComponent<CircleCollider>(5)->addComponent<Rigidbody>(
+            DYNAMIC, false);
+    auto* box = runtime.createGameObject()
+                    ->setPosition({100, 0})
+                    ->addComponent<BoxCollider>(10, 4)
+                    ->addComponent<Rigidbody>(KINEMATIC, false);
+    runtime.simulateFrame(dt);
+    auto* body = circle->getComponent<Rigidbody>();
+    body->setIsSleeping(true);
+    platformator_test::work = {};
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        circle->setRotation(0.5f);
+        require(!body->getIsSleeping() && platformator_test::work.colliderSyncRequests == 0,
+                "A rotated dynamic circle must still wake without queuing geometry");
+        box->setRotation(0.5f);
+        box->getComponent<Rigidbody>()->setAngularVelocity(1);
+    });
+    const auto work = platformator_test::work;
+    require(work.colliderSyncRequests == 2 && work.broadPhasePasses == 2 &&
+                work.narrowPhasePasses == 0 && box->getRotation() > 0.5f,
+            "An isolated box must publish both rotations without a narrow phase");
+}
+
+void collisionPassWork() {
+    platformator::Runtime runtime(physicsOnly());
+    constexpr size_t count = 64;
+    std::vector<GameObject*> movers;
+    for (size_t i = 0; i < count; ++i) {
+        const float x = i * 50.f;
+        auto* mover = runtime.createGameObject()
+                          ->setPosition({x, 0})
+                          ->addComponent<CircleCollider>(5)
+                          ->addComponent<Rigidbody>(KINEMATIC, false);
+        mover->getComponent<Collider>()->setIsTrigger(true);
+        mover->getComponent<Rigidbody>()->setVelocity({12, 0});
+        movers.push_back(mover);
+        runtime.createGameObject()->setPosition({x, 8})->addComponent<CircleCollider>(5);
+    }
+    // Keep an unrelated solver contact active throughout the measurements.
+    runtime.createGameObject()
+        ->setPosition({5000, 0})
+        ->addComponent<BoxCollider>(10, 10)
+        ->addComponent<Rigidbody>(KINEMATIC, false);
+    runtime.createGameObject()
+        ->setPosition({5000, 10})
+        ->addComponent<BoxCollider>(10, 10)
+        ->addComponent<Rigidbody>(STATIC, false);
+    runtime.simulateFrame(dt);
+    runtime.simulateFrame(dt);
+    const auto check = [&](size_t edited, bool rotate) {
+        platformator_test::work = {};
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (size_t i = 0; i < edited; ++i) {
+                if (rotate) {
+                    movers[i]->setRotation(0.5f);
+                } else {
+                    movers[i]->setPosition({movers[i]->getX() + 0.1f, 0});
+                }
+            }
+        });
+        const size_t pre = rotate ? 0 : edited;
+        const size_t passes = pre ? 2 : 1;
+        const auto work = platformator_test::work;
+        require(work.preSolveGeometryPairs == pre && work.postSolveGeometryPairs == count &&
+                    work.geometryPairs == pre + count && work.broadPhasePasses == passes &&
+                    work.narrowPhasePasses == passes,
+                "Only edited geometry needs a pre-solve check before integration");
+        std::cout << "edited=" << edited << " rotate=" << rotate
+                  << " pairs=" << work.preSolveGeometryPairs << '/' << work.postSolveGeometryPairs
+                  << " passes=" << work.broadPhasePasses << '/' << work.narrowPhasePasses << '\n';
+    };
+    check(0, false);
+    check(count, true);
+    check(1, false);
+    check(count, false);
+}
+
 Eigen::Vector2f runHeadlessCullingIsolation(bool callRenderedPath) {
     headlessEnvironment();
     RuntimeOptions options = physicsOnly();
@@ -98,6 +214,10 @@ int main(int argc, char** argv) {
         headlessCullingIsolation();
         const size_t workers = argc == 2 ? std::stoul(argv[1]) : 1;
         tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+        rotationWork(false);
+        rotationWork(true);
+        isolatedRotationWork();
+        collisionPassWork();
         platformator::Runtime runtime(physicsOnly());
         auto* root = runtime.createGameObject();
         for (int i = 0; i < 20; ++i) {

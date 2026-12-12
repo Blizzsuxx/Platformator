@@ -24,7 +24,7 @@
 
 namespace {
 using namespace platformator_detail;
-constexpr int schemaVersion = 3;
+constexpr int schemaVersion = 4;
 constexpr std::array<const char*, BENCHMARK_SCOPE_COUNT> scopeNames = {"complete_step",
                                                                        "physics",
                                                                        "cleanup",
@@ -47,7 +47,11 @@ constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "queued_sync_count",
     "queued_remove_count",
     "collision_enter_event_count",
-    "collision_exit_event_count"};
+    "collision_exit_event_count",
+    "pre_solve_geometry_pairs",
+    "post_solve_geometry_pairs",
+    "broad_phase_pass_count",
+    "narrow_phase_pass_count"};
 
 template <typename T>
 void appendRingSample(std::vector<T>& ring, size_t& nextIndex, size_t maxSamples, const T& value) {
@@ -314,10 +318,10 @@ nlohmann::json BenchmarkRecorder::manifest() const {
         {"scene_transition",
          "selected request preparation through replacement/clear publication; nested in cleanup"},
         {"render", "independent render calls after cleanup; not nested in complete_step"},
-        {"broad_phase", "grid/cell/filter/witness reconciliation; nested in physics"},
+        {"broad_phase", "nonempty grid updates before and after solving, nested in physics"},
         {"narrow_phase",
-         "changed geometry, serial support reduction and subscribed events; nested in physics"},
-        {"resolve_collisions", "contact solving and sleep reduction; nested in physics"}};
+         "queued pairs before and after solving, including support and event transitions"},
+        {"resolve_collisions", "contact solving before movement and sleep evaluation, nested in physics"}};
     if (!result.contains("physical_invariants")) {
         result["physical_invariants"] = {{"validation", "not_run"}};
     }

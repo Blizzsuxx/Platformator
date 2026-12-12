@@ -188,6 +188,7 @@ class GameObject : public BaseObject {
     GameObject* applyLocalPosition(const Eigen::Vector2f& localPosition);
     void detachFromParent();
     void updateCollider();
+    void updateColliderForRotation();
     void queueTransform();
     void attachComponent(Component* component);
     void flushMutations();

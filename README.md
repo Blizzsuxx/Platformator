@@ -79,6 +79,8 @@ runtime.simulateFrame(1.0 / 120.0);
 
 One Runtime may be active at a time. It owns objects, components and assets. Returned raw pointers are borrowed. Use typed `ObjectReference<T>` for references that must survive lifecycle changes.
 
+After the step callback and `fixedUpdate()`, physics applies queued edits before solving contacts. After bodies move, physics publishes their new geometry for collision callbacks and raycasts. At each point the broad phase processes pending grid changes and the narrow phase checks only queued pairs. A trigger that overlaps before the solve and separates during movement sends Enter then Exit in the same step. A crossing between samples can still go undetected. Transform edits from `update()` and `lateUpdate()` reach physics on the next step.
+
 Scripts can request scene replacement or clearing during callbacks. The runtime commits these requests after callbacks finish. During `loadScene()`, the runtime prepares the object graph, resolves behavior references and validates active colliders against the new physics grid before retiring the previous scene. If preparation fails, the previous scene and its save path remain in place.
 
 Behaviors added at runtime resolve their references immediately before their first `start()`. Behaviors enter ordinary dispatch after successful startup. An exception from `start()` propagates to the caller and leaves the committed scene in place. If the caller continues stepping, startup resumes at the behavior that threw. Earlier successful starts do not repeat.

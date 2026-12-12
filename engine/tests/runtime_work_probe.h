@@ -27,6 +27,10 @@ struct WorkCounters {
     size_t transformVisits = 0;
     size_t reconciliations = 0;
     size_t geometryPairs = 0;
+    size_t preSolveGeometryPairs = 0;
+    size_t postSolveGeometryPairs = 0;
+    size_t broadPhasePasses = 0;
+    size_t narrowPhasePasses = 0;
     size_t contactTransitionChecks = 0;
     size_t contactEventRecords = 0;
     size_t solverRefreshPairs = 0;

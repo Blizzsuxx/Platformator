@@ -37,6 +37,10 @@ enum class BenchmarkCounterId : uint8_t {
     QueuedRemoveCount,
     CollisionEnterEventCount,
     CollisionExitEventCount,
+    PreSolveGeometryPairs,
+    PostSolveGeometryPairs,
+    BroadPhasePassCount,
+    NarrowPhasePassCount,
     COUNT
 };
 constexpr size_t BENCHMARK_SCOPE_COUNT = static_cast<size_t>(BenchmarkScopeId::COUNT);

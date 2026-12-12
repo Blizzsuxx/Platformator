@@ -1,4 +1,5 @@
 #include <platformator/boxcollider.h>
+#include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
 #include <iostream>
@@ -45,6 +46,46 @@ struct RetiredWork : test_support::Behavior {
     Trace& trace;
     bool destroyOnUpdate = false;
 };
+
+void collisionPassCounters() {
+    platformator::Runtime runtime(physicsOnly());
+    auto& recorder = BenchmarkRecorder::getInstance();
+    recorder.reset();
+    auto* mover = runtime.createGameObject()
+                      ->addComponent<BoxCollider>(10, 10)
+                      ->addComponent<Rigidbody>(KINEMATIC, false);
+    mover->getComponent<Collider>()->setIsTrigger(true);
+    runtime.createGameObject()->setPosition({0, 8})->addComponent<BoxCollider>(10, 10);
+    const auto check = [&](int pre, int post) {
+        const auto count = [&](BenchmarkCounterId id) {
+            return recorder.samples().back().counters[static_cast<size_t>(id)];
+        };
+        require(count(BenchmarkCounterId::PreSolveGeometryPairs) == pre &&
+                    count(BenchmarkCounterId::PostSolveGeometryPairs) == post &&
+                    count(BenchmarkCounterId::PendingNarrowPhasePairCount) == pre + post &&
+                    count(BenchmarkCounterId::BroadPhasePassCount) == pre + post &&
+                    count(BenchmarkCounterId::NarrowPhasePassCount) == pre + post,
+                "A single moving pair must contribute once per nonempty collision pass");
+        require(count(BenchmarkCounterId::CandidatePairCount) == 1 &&
+                    count(BenchmarkCounterId::ActiveCollisionCount) == 1,
+                "End-of-step snapshots must include persistent contacts even on idle steps");
+    };
+    runtime.simulateFrame(dt);
+    runtime.simulateFrame(dt);
+    check(0, 0);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        mover->setPosition({0.5f, 0});
+        mover->getComponent<Rigidbody>()->setVelocity({12, 0});
+    });
+    check(1, 1);
+    runtime.simulateFrame(dt);
+    check(0, 1);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        mover->getComponent<Rigidbody>()->setVelocity({0, 0});
+        mover->setPosition({1, 0});
+    });
+    check(1, 0);
+}
 
 void generatedEventCounters() {
     for (int recipients = 0; recipients <= 2; ++recipients) {
@@ -99,6 +140,7 @@ int main() {
     headlessEnvironment();
     try {
         generatedEventCounters();
+        collisionPassCounters();
         Trace trace;
         {
             platformator::Runtime runtime(physicsOnly());
@@ -157,7 +199,7 @@ int main() {
                 std::ifstream file(path.parent_path() / "benchmark-contract.manifest.json");
                 file >> manifest;
             }
-            require(manifest.at("schema_version") == 3 && manifest.at("measured_steps") == 64 &&
+            require(manifest.at("schema_version") == 4 && manifest.at("measured_steps") == 64 &&
                         manifest.at("complete_capture") == true &&
                         manifest.contains("boundaries") && manifest.contains("build") &&
                         manifest.contains("machine") && manifest.contains("dependencies"),
@@ -256,7 +298,7 @@ int main() {
             std::string line;
             bool checkedPhysicsMedian = false;
             while (std::getline(csv, line)) {
-                if (line.rfind("3,scope,physics,", 0) == 0) {
+                if (line.rfind("4,scope,physics,", 0) == 0) {
                     // Columns: schema,category,name,samples,avg,median,...
                     std::vector<std::string> cols;
                     size_t start = 0;

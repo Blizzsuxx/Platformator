@@ -205,6 +205,10 @@ class Collider : public Component {
     void triggerCollisionEnter(const Collision* collision, Collider* other, double timeDelta) const;
     void triggerCollisionExit(Collider* other, double timeDelta) const;
     void scheduleSync();
+    bool rotationAffectsGeometry() const noexcept {
+        return colliderType != ColliderType::CircleCollider || offset.x() != 0 || offset.y() != 0;
+    }
+
     void invalidateResponse();
     GridCellRange computeCellRange(float cellSize) const;
 

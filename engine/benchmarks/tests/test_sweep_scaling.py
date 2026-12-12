@@ -21,10 +21,11 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
         writer.writerow(["schema_version", "category", "name", "samples", "avg", "median", "p95", "p99", "min", "max", "unit"])
         for scope in SCOPES:
             metric = 0 if scope == "render" else value
-            writer.writerow([3, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
-        for counter in COUNTERS:
-            writer.writerow([3, "counter", counter, 10, 1, "", "", "", 1, 1, "count"])
-    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": 3, "workers": workers, "effective_workers": workers, "seed": seed,
+            writer.writerow([sweep.SCHEMA_VERSION, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
+        counts = [0 if name == "pre_solve_geometry_pairs" else 1 for name in COUNTERS]
+        for counter, count in zip(COUNTERS, counts):
+            writer.writerow([sweep.SCHEMA_VERSION, "counter", counter, 10, count, "", "", "", count, count, "count"])
+    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": sweep.SCHEMA_VERSION, "workers": workers, "effective_workers": workers, "seed": seed,
         "dt": 1 / 120, "measured_steps": 10, "requested_measured_steps": 10, "warmup_steps": warmup, "repetitions": 5, "repetition_index": repetition,
         "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
         "validation_mode": "boundary-only", "timing_eligible": True,
@@ -35,7 +36,7 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
         writer = csv.writer(handle)
         writer.writerow(["schema_version", "sample_kind", "index"] + [name + "_ns" for name in SCOPES] + COUNTERS)
         for index in range(10):
-            writer.writerow([3, "step", index] + [0 if name == "render" else int(value * 1e6) for name in SCOPES] + [1] * len(COUNTERS))
+            writer.writerow([sweep.SCHEMA_VERSION, "step", index] + [0 if name == "render" else int(value * 1e6) for name in SCOPES] + counts)
 
 
 class SweepContract(unittest.TestCase):
@@ -54,10 +55,10 @@ class SweepContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete machine/dependency/scope metadata"):
                 sweep.parse_benchmark_csv(path)
 
-    def test_schema_three_is_live_and_two_is_historical(self):
+    def test_current_schema_rejects_historical_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "run.csv"
-            for version in (2, 3):
+            for version in (2, 3, sweep.SCHEMA_VERSION):
                 fixture(path)
                 manifest_path = path.with_suffix(".manifest.json")
                 manifest = json.loads(manifest_path.read_text())
@@ -70,7 +71,7 @@ class SweepContract(unittest.TestCase):
                         row[0] = str(version)
                     with csv_path.open("w", newline="") as handle:
                         csv.writer(handle).writerows(rows)
-                if version == 2:
+                if version != sweep.SCHEMA_VERSION:
                     with self.assertRaises(ValueError):
                         sweep.parse_benchmark_csv(path)
                 else:
@@ -79,6 +80,19 @@ class SweepContract(unittest.TestCase):
                     manifest_path.write_text(json.dumps(manifest))
                     with self.assertRaises(ValueError):
                         sweep.parse_benchmark_csv(path)
+
+    def test_inconsistent_collision_pass_counters_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.csv"
+            fixture(path)
+            raw = path.with_suffix(".samples.csv")
+            with raw.open() as handle:
+                rows = list(csv.reader(handle))
+            rows[1][rows[0].index("pending_narrow_phase_pair_count")] = "2"
+            with raw.open("w", newline="") as handle:
+                csv.writer(handle).writerows(rows)
+            with self.assertRaisesRegex(ValueError, "Inconsistent collision pass counters"):
+                sweep.parse_benchmark_csv(path)
 
     def test_raw_removed_or_duplicate_counter_rejects(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -86,7 +86,8 @@ uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody* body, bool isDynamic
         }
         const uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
         if (worldChanged || rotated) {
-            if (auto* collider = object->getComponent<Collider>()) {
+            if (auto* collider = object->getComponent<Collider>();
+                collider && (worldChanged || collider->rotationAffectsGeometry())) {
                 collider->dirty |= Collider::Geometry;
                 if (collider->getIsRegisteredInPhysicsManager()) {
                     outFastCollider = collider;
@@ -126,7 +127,7 @@ void PhysicsManager::finishMovedBody(Rigidbody* body, uint8_t flags, Collider* f
         object->markWorldPositionDirty();
         manager.queueTransform(object);
     } else if (rotated) {
-        object->updateCollider();
+        object->updateColliderForRotation();
     }
 }
 
@@ -255,30 +256,41 @@ void PhysicsManager::flushRetiredColliders() {
     reconcileChangedBodies();
 }
 
-void PhysicsManager::checkForCollisions() {
+void PhysicsManager::synchronizeCollisions(CollisionPhase phase) {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
-    broadPhase();
-    narrowPhase();
+    if (grid.hasPendingOperations()) {
+        broadPhase();
+    } else {
+        flushColliderResponses();
+    }
+
+    // Setup can leave pairs pending even when there is no new grid work.
+    const size_t pairs = grid.getPendingNarrowPhasePairs()->size();
+    if (pairs != 0) {
+        if (phase == CollisionPhase::PreSolve) {
+            PLATFORMATOR_WORK_ADD(preSolveGeometryPairs, pairs);
+            PLATFORMATOR_BENCH_ADD_COUNTER(PreSolveGeometryPairs, pairs);
+        } else {
+            PLATFORMATOR_WORK_ADD(postSolveGeometryPairs, pairs);
+            PLATFORMATOR_BENCH_ADD_COUNTER(PostSolveGeometryPairs, pairs);
+        }
+        narrowPhase();
+    }
+    reconcileChangedBodies();
 }
 
 void PhysicsManager::prepareForSolve() {
-    auto& manager = platformator_detail::RuntimeAccess::gameManager();
-    const bool hadDirtyTransforms = !manager.dirtyTransforms.empty();
-    manager.synchronizeTransforms();
-    const bool hasPendingPairs = !grid.getPendingNarrowPhasePairs()->empty();
-    const bool hasSolverContacts = !activeIslandIds.empty() || !kinematicSolverPairs.empty();
-    if ((hasPendingPairs && hadDirtyTransforms) ||
-        (grid.hasPendingOperations() && (hasPendingPairs || hasSolverContacts))) {
-        // Keep existing contacts consistent with the world positions used by the solver.
-        checkForCollisions();
-        advanceEventStage();
-        return;
-    }
-    flushRetiredColliders();
-    if (!grid.getPendingNarrowPhasePairs()->empty()) {
-        narrowPhase();
-    }
+    // A pending wake can reactivate a contact. Apply edits before solving even in a sleeping world.
+    synchronizeCollisions(CollisionPhase::PreSolve);
     advanceEventStage();
+}
+
+void PhysicsManager::checkForCollisions() {
+    synchronizeCollisions(CollisionPhase::PostSolve);
+    // End-of-physics snapshots must also be recorded on steps with empty queues.
+    PLATFORMATOR_BENCH_SET_COUNTER(OccupiedCellCount, grid.getCells().size());
+    PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());
+    PLATFORMATOR_BENCH_SET_COUNTER(ActiveCollisionCount, activeContactCount);
 }
 
 void PhysicsManager::resetBodyState(Rigidbody* body) noexcept {

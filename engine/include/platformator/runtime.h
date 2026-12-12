@@ -105,7 +105,7 @@ class Runtime {
     // Each simulation step publishes geometry after solving and integration, so
     // CollisionDispatch, Update, LateUpdate, afterSimulationStep, and owner-thread
     // callers after simulateFrame* / simulateAndRenderFrame* see fresh post-solve
-    // geometry. Pending edits can also publish before solving to refresh solver contacts.
+    // geometry. Pending edits publish before solving to refresh solver contacts.
     // New or moved colliders written in Update/LateUpdate publish on the next step.
     // Retired or deactivated colliders are unbound immediately at step cleanup.
     // Idle scene loads and idle structural mutations publish immediately.

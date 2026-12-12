@@ -533,8 +533,7 @@ void cancellationPreservesDeferredGridFlush(size_t workers) {
     const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     require(physics.getGrid().hasPendingOperations() &&
                 physics.getGrid().getPendingNarrowPhasePairs()->empty(),
-            "Retirement-only cleanup leaves newly added pairs queued for the next step's single "
-            "broad-phase pass");
+            "Retirement-only cleanup leaves newly added pairs queued until the next step");
     simulateWithCancelledCaller(runtime);
     require(physics.getActiveContactCount() == deferredPairCount,
             "All deferred trigger pairs flush and reach narrow phase on the following step even "
@@ -632,7 +631,7 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot) {
     if (reuseRegistrationSlot) {
         body = object->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
     } else {
-        // Publish the teleport and drop the prior contact on the single broad-phase pass.
+        // Publish the teleport and drop the prior contact before solving.
         runtime.simulateFrame(dt);
         object->setPosition({500.f, 0.f});
     }

@@ -92,7 +92,7 @@ GameObject* GameObject::setRotation(const float rotation) {
         body->wakeUp();
     }
 
-    updateCollider();
+    updateColliderForRotation();
     return this;
 }
 
@@ -201,6 +201,12 @@ void GameObject::updateCollider() {
     Component* colliderComponent = components[ComponentType::COLLIDER];
     if (colliderComponent != nullptr) {
         static_cast<Collider*>(colliderComponent)->scheduleSync();
+    }
+}
+
+void GameObject::updateColliderForRotation() {
+    if (auto* collider = getComponent<Collider>(); collider && collider->rotationAffectsGeometry()) {
+        collider->scheduleSync();
     }
 }
 

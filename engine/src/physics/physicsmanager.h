@@ -174,6 +174,8 @@ class PhysicsManager {
     void flushPendingColliderOperations();
     void flushRetiredColliders();
     void prepareForSolve();
+    enum class CollisionPhase { PreSolve, PostSolve };
+    void synchronizeCollisions(CollisionPhase phase);
     void queueColliderResponse(Collider* collider);
     void flushColliderResponses();
 

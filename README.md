@@ -77,7 +77,13 @@ platformator::Runtime runtime(options);
 runtime.simulateFrame(1.0 / 120.0);
 ```
 
-One Runtime may be active at a time. It owns objects/components/assets; returned raw pointers are borrowed. Use typed `ObjectReference<T>` for references that must survive lifecycle changes. Scripts request scene replacement/clear; commit occurs after callbacks and graph/component preparation succeeds before the old scene retires. During `loadScene()`, scene-loaded behaviors resolve their references as part of atomic scene preparation, before the previous scene is replaced. Behaviors added at runtime resolve their references immediately before their first `start()`. Behaviors enter ordinary dispatch after successful startup. An exception from `start()` propagates to the caller and leaves an already committed scene in place. All asset references use case-preserving `assets/...` paths beneath the configured asset root; scene/animation-relative and absolute asset paths are unsupported. `onDestroy` can read attached components but cannot perform structural edits. Interactive running uses fixed 1/120 steps; explicit stepping executes one caller-specified tick.
+One Runtime may be active at a time. It owns objects, components and assets. Returned raw pointers are borrowed. Use typed `ObjectReference<T>` for references that must survive lifecycle changes.
+
+Scripts can request scene replacement or clearing during callbacks. The runtime commits these requests after callbacks finish. During `loadScene()`, the runtime prepares the object graph, resolves behavior references and validates active colliders against the new physics grid before retiring the previous scene. If preparation fails, the previous scene and its save path remain in place.
+
+Behaviors added at runtime resolve their references immediately before their first `start()`. Behaviors enter ordinary dispatch after successful startup. An exception from `start()` propagates to the caller and leaves the committed scene in place. If the caller continues stepping, startup resumes at the behavior that threw. Earlier successful starts do not repeat.
+
+All asset references use case-preserving `assets/...` paths beneath the configured asset root. Scene-relative, animation-relative and absolute asset paths are unsupported. `onDestroy` can read attached components but cannot perform structural edits. Interactive running uses fixed 1/120 steps. Explicit stepping executes one caller-specified tick.
 
 The lifecycle contract covers startup, ownership, scene transitions and asset roots. [Runtime lifecycle](specs/001-cpp-engine-cleanup/contracts/runtime-lifecycle.md)
 

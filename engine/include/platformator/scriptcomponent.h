@@ -68,6 +68,7 @@ class ScriptComponent : public Component {
     std::vector<Behavior*> behaviors;
     std::vector<Behavior*> pendingBehaviors;
     size_t resolvedPendingCount = 0;
+    size_t startedPendingCount = 0;
     uint32_t pendingStartIndex = INVALID_LIST_INDEX;  // Global script startup queue.
     uint32_t fixedUpdateListIndex = INVALID_LIST_INDEX;
     uint32_t updateListIndex = INVALID_LIST_INDEX;

@@ -1,5 +1,6 @@
 #include <platformator/animator.h>
 #include <platformator/assetreference.h>
+#include <platformator/boxcollider.h>
 #include <platformator/camera.h>
 #include <platformator/objectreference.h>
 #include <platformator/rigidbody.h>
@@ -206,6 +207,23 @@ int main() {
         bad = base;
         bad["scale"]["x"] = 0;
         rejects(Json::array({bad}));
+        {
+            BoxCollider box;
+            box.setId(2);
+            auto child = base;
+            child["id"] = 1;
+            child["components"] = Json::array({box});
+            auto root = base;
+            root["position"]["x"] = 1e12;
+            root["children"] = Json::array({child});
+            rejects(Json::array({root}), "outside the supported grid range");
+            const auto invalidScene = read(candidate);
+            runtime.simulateFrame(dt);
+            runtime.saveScene();
+            require(read(candidate) == invalidScene &&
+                        Json::parse(read(hierarchyPath)) == hierarchyDocument,
+                    "An invalid world-space collider must preserve simulation and the save path");
+        }
         for (const auto& badCamera : std::vector<Json>{
                  Json{{"id", 2}, {"type", CAMERA}, {"width", 0}, {"height", 480}},
                  Json{{"id", 2}, {"type", CAMERA}, {"width", -10}, {"height", 480}},

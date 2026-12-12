@@ -266,7 +266,34 @@ void partialSupportLossWakesSleeper() {
             "Removing one pillar must wake the plank while its other support remains");
 }
 
-void makingStaticTriggerSolidWakesSleeper() {
+void losingContactBeforeSleep() {
+    for (int frames : {28, 29, 30}) {
+        platformator::Runtime runtime(physicsOnly());
+        auto* floor = runtime.createGameObject()
+                          ->setPosition({0, 20})
+                          ->addComponent<BoxCollider>(200, 20)
+                          ->addComponent<Rigidbody>(STATIC, false);
+        auto* box =
+            runtime.createGameObject()->addComponent<BoxCollider>(20, 20)->addComponent<Rigidbody>(
+                DYNAMIC, true);
+        auto* body = box->getComponent<Rigidbody>();
+        for (int i = 0; i < frames; ++i) {
+            runtime.simulateFrame(dt);
+        }
+        require(body->hasSupportContact() && !body->getIsSleeping() && body->getSleepTimer() > 0.2,
+                "The box must be resting just short of sleep");
+        floor->destroy();
+        require(!body->hasSupportContact() && body->getSleepTimer() == 0.0,
+                "Losing support must interrupt an awake body's quiet time");
+        for (int i = 0; i < 120; ++i) {
+            runtime.simulateFrame(dt);
+        }
+        require(!body->getIsSleeping() && box->getY() > 40,
+                "The box must keep falling after its floor disappears");
+    }
+}
+
+void makingTriggerSolidWakesSleeper(bool triggerOnSleeper) {
     platformator::Runtime runtime(physicsOnly());
     auto* object = runtime.createGameObject()
                        ->addComponent<BoxCollider>(20, 20)
@@ -279,17 +306,18 @@ void makingStaticTriggerSolidWakesSleeper() {
                       ->addComponent<BoxCollider>(40, 20)
                       ->addComponent<Rigidbody>(STATIC, false)
                       ->getComponent<BoxCollider>();
-    floor->setIsTrigger(true);
+    auto* trigger = triggerOnSleeper ? object->getComponent<BoxCollider>() : floor;
+    trigger->setIsTrigger(true);
     runtime.simulateFrame(dt);
     auto* body = object->getComponent<Rigidbody>()->setIsSleeping(true);
     runtime.simulateFrame(dt);
     require(events->enter == 1 && body->getIsSleeping() && !body->hasSupportContact(),
-            "The sleeping box overlaps the static trigger without support");
+            "The sleeping box overlaps the floor without support");
 
-    floor->setIsTrigger(false);
+    trigger->setIsTrigger(false);
     runtime.simulateFrame(dt);
-    require(!body->getIsSleeping() && body->getSupportContactCount() == 1,
-            "Turning an overlapping static trigger solid must wake and support the box");
+    require(!body->getIsSleeping() && body->getSupportContactCount() == 1 && object->getY() < 0,
+            "Making either collider solid must wake the box and resolve penetration");
 }
 
 void addingStaticBodyWakesSleeper() {
@@ -485,7 +513,9 @@ int main() {
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();
         partialSupportLossWakesSleeper();
-        makingStaticTriggerSolidWakesSleeper();
+        losingContactBeforeSleep();
+        makingTriggerSolidWakesSleeper(false);
+        makingTriggerSolidWakesSleeper(true);
         addingStaticBodyWakesSleeper();
         makingSupportDynamicWakesSleeper();
         editedFloorWakesSleeper(STATIC);

@@ -36,6 +36,19 @@ Grid::Grid(PhysicsManager* owner)
       cellSize(GRID_CELL_SIZE),
       resizeCooldown(0) {}
 
+float Grid::initialCellSize(const std::vector<Collider*>& colliders, float currentSize) {
+    return colliders.size() >= 32 ? selectQuantizedCellSize(colliders) : currentSize;
+}
+
+void Grid::validateSceneColliders(const std::vector<Collider*>& colliders) {
+    // A fresh grid falls back to its default size if a smaller cell size overflows.
+    const float size = std::max(GRID_CELL_SIZE, initialCellSize(colliders, GRID_CELL_SIZE));
+    for (auto* collider : colliders) {
+        assert(collider->getLifecycle() == ObjectLifecycle::Staged);
+        collider->prepareSyncFromCache(size);
+    }
+}
+
 float Grid::selectQuantizedCellSize(const std::vector<Collider*>& colliders) {
     constexpr std::array<float, 7> allowedCellSizes{12.5f,  25.0f,  50.0f, 100.0f,
                                                     200.0f, 400.0f, 800.0f};
@@ -58,7 +71,7 @@ float Grid::selectQuantizedCellSize(const std::vector<Collider*>& colliders) {
         // Spread the samples across the entire collection, including both ends.
         const size_t i = sample * stride + sample * remainder / intervals;
         const Collider* c = colliders[i];
-        assert(c->getIsRegisteredInPhysicsManager());
+        assert(c->getIsRegisteredInPhysicsManager() || c->getLifecycle() == ObjectLifecycle::Staged);
         const float extent = c->computeTightExtent();
         if (!std::isfinite(extent) || extent <= 0.0f) {
             continue;
@@ -556,10 +569,8 @@ size_t Grid::preparePendingColliders(bool hasWorkers) {
         scratch.structuralWorkChunks.resize(prepChunkCount);
     }
 
-    float targetCellSize = cellSize;
-    if (cells.empty() && opCount >= 32) {
-        targetCellSize = selectQuantizedCellSize(pendingColliderOperations);
-    }
+    const float targetCellSize =
+        cells.empty() ? initialCellSize(pendingColliderOperations, cellSize) : cellSize;
 
     if (targetCellSize < cellSize) {
         try {

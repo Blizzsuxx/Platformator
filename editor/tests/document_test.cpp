@@ -7,6 +7,7 @@
 #include "componenttypes.h"
 #include "panels/hierarchy.h"
 #include "panels/referencefields.h"
+#include "platform/nativefile_testhooks.h"
 #include "resourceindex.h"
 #include "selection.h"
 #include "test_support.h"
@@ -198,6 +199,22 @@ void run_document_io_cases()
     require(reopened && reopened.document->root == document.root &&
                 reopened.document->root[0]["components"][0].contains("camera"),
             "saved documents must round-trip semantic JSON and legacy camera aliases");
+
+#if defined(PLATFORMATOR_EDITOR_WORK_COUNTERS)
+    const auto changing = project / "changing.scene";
+    write_json(changing, document.root);
+    after_scene_read_for_testing = [](const std::filesystem::path &path) {
+        const auto replacement = write_file_atomically(path, "[]", true);
+        require(replacement.succeeded(), "external replacement during load must succeed");
+    };
+    const auto stale = load_document_file(changing, 53, project, assets);
+    after_scene_read_for_testing = nullptr;
+    require(!stale && stale.error.find("changed while") != std::string::npos,
+            "a scene read across a file replacement must be rejected");
+    const auto fresh = load_document_file(changing, 54, project, assets);
+    require(fresh && fresh.document->root == Json::array(),
+            "retry must load the external version without overwriting it");
+#endif
 
     const auto currentRoot = document.root;
     const auto currentPath = document.sourcePath;

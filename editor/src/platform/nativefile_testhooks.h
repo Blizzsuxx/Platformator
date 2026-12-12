@@ -5,6 +5,10 @@
 
 namespace platformator_editor
 {
+#if defined(PLATFORMATOR_EDITOR_WORK_COUNTERS)
+inline thread_local void (*after_scene_read_for_testing)(const std::filesystem::path &) = nullptr;
+#endif
+
 struct NativeFileTestHooks
 {
     bool failTemporaryCreate = false;

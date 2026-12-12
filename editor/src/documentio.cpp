@@ -3,6 +3,9 @@
 #include "editorwork.h"
 
 #include "platform/nativefile.h"
+#if defined(PLATFORMATOR_EDITOR_WORK_COUNTERS)
+#include "platform/nativefile_testhooks.h"
+#endif
 
 #include <fstream>
 #include <system_error>
@@ -64,10 +67,20 @@ DocumentParseResult load_document_file(const std::filesystem::path &path,
 
     try
     {
+        std::string identityError;
+        const auto before = native_file_identity(absolute, identityError);
+        if (!before)
+            return DocumentParseResult{std::nullopt, identityError.empty()
+                ? "scene file disappeared before loading" : std::move(identityError)};
         std::ifstream stream(absolute, std::ios::binary);
         if (!stream)
             return DocumentParseResult{std::nullopt, "cannot open scene file: " + absolute.string()};
         Json root = Json::parse(stream);
+        stream.close();
+#if defined(PLATFORMATOR_EDITOR_WORK_COUNTERS)
+        if (after_scene_read_for_testing)
+            after_scene_read_for_testing(absolute);
+#endif
         auto parsed = parse_document(std::move(root), documentGeneration, absolute,
                                      std::move(projectRoot), std::move(assetRoot));
         if (!parsed)
@@ -75,13 +88,11 @@ DocumentParseResult load_document_file(const std::filesystem::path &path,
             parsed.error = "invalid scene '" + absolute.string() + "': " + parsed.error;
             return parsed;
         }
-        std::string identityError;
-        auto identity = native_file_identity(absolute, identityError);
-        if (!identity)
-            return DocumentParseResult{std::nullopt,
-                                       identityError.empty() ? "scene file disappeared while loading"
-                                                             : std::move(identityError)};
-        parsed.document->sourceIdentity = *identity;
+        const auto after = native_file_identity(absolute, identityError);
+        if (!after || *after != *before)
+            return DocumentParseResult{std::nullopt, identityError.empty()
+                ? "scene file changed while it was being read, retry the load" : std::move(identityError)};
+        parsed.document->sourceIdentity = *before;
         return parsed;
     }
     catch (const std::exception &error)

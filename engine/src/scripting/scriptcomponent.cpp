@@ -69,21 +69,23 @@ void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& 
 }
 
 void ScriptComponent::startPendingBehaviors() {
-    size_t processed = 0;
-    for (; processed < resolvedPendingCount && canDispatch(); ++processed) {
-        pendingBehaviors[processed]->start();
+    // Keep the batch pending on failure, but never repeat a successful start on retry.
+    while (startedPendingCount < resolvedPendingCount && canDispatch()) {
+        pendingBehaviors[startedPendingCount]->start();
+        ++startedPendingCount;
     }
 
-    for (size_t i = 0; i < processed; ++i) {
+    for (size_t i = 0; i < startedPendingCount; ++i) {
         auto* behavior = pendingBehaviors[i];
         const uint8_t mask = behavior->getUpdateMask();
         behavior->detectedUpdateMask = mask;
         activeUpdateMask |= mask;
     }
-    const auto firstUnstarted = pendingBehaviors.begin() + processed;
+    const auto firstUnstarted = pendingBehaviors.begin() + startedPendingCount;
     behaviors.insert(behaviors.end(), pendingBehaviors.begin(), firstUnstarted);
     pendingBehaviors.erase(pendingBehaviors.begin(), firstUnstarted);
-    resolvedPendingCount -= processed;
+    resolvedPendingCount -= startedPendingCount;
+    startedPendingCount = 0;
 }
 
 template <typename PhaseFn>

@@ -58,6 +58,8 @@ class Grid {
     explicit Grid(PhysicsManager* owner = nullptr);
     ~Grid() = default;
 
+    static void validateSceneColliders(const std::vector<Collider*>& colliders);
+
     const CellMap& getCells() const noexcept {
         return cells;
     }
@@ -159,6 +161,7 @@ class Grid {
     void flushDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds
+    static float initialCellSize(const std::vector<Collider*>& colliders, float currentSize);
     static float selectQuantizedCellSize(const std::vector<Collider*>& colliders);
     void rebuildGridForCellSize(float newCellSize);
     static bool rangeFitsCellCache(const GridCellRange& range) noexcept;

@@ -10,6 +10,7 @@
 #include "core/jsonvalidation.h"
 #include "core/objectregistry.h"
 #include "core/pathmanager.h"
+#include "physics/broadphase/grid.h"
 #include "platformator/behavior.h"
 #include "platformator/camera.h"
 #include "platformator/scriptcomponent.h"
@@ -158,9 +159,17 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
             }
         }
         bool camera = false;
+        std::vector<Collider*> colliders;
         for (auto* object : objects) {
-            camera |= object->getActive() && object->getComponent<Camera>();
+            object->resolveWorldPosition();
+            if (object->getActive()) {
+                camera |= object->getComponent<Camera>() != nullptr;
+                if (auto* collider = object->getComponent<Collider>()) {
+                    colliders.push_back(collider);
+                }
+            }
         }
+        Grid::validateSceneColliders(colliders);
         if (!camera) {
             if (nextFileId > static_cast<int64_t>(std::numeric_limits<int>::max()) - 1) {
                 throw std::overflow_error("No IDs available for fallback camera");

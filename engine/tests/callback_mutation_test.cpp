@@ -176,6 +176,35 @@ void startupFailures() {
     }
 }
 
+void retryAfterStartFailure() {
+    StartupCounts first, failed, later;
+    platformator::Runtime runtime(physicsOnly());
+    auto* script = runtime.createGameObject()
+                       ->addComponent<ScriptComponent>()
+                       ->getComponent<ScriptComponent>();
+    script->addBehavior(new StartupProbe(first));
+    auto* failing = script->addBehavior(new StartupProbe(failed, StartupProbe::Failure::Start));
+    script->addBehavior(new StartupProbe(later));
+    try {
+        runtime.simulateFrame(dt);
+    } catch (const std::runtime_error& error) {
+        require(std::string(error.what()) == "start failure", "Unexpected startup exception");
+    }
+    require(first.starts == 1 && failed.starts == 1 && later.starts == 0 && first.updates == 0,
+            "A failed batch stops before dispatch");
+    failing->failure = StartupProbe::Failure::None;
+    runtime.simulateFrame(dt);
+    require(first.starts == 1 && failed.starts == 2 && later.starts == 1,
+            "Retry resumes at the throwing behavior without replaying successful starts");
+    require(script->getPendingBehaviors().empty() && script->getBehaviors().size() == 3,
+            "The recovered batch transfers all behaviors exactly once");
+    for (const auto* counts : {&first, &failed, &later}) {
+        require(counts->resolutions == 1 && counts->fixed == 1 && counts->updates == 1 &&
+                    counts->late == 1,
+                "Retry preserves resolved references and enables ordinary dispatch");
+    }
+}
+
 struct ReferenceStartupProbe : test_support::Behavior {
     explicit ReferenceStartupProbe(int targetId) : target(targetId) {}
 
@@ -510,6 +539,7 @@ int main() {
         removeAndToggle();
         growAndDestroy();
         startupFailures();
+        retryAfterStartFailure();
         startupResolvesBeforeStarting();
         scriptStartupQueue();
         reactivationDuringStartupRestoresUpdateLists();

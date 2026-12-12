@@ -69,9 +69,9 @@ void PhysicsManager::refreshContactParticipation(ColliderPair* pair, bool live) 
     if (pair->hasDynamicResponse && !hasDynamicResponse) {
         for (const Collider* collider : {pair->getObjectA(), pair->getObjectB()}) {
             auto* body = collider->getAttachedRigidbody();
-            if (isActiveSolverBody(body) && body->getBodyType() == DYNAMIC &&
-                body->getIsSleeping()) {
-                body->wakeUp();
+            if (isActiveSolverBody(body) && body->getBodyType() == DYNAMIC) {
+                // A body about to sleep can still be below the speed threshold as it falls.
+                body->wakeUp()->setSleepTimer(0.0);
             }
         }
     }
@@ -121,20 +121,18 @@ void PhysicsManager::refreshSolverPairs(Collider* collider) {
 
 void PhysicsManager::refreshResponse(Collider* collider) {
     if (auto* pairs = grid.getTouchingPairs(collider)) {
-        const bool wakeNeighbors =
-            !collider->getIsTrigger() && isActiveSolverBody(collider->getAttachedRigidbody());
         for (ColliderPair* pair : *pairs) {
             if (auto* collision = pair->getCollision()) {
                 collision->updateSupportState(gravityVectorNormalized);
             }
             const bool live = isLiveContact(pair);
-            if (wakeNeighbors && live) {
-                const Collider* other =
-                    pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-                auto* body = other->getAttachedRigidbody();
-                if (!other->getIsTrigger() && isActiveSolverBody(body) &&
-                    body->getBodyType() == DYNAMIC && body->getIsSleeping()) {
-                    body->wakeUp();
+            if (live && pair->getCollision()->getResolutionType() == Collision::DYNAMIC) {
+                // Either endpoint can own the trigger that just became solid.
+                for (const Collider* endpoint : {pair->getObjectA(), pair->getObjectB()}) {
+                    auto* body = endpoint->getAttachedRigidbody();
+                    if (body->getIsSleeping()) {
+                        body->wakeUp();
+                    }
                 }
             }
             reconcilePairSupport(pair);

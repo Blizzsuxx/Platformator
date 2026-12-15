@@ -159,7 +159,7 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
                 }
             }
         }
-        Grid::validateSceneColliders(colliders);
+        gridCellSize = Grid::validateSceneColliders(colliders);
         if (!camera) {
             if (nextFileId > static_cast<int64_t>(std::numeric_limits<int>::max()) - 1) {
                 throw std::overflow_error("No IDs available for fallback camera");

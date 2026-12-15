@@ -50,4 +50,5 @@ class SceneBuildContext final : public platformator_detail::SubtreeBuilder {
     int64_t nextFileId = 0;
     size_t componentCount = 0;
     size_t animatorCount = 0;
+    float gridCellSize = 0.0f;
 };

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <unordered_set>
@@ -797,34 +798,74 @@ void gridSizingSampleBound() {
 #endif
 }
 
-void gridSizingRetriesAfterCooldown() {
+void gridSizingIsFixedPerScene() {
     platformator::Runtime runtime(physicsOnly());
+    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
     std::vector<BoxCollider*> colliders;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         for (int index = 0; index < 130; ++index) {
             auto* object = runtime.createGameObject()
-                               ->setPosition({100.f, 100.f})
-                               ->addComponent<BoxCollider>(25.f, 25.f);
+                               ->setPosition({25.f, 25.f})
+                               ->addComponent<BoxCollider>(8.f, 8.f);
             auto* collider = object->getComponent<BoxCollider>();
             collider->setCollisionMask(0);
             colliders.push_back(collider);
         }
     });
-    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGridCellSize() == 200.f,
-            "The dense grid begins with the same size after its density check");
+    require(physics->getGridCellSize() == 50.f, "The first batch determines the scene's cell size");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         for (auto* collider : colliders) {
             collider->setWidth(1.f);
             collider->setHeight(1.f);
         }
     });
-    require(physics->getGridCellSize() == 200.f, "An unchanged sizing check starts a cooldown");
-    for (int step = 0; step < 121 && physics->getGridCellSize() == 200.f; ++step) {
+    for (int step = 0; step < 128; ++step) {
         runtime.simulateFrameWithCustomCallback(
             dt, [&](double) { colliders.front()->setOffset({step % 2 ? 0.25f : 0.5f, 0.f}); });
     }
-    require(physics->getGridCellSize() == 12.5f, "A later flush must adapt to the new geometry");
+    require(physics->getGridCellSize() == 50.f,
+            "Dense geometry changes must keep the initial size");
+
+    const auto setActive = [&](bool active) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (auto* collider : colliders) {
+                collider->getGameObject()->setActive(active);
+            }
+        });
+    };
+    setActive(false);
+    require(physics->getGrid().getCells().empty(), "Deactivating all colliders empties the grid");
+    setActive(true);
+    require(physics->getGridCellSize() == 50.f, "Repopulating the same scene must keep its size");
+
+    const auto path = std::filesystem::absolute("grid-sizing.scene");
+    runtime.saveScene(path.string());
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work.gridSizingSampleVisits = 0;
+#endif
+    runtime.loadScene(path.string());
+    std::filesystem::remove(path);
+    require(physics->getGridCellSize() == 12.5f, "Reloading selects a size for the new geometry");
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    require(platformator_test::work.gridSizingSampleVisits == colliders.size(),
+            "Scene loading must reuse the size selected during validation");
+#endif
+    runtime.clearScene();
+    require(physics->getGridCellSize() == GRID_CELL_SIZE, "Clearing resets the default size");
+}
+
+void gridSizingFallsBackForDistantColliders() {
+    platformator::Runtime runtime(physicsOnly());
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (int i = 0; i < 32; ++i) {
+            runtime.createGameObject()
+                ->setPosition({i == 31 ? 1.0e11f : i * 100.f, 0.f})
+                ->addComponent<BoxCollider>(1.f, 1.f);
+        }
+    });
+    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    require(physics->getGridCellSize() == GRID_CELL_SIZE,
+            "Small cells that overflow a distant cell index must fall back to the default");
 }
 
 std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
@@ -1283,7 +1324,8 @@ int main() {
         movingUnsupportedNeighborKeepsIslandAwake();
         checkStationaryKinematicContact();
         gridSizingSampleBound();
-        gridSizingRetriesAfterCooldown();
+        gridSizingIsFixedPerScene();
+        gridSizingFallsBackForDistantColliders();
         checkColorReuseAcrossIslandChanges();
         require(staticFloorBecomesDynamic(1) == staticFloorBecomesDynamic(6),
                 "Converting a shared static floor to dynamic must preserve deterministic colored "

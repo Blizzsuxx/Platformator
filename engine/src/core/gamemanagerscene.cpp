@@ -139,6 +139,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, GridFlush mode) {
         nextFileId = 0;
         currentSceneFilePath.clear();
     } else {
+        physicsManager->grid.initializeCellSize(prepared->gridCellSize);
         gameObjects.swap(prepared->objects);
         idToObjectMap.swap(prepared->ids);
         nextFileId = prepared->nextFileId;

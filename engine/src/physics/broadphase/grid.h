@@ -3,10 +3,12 @@
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "core/constants.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/gridmaps.h"
 
@@ -59,14 +61,15 @@ class Grid {
     explicit Grid(PhysicsManager* owner = nullptr);
     ~Grid() = default;
 
-    static void validateSceneColliders(const std::vector<Collider*>& colliders);
+    [[nodiscard]] static float validateSceneColliders(const std::vector<Collider*>& colliders);
+    void initializeCellSize(float size) noexcept;
 
     const CellMap& getCells() const noexcept {
         return cells;
     }
 
     float getCellSize() const noexcept {
-        return cellSize;
+        return cellSize.value_or(GRID_CELL_SIZE);
     }
 
     bool containsCellPair(Collider* colliderA, Collider* colliderB) const;
@@ -149,7 +152,6 @@ class Grid {
     void runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCount);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCells();
-    void maybeResizeGrid();
     void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
     void queueNarrowPhasePairsSerial();
     void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
@@ -159,9 +161,7 @@ class Grid {
     void flushDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds
-    static float initialCellSize(const std::vector<Collider*>& colliders, float currentSize);
-    static float selectQuantizedCellSize(const std::vector<Collider*>& colliders);
-    void rebuildGridForCellSize(float newCellSize);
+    static float initialCellSize(const std::vector<Collider*>& colliders);
     static bool rangeFitsCellCache(const GridCellRange& range) noexcept;
     void expandActiveCellBounds(const GridCellRange& range) noexcept;
     void recomputeActiveCellBounds() noexcept;
@@ -221,8 +221,7 @@ class Grid {
     std::vector<Collider*> pendingRetiredColliders;
     FlushScratch scratch;
     PairDeltaCollector activePairDeltaCollector;
-    float cellSize;
-    uint32_t resizeCooldown = 0;
+    std::optional<float> cellSize;
     GridCellRange activeCellBounds{};
     // Only the serial path sets this flag. Cell workers write to their local sinks.
     bool pairDeltasPending = false;

@@ -9,7 +9,7 @@
 
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
 // ============================================================================
-// 8-Wide AVX2 Independent Island-Group Soft-Step Solver
+// Pack independent constraints from one color into AVX2 lanes
 // ============================================================================
 
 void PhysicsManager::packWideContactPoint(platformator_solver_simd::WideConstraint8& wide,
@@ -124,122 +124,5 @@ bool PhysicsManager::packWideContactLane(platformator_solver_simd::WideConstrain
         cold.relVel[1][lane] = 0.0f;
     }
     return false;
-}
-
-void PhysicsManager::solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
-                                                 const SoftStepParams& params,
-                                                 IslandSolverScratch& solverScratch) {
-    using namespace platformator_solver_simd;
-    const auto& persistentIslands = scratch->persistentIslands;
-    auto& buf = solverScratch.bodies;
-    auto& wideSteps = solverScratch.wideSteps;
-    auto& wideCold = solverScratch.wideCold;
-
-    size_t maxPossibleSteps = 0;
-    size_t laneBodyOffset[8] = {};
-    size_t totalLaneBodies = 0;
-    const PersistentIsland* laneIslands[8] = {};
-    ColliderPair* const* laneContacts[8] = {};
-    size_t laneContactSizes[8] = {};
-    size_t laneCursors[8] = {};
-    for (size_t lane = 0; lane < groupSize; ++lane) {
-        const PersistentIsland& island = persistentIslands[static_cast<size_t>(islandIds[lane])];
-        maxPossibleSteps = std::max(maxPossibleSteps, island.contacts.size());
-        laneBodyOffset[lane] = totalLaneBodies;
-        totalLaneBodies += island.bodies.size();
-        laneIslands[lane] = &island;
-        laneContacts[lane] = island.contacts.data();
-        laneContactSizes[lane] = island.contacts.size();
-    }
-    assert(maxPossibleSteps > 0);
-
-    buf.reset(totalLaneBodies, true);
-
-    wideSteps.resize(maxPossibleSteps);
-    wideCold.resize(maxPossibleSteps);
-
-    size_t stepCount = 0;
-    bool anyRestitution = false;
-    const float h = params.h;
-
-    // Step-major packing keeps WideConstraint8 (832 B) hot in L1D across all 8 lanes and fuses AVX2
-    // mass finalization.
-    while (stepCount < maxPossibleSteps) {
-        WideConstraint8& wide = wideSteps[stepCount];
-        WideConstraint8Cold& cold = wideCold[stepCount];
-        wide.resetMasks();
-        bool anyLaneActive = false;
-
-        for (size_t lane = 0; lane < 8; ++lane) {
-            if (lane >= groupSize) {
-                clearWideLane(wide, cold, lane);
-                continue;
-            }
-            const PersistentIsland& island = *laneIslands[lane];
-            ColliderPair* const* contacts = laneContacts[lane];
-            const size_t totalContacts = laneContactSizes[lane];
-            size_t& cursor = laneCursors[lane];
-
-            SolverContactPair contact;
-            bool found = false;
-
-            while (cursor < totalContacts) {
-                ColliderPair* pair = contacts[cursor++];
-                if (extractSolverContactPair(pair, contact)) {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) {
-                clearWideLane(wide, cold, lane);
-                continue;
-            }
-
-            anyLaneActive = true;
-            const size_t bodyBase = laneBodyOffset[lane];
-            const uint32_t idxA = mapSolverBody(island, buf, contact.refBody, bodyBase, true);
-            const uint32_t idxB = mapSolverBody(island, buf, contact.incBody, bodyBase, true);
-
-            const SolverPreStepJob job{contact.collision, contact.refBody, contact.incBody, idxA,
-                                       idxB};
-            anyRestitution |= packWideContactLane(wide, cold, lane, job, buf, params);
-        }
-
-        if (!anyLaneActive) {
-            break;
-        }
-        finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
-        ++stepCount;
-    }
-
-    if (stepCount == 0) {
-        return;
-    }
-
-    wideSteps.resize(stepCount);
-    wideCold.resize(stepCount);
-    SolverBodyState* bodyData = buf.states.data();
-    const size_t bodyCount = buf.states.size();
-
-    platformator_detail::runSoftSteps(
-        params, anyRestitution,
-        [&] { integrateSolverVelocities(bodyData, buf.forces.data(), 1, bodyCount, h); },
-        [&] { applyWarmStartWide8RangeAVX2(wideSteps.data(), 0, stepCount, bodyData); },
-        [&](auto useBias) {
-            solveWide8SoftRangeAVX2<decltype(useBias)::value>(wideSteps.data(), 0, stepCount,
-                                                              bodyData, params);
-        },
-        [&] { integrateSolverPositions(bodyData, 1, bodyCount, h); },
-        [&] {
-            applyRestitutionWide8RangeAVX2(wideSteps.data(), wideCold.data(), 0, stepCount,
-                                           bodyData, params);
-        });
-
-    for (size_t step = 0; step < stepCount; ++step) {
-        storeWideImpulses(wideSteps[step], wideCold[step]);
-    }
-
-    commitWritableBodies(buf.writable, buf.states);
 }
 #endif

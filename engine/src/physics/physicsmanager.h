@@ -1,8 +1,5 @@
 #pragma once
 
-#include <oneapi/tbb/task_group.h>
-
-#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -41,8 +38,8 @@ struct SolverBodyBuffers;
 struct WritableSolverBody;
 struct SolverConstraint;
 struct SolverPreStepJob;
-struct IslandSolverScratch;
-struct IslandColorGraph;
+struct SolverBatch;
+struct ConstraintGraph;
 struct PersistentIsland;
 struct PhysicsScratch;
 struct PhysicsRegistrationTest;
@@ -145,8 +142,8 @@ class PhysicsManager {
     using WritableSolverBody = platformator_detail::WritableSolverBody;
     using SolverConstraint = platformator_detail::SolverConstraint;
     using SolverPreStepJob = platformator_detail::SolverPreStepJob;
-    using IslandSolverScratch = platformator_detail::IslandSolverScratch;
-    using IslandColorGraph = platformator_detail::IslandColorGraph;
+    using SolverBatch = platformator_detail::SolverBatch;
+    using ConstraintGraph = platformator_detail::ConstraintGraph;
     using PersistentIsland = platformator_detail::PersistentIsland;
 
     // Slot 0 in every solver body array is a shared read-only zero-velocity body for
@@ -245,7 +242,7 @@ class PhysicsManager {
     bool needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
                                     bool noPendingBodyChanges) const noexcept;
     static Rigidbody* sleeperAgainstStationaryCollider(const ColliderPair& pair,
-                                                         uint8_t changedEndpoints);
+                                                       uint8_t changedEndpoints);
     void applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact, Rigidbody* sleeper);
     void emitNarrowPhaseDebugDraw() const;
 
@@ -301,11 +298,8 @@ class PhysicsManager {
     void splitDirtyIslands();
     void enqueueWakeBody(Rigidbody* body);
     void wakePersistentIslandEndpoints();
-    static void clearIslandColorGraph(PersistentIsland& island);
-    static void insertContactIntoColorGraph(IslandColorGraph& graph, ColliderPair* pair);
-    static void removeContactFromColorGraph(IslandColorGraph& graph, int32_t islandId,
-                                            ColliderPair* pair);
-    static void ensureIslandColorGraph(PersistentIsland& island);
+    void insertContactIntoGraph(ColliderPair* pair);
+    void removeContactFromGraph(ColliderPair* pair);
 
     // ------------------------------------------------------------------------
     // Sleeping Evaluation
@@ -317,51 +311,18 @@ class PhysicsManager {
     static bool hasWakeMotion(const Rigidbody* body) noexcept;
 
     // ------------------------------------------------------------------------
-    // Soft-Contact Solver (Scalar, 8-Wide Island Group, & Graph-Colored)
+    // Graph-Colored Soft-Contact Solver
     // ------------------------------------------------------------------------
     SoftStepParams makeSoftStepParams(double timeDelta) const noexcept;
     void commitWritableBodies(const std::vector<WritableSolverBody>& writable,
-                              const std::vector<SolverBodyState>& states,
-                              const uint8_t* touchedMask = nullptr) noexcept;
+                              const std::vector<SolverBodyState>& states) noexcept;
     static void integrateSolverVelocities(SolverBodyState* states, const SolverBodyForce* forces,
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState* states, size_t begin, size_t end,
                                          float h) noexcept;
-    uint32_t mapSolverBody(const PersistentIsland& island,
-                           platformator_detail::SolverBodyBuffers& buffers, Rigidbody* body,
-                           size_t bodyOffset, bool withPrep, bool allowKinematic = true);
-    static void markSolverBodyTouched(uint8_t* touchedData, uint32_t slot) noexcept;
-    static uint32_t lookupAwakeDynamicBodySlot(const Rigidbody* rb, const PersistentIsland& island,
-                                               const uint32_t* islandLocalIndices) noexcept;
-    void emitColoredWideOrTailBatch(
-        const SolverPreStepJob* batch, size_t count, const SoftStepParams& params,
-        std::vector<platformator_solver_simd::WideConstraint8>& wideOut,
-        std::vector<platformator_solver_simd::WideConstraint8Cold>& coldOut,
-        std::vector<SolverConstraint>& tailOut, size_t& wideCount, bool& localRestitution);
-    void packColoredWideBucket(const PersistentIsland& island, uint8_t color,
-                               const SoftStepParams& params,
-                               std::atomic<uint32_t>& restitutionColorMask, uint8_t* touchedData);
-    void storeColoredWideBucket(uint8_t color);
-    template <typename Fn>
-    static void runColoredActiveBuckets(const uint8_t* activeColors, size_t activeColorCount,
-                                        bool allowParallel, tbb::task_group_context& context,
-                                        Fn&& fn);
-    template <typename WideRangeFn, typename ScalarFn>
-    void runColoredWidePass(const uint8_t* activeColors, size_t activeColorCount,
-                            uint32_t colorFilterMask, bool allowParallel,
-                            tbb::task_group_context& context, WideRangeFn&& wideRangeFn,
-                            ScalarFn&& scalarFn);
-    template <typename ScalarFn>
-    void runColoredScalarPass(const size_t* colorBegin, const size_t* colorEnd, bool allowParallel,
-                              tbb::task_group_context& context, ScalarFn&& fn);
-    void integrateColoredVelocities(float h, bool allowParallel, tbb::task_group_context& context);
-    void integrateColoredPositions(float h, bool allowParallel, tbb::task_group_context& context);
-    void solveColoredIslandWideAVX2(const PersistentIsland& island, const SoftStepParams& params,
-                                    bool allowParallel);
-    void solveColoredIslandScalar(const PersistentIsland& island, const SoftStepParams& params,
-                                  bool allowParallel, bool hasMovingKinematic);
-    void solveColoredIsland(PersistentIsland& island, const SoftStepParams& params,
-                            bool allowParallel);
+    uint32_t mapSolverBody(Rigidbody* body, bool withPrep);
+    void prepareSolverBatch(SolverBatch& batch, const SoftStepParams& params, bool useWide);
+    void solveConstraintIterations(const SoftStepParams& params);
 
     static void packWideContactPoint(platformator_solver_simd::WideConstraint8& wide, size_t lane,
                                      size_t pointIndex, const ClipPointWithData& cp, uint32_t idxA,
@@ -386,16 +347,6 @@ class PhysicsManager {
     static void applyRestitutionSoft(const SolverConstraint& constraint, SolverBodyState& bodyA,
                                      SolverBodyState& bodyB, const SoftStepParams& params) noexcept;
     static void storeConstraintImpulses(const SolverConstraint& constraint) noexcept;
-    void solvePersistentIsland(const PersistentIsland& island, const SoftStepParams& params,
-                               IslandSolverScratch& scratch);
-    void solvePersistentIslandGroup8(const int32_t* islandIds, size_t groupSize,
-                                     const SoftStepParams& params, IslandSolverScratch& scratch);
-    void buildIslandWorkUnits();
-    void executeIslandWorkUnits(size_t beginUnit, size_t endUnit, const SoftStepParams& params,
-                                IslandSolverScratch& scratch);
-    void solveConstraintIterations(const SoftStepParams& params);
-    void solveConstraintsSerial(const SoftStepParams& params);
-    void solveIslands(const SoftStepParams& params, size_t totalContacts);
     bool resolveKinematicPairs();
     void resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
                                    Rigidbody* incBody);

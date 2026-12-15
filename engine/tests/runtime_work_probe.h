@@ -35,9 +35,9 @@ struct WorkCounters {
     size_t contactTransitionChecks = 0;
     size_t contactEventRecords = 0;
     size_t solverRefreshPairs = 0;
-    size_t solverIslandJobs = 0;
-    size_t solverLargestIslandJob = 0;
-    size_t solverOrderedBatchDispatches = 0;
+    size_t solverConstraints = 0;
+    size_t solverOverflowContacts = 0;
+    size_t solverGraphDispatches = 0;
     size_t forceBodies = 0;
     size_t movingBodies = 0;
     size_t sleepBodies = 0;
@@ -53,8 +53,7 @@ struct WorkCounters {
     size_t spriteOrderOwnedEntryCapacity = 0;
     size_t spriteOrderOwnedBytes = 0;
     size_t raycastCandidateVisits = 0;
-    size_t solverColoredWideDispatches = 0;
-    size_t solverColoredEligibilityContactVisits = 0;
+    size_t solverWideBlocks = 0;
     size_t solverDeltaSlotsInitialized = 0;
     size_t gridSizingSampleVisits = 0;
 };

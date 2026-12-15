@@ -596,14 +596,13 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
         physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
         "The cap connects all four-body columns and the platform contributes only when touching");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    platformator_test::work.solverOrderedBatchDispatches = 0;
-    platformator_test::work.solverColoredWideDispatches = 0;
-    platformator_test::work.solverColoredEligibilityContactVisits = 0;
+    platformator_test::work.solverGraphDispatches = 0;
+    platformator_test::work.solverWideBlocks = 0;
 #endif
     std::vector<SolverResult> results;
     for (int step = 0; step < 2; ++step) {
         if (solverOnly) {
-            // Cancel only around the solver to exercise the ordered-batch context in isolation.
+            // Cancel only around the solver to exercise the global solver context in isolation.
             tbb::task_group caller;
             require(caller.run_and_wait([&] {
                 caller.cancel();
@@ -616,25 +615,11 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
         results.push_back(captureSolverResult(physics, bodies));
     }
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1) {
-        require(platformator_test::work.solverOrderedBatchDispatches == 2,
-                "Both steps exercise ordered batches");
-    }
-    if (platformator_solver_simd::cpuSupportsAVX2()) {
-        require(platformator_test::work.solverColoredWideDispatches ==
-                    (platform == ColumnPlatform::Touching ? 0 : 2),
-                "A moving kinematic disables the wide solver only in its own contact island");
-        const size_t visits = platformator_test::work.solverColoredEligibilityContactVisits;
-        require(platform == ColumnPlatform::None ? visits == 0
-                                                 : visits > 0 && visits <= 2 * (columns * 5 + 1),
-                "Kinematic eligibility scans only the island contacts when needed");
-        if (workers == 1 && !solverOnly) {
-            std::cout << "Colored pile platform=" << static_cast<int>(platform)
-                      << " eligibility visits=" << visits
-                      << " wide dispatches=" << platformator_test::work.solverColoredWideDispatches
-                      << '\n';
-        }
-    }
+    require(platformator_test::work.solverGraphDispatches == 2,
+            "Both steps dispatch the global graph exactly once");
+    require((platformator_test::work.solverWideBlocks > 0) ==
+                platformator_solver_simd::cpuSupportsAVX2(),
+            "A moving platform must leave independent SIMD batches eligible");
 #endif
     return results;
 }
@@ -671,11 +656,11 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot) {
 #endif
 }
 
-void checkDetachedIslandBodyIntegration(size_t workers, bool colored) {
+void checkDetachedIslandBodyIntegration(size_t workers, bool singleChain) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
-    const int chainLength = colored ? 262 : 33;
-    const int chainCount = colored ? 1 : 9;
+    const int chainLength = singleChain ? 262 : 33;
+    const int chainCount = singleChain ? 1 : 9;
     GameObject* detached = nullptr;
     GameObject* extraContact = nullptr;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
@@ -870,15 +855,16 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
         require(physics.getActiveContactCount() == 256,
                 "Expected islands with 1, 128, and 127 constraints");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-        platformator_test::work.solverIslandJobs = 0;
-        platformator_test::work.solverLargestIslandJob = 0;
+        platformator_test::work.solverConstraints = 0;
+        platformator_test::work.solverOverflowContacts = 0;
+        platformator_test::work.solverGraphDispatches = 0;
 #endif
         runtime.simulateFrame(dt);
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-        if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1)
-            require(platformator_test::work.solverIslandJobs == 3 &&
-                        platformator_test::work.solverLargestIslandJob == 128,
-                    "The two expensive islands go into separate jobs");
+        require(platformator_test::work.solverGraphDispatches == 1 &&
+                    platformator_test::work.solverConstraints == 256 &&
+                    platformator_test::work.solverOverflowContacts == 223,
+                "Disconnected islands share a graph and each dynamic rail gets 16 parallel colors");
 #endif
         results.push_back(captureSolverResult(physics, bodies));
     };
@@ -912,8 +898,7 @@ SolverResult solveIslandsWithTailOutlier(size_t workers) {
                                  ->setVelocity({0.f, 15.f}));
         }
         bodies.push_back(addSolverBox(runtime, origin + contacts * 10.f, 9.5f,
-                                      contacts * 20.f + 20.f,
-                                      contacts == 1 ? STATIC : DYNAMIC));
+                                      contacts * 20.f + 20.f, contacts == 1 ? STATIC : DYNAMIC));
         origin += 3000.f;
     }
 
@@ -922,22 +907,62 @@ SolverResult solveIslandsWithTailOutlier(size_t workers) {
     require(physics.getActiveContactCount() == 257,
             "Fixture must contain the one-contact island, seven small islands and the outlier");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    platformator_test::work.solverIslandJobs = 0;
-    platformator_test::work.solverLargestIslandJob = 0;
+    platformator_test::work.solverConstraints = 0;
+    platformator_test::work.solverOverflowContacts = 0;
+    platformator_test::work.solverGraphDispatches = 0;
 #endif
     runtime.simulateFrame(dt);
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    if (workers > 1 && tbb::this_task_arena::max_concurrency() > 1 &&
-        platformator_solver_simd::cpuSupportsAVX2()) {
-        require(platformator_test::work.solverIslandJobs == 3 &&
-                    platformator_test::work.solverLargestIslandJob == 140,
-                "The seven-island prefix must form a single unit beside the two scalar islands");
-    }
+    require(platformator_test::work.solverGraphDispatches == 1 &&
+                platformator_test::work.solverConstraints == 257 &&
+                platformator_test::work.solverOverflowContacts == 128,
+            "Disconnected islands share a graph and each dynamic rail gets 16 parallel colors");
 #endif
     return captureSolverResult(physics, bodies);
 }
 
-SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers) {
+void checkColorReuseAcrossIslandChanges() {
+    platformator::Runtime runtime(physicsOnly());
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    // Each rail uses all 16 colors for its own contacts before the rails meet.
+    std::array<Rigidbody*, 2> rails;
+    std::array<Rigidbody*, 2> ends;
+    for (int side = 0; side < 2; ++side) {
+        const float x = side * 321.f;
+        rails[side] = addSolverBox(runtime, x, 0, 320, DYNAMIC);
+        for (int i = 0; i < 16; ++i) {
+            ends[side] = addSolverBox(runtime, x - 150.f + 20.f * i, -9.5f, 10, DYNAMIC);
+        }
+    }
+    const auto check = [&](float x, size_t contacts, size_t overflow) {
+        rails[1]->getGameObject()->setPosition({x, 0});
+        physics.checkForCollisions();
+        require(physics.getActiveContactCount() == contacts,
+                "Rail contact count changed unexpectedly");
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        platformator_test::work.solverConstraints = 0;
+        platformator_test::work.solverOverflowContacts = 0;
+#endif
+        // Solve without advancing positions so only explicit edits change connectivity.
+        physics.solveDynamics(dt);
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        require(platformator_test::work.solverConstraints == contacts &&
+                    platformator_test::work.solverOverflowContacts == overflow,
+                "Merging and splitting must preserve color reservations and release removed ones");
+#else
+        (void)overflow;
+#endif
+    };
+    check(321.f, 32, 0);
+    check(319.5f, 33, 1);
+    check(321.f, 32, 0);
+    for (auto* body : ends) {
+        body->getGameObject()->destroy();
+    }
+    check(319.5f, 31, 0);
+}
+
+SolverResult staticFloorBecomesDynamic(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     constexpr int count = 144;
@@ -950,7 +975,7 @@ SolverResult staticFloorBecomesDynamicInColoredIsland(size_t workers) {
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     physics.checkForCollisions();
     require(physics.getActiveContactCount() == count,
-            "Fixture establishes a colored island on the static floor");
+            "Fixture establishes independent contacts on the static floor");
     runtime.simulateFrame(dt);
 
     // Converting the shared static floor to DYNAMIC must re-color all existing contacts against it.
@@ -1247,20 +1272,20 @@ int main() {
             "A distant moving platform must leave the pile trajectory unchanged");
         require(solveConnectedColumns(1, false, false, ColumnPlatform::Touching) ==
                     solveConnectedColumns(6, false, false, ColumnPlatform::Touching),
-                "The moving-platform fallback must remain deterministic");
-        require(
-            solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
-            "Dense and sparse job setup preserve serial outputs across registered slot changes");
+                "Solving with a moving platform must remain deterministic");
+        require(solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
+                "Dense and sparse body registration preserve serial outputs across registered slot "
+                "changes");
         require(solveIslandsWithTailOutlier(1) == solveIslandsWithTailOutlier(6),
-                "The mixed-island schedule must preserve deterministic motion and impulses");
+                "The mixed-island graph must preserve deterministic motion and impulses");
         checkSolverDeltasAfterContactLoss(false);
         checkSolverDeltasAfterContactLoss(true);
         movingUnsupportedNeighborKeepsIslandAwake();
         checkStationaryKinematicContact();
         gridSizingSampleBound();
         gridSizingRetriesAfterCooldown();
-        require(staticFloorBecomesDynamicInColoredIsland(1) ==
-                    staticFloorBecomesDynamicInColoredIsland(6),
+        checkColorReuseAcrossIslandChanges();
+        require(staticFloorBecomesDynamic(1) == staticFloorBecomesDynamic(6),
                 "Converting a shared static floor to dynamic must preserve deterministic colored "
                 "solving");
         midStepLifecycleAndSleepRegressions();

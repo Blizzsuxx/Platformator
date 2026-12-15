@@ -95,7 +95,7 @@ class ColliderPair {
         solverIslandContactIndex = INVALID_INDEX;
         cachedRbA = nullptr;
         cachedRbB = nullptr;
-        clearColorState();
+        assert(solverColor == UNCOLORED);
     }
 
     // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver

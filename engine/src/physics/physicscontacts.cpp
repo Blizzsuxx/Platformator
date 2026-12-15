@@ -1,7 +1,10 @@
+#include <bit>
 #include <cassert>
 
 #include "benchmark/workprobe.h"
+#include "core/membership.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicssolvertypes.h"
 
 PhysicsManager::ContactResponse PhysicsManager::classifyContact(const ColliderPair* pair) {
     const auto* collision = pair->getCollision();
@@ -143,4 +146,57 @@ void PhysicsManager::removePair(ColliderPair* pair) {
     reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_B,
                              pair->getObjectB()->getAttachedRigidbody(), false);
     refreshContactParticipation(pair, {});
+}
+
+// Each dynamic body can be written by at most one constraint per parallel color.
+// The overflow bucket is solved sequentially and never reserves a bit.
+void PhysicsManager::insertContactIntoGraph(ColliderPair* pair) {
+    assert(pair->solverColor == ColliderPair::UNCOLORED);
+    auto& graph = scratch->graph;
+    auto* rbA = pair->cachedRbA;
+    auto* rbB = pair->cachedRbB;
+    const bool dynA = rbA->getBodyType() == BodyType::DYNAMIC;
+    const bool dynB = rbB->getBodyType() == BodyType::DYNAMIC;
+    const uint32_t usedMask =
+        (dynA ? rbA->solverColorMask : 0u) | (dynB ? rbB->solverColorMask : 0u);
+    static_assert(ConstraintGraph::MAX_PARALLEL_COLORS <= 16, "solverColorMask uses uint16_t");
+    constexpr uint32_t allColorsMask = (1u << ConstraintGraph::MAX_PARALLEL_COLORS) - 1u;
+    const uint32_t freeMask = (~usedMask) & allColorsMask;
+    uint8_t color = ConstraintGraph::OVERFLOW_COLOR;
+    if (freeMask != 0u) {
+        color = static_cast<uint8_t>(std::countr_zero(freeMask));
+        const uint16_t bit = static_cast<uint16_t>(1u << color);
+        if (dynA) {
+            rbA->solverColorMask |= bit;
+        }
+        if (dynB) {
+            rbB->solverColorMask |= bit;
+        }
+    }
+    auto& bucket = graph.buckets[color];
+    pair->solverColor = color;
+    pair->solverColorSlot = static_cast<uint32_t>(bucket.size());
+    pair->solverColoredMask = (dynA ? 1u : 0u) | (dynB ? 2u : 0u);
+    bucket.push_back(pair);
+    ++graph.contactCount;
+}
+
+void PhysicsManager::removeContactFromGraph(ColliderPair* pair) {
+    auto& graph = scratch->graph;
+    const uint8_t color = pair->solverColor;
+    assert(color != ColliderPair::UNCOLORED && graph.contactCount > 0);
+    --graph.contactCount;
+    const uint8_t coloredMask = pair->solverColoredMask;
+    membership(graph.buckets[color], pair, &ColliderPair::solverColorSlot, false);
+    pair->clearColorState();
+    if (color < ConstraintGraph::MAX_PARALLEL_COLORS) {
+        const uint16_t clearMask = static_cast<uint16_t>(~(1u << color));
+        // A replacement body may already be attached. Release the original reservations.
+        if ((coloredMask & 1u) != 0) {
+            pair->cachedRbA->solverColorMask &= clearMask;
+        }
+        if ((coloredMask & 2u) != 0) {
+            pair->cachedRbB->solverColorMask &= clearMask;
+        }
+    }
 }

@@ -123,15 +123,6 @@ struct alignas(32) WideConstraint8 {
     uint8_t restitutionMask = 0;
     uint8_t readMaskA = 0;
     uint8_t readMaskB = 0;
-
-    void resetMasks() noexcept {
-        twoPointMask = 0;
-        writeMaskA = 0;
-        writeMaskB = 0;
-        restitutionMask = 0;
-        readMaskA = 0;
-        readMaskB = 0;
-    }
 };
 
 static_assert(sizeof(WideConstraint8) == 832,
@@ -146,24 +137,6 @@ struct alignas(32) WideConstraint8Cold {
                                             nullptr, nullptr, nullptr, nullptr};
     uint8_t pointCount[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 };
-
-inline void clearWideLane(WideConstraint8& out, WideConstraint8Cold& cold, size_t lane) noexcept {
-    out.bodyIndexA[lane] = 0;
-    out.bodyIndexB[lane] = 0;
-    out.normalX[lane] = 0.0f;
-    out.normalY[lane] = 0.0f;
-    out.points[0].clearLane(lane);
-    out.points[1].clearLane(lane);
-    out.friction[lane] = 0.0f;
-    out.invIA[lane] = 0.0f;
-    out.invIB[lane] = 0.0f;
-
-    cold.contactPoints[lane] = nullptr;
-    cold.pointCount[lane] = 0;
-    cold.relVel[0][lane] = 0.0f;
-    cold.relVel[1][lane] = 0.0f;
-    cold.restitution[lane] = 0.0f;
-}
 
 inline void storeWideImpulses(const WideConstraint8& wide,
                               const WideConstraint8Cold& cold) noexcept {

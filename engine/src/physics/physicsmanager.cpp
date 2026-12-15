@@ -139,7 +139,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
 
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
     bool checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
-    const bool hasSolverDeltas = !activeIslandIds.empty();
+    const bool hasSolverDeltas = scratch->graph.contactCount != 0;
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
         const auto moveBody = [&](Rigidbody* body, bool isDynamic) {

@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <utility>
 #include <vector>
 
@@ -68,12 +67,6 @@ struct WritableSolverBody {
     Rigidbody* body = nullptr;
 };
 
-struct IslandWorkUnit {
-    uint32_t begin = 0;
-    uint8_t count = 0;
-    uint32_t contactWeight = 0;
-};
-
 struct SolverConstraint {
     ClipPointsWithData* contactPoints = nullptr;
     uint32_t bodyIndexA = 0;
@@ -133,14 +126,13 @@ inline BodyPrepCache makeBodyPrepCache(const Rigidbody* rb) noexcept {
     return BodyPrepCache{pos.x(), pos.y(), rb->getFriction(), rb->getRestitution()};
 }
 
-// Reusable body-slot buffers shared by scalar, 8-wide island-group, and graph-colored solvers.
+// Active list indices map to compact solver slots only for participating bodies.
 struct SolverBodyBuffers {
     std::vector<SolverBodyState> states;
     std::vector<SolverBodyForce> forces;
     std::vector<BodyPrepCache> prep;
     std::vector<WritableSolverBody> writable;
     std::vector<uint32_t> localIndices;
-    std::vector<std::pair<Rigidbody*, uint32_t>> kinematics;
 
     void reset(size_t bodyCount, bool withPrep) {
         states.clear();
@@ -149,7 +141,6 @@ struct SolverBodyBuffers {
             prep.clear();
         }
         writable.clear();
-        kinematics.clear();
 
         states.reserve(bodyCount + 1);
         forces.reserve(bodyCount + 1);
@@ -180,19 +171,13 @@ struct SolverBodyBuffers {
         return index;
     }
 
-    uint32_t findOrAddKinematic(Rigidbody* rb, bool withPrep) {
-        for (const auto& [kinBody, kinSlot] : kinematics) {
-            if (kinBody == rb) {
-                return kinSlot;
-            }
-        }
+    uint32_t appendKinematic(Rigidbody* rb, bool withPrep) {
         const uint32_t localIdx = static_cast<uint32_t>(states.size());
         states.push_back(makeKinematicBodyState(rb));
         forces.push_back(SolverBodyForce{});
         if (withPrep) {
             prep.push_back(makeBodyPrepCache(rb));
         }
-        kinematics.emplace_back(rb, localIdx);
         return localIdx;
     }
 
@@ -202,30 +187,23 @@ struct SolverBodyBuffers {
         prep.clear();
         writable.clear();
         localIndices.clear();
-        kinematics.clear();
     }
 };
 
-struct IslandSolverScratch {
-    std::vector<SolverConstraint> constraints;
-    SolverBodyBuffers bodies;
-    std::vector<platformator_solver_simd::WideConstraint8> wideSteps;
-    std::vector<platformator_solver_simd::WideConstraint8Cold> wideCold;
-
-    void clear() noexcept {
-        constraints.clear();
-        bodies.clear();
-        wideSteps.clear();
-        wideCold.clear();
-    }
-};
-
-struct IslandColorGraph {
+struct ConstraintGraph {
     static constexpr uint8_t MAX_PARALLEL_COLORS = 16;
-    static constexpr uint8_t OVERFLOW_COLOR = 16;
-    static constexpr uint8_t TOTAL_BUCKETS = 17;
+    static constexpr uint8_t OVERFLOW_COLOR = MAX_PARALLEL_COLORS;
+    static constexpr uint8_t TOTAL_BUCKETS = MAX_PARALLEL_COLORS + 1;
 
     std::array<std::vector<ColliderPair*>, TOTAL_BUCKETS> buckets;
+    size_t contactCount = 0;
+
+    void clear() noexcept {
+        for (auto& bucket : buckets) {
+            bucket.clear();
+        }
+        contactCount = 0;
+    }
 };
 
 struct PersistentIsland {
@@ -233,7 +211,6 @@ struct PersistentIsland {
     size_t activeListIndex = SIZE_MAX;
     std::vector<Rigidbody*> bodies;
     std::vector<ColliderPair*> contacts;
-    std::unique_ptr<IslandColorGraph> colorGraph;
     uint64_t splitCooldownUntilStep = 0;
     bool maySplit = false;
     bool splitQueued = false;
@@ -245,7 +222,6 @@ struct IslandSplitScratch {
     std::vector<int32_t> componentOfBody;
     std::vector<ColliderPair*> remainingContacts;
     std::vector<Rigidbody*> oldBodies;
-    std::vector<size_t> componentContactCounts;
     std::vector<int32_t> contactComponents;
     std::vector<int32_t> componentIslandIds;
 
@@ -254,54 +230,24 @@ struct IslandSplitScratch {
         componentOfBody.clear();
         remainingContacts.clear();
         oldBodies.clear();
-        componentContactCounts.clear();
         contactComponents.clear();
         componentIslandIds.clear();
     }
 };
 
-struct ColoredSolverScratch {
-    std::vector<SolverPreStepJob> preStepJobs;
-    std::vector<SolverConstraint> constraints;
-    SolverBodyBuffers bodies;
-    std::array<std::vector<platformator_solver_simd::WideConstraint8>,
-               IslandColorGraph::MAX_PARALLEL_COLORS>
-        colorWideBlocks;
-    std::array<std::vector<platformator_solver_simd::WideConstraint8Cold>,
-               IslandColorGraph::MAX_PARALLEL_COLORS>
-        colorWideColdBlocks;
-    std::array<std::vector<SolverConstraint>, IslandColorGraph::MAX_PARALLEL_COLORS>
-        colorTailConstraints;
-    std::vector<SolverConstraint> overflowConstraints;
-    std::vector<uint8_t> bodyTouched;
+struct SolverBatch {
+    std::vector<SolverPreStepJob> jobs;
+    std::vector<SolverConstraint> scalar;
+    std::vector<platformator_solver_simd::WideConstraint8> wide;
+    std::vector<platformator_solver_simd::WideConstraint8Cold> cold;
+    bool restitution = false;
 
     void clear() noexcept {
-        preStepJobs.clear();
-        constraints.clear();
-        bodies.clear();
-        for (auto& blocks : colorWideBlocks) {
-            blocks.clear();
-        }
-        for (auto& coldBlocks : colorWideColdBlocks) {
-            coldBlocks.clear();
-        }
-        for (auto& tails : colorTailConstraints) {
-            tails.clear();
-        }
-        overflowConstraints.clear();
-        bodyTouched.clear();
-    }
-};
-
-struct IslandScheduleScratch {
-    std::vector<int32_t> bucketedIslandIds;
-    std::vector<IslandWorkUnit> islandWorkUnits;
-    std::vector<size_t> jobEnds;
-
-    void clear() noexcept {
-        bucketedIslandIds.clear();
-        islandWorkUnits.clear();
-        jobEnds.clear();
+        jobs.clear();
+        scalar.clear();
+        wide.clear();
+        cold.clear();
+        restitution = false;
     }
 };
 
@@ -341,13 +287,12 @@ struct EventSortKey {
 struct PhysicsScratch {
     std::vector<PersistentIsland> persistentIslands;
     IslandSplitScratch split;
-    ColoredSolverScratch colored;
-    IslandScheduleScratch schedule;
+    ConstraintGraph graph;
+    SolverBodyBuffers solverBodies;
+    std::array<SolverBatch, ConstraintGraph::TOTAL_BUCKETS> batches;
     NarrowPhaseScratch narrow;
     MoveCommitScratch move;
     std::vector<SolverBodyDelta> solverBodyDeltas;
-    IslandSolverScratch serialSolver;
-    tbb::enumerable_thread_specific<IslandSolverScratch> parallelSolver;
     tbb::enumerable_thread_specific<std::vector<Rigidbody*>> parallelSleep;
     std::vector<Rigidbody*> bodiesToSleep;
     std::vector<Rigidbody*> wakeQueue;
@@ -356,15 +301,14 @@ struct PhysicsScratch {
     void clear() noexcept {
         persistentIslands.clear();
         split.clear();
-        colored.clear();
-        schedule.clear();
+        graph.clear();
+        solverBodies.clear();
+        for (auto& batch : batches) {
+            batch.clear();
+        }
         narrow.clear();
         move.clear();
         solverBodyDeltas.clear();
-        serialSolver.clear();
-        for (auto& local : parallelSolver) {
-            local.clear();
-        }
         for (auto& local : parallelSleep) {
             local.clear();
         }

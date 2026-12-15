@@ -50,17 +50,12 @@ PhysicsManager::~PhysicsManager() = default;
 // ============================================================================
 
 uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody* body, bool isDynamic, double timeDelta,
-                                                 bool hasSolverDeltas,
                                                  Collider*& outFastCollider) const {
     outFastCollider = nullptr;
     uint8_t changes = 0;
     if (isDynamic) {
-        const auto& solverBodyDeltas = scratch->solverBodyDeltas;
-        const uint32_t awakeIndex = body->activeBodyIndex;
-        if (hasSolverDeltas && awakeIndex < solverBodyDeltas.size() &&
-            solverBodyDeltas[awakeIndex].step == solverStep) {
-            const SolverBodyDelta& delta = solverBodyDeltas[awakeIndex];
-            changes = body->integrateDelta(delta.dx, delta.dy, delta.dAngle);
+        if (const auto* state = scratch->solverBodies.stateFor(body->activeBodyIndex)) {
+            changes = body->integrateDelta(state->dpX, state->dpY, state->dAngle);
         } else {
             body->integrateForces(timeDelta, gravityVector);
             changes = body->integrateLocal(timeDelta);
@@ -139,13 +134,12 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
 
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
     bool checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
-    const bool hasSolverDeltas = scratch->graph.contactCount != 0;
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
         const auto moveBody = [&](Rigidbody* body, bool isDynamic) {
             Collider* fastCollider = nullptr;
             const uint8_t flags =
-                integrateAndClassifyBody(body, isDynamic, timeDelta, hasSolverDeltas, fastCollider);
+                integrateAndClassifyBody(body, isDynamic, timeDelta, fastCollider);
             finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
         };
         for (auto* body : awakeDynamicBodies) {
@@ -167,8 +161,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
                 const bool isDynamic = i < awakeCount;
                 auto* body =
                     isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-                moveScratch.bodyChanges[i] = integrateAndClassifyBody(
-                    body, isDynamic, timeDelta, hasSolverDeltas, moveScratch.fastColliders[i]);
+                moveScratch.bodyChanges[i] = integrateAndClassifyBody(body, isDynamic, timeDelta,
+                                                                      moveScratch.fastColliders[i]);
             }
         });
 
@@ -341,7 +335,6 @@ void PhysicsManager::clearAll() {
     kinematicSolverPairs.clear();
 
     scratch->clear();
-    solverStep = 0;
 }
 
 // ============================================================================

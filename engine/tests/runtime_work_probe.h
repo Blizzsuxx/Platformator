@@ -54,7 +54,7 @@ struct WorkCounters {
     size_t spriteOrderOwnedBytes = 0;
     size_t raycastCandidateVisits = 0;
     size_t solverWideBlocks = 0;
-    size_t solverDeltaSlotsInitialized = 0;
+    size_t solverBodySlotsInitialized = 0;
     size_t gridSizingSampleVisits = 0;
 };
 

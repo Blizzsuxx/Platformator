@@ -57,19 +57,6 @@ uint32_t PhysicsManager::mapSolverBody(Rigidbody* body, bool withPrep) {
     return slot;
 }
 
-void PhysicsManager::commitWritableBodies(const std::vector<WritableSolverBody>& writable,
-                                          const std::vector<SolverBodyState>& states) noexcept {
-    auto& solverBodyDeltas = scratch->solverBodyDeltas;
-    for (const WritableSolverBody& entry : writable) {
-        const SolverBodyState& state = states[entry.localIndex];
-        entry.body->velocity = Eigen::Vector2f(state.vx, state.vy);
-        entry.body->angularVelocity = state.w;
-        assert(entry.body->isInAwakeDynamicList());
-        solverBodyDeltas[entry.body->activeBodyIndex] =
-            SolverBodyDelta{state.dpX, state.dpY, state.dAngle, solverStep};
-    }
-}
-
 void PhysicsManager::integrateSolverVelocities(SolverBodyState* states,
                                                const SolverBodyForce* forces, size_t begin,
                                                size_t end, float h) noexcept {
@@ -118,21 +105,10 @@ void PhysicsManager::solveDynamics(double timeDelta) {
     reconcileChangedBodies();
 
     PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());
-    auto& solverBodyDeltas = scratch->solverBodyDeltas;
-    // Only deltas written during this solve may be committed by the movement pass.
-    // Contact loss and reused registration slots both fall back to fresh integration.
-    if (++solverStep == 0) {
-        for (auto& delta : solverBodyDeltas) {
-            delta.step = 0;
-        }
-        ++solverStep;
-    }
-    if (scratch->graph.contactCount != 0) {
-        if (solverBodyDeltas.size() < awakeDynamicBodies.size()) {
-            PLATFORMATOR_WORK_ADD(solverDeltaSlotsInitialized,
-                                  awakeDynamicBodies.size() - solverBodyDeltas.size());
-            solverBodyDeltas.resize(awakeDynamicBodies.size());
-        }
+    if (scratch->graph.contactCount == 0) {
+        // A contact-free step must not reuse the preceding solve's active body slots.
+        scratch->solverBodies.localIndices.clear();
+    } else {
         solveConstraintIterations(makeSoftStepParams(timeDelta));
     }
 }

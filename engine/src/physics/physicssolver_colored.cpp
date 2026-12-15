@@ -71,6 +71,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     const bool allowParallel = graph.contactCount >= 256 && hasParallelPhysicsWorkers();
     const bool useWide = graph.contactCount >= 4 && cpuSupportsAVX2();
     buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), useWide);
+    PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
 
     // Map only endpoints with a usable contact. Other awake bodies keep the free integration path.
     std::array<size_t, ConstraintGraph::TOTAL_BUCKETS> colors;
@@ -201,5 +202,14 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             storeConstraintImpulses(sc);
         }
     });
-    commitWritableBodies(buf.writable, buf.states);
+    // Publish velocities even for a standalone solve. Movement reads the same states
+    // before active body membership can change.
+    for (size_t i = 0; i < awakeDynamicBodies.size(); ++i) {
+        if (const auto* state = buf.stateFor(i)) {
+            auto* body = awakeDynamicBodies[i];
+            assert(body->isInAwakeDynamicList() && body->activeBodyIndex == i);
+            body->velocity = Eigen::Vector2f(state->vx, state->vy);
+            body->angularVelocity = state->w;
+        }
+    }
 }

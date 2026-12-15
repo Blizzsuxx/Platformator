@@ -1,7 +1,5 @@
 #pragma once
 
-#include <oneapi/tbb/enumerable_thread_specific.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -41,13 +39,6 @@ struct alignas(16) SolverBodyForce {
 
 static_assert(sizeof(SolverBodyForce) == 16 && alignof(SolverBodyForce) >= 16);
 
-struct SolverBodyDelta {
-    float dx = 0.0f;
-    float dy = 0.0f;
-    float dAngle = 0.0f;
-    uint32_t step = 0;
-};
-
 struct alignas(16) SolverBodyState {
     float vx = 0.0f;
     float vy = 0.0f;
@@ -61,11 +52,6 @@ struct alignas(16) SolverBodyState {
 
 static_assert(sizeof(SolverBodyState) == 32 && alignof(SolverBodyState) >= 16);
 static_assert(offsetof(SolverBodyState, dpX) == 16);
-
-struct WritableSolverBody {
-    uint32_t localIndex = 0;
-    Rigidbody* body = nullptr;
-};
 
 struct SolverConstraint {
     ClipPointsWithData* contactPoints = nullptr;
@@ -131,8 +117,15 @@ struct SolverBodyBuffers {
     std::vector<SolverBodyState> states;
     std::vector<SolverBodyForce> forces;
     std::vector<BodyPrepCache> prep;
-    std::vector<WritableSolverBody> writable;
     std::vector<uint32_t> localIndices;
+
+    const SolverBodyState* stateFor(size_t activeIndex) const noexcept {
+        if (localIndices.empty()) {
+            return nullptr;
+        }
+        const uint32_t slot = localIndices[activeIndex];
+        return slot == UNMAPPED_SOLVER_BODY ? nullptr : &states[slot];
+    }
 
     void reset(size_t bodyCount, bool withPrep) {
         states.clear();
@@ -140,11 +133,9 @@ struct SolverBodyBuffers {
         if (withPrep) {
             prep.clear();
         }
-        writable.clear();
 
         states.reserve(bodyCount + 1);
         forces.reserve(bodyCount + 1);
-        writable.reserve(bodyCount);
         if (withPrep) {
             prep.reserve(bodyCount + 1);
         }
@@ -167,7 +158,6 @@ struct SolverBodyBuffers {
         if (withPrep) {
             prep.push_back(makeBodyPrepCache(body));
         }
-        writable.push_back(WritableSolverBody{index, body});
         return index;
     }
 
@@ -185,7 +175,6 @@ struct SolverBodyBuffers {
         states.clear();
         forces.clear();
         prep.clear();
-        writable.clear();
         localIndices.clear();
     }
 };
@@ -211,7 +200,6 @@ struct PersistentIsland {
     size_t activeListIndex = SIZE_MAX;
     std::vector<Rigidbody*> bodies;
     std::vector<ColliderPair*> contacts;
-    uint64_t splitCooldownUntilStep = 0;
     bool maySplit = false;
     bool splitQueued = false;
     bool hasSleepingEndpoint = false;
@@ -292,8 +280,6 @@ struct PhysicsScratch {
     std::array<SolverBatch, ConstraintGraph::TOTAL_BUCKETS> batches;
     NarrowPhaseScratch narrow;
     MoveCommitScratch move;
-    std::vector<SolverBodyDelta> solverBodyDeltas;
-    tbb::enumerable_thread_specific<std::vector<Rigidbody*>> parallelSleep;
     std::vector<Rigidbody*> bodiesToSleep;
     std::vector<Rigidbody*> wakeQueue;
     std::vector<EventSortKey> eventSortKeys;
@@ -308,10 +294,6 @@ struct PhysicsScratch {
         }
         narrow.clear();
         move.clear();
-        solverBodyDeltas.clear();
-        for (auto& local : parallelSleep) {
-            local.clear();
-        }
         bodiesToSleep.clear();
         wakeQueue.clear();
         eventSortKeys.clear();

@@ -625,7 +625,7 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
     return results;
 }
 
-void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot) {
+void checkSolverMappingAfterContactLoss(bool reuseRegistrationSlot) {
     platformator::Runtime runtime(physicsOnly());
     for (int i = 0; i < 2048; ++i) {
         runtime.createGameObject()->addComponent<Rigidbody>(STATIC, false);
@@ -645,14 +645,14 @@ void checkSolverDeltasAfterContactLoss(bool reuseRegistrationSlot) {
     }
     body->setVelocity({0.f, 0.f})->setForce({120.f, 0.f});
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    platformator_test::work.solverDeltaSlotsInitialized = 0;
+    platformator_test::work.solverBodySlotsInitialized = 0;
 #endif
     runtime.simulateFrame(dt);
     require(std::abs(body->getVelocity().x() - 1.f) < 0.0001f &&
                 std::abs(object->getX() - (500.f + static_cast<float>(dt))) < 0.0001f,
             "Contact loss and a reused slot must both integrate fresh forces and movement");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
-    require(platformator_test::work.solverDeltaSlotsInitialized == 0,
+    require(platformator_test::work.solverBodySlotsInitialized == 0,
             "The contact-free step must initialize no registered-body solver slots");
 #endif
 }
@@ -688,7 +688,7 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool singleChain) {
     require(physics->getActiveContactCount() == chainContacts + 1,
             "All chain contacts must be established");
     runtime.destroyGameObject(extraContact);
-    // Removing a contact without disconnecting the first chain starts its split cooldown.
+    // Losing the static contact leaves the chain connected.
     runtime.simulateFrame(dt);
     require(physics->getActiveContactCount() == chainContacts, "The chains must remain connected");
 
@@ -697,13 +697,14 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool singleChain) {
                          ->setPosition({0.0f, -600.0f})
                          ->addComponent<CircleCollider>(1.0f)
                          ->addComponent<Rigidbody>(DYNAMIC, false);
-    // Detach the body in step 1 (removing its last contact while the island remains in split
-    // cooldown), then verify in step 2 that the detached island member integrates identically to a
-    // free body.
     runtime.simulateFrameWithCustomCallback(
         dt, [&](double) { detached->setPosition({0.0f, -300.0f}); });
     require(physics->getActiveContactCount() == chainContacts - 1,
             "The last contact must be removed");
+    body->setSleepTimer(0.1);
+    runtime.simulateFrame(dt);
+    require(std::abs(body->getSleepTimer() - (0.1 + dt)) < 1e-12,
+            "A detached body must use its own sleep timer on the next solve");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         detached->setPosition({0.0f, -300.0f})->setRotation(0.0f);
         freeBody->setPosition({0.0f, -600.0f})->setRotation(0.0f);
@@ -720,7 +721,7 @@ void checkDetachedIslandBodyIntegration(size_t workers, bool singleChain) {
     require(std::abs(body->getVelocity().x() - 1.0f) < 1e-6f &&
                 std::abs(detached->getX() - freeBody->getX()) < 1e-6f &&
                 std::abs(detached->getRotation() - freeBody->getRotation()) < 1e-6f,
-            "A detached body awaiting an island split must integrate like a free body");
+            "A detached body must integrate like a free body");
 }
 
 void movingUnsupportedNeighborKeepsIslandAwake() {
@@ -1319,8 +1320,8 @@ int main() {
                 "changes");
         require(solveIslandsWithTailOutlier(1) == solveIslandsWithTailOutlier(6),
                 "The mixed-island graph must preserve deterministic motion and impulses");
-        checkSolverDeltasAfterContactLoss(false);
-        checkSolverDeltasAfterContactLoss(true);
+        checkSolverMappingAfterContactLoss(false);
+        checkSolverMappingAfterContactLoss(true);
         movingUnsupportedNeighborKeepsIslandAwake();
         checkStationaryKinematicContact();
         gridSizingSampleBound();

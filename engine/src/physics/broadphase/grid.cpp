@@ -323,48 +323,24 @@ void Grid::unregisterCandidatePair(ColliderPair* pair) {
 }
 
 void Grid::applyCollectedPairDeltas() {
-    size_t totalNewDeltas = 0;
-    size_t nonEmptyBuckets = 0;
-    std::vector<PairDelta>* singleBucket = nullptr;
+    auto& deltas = scratch.pairDeltas;
+    deltas.clear();
     for (auto& local : activePairDeltaCollector.localPairDeltas) {
-        if (!local.empty()) {
-            totalNewDeltas += local.size();
-            ++nonEmptyBuckets;
-            singleBucket = &local;
-        }
-    }
-    if (totalNewDeltas == 0) {
-        pairDeltasPending = false;
-        return;
+        deltas.insert(deltas.end(), local.begin(), local.end());
+        local.clear();
     }
 
-    std::vector<PairDelta>* deltas = singleBucket;
-    if (nonEmptyBuckets > 1) {
-        scratch.pairDeltas.clear();
-        scratch.pairDeltas.reserve(totalNewDeltas);
-        for (auto& local : activePairDeltaCollector.localPairDeltas) {
-            if (!local.empty()) {
-                scratch.pairDeltas.insert(scratch.pairDeltas.end(), local.begin(), local.end());
-                local.clear();
-            }
-        }
-        deltas = &scratch.pairDeltas;
-    }
-
-    std::sort(deltas->begin(), deltas->end());
-
-    for (size_t i = 0; i < deltas->size();) {
-        const auto first = (*deltas)[i];
-        int delta = 0;
+    // Combine all cell changes first so a pair moving between cells survives the transfer.
+    std::sort(deltas.begin(), deltas.end());
+    for (size_t i = 0; i < deltas.size();) {
+        const auto& first = deltas[i];
+        int sum = 0;
         do {
-            delta += (*deltas)[i++].delta;
-        } while (i < deltas->size() && (*deltas)[i].colliderA == first.colliderA &&
-                 (*deltas)[i].colliderB == first.colliderB);
-        if (delta) {
-            applyPairWitnessDelta(first.colliderA, first.colliderB, delta);
-        }
+            sum += deltas[i++].delta;
+        } while (i < deltas.size() && deltas[i].colliderA == first.colliderA &&
+                 deltas[i].colliderB == first.colliderB);
+        applyPairWitnessDelta(first.colliderA, first.colliderB, sum);
     }
-    deltas->clear();
     pairDeltasPending = false;
 }
 
@@ -465,13 +441,7 @@ void Grid::flushRetiredColliders() {
         return;
     }
 
-    platformator_detail::runPhysicsWork([&] {
-        flushDirtyCells(removedFromGrid);
-        if (pairDeltasPending) {
-            applyCollectedPairDeltas();
-        }
-        reclaimEmptyCells();
-    });
+    platformator_detail::runPhysicsWork([&] { flushCellUpdates(removedFromGrid); });
 }
 
 // ============================================================================
@@ -579,54 +549,7 @@ void Grid::queueNarrowPhasePairsSerial() {
     }
 }
 
-void Grid::queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs) {
-    buildPairQueueRanges(useUniformChunks, totalAdjacentPairs);
-
-    // Workers claim pairs in serial order without writing pair or collider
-    // indices.
-    collectNarrowPhasePairs();
-    publishNarrowPhasePairs();
-}
-
-void Grid::buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs) {
-    const size_t opCount = pendingColliderOperations.size();
-    scratch.pairQueueRanges.clear();
-    if (useUniformChunks) {
-        constexpr size_t operationsPerChunk = 128;
-        const size_t chunkCount =
-            platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
-        for (size_t c = 0; c < chunkCount; ++c) {
-            scratch.pairQueueRanges.push_back(
-                platformator_detail::balancedChunkRange(c, opCount, chunkCount));
-        }
-    } else {
-        constexpr size_t minPairsPerChunk = 2048;
-        constexpr size_t targetChunks = 32;
-        constexpr size_t maxChunks = 64;
-        const size_t targetPerChunk =
-            std::max(minPairsPerChunk, (totalAdjacentPairs + targetChunks - 1) / targetChunks);
-        size_t chunkStart = 0;
-        size_t chunkWeight = 0;
-        for (size_t idx = 0; idx < opCount; ++idx) {
-            Collider* collider = pendingColliderOperations[idx];
-            assert(collider->getIsRegisteredInPhysicsManager());
-            if ((collider->dirty & Collider::Geometry) != 0) {
-                chunkWeight += collider->adjacentPairs.size();
-            }
-            if (chunkWeight >= targetPerChunk && scratch.pairQueueRanges.size() < maxChunks - 1) {
-                scratch.pairQueueRanges.emplace_back(chunkStart, idx + 1);
-                chunkStart = idx + 1;
-                chunkWeight = 0;
-            }
-        }
-        if (chunkStart < opCount) {
-            scratch.pairQueueRanges.emplace_back(chunkStart, opCount);
-        }
-    }
-}
-
-void Grid::collectNarrowPhasePairs() {
-    const size_t chunkCount = scratch.pairQueueRanges.size();
+void Grid::collectNarrowPhasePairs(size_t chunkCount) {
     if (scratch.pairQueueChunks.size() < chunkCount) {
         scratch.pairQueueChunks.resize(chunkCount);
     }
@@ -635,7 +558,8 @@ void Grid::collectNarrowPhasePairs() {
     tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
         auto& local = scratch.pairQueueChunks[chunkIdx];
         local.clear();
-        const auto [start, end] = scratch.pairQueueRanges[chunkIdx];
+        const auto [start, end] = platformator_detail::balancedChunkRange(
+            chunkIdx, pendingColliderOperations.size(), chunkCount);
         for (size_t idx = start; idx < end; ++idx) {
             Collider* collider = pendingColliderOperations[idx];
             assert(collider->getIsRegisteredInPhysicsManager());
@@ -668,8 +592,7 @@ void Grid::collectNarrowPhasePairs() {
     });
 }
 
-void Grid::publishNarrowPhasePairs() {
-    const size_t chunkCount = scratch.pairQueueRanges.size();
+void Grid::publishNarrowPhasePairs(size_t chunkCount) {
     // Prefix offsets publish the collected ranges in exact serial order.
     scratch.pairQueueOffsets.resize(chunkCount);
     size_t writeOffset = pendingNarrowPhasePairs.size();
@@ -696,13 +619,22 @@ void Grid::publishNarrowPhasePairs() {
                 ++outIdx;
             }
         }
-        const auto [start, end] = scratch.pairQueueRanges[chunkIdx];
+        const auto [start, end] = platformator_detail::balancedChunkRange(
+            chunkIdx, pendingColliderOperations.size(), chunkCount);
         for (size_t idx = start; idx < end; ++idx) {
             Collider* collider = pendingColliderOperations[idx];
             collider->gridQueueIndex = Collider::INVALID_INDEX;
             collider->dirty = 0;
         }
     });
+}
+
+void Grid::flushCellUpdates(size_t operationWeight) {
+    flushDirtyCells(operationWeight);
+    if (pairDeltasPending) {
+        applyCollectedPairDeltas();
+    }
+    reclaimEmptyCells();
 }
 
 void Grid::flushPendingWork() {
@@ -719,41 +651,20 @@ void Grid::flushPendingWork() {
         applyStructuralColliderOps(prepChunkCount);
     }
 
-    flushDirtyCells(opCount + retiredCount);
-    if (pairDeltasPending) {
-        applyCollectedPairDeltas();
-    }
-    reclaimEmptyCells();
+    flushCellUpdates(opCount + retiredCount);
 
     if (opCount > 0) {
-        queuePendingNarrowPhasePairs(opCount, hasWorkers);
-        pendingColliderOperations.clear();
-    }
-}
-
-void Grid::queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers) {
-    if (!hasWorkers || candidateCollisions.empty()) {
-        queueNarrowPhasePairsSerial();
-        return;
-    }
-    constexpr size_t uniformChunkThreshold = 1024;
-    if (operationCount >= uniformChunkThreshold) {
-        queueNarrowPhasePairsParallel(/*useUniformChunks=*/true, 0);
-        return;
-    }
-
-    size_t totalAdjacentPairs = 0;
-    for (auto* collider : pendingColliderOperations) {
-        assert(collider->getIsRegisteredInPhysicsManager());
-        if ((collider->dirty & Collider::Geometry) != 0) {
-            totalAdjacentPairs += collider->adjacentPairs.size();
+        if (hasWorkers && opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
+            !candidateCollisions.empty()) {
+            constexpr size_t operationsPerChunk = 128;
+            const size_t chunkCount =
+                platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
+            collectNarrowPhasePairs(chunkCount);
+            publishNarrowPhasePairs(chunkCount);
+        } else {
+            queueNarrowPhasePairsSerial();
         }
-    }
-
-    if (totalAdjacentPairs >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD) {
-        queueNarrowPhasePairsParallel(/*useUniformChunks=*/false, totalAdjacentPairs);
-    } else {
-        queueNarrowPhasePairsSerial();
+        pendingColliderOperations.clear();
     }
 }
 

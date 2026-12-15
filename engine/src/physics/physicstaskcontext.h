@@ -26,17 +26,6 @@ inline std::pair<size_t, size_t> balancedChunkRange(size_t chunkIdx, size_t tota
 }
 
 template <typename Fn>
-void parallelOrSerialIndex(size_t count, size_t parallelThreshold, bool allowParallel, Fn&& fn) {
-    if (!allowParallel || count < parallelThreshold) {
-        for (size_t i = 0; i < count; ++i) {
-            fn(i);
-        }
-        return;
-    }
-    tbb::parallel_for(size_t{0}, count, std::forward<Fn>(fn));
-}
-
-template <typename Fn>
 void parallelOrSerialRange(size_t begin, size_t end, size_t parallelThreshold, size_t grain,
                            bool allowParallel, tbb::task_group_context& context, Fn&& fn) {
     if (!allowParallel || end - begin < parallelThreshold) {

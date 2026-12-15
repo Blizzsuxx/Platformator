@@ -127,7 +127,6 @@ class Grid {
         tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair*>> pairQueueChunks;
-        std::vector<std::pair<size_t, size_t>> pairQueueRanges;
         std::vector<size_t> pairQueueOffsets;
 
         void clear() noexcept {
@@ -138,13 +137,13 @@ class Grid {
             }
             structuralWorkChunks.clear();
             pairQueueChunks.clear();
-            pairQueueRanges.clear();
             pairQueueOffsets.clear();
         }
     };
 
     // Deferred flush pipeline stages
     void flushPendingWork();
+    void flushCellUpdates(size_t operationWeight);
     size_t drainRetiredColliders();
     size_t preparePendingColliders(bool hasWorkers);
     void preparePendingRange(size_t start, size_t end, float activeCellSize,
@@ -152,12 +151,9 @@ class Grid {
     void runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCount);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCells();
-    void queuePendingNarrowPhasePairs(size_t operationCount, bool hasWorkers);
     void queueNarrowPhasePairsSerial();
-    void queueNarrowPhasePairsParallel(bool useUniformChunks, size_t totalAdjacentPairs);
-    void buildPairQueueRanges(bool useUniformChunks, size_t totalAdjacentPairs);
-    void collectNarrowPhasePairs();
-    void publishNarrowPhasePairs();
+    void collectNarrowPhasePairs(size_t chunkCount);
+    void publishNarrowPhasePairs(size_t chunkCount);
     void flushDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds

@@ -1,5 +1,3 @@
-#include <oneapi/tbb/blocked_range.h>
-
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -10,7 +8,6 @@
 #include "core/constants.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
-#include "physics/physicstaskcontext.h"
 
 bool PhysicsManager::isBodyQuiet(const Rigidbody* body) noexcept {
     constexpr float linearThresholdSq = LINEAR_SLEEP_THRESHOLD * LINEAR_SLEEP_THRESHOLD;
@@ -77,30 +74,10 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
     const auto& persistentIslands = scratch->persistentIslands;
     auto& bodiesToSleep = scratch->bodiesToSleep;
     bodiesToSleep.clear();
-    const bool runParallel = activeIslandIds.size() >= 32 && hasParallelPhysicsWorkers();
     const bool hasMovingKinematics = !movingKinematicBodies.empty();
-
-    if (!runParallel) {
-        for (int32_t islandId : activeIslandIds) {
-            evaluateIslandSleep(persistentIslands[static_cast<size_t>(islandId)], timeDelta,
-                                hasMovingKinematics, bodiesToSleep);
-        }
-    } else {
-        auto& parallelSleep = scratch->parallelSleep;
-        for (auto& local : parallelSleep) {
-            local.clear();
-        }
-        platformator_detail::parallelForIsolated(
-            tbb::blocked_range<size_t>(0, activeIslandIds.size(), 16), [&](const auto& range) {
-                auto& local = parallelSleep.local();
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    evaluateIslandSleep(persistentIslands[static_cast<size_t>(activeIslandIds[i])],
-                                        timeDelta, hasMovingKinematics, local);
-                }
-            });
-        for (auto& local : parallelSleep) {
-            bodiesToSleep.insert(bodiesToSleep.end(), local.begin(), local.end());
-        }
+    for (int32_t islandId : activeIslandIds) {
+        evaluateIslandSleep(persistentIslands[static_cast<size_t>(islandId)], timeDelta,
+                            hasMovingKinematics, bodiesToSleep);
     }
 
     for (Rigidbody* body : awakeDynamicBodies) {

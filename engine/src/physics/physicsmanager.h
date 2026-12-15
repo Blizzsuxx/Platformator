@@ -32,10 +32,8 @@ inline constexpr uint32_t UNMAPPED_SOLVER_BODY = std::numeric_limits<uint32_t>::
 
 struct SoftStepParams;
 struct SolverBodyForce;
-struct SolverBodyDelta;
 struct SolverBodyState;
 struct SolverBodyBuffers;
-struct WritableSolverBody;
 struct SolverConstraint;
 struct SolverPreStepJob;
 struct SolverBatch;
@@ -137,9 +135,7 @@ class PhysicsManager {
    private:
     using SoftStepParams = platformator_detail::SoftStepParams;
     using SolverBodyForce = platformator_detail::SolverBodyForce;
-    using SolverBodyDelta = platformator_detail::SolverBodyDelta;
     using SolverBodyState = platformator_detail::SolverBodyState;
-    using WritableSolverBody = platformator_detail::WritableSolverBody;
     using SolverConstraint = platformator_detail::SolverConstraint;
     using SolverPreStepJob = platformator_detail::SolverPreStepJob;
     using SolverBatch = platformator_detail::SolverBatch;
@@ -268,7 +264,7 @@ class PhysicsManager {
     void reconcileChangedBodies();
 
     uint8_t integrateAndClassifyBody(Rigidbody* body, bool isDynamic, double timeDelta,
-                                     bool hasSolverDeltas, Collider*& outFastCollider) const;
+                                     Collider*& outFastCollider) const;
     void finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
                          GameManager& manager, bool& checkSpriteMovement);
     static void resetBodyState(Rigidbody& body) noexcept;
@@ -314,8 +310,6 @@ class PhysicsManager {
     // Graph-Colored Soft-Contact Solver
     // ------------------------------------------------------------------------
     SoftStepParams makeSoftStepParams(double timeDelta) const noexcept;
-    void commitWritableBodies(const std::vector<WritableSolverBody>& writable,
-                              const std::vector<SolverBodyState>& states) noexcept;
     static void integrateSolverVelocities(SolverBodyState* states, const SolverBodyForce* forces,
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState* states, size_t begin, size_t end,
@@ -371,7 +365,6 @@ class PhysicsManager {
 
     // Internal solver/island scratch buffers (defined in physicssolvertypes.h)
     std::unique_ptr<platformator_detail::PhysicsScratch> scratch;
-    uint32_t solverStep = 0;
 
     Grid grid;
 

@@ -55,7 +55,7 @@ class ColliderPair {
     }
 
     bool isInSolver() const noexcept {
-        return solverIslandId != INVALID_ISLAND_ID || kinematicSolverIndex != INVALID_INDEX;
+        return islandId != INVALID_ISLAND_ID || kinematicSolverIndex != INVALID_INDEX;
     }
 
     int getWitnessCount() const noexcept {
@@ -91,8 +91,8 @@ class ColliderPair {
     }
 
     void clearIslandState() noexcept {
-        solverIslandId = INVALID_ISLAND_ID;
-        solverIslandContactIndex = INVALID_INDEX;
+        islandId = INVALID_ISLAND_ID;
+        islandContactIndex = INVALID_INDEX;
         cachedRbA = nullptr;
         cachedRbB = nullptr;
         assert(solverColor == UNCOLORED);
@@ -107,9 +107,9 @@ class ColliderPair {
     Rigidbody* cachedRbA = nullptr;
     Rigidbody* cachedRbB = nullptr;
     uint32_t narrowPhaseQueueIndex = INVALID_INDEX;
-    int32_t solverIslandId = INVALID_ISLAND_ID;
+    int32_t islandId = INVALID_ISLAND_ID;
     uint32_t kinematicSolverIndex = INVALID_INDEX;
-    uint32_t solverIslandContactIndex = INVALID_INDEX;
+    uint32_t islandContactIndex = INVALID_INDEX;
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
     bool isActiveContact = false;

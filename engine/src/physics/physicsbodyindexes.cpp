@@ -45,8 +45,8 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
         }
     }
 
-    if (!dynamic && body->solverIslandId != ColliderPair::INVALID_ISLAND_ID) {
-        detachBodyFromPersistentIsland(body);
+    if (!dynamic && body->islandId != ColliderPair::INVALID_ISLAND_ID) {
+        detachBodyFromIsland(body);
     }
 }
 

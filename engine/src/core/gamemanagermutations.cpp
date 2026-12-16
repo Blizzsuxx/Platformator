@@ -233,7 +233,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
 
 void GameManager::detachAndEraseComponent(Component* component) {
     if (component->getType() == ComponentType::RIGID_BODY) {
-        physicsManager->detachBodyFromPersistentIsland(static_cast<Rigidbody*>(component));
+        physicsManager->detachBodyFromIsland(static_cast<Rigidbody*>(component));
     }
     registry.erase(*component);
 }

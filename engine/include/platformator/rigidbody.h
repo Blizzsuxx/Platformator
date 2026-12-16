@@ -123,7 +123,7 @@ class Rigidbody : public Component {
     enum class ActiveList : uint8_t { NONE = 0, AWAKE_DYNAMIC = 1, MOVING_KINEMATIC = 2 };
 
     // Fills bytes 60..63 after Component so CL 1 starts aligned on velocity.
-    int32_t solverIslandId = -1;
+    int32_t islandId = -1;
 
     // Cache Line 1 (bytes 64..127): all hot solver, island, integration, and sleep-check state.
     Eigen::Vector2f velocity;
@@ -132,7 +132,7 @@ class Rigidbody : public Component {
     float inverseMomentOfInertia;
     float friction;
     float restitution;
-    uint32_t solverIslandBodyIndex = INVALID_INDEX;
+    uint32_t islandBodyIndex = INVALID_INDEX;
     uint32_t activeBodyIndex = INVALID_INDEX;
     uint16_t solverColorMask = 0;
     BodyType bodyType;

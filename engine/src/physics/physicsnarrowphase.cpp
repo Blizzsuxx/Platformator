@@ -24,8 +24,8 @@ Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& 
     auto* rbA = a->getAttachedRigidbody();
     auto* rbB = b->getAttachedRigidbody();
     const auto shouldWake = [](const Rigidbody* sleeper, const Rigidbody* other) {
-        return sleeper != nullptr && sleeper->getIsSleeping() &&
-               isActiveSolverBody(sleeper) && isActiveSolverBody(other) &&
+        return sleeper != nullptr && sleeper->getIsSleeping() && isActiveSolverBody(sleeper) &&
+               isActiveSolverBody(other) &&
                (other->getBodyType() == STATIC ||
                 (other->getBodyType() == KINEMATIC && !other->isMovingKinematic()));
     };
@@ -104,8 +104,7 @@ void PhysicsManager::emitNarrowPhaseDebugDraw() const {
     }
     auto& debugDraw = window->getDebugDraw();
     for (int32_t islandId : activeIslandIds) {
-        for (const ColliderPair* pair :
-             scratch->persistentIslands[static_cast<size_t>(islandId)].contacts) {
+        for (const ColliderPair* pair : scratch->islands[static_cast<size_t>(islandId)].contacts) {
             if (auto* collision = pair->getCollision()) {
                 debugDraw.addCollisionDebugObject(*collision);
             }
@@ -119,10 +118,10 @@ void PhysicsManager::emitNarrowPhaseDebugDraw() const {
 #endif
 }
 
-template <typename OnTransition>
-void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair*>& pendingPairs,
-                                             size_t start, size_t end, bool noPendingBodyChanges,
-                                             OnTransition&& onTransition) {
+void PhysicsManager::processNarrowPhaseRange(
+    const std::vector<ColliderPair*>& pendingPairs, size_t start, size_t end,
+    bool noPendingBodyChanges,
+    std::vector<platformator_detail::NarrowPhaseTransition>& transitions) {
     for (size_t i = start; i < end; ++i) {
         ColliderPair* pair = pendingPairs[i];
         // Structural queue mutation/erasure cannot overlap this distinct-pair worker batch.
@@ -136,8 +135,9 @@ void PhysicsManager::processNarrowPhaseRange(const std::vector<ColliderPair*>& p
         Rigidbody* sleeper = incomingEndpoints != 0 && pair->getCollision() != nullptr
                                  ? sleeperAgainstStationaryCollider(*pair, incomingEndpoints)
                                  : nullptr;
-        if (sleeper != nullptr || needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges)) {
-            onTransition(pair, hadContact, sleeper);
+        if (sleeper != nullptr ||
+            needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges)) {
+            transitions.push_back({pair, sleeper, hadContact});
         }
     }
 }
@@ -177,12 +177,7 @@ void PhysicsManager::narrowPhase(CollisionPhase phase) {
         transitions.clear();
         const auto [start, end] =
             platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
-        processNarrowPhaseRange(
-            pendingPairs, start, end, noPendingBodyChanges,
-            [&](ColliderPair* pair, bool hadContact, Rigidbody* sleeper) {
-                transitions.push_back(
-                    platformator_detail::NarrowPhaseTransition{pair, sleeper, hadContact});
-            });
+        processNarrowPhaseRange(pendingPairs, start, end, noPendingBodyChanges, transitions);
     };
     // Collect geometry changes before any transition wakes a body, at every worker count.
     if (runParallel) {

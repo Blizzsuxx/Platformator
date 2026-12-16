@@ -77,25 +77,33 @@ void PhysicsManager::refreshContactParticipation(ColliderPair* pair, ContactResp
     }
     pair->hasDynamicResponse = hasDynamicResponse;
 
-    refreshSolverParticipation(pair, response.type);
+    updateSolverMembership(pair, response.type);
 }
 
-void PhysicsManager::refreshSolverParticipation(ColliderPair* pair,
-                                                Collision::CollisionType response) {
+void PhysicsManager::updateSolverMembership(ColliderPair* pair, Collision::CollisionType response) {
     // Read current attachments in pair order. Cached island endpoints may be changing.
     auto* rbA = pair->getObjectA()->getAttachedRigidbody();
     auto* rbB = pair->getObjectB()->getAttachedRigidbody();
-    const bool solve =
-        response == Collision::KINEMATIC ||
-        (response == Collision::DYNAMIC && (rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
-                                            rbA->isMovingKinematic() || rbB->isMovingKinematic()));
-    updatePersistentIslandContact(pair, solve, response, rbA, rbB);
+    const bool solveDynamic =
+        response == Collision::DYNAMIC && (rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
+                                           rbA->isMovingKinematic() || rbB->isMovingKinematic());
+    if (solveDynamic) {
+        membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, false);
+        ensureDynamicContact(pair, rbA, rbB);
+        return;
+    }
+
+    removeContactFromIsland(pair);
+    const bool kinematic = response == Collision::KINEMATIC;
+    membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, kinematic);
+    pair->cachedRbA = kinematic ? rbA : nullptr;
+    pair->cachedRbB = kinematic ? rbB : nullptr;
 }
 
 void PhysicsManager::refreshSolverPairs(Collider* collider) {
     for (ColliderPair* pair : grid.adjacentPairs(collider)) {
         PLATFORMATOR_WORK_ADD(solverRefreshPairs, 1);
-        refreshSolverParticipation(pair, classifyContact(pair).type);
+        updateSolverMembership(pair, classifyContact(pair).type);
     }
 }
 

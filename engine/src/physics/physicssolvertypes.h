@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 #include "buildconfig.h"
@@ -179,6 +178,7 @@ struct SolverBodyBuffers {
     }
 };
 
+// One graph schedules contacts across all islands. Overflow contacts run serially.
 struct ConstraintGraph {
     static constexpr uint8_t MAX_PARALLEL_COLORS = 16;
     static constexpr uint8_t OVERFLOW_COLOR = MAX_PARALLEL_COLORS;
@@ -195,7 +195,8 @@ struct ConstraintGraph {
     }
 };
 
-struct PersistentIsland {
+// Dynamic bodies connected by contacts share sleep and wake decisions across steps.
+struct ContactIsland {
     int32_t id = ColliderPair::INVALID_ISLAND_ID;
     size_t activeListIndex = SIZE_MAX;
     std::vector<Rigidbody*> bodies;
@@ -273,7 +274,7 @@ struct EventSortKey {
 };
 
 struct PhysicsScratch {
-    std::vector<PersistentIsland> persistentIslands;
+    std::vector<ContactIsland> islands;
     IslandSplitScratch split;
     ConstraintGraph graph;
     SolverBodyBuffers solverBodies;
@@ -285,7 +286,7 @@ struct PhysicsScratch {
     std::vector<EventSortKey> eventSortKeys;
 
     void clear() noexcept {
-        persistentIslands.clear();
+        islands.clear();
         split.clear();
         graph.clear();
         solverBodies.clear();
@@ -299,27 +300,4 @@ struct PhysicsScratch {
         eventSortKeys.clear();
     }
 };
-
-template <typename IntegrateVel, typename WarmStart, typename Solve, typename IntegratePos,
-          typename Restitution>
-inline void runSoftSteps(const SoftStepParams& params, bool hasRestitution,
-                         IntegrateVel&& integrateVelocities, WarmStart&& warmStart, Solve&& solve,
-                         IntegratePos&& integratePositions, Restitution&& restitution) {
-    for (size_t substep = 0; substep < params.subSteps; ++substep) {
-        if (params.h > 0.0f) {
-            integrateVelocities();
-        }
-        if (params.h > 0.0f || substep == 0) {
-            warmStart();
-        }
-        solve(std::true_type{});
-        if (params.h > 0.0f) {
-            integratePositions();
-        }
-        solve(std::false_type{});
-    }
-    if (hasRestitution) {
-        restitution();
-    }
-}
 }  // namespace platformator_detail

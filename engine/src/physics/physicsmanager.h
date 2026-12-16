@@ -38,7 +38,8 @@ struct SolverConstraint;
 struct SolverPreStepJob;
 struct SolverBatch;
 struct ConstraintGraph;
-struct PersistentIsland;
+struct ContactIsland;
+struct NarrowPhaseTransition;
 struct PhysicsScratch;
 struct PhysicsRegistrationTest;
 }  // namespace platformator_detail
@@ -140,7 +141,7 @@ class PhysicsManager {
     using SolverPreStepJob = platformator_detail::SolverPreStepJob;
     using SolverBatch = platformator_detail::SolverBatch;
     using ConstraintGraph = platformator_detail::ConstraintGraph;
-    using PersistentIsland = platformator_detail::PersistentIsland;
+    using ContactIsland = platformator_detail::ContactIsland;
 
     // Slot 0 in every solver body array is a shared read-only zero-velocity body for
     // static/sleeping endpoints.
@@ -231,10 +232,10 @@ class PhysicsManager {
 
     void broadPhase();
     void narrowPhase(CollisionPhase phase);
-    template <typename OnTransition>
-    void processNarrowPhaseRange(const std::vector<ColliderPair*>& pendingPairs, size_t start,
-                                 size_t end, bool noPendingBodyChanges,
-                                 OnTransition&& onTransition);
+    void processNarrowPhaseRange(
+        const std::vector<ColliderPair*>& pendingPairs, size_t start, size_t end,
+        bool noPendingBodyChanges,
+        std::vector<platformator_detail::NarrowPhaseTransition>& transitions);
     bool needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
                                     bool noPendingBodyChanges) const noexcept;
     static Rigidbody* sleeperAgainstStationaryCollider(const ColliderPair& pair,
@@ -250,7 +251,7 @@ class PhysicsManager {
 
     static ContactResponse classifyContact(const ColliderPair* pair);
     void refreshContactParticipation(ColliderPair* pair, ContactResponse response);
-    void refreshSolverParticipation(ColliderPair* pair, Collision::CollisionType response);
+    void updateSolverMembership(ColliderPair* pair, Collision::CollisionType response);
     void refreshSolverPairs(Collider* collider);
     void refreshResponse(Collider* collider);
     void removePair(ColliderPair* pair);
@@ -274,26 +275,24 @@ class PhysicsManager {
     void updateSleepingStates(double timeDelta);
 
     // ------------------------------------------------------------------------
-    // Persistent Island & Color-Graph Management
+    // Contact Island & Color-Graph Management
     // ------------------------------------------------------------------------
     static bool hasSleepingBody(const Rigidbody* rbA, const Rigidbody* rbB) noexcept;
-    int32_t acquirePersistentIsland();
-    int32_t ensurePersistentIsland(Rigidbody* body);
-    void recyclePersistentIsland(int32_t islandId);
-    void setPersistentIslandActive(PersistentIsland& island, bool active);
-    void queuePersistentIslandSplit(PersistentIsland& island);
-    void addBodyToPersistentIsland(PersistentIsland& island, Rigidbody* body);
-    void detachBodyFromPersistentIsland(Rigidbody* body);
-    int32_t mergePersistentIslands(int32_t islandIdA, int32_t islandIdB);
-    void removeContactFromPersistentIsland(ColliderPair* pair);
-    void updatePersistentIslandContact(ColliderPair* pair, bool solve,
-                                       Collision::CollisionType response, Rigidbody* rbA,
-                                       Rigidbody* rbB);
-    int32_t findIslandComponents(PersistentIsland& island);
+    int32_t acquireIsland();
+    int32_t ensureIsland(Rigidbody* body);
+    void recycleIsland(int32_t islandId);
+    void setIslandActive(ContactIsland& island, bool active);
+    void queueIslandSplit(ContactIsland& island);
+    void addBodyToIsland(ContactIsland& island, Rigidbody* body);
+    void detachBodyFromIsland(Rigidbody* body);
+    int32_t mergeIslands(int32_t islandIdA, int32_t islandIdB);
+    void removeContactFromIsland(ColliderPair* pair);
+    void ensureDynamicContact(ColliderPair* pair, Rigidbody* rbA, Rigidbody* rbB);
+    int32_t findIslandComponents(ContactIsland& island);
     void partitionIslandByComponents(int32_t islandId, int32_t componentCount);
     void splitDirtyIslands();
     void enqueueWakeBody(Rigidbody* body);
-    void wakePersistentIslandEndpoints();
+    void wakeIslandEndpoints();
     void insertContactIntoGraph(ColliderPair* pair);
     void removeContactFromGraph(ColliderPair* pair);
 
@@ -302,7 +301,7 @@ class PhysicsManager {
     // ------------------------------------------------------------------------
     static bool isBodyQuiet(const Rigidbody* body) noexcept;
     static void advanceSleepTimer(Rigidbody* body, double timer, std::vector<Rigidbody*>& toSleep);
-    static void evaluateIslandSleep(const PersistentIsland& island, double timeDelta,
+    static void evaluateIslandSleep(const ContactIsland& island, double timeDelta,
                                     bool hasMovingKinematics, std::vector<Rigidbody*>& toSleep);
     static bool hasWakeMotion(const Rigidbody* body) noexcept;
 
@@ -357,7 +356,7 @@ class PhysicsManager {
     std::vector<PhysicsEvent> pendingPhysicsEvents;
     uint8_t currentEventStage = 0;
 
-    // Persistent island & kinematic solver membership
+    // Contact island & kinematic solver membership
     std::vector<int32_t> freeIslandIds;
     std::vector<int32_t> activeIslandIds;
     std::vector<int32_t> dirtySplitIslandIds;

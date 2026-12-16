@@ -145,10 +145,9 @@ class Grid {
     void flushPendingWork();
     void flushCellUpdates(size_t operationWeight);
     size_t drainRetiredColliders();
-    size_t preparePendingColliders(bool hasWorkers);
+    size_t prepareColliderGeometry(bool hasWorkers);
     void preparePendingRange(size_t start, size_t end, float activeCellSize,
                              std::vector<StructuralWorkItem>& structuralOut) const;
-    void runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCount);
     void applyStructuralColliderOps(size_t prepChunkCount);
     void reclaimEmptyCells();
     void queueNarrowPhasePairsSerial();
@@ -195,7 +194,6 @@ class Grid {
     void queuePairIfNeeded(ColliderPair* pair, const Collider* changed);
     std::span<ColliderPair* const> adjacentPairs(const Collider* collider) const noexcept;
     void recordPairDelta(Collider* colliderA, Collider* colliderB, int delta);
-    void applyCollectedPairDeltas();
     void applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int delta);
     void registerCandidatePair(ColliderPair* pair);
     void unregisterCandidatePair(ColliderPair* pair);

@@ -301,7 +301,7 @@ void Grid::unregisterCandidatePair(ColliderPair* pair) {
     }
 }
 
-void Grid::applyCollectedPairDeltas() {
+void Grid::flushDeferredPairDeltas() {
     auto& deltas = scratch.pairDeltas;
     deltas.clear();
     for (auto& local : activePairDeltaCollector.localPairDeltas) {
@@ -331,10 +331,6 @@ bool Grid::containsCellPair(Collider* colliderA, Collider* colliderB) const {
         found = found || cell.getAABB()->pairsWithBothAxisOverlapping.contains(pair);
     });
     return found;
-}
-
-void Grid::flushDeferredPairDeltas() {
-    applyCollectedPairDeltas();
 }
 
 void Grid::syncColliderInternal(Collider* collider, const GridCellRange& newRange) {
@@ -446,37 +442,28 @@ void Grid::preparePendingRange(size_t start, size_t end, float activeCellSize,
     }
 }
 
-void Grid::runPendingPrep(float activeCellSize, bool runParallel, size_t chunkCount) {
+size_t Grid::prepareColliderGeometry(bool hasWorkers) {
     const size_t opCount = pendingColliderOperations.size();
-    if (!runParallel) {
-        preparePendingRange(0, opCount, activeCellSize, scratch.structuralWorkChunks[0]);
-        return;
-    }
-    tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
-        const auto [start, end] =
-            platformator_detail::balancedChunkRange(chunkIdx, opCount, chunkCount);
-        preparePendingRange(start, end, activeCellSize, scratch.structuralWorkChunks[chunkIdx]);
-    });
-}
-
-size_t Grid::preparePendingColliders(bool hasWorkers) {
-    const size_t opCount = pendingColliderOperations.size();
-    const bool runPrepParallel = hasWorkers && opCount >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD;
-    const size_t prepChunkCount =
-        runPrepParallel ? platformator_detail::balancedChunkCount(opCount) : 1;
-    if (scratch.structuralWorkChunks.size() < prepChunkCount) {
-        scratch.structuralWorkChunks.resize(prepChunkCount);
+    const bool runParallel = hasWorkers && opCount >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD;
+    const size_t chunkCount = runParallel ? platformator_detail::balancedChunkCount(opCount) : 1;
+    auto& chunks = scratch.structuralWorkChunks;
+    if (chunks.size() < chunkCount) {
+        chunks.resize(chunkCount);
     }
 
-    if (cellSize) {
-        runPendingPrep(*cellSize, runPrepParallel, prepChunkCount);
+    // Procedural scenes have no staging pass. Size them on their first nonempty batch.
+    const float activeCellSize = cellSize ? *cellSize : initialCellSize(pendingColliderOperations);
+    if (runParallel) {
+        tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+            const auto [start, end] =
+                platformator_detail::balancedChunkRange(chunkIdx, opCount, chunkCount);
+            preparePendingRange(start, end, activeCellSize, chunks[chunkIdx]);
+        });
     } else {
-        // Procedural scenes have no staging pass. Size them on their first nonempty batch.
-        const float nextCellSize = initialCellSize(pendingColliderOperations);
-        runPendingPrep(nextCellSize, runPrepParallel, prepChunkCount);
-        cellSize = nextCellSize;
+        preparePendingRange(0, opCount, activeCellSize, chunks[0]);
     }
-    return prepChunkCount;
+    cellSize = activeCellSize;
+    return chunkCount;
 }
 
 void Grid::applyStructuralColliderOps(size_t prepChunkCount) {
@@ -611,7 +598,7 @@ void Grid::publishNarrowPhasePairs(size_t chunkCount) {
 void Grid::flushCellUpdates(size_t operationWeight) {
     flushDirtyCells(operationWeight);
     if (pairDeltasPending) {
-        applyCollectedPairDeltas();
+        flushDeferredPairDeltas();
     }
     reclaimEmptyCells();
 }
@@ -621,14 +608,9 @@ void Grid::flushPendingWork() {
     const size_t retiredCount = pendingRetiredColliders.size();
     const bool hasWorkers = PhysicsManager::hasParallelPhysicsWorkers();
 
-    size_t prepChunkCount = 0;
-    if (opCount > 0) {
-        prepChunkCount = preparePendingColliders(hasWorkers);
-    }
+    const size_t prepChunkCount = opCount > 0 ? prepareColliderGeometry(hasWorkers) : 0;
     drainRetiredColliders();
-    if (prepChunkCount > 0) {
-        applyStructuralColliderOps(prepChunkCount);
-    }
+    applyStructuralColliderOps(prepChunkCount);
 
     flushCellUpdates(opCount + retiredCount);
 

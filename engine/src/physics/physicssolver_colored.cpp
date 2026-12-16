@@ -2,6 +2,7 @@
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <type_traits>
 
 #include "benchmark/workprobe.h"
 #include "physics/physicsmanager.h"
@@ -102,12 +103,11 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 
     // Preparation and writeback only modify the individual constraints, so colors can overlap.
     const auto forEachBatch = [&](auto&& fn) {
-        parallelOrSerialRange(0, count, 2, 1, allowParallel,
-                              [&](size_t first, size_t last) {
-                                  for (size_t i = first; i < last; ++i) {
-                                      fn(batches[colors[i]], colors[i]);
-                                  }
-                              });
+        parallelOrSerialRange(0, count, 2, 1, allowParallel, [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                fn(batches[colors[i]], colors[i]);
+            }
+        });
     };
     forEachBatch([&](SolverBatch& batch, size_t color) {
         prepareSolverBatch(batch, params, useWide && color != ConstraintGraph::OVERFLOW_COLOR);
@@ -150,49 +150,56 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             }
         }
     };
-    platformator_detail::runSoftSteps(
-        params, restitution,
-        [&] {
-            parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel,
-                                  [&](size_t first, size_t last) {
-                                      integrateSolverVelocities(states, buf.forces.data(), first,
-                                                                last, params.h);
-                                  });
-        },
-        [&] {
+    const auto solve = [&](auto useBias) {
+        constexpr bool bias = decltype(useBias)::value;
+        pass([&](SolverConstraint& sc, SolverBodyState& a,
+                 SolverBodyState& b) { solveConstraintSoft<bias>(sc, a, b, params); },
+             [&](SolverBatch& batch, size_t first, size_t last) {
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
+                 solveWide8SoftRangeAVX2<bias>(batch.wide.data(), first, last, states, params);
+#endif
+             });
+    };
+
+    const bool advance = params.h > 0.0f;
+    constexpr std::true_type withBias{};
+    constexpr std::false_type withoutBias{};
+    for (size_t substep = 0; substep < params.subSteps; ++substep) {
+        if (advance) {
+            parallelOrSerialRange(
+                1, buf.states.size(), 512, 256, allowParallel, [&](size_t first, size_t last) {
+                    integrateSolverVelocities(states, buf.forces.data(), first, last, params.h);
+                });
+        }
+        if (advance || substep == 0) {
             pass(applyWarmStart, [&](SolverBatch& batch, size_t first, size_t last) {
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
                 applyWarmStartWide8RangeAVX2(batch.wide.data(), first, last, states);
 #endif
             });
-        },
-        [&](auto useBias) {
-            constexpr bool bias = decltype(useBias)::value;
-            pass([&](SolverConstraint& sc, SolverBodyState& a,
-                     SolverBodyState& b) { solveConstraintSoft<bias>(sc, a, b, params); },
-                 [&](SolverBatch& batch, size_t first, size_t last) {
-#if PLATFORMATOR_HAS_RUNTIME_AVX2
-                     solveWide8SoftRangeAVX2<bias>(batch.wide.data(), first, last, states, params);
-#endif
-                 });
-        },
-        [&] {
+        }
+        solve(withBias);
+        if (advance) {
             parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel,
                                   [&](size_t first, size_t last) {
                                       integrateSolverPositions(states, first, last, params.h);
                                   });
-        },
-        [&] {
-            pass([&](SolverConstraint& sc, SolverBodyState& a,
-                     SolverBodyState& b) { applyRestitutionSoft(sc, a, b, params); },
-                 [&](SolverBatch& batch, size_t first, size_t last) {
+        }
+        // Relax velocities after the position correction.
+        solve(withoutBias);
+    }
+
+    if (restitution) {
+        pass([&](SolverConstraint& sc, SolverBodyState& a,
+                 SolverBodyState& b) { applyRestitutionSoft(sc, a, b, params); },
+             [&](SolverBatch& batch, size_t first, size_t last) {
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
-                     applyRestitutionWide8RangeAVX2(batch.wide.data(), batch.cold.data(), first,
-                                                    last, states, params);
+                 applyRestitutionWide8RangeAVX2(batch.wide.data(), batch.cold.data(), first, last,
+                                                states, params);
 #endif
-                 },
-                 true);
-        });
+             },
+             true);
+    }
     forEachBatch([](SolverBatch& batch, size_t) {
         for (size_t i = 0; i < batch.wide.size(); ++i) {
             storeWideImpulses(batch.wide[i], batch.cold[i]);

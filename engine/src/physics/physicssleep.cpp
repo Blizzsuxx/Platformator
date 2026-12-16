@@ -28,7 +28,7 @@ void PhysicsManager::advanceSleepTimer(Rigidbody* body, double timer,
 // Island & Isolated Body Sleep Evaluation
 // ============================================================================
 
-void PhysicsManager::evaluateIslandSleep(const PersistentIsland& island, double timeDelta,
+void PhysicsManager::evaluateIslandSleep(const ContactIsland& island, double timeDelta,
                                          bool hasMovingKinematics,
                                          std::vector<Rigidbody*>& toSleep) {
     bool allQuiet = true;
@@ -71,17 +71,17 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
         return;
     }
 
-    const auto& persistentIslands = scratch->persistentIslands;
+    const auto& islands = scratch->islands;
     auto& bodiesToSleep = scratch->bodiesToSleep;
     bodiesToSleep.clear();
     const bool hasMovingKinematics = !movingKinematicBodies.empty();
     for (int32_t islandId : activeIslandIds) {
-        evaluateIslandSleep(persistentIslands[static_cast<size_t>(islandId)], timeDelta,
-                            hasMovingKinematics, bodiesToSleep);
+        evaluateIslandSleep(islands[static_cast<size_t>(islandId)], timeDelta, hasMovingKinematics,
+                            bodiesToSleep);
     }
 
     for (Rigidbody* body : awakeDynamicBodies) {
-        if (body->solverIslandId == ColliderPair::INVALID_ISLAND_ID) {
+        if (body->islandId == ColliderPair::INVALID_ISLAND_ID) {
             advanceSleepTimer(body, isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0,
                               bodiesToSleep);
         }

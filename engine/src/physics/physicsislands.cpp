@@ -25,26 +25,26 @@ bool PhysicsManager::hasSleepingBody(const Rigidbody* rbA, const Rigidbody* rbB)
 }
 
 // ============================================================================
-// Persistent Island Lifecycle
+// Contact Island Lifecycle
 // ============================================================================
 
-int32_t PhysicsManager::acquirePersistentIsland() {
-    auto& persistentIslands = scratch->persistentIslands;
+int32_t PhysicsManager::acquireIsland() {
+    auto& islands = scratch->islands;
     int32_t id = ColliderPair::INVALID_ISLAND_ID;
     if (!freeIslandIds.empty()) {
         id = freeIslandIds.back();
         freeIslandIds.pop_back();
     } else {
-        id = static_cast<int32_t>(persistentIslands.size());
-        persistentIslands.emplace_back();
+        id = static_cast<int32_t>(islands.size());
+        islands.emplace_back();
     }
-    PersistentIsland& island = persistentIslands[static_cast<size_t>(id)];
+    ContactIsland& island = islands[static_cast<size_t>(id)];
     island.id = id;
     return id;
 }
 
-void PhysicsManager::setPersistentIslandActive(PersistentIsland& island, bool active) {
-    auto& persistentIslands = scratch->persistentIslands;
+void PhysicsManager::setIslandActive(ContactIsland& island, bool active) {
+    auto& islands = scratch->islands;
     if (active) {
         if (island.activeListIndex == SIZE_MAX) {
             island.activeListIndex = activeIslandIds.size();
@@ -53,19 +53,19 @@ void PhysicsManager::setPersistentIslandActive(PersistentIsland& island, bool ac
     } else if (island.activeListIndex != SIZE_MAX) {
         swapRemoveIndexed(
             activeIslandIds, island.id,
-            [&](int32_t id) { return persistentIslands[static_cast<size_t>(id)].activeListIndex; },
+            [&](int32_t id) { return islands[static_cast<size_t>(id)].activeListIndex; },
             [&](int32_t id, size_t idx) {
-                persistentIslands[static_cast<size_t>(id)].activeListIndex = idx;
+                islands[static_cast<size_t>(id)].activeListIndex = idx;
             });
     }
 }
 
-void PhysicsManager::recyclePersistentIsland(int32_t islandId) {
-    PersistentIsland& island = scratch->persistentIslands[static_cast<size_t>(islandId)];
-    setPersistentIslandActive(island, false);
+void PhysicsManager::recycleIsland(int32_t islandId) {
+    ContactIsland& island = scratch->islands[static_cast<size_t>(islandId)];
+    setIslandActive(island, false);
     for (Rigidbody* body : island.bodies) {
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+        body->islandId = ColliderPair::INVALID_ISLAND_ID;
+        body->islandBodyIndex = Rigidbody::INVALID_INDEX;
     }
     for (ColliderPair* pair : island.contacts) {
         removeContactFromGraph(pair);
@@ -79,7 +79,7 @@ void PhysicsManager::recyclePersistentIsland(int32_t islandId) {
     freeIslandIds.push_back(islandId);
 }
 
-void PhysicsManager::queuePersistentIslandSplit(PersistentIsland& island) {
+void PhysicsManager::queueIslandSplit(ContactIsland& island) {
     island.maySplit = true;
     if (!island.splitQueued && island.id != ColliderPair::INVALID_ISLAND_ID) {
         island.splitQueued = true;
@@ -91,36 +91,36 @@ void PhysicsManager::queuePersistentIslandSplit(PersistentIsland& island) {
 // Body & Contact Island Membership (small-to-large merge, deferred split)
 // ============================================================================
 
-void PhysicsManager::addBodyToPersistentIsland(PersistentIsland& island, Rigidbody* body) {
-    assert(body->solverIslandId == ColliderPair::INVALID_ISLAND_ID);
-    body->solverIslandId = island.id;
-    body->solverIslandBodyIndex = static_cast<uint32_t>(island.bodies.size());
+void PhysicsManager::addBodyToIsland(ContactIsland& island, Rigidbody* body) {
+    assert(body->islandId == ColliderPair::INVALID_ISLAND_ID);
+    body->islandId = island.id;
+    body->islandBodyIndex = static_cast<uint32_t>(island.bodies.size());
     island.bodies.push_back(body);
 }
 
-void PhysicsManager::detachBodyFromPersistentIsland(Rigidbody* body) {
-    if (body == nullptr || body->solverIslandId == ColliderPair::INVALID_ISLAND_ID) {
+void PhysicsManager::detachBodyFromIsland(Rigidbody* body) {
+    if (body == nullptr || body->islandId == ColliderPair::INVALID_ISLAND_ID) {
         return;
     }
-    const int32_t islandId = body->solverIslandId;
-    PersistentIsland& island = scratch->persistentIslands[static_cast<size_t>(islandId)];
-    membership(island.bodies, body, &Rigidbody::solverIslandBodyIndex, false);
-    body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
+    const int32_t islandId = body->islandId;
+    ContactIsland& island = scratch->islands[static_cast<size_t>(islandId)];
+    membership(island.bodies, body, &Rigidbody::islandBodyIndex, false);
+    body->islandId = ColliderPair::INVALID_ISLAND_ID;
 
     if (island.bodies.empty() || island.contacts.empty()) {
-        recyclePersistentIsland(islandId);
+        recycleIsland(islandId);
     } else {
-        queuePersistentIslandSplit(island);
+        queueIslandSplit(island);
     }
 }
 
-int32_t PhysicsManager::mergePersistentIslands(int32_t islandIdA, int32_t islandIdB) {
+int32_t PhysicsManager::mergeIslands(int32_t islandIdA, int32_t islandIdB) {
     if (islandIdA == islandIdB) {
         return islandIdA;
     }
-    auto& persistentIslands = scratch->persistentIslands;
-    PersistentIsland& a = persistentIslands[static_cast<size_t>(islandIdA)];
-    PersistentIsland& b = persistentIslands[static_cast<size_t>(islandIdB)];
+    auto& islands = scratch->islands;
+    ContactIsland& a = islands[static_cast<size_t>(islandIdA)];
+    ContactIsland& b = islands[static_cast<size_t>(islandIdB)];
     int32_t keepId = islandIdA;
     int32_t dropId = islandIdB;
     if (a.bodies.size() + a.contacts.size() < b.bodies.size() + b.contacts.size()) {
@@ -128,138 +128,117 @@ int32_t PhysicsManager::mergePersistentIslands(int32_t islandIdA, int32_t island
         dropId = islandIdA;
     }
 
-    PersistentIsland& keep = persistentIslands[static_cast<size_t>(keepId)];
-    PersistentIsland& drop = persistentIslands[static_cast<size_t>(dropId)];
+    ContactIsland& keep = islands[static_cast<size_t>(keepId)];
+    ContactIsland& drop = islands[static_cast<size_t>(dropId)];
 
     keep.bodies.reserve(keep.bodies.size() + drop.bodies.size());
     for (Rigidbody* body : drop.bodies) {
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        addBodyToPersistentIsland(keep, body);
+        body->islandId = ColliderPair::INVALID_ISLAND_ID;
+        addBodyToIsland(keep, body);
     }
     keep.contacts.reserve(keep.contacts.size() + drop.contacts.size());
     for (ColliderPair* pair : drop.contacts) {
-        pair->solverIslandId = keepId;
-        pair->solverIslandContactIndex = static_cast<uint32_t>(keep.contacts.size());
+        pair->islandId = keepId;
+        pair->islandContactIndex = static_cast<uint32_t>(keep.contacts.size());
         keep.contacts.push_back(pair);
     }
     keep.hasSleepingEndpoint |= drop.hasSleepingEndpoint;
     if (drop.maySplit) {
-        queuePersistentIslandSplit(keep);
+        queueIslandSplit(keep);
     }
 
     drop.bodies.clear();
     drop.contacts.clear();
-    recyclePersistentIsland(dropId);
-    setPersistentIslandActive(keep, !keep.contacts.empty());
+    recycleIsland(dropId);
+    setIslandActive(keep, !keep.contacts.empty());
     return keepId;
 }
 
-void PhysicsManager::removeContactFromPersistentIsland(ColliderPair* pair) {
-    const int32_t islandId = pair->solverIslandId;
+void PhysicsManager::removeContactFromIsland(ColliderPair* pair) {
+    const int32_t islandId = pair->islandId;
     if (islandId == ColliderPair::INVALID_ISLAND_ID) {
         return;
     }
-    PersistentIsland& island = scratch->persistentIslands[static_cast<size_t>(islandId)];
+    ContactIsland& island = scratch->islands[static_cast<size_t>(islandId)];
     // Only a contact between two dynamic bodies connects island members.
     // Use the original endpoints because a body may already have changed type.
     const bool connectedBodies = pair->solverColoredMask == 3u;
     removeContactFromGraph(pair);
-    membership(island.contacts, pair, &ColliderPair::solverIslandContactIndex, false);
+    membership(island.contacts, pair, &ColliderPair::islandContactIndex, false);
     pair->clearIslandState();
 
     if (island.contacts.empty()) {
-        recyclePersistentIsland(islandId);
+        recycleIsland(islandId);
     } else if (connectedBodies && island.bodies.size() > 1) {
-        queuePersistentIslandSplit(island);
+        queueIslandSplit(island);
     }
 }
 
-int32_t PhysicsManager::ensurePersistentIsland(Rigidbody* body) {
-    if (body->solverIslandId == ColliderPair::INVALID_ISLAND_ID) {
-        const int32_t id = acquirePersistentIsland();
-        addBodyToPersistentIsland(scratch->persistentIslands[static_cast<size_t>(id)], body);
+int32_t PhysicsManager::ensureIsland(Rigidbody* body) {
+    if (body->islandId == ColliderPair::INVALID_ISLAND_ID) {
+        const int32_t id = acquireIsland();
+        addBodyToIsland(scratch->islands[static_cast<size_t>(id)], body);
         return id;
     }
-    return body->solverIslandId;
+    return body->islandId;
 }
 
-void PhysicsManager::updatePersistentIslandContact(ColliderPair* pair, bool solve,
-                                                   Collision::CollisionType response,
-                                                   Rigidbody* rbA, Rigidbody* rbB) {
-    if (!solve) {
-        removeContactFromPersistentIsland(pair);
-        membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, false);
-        pair->cachedRbA = nullptr;
-        pair->cachedRbB = nullptr;
-        return;
-    }
-
-    if (response == Collision::KINEMATIC) {
-        removeContactFromPersistentIsland(pair);
-        membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, true);
-        pair->cachedRbA = rbA;
-        pair->cachedRbB = rbB;
-        return;
-    }
-
-    membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, false);
-
+void PhysicsManager::ensureDynamicContact(ColliderPair* pair, Rigidbody* rbA, Rigidbody* rbB) {
     assert(rbA != nullptr && rbB != nullptr);
     const bool dynA = rbA->getBodyType() == BodyType::DYNAMIC;
     const bool dynB = rbB->getBodyType() == BodyType::DYNAMIC;
     assert(dynA || dynB);
 
-    auto& persistentIslands = scratch->persistentIslands;
-    const int32_t existingId = pair->solverIslandId;
+    auto& islands = scratch->islands;
+    const int32_t existingId = pair->islandId;
     if (existingId != ColliderPair::INVALID_ISLAND_ID) {
         // Attachment and type changes must release the old endpoints' color first.
         const uint8_t mask = (dynA ? 1u : 0u) | (dynB ? 2u : 0u);
         if (pair->cachedRbA == rbA && pair->cachedRbB == rbB && pair->solverColoredMask == mask &&
-            (!dynA || rbA->solverIslandId == existingId) &&
-            (!dynB || rbB->solverIslandId == existingId)) {
+            (!dynA || rbA->islandId == existingId) && (!dynB || rbB->islandId == existingId)) {
             if (hasSleepingBody(rbA, rbB)) {
-                persistentIslands[static_cast<size_t>(existingId)].hasSleepingEndpoint = true;
+                islands[static_cast<size_t>(existingId)].hasSleepingEndpoint = true;
             }
             return;
         }
-        removeContactFromPersistentIsland(pair);
+        removeContactFromIsland(pair);
     }
 
     int32_t targetId = ColliderPair::INVALID_ISLAND_ID;
     if (dynA && dynB) {
-        const int32_t idA = rbA->solverIslandId;
-        const int32_t idB = rbB->solverIslandId;
+        const int32_t idA = rbA->islandId;
+        const int32_t idB = rbB->islandId;
         if (idA != ColliderPair::INVALID_ISLAND_ID && idB != ColliderPair::INVALID_ISLAND_ID) {
-            targetId = mergePersistentIslands(idA, idB);
+            targetId = mergeIslands(idA, idB);
         } else if (idB != ColliderPair::INVALID_ISLAND_ID) {
             targetId = idB;
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbA);
+            addBodyToIsland(islands[static_cast<size_t>(targetId)], rbA);
         } else {
-            targetId = ensurePersistentIsland(rbA);
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], rbB);
+            targetId = ensureIsland(rbA);
+            addBodyToIsland(islands[static_cast<size_t>(targetId)], rbB);
         }
     } else {
-        targetId = ensurePersistentIsland(dynA ? rbA : rbB);
+        targetId = ensureIsland(dynA ? rbA : rbB);
     }
 
-    PersistentIsland& island = persistentIslands[static_cast<size_t>(targetId)];
+    ContactIsland& island = islands[static_cast<size_t>(targetId)];
     pair->cachedRbA = rbA;
     pair->cachedRbB = rbB;
-    pair->solverIslandId = targetId;
-    pair->solverIslandContactIndex = static_cast<uint32_t>(island.contacts.size());
+    pair->islandId = targetId;
+    pair->islandContactIndex = static_cast<uint32_t>(island.contacts.size());
     island.contacts.push_back(pair);
     insertContactIntoGraph(pair);
     if (hasSleepingBody(rbA, rbB)) {
         island.hasSleepingEndpoint = true;
     }
-    setPersistentIslandActive(island, true);
+    setIslandActive(island, true);
 }
 
 // ============================================================================
 // Island Splitting & Wake Propagation
 // ============================================================================
 
-int32_t PhysicsManager::findIslandComponents(PersistentIsland& island) {
+int32_t PhysicsManager::findIslandComponents(ContactIsland& island) {
     auto& splitScratch = scratch->split;
     const size_t bodyCount = island.bodies.size();
     splitScratch.dsu.reset(bodyCount);
@@ -267,9 +246,9 @@ int32_t PhysicsManager::findIslandComponents(PersistentIsland& island) {
     size_t remainingComponents = bodyCount;
     for (const ColliderPair* pair : island.contacts) {
         const auto [rbA, rbB] = pairRigidbodies(pair);
-        if (rbA != nullptr && rbB != nullptr && rbA->solverIslandId == island.id &&
-            rbB->solverIslandId == island.id) {
-            if (splitScratch.dsu.unite(rbA->solverIslandBodyIndex, rbB->solverIslandBodyIndex)) {
+        if (rbA != nullptr && rbB != nullptr && rbA->islandId == island.id &&
+            rbB->islandId == island.id) {
+            if (splitScratch.dsu.unite(rbA->islandBodyIndex, rbB->islandBodyIndex)) {
                 if (--remainingComponents == 1) {
                     return 1;
                 }
@@ -290,9 +269,9 @@ int32_t PhysicsManager::findIslandComponents(PersistentIsland& island) {
 }
 
 void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t componentCount) {
-    auto& persistentIslands = scratch->persistentIslands;
+    auto& islands = scratch->islands;
     auto& splitScratch = scratch->split;
-    PersistentIsland& island = persistentIslands[static_cast<size_t>(islandId)];
+    ContactIsland& island = islands[static_cast<size_t>(islandId)];
 
     // Reuse the original island for the first component with contacts. Colors
     // belong to the world and survive any change in island connectivity.
@@ -316,14 +295,14 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         const ColliderPair* pair = remainingContacts[i];
         const auto [rbA, rbB] = pairRigidbodies(pair);
         int32_t comp = -1;
-        if (rbA != nullptr && rbA->solverIslandId == islandId) {
-            comp = componentOfBody[rbA->solverIslandBodyIndex];
-        } else if (rbB != nullptr && rbB->solverIslandId == islandId) {
-            comp = componentOfBody[rbB->solverIslandBodyIndex];
+        if (rbA != nullptr && rbA->islandId == islandId) {
+            comp = componentOfBody[rbA->islandBodyIndex];
+        } else if (rbB != nullptr && rbB->islandId == islandId) {
+            comp = componentOfBody[rbB->islandBodyIndex];
         }
         contactComponents[i] = comp;
         if (comp >= 0 && componentIslandIds[comp] == ColliderPair::INVALID_ISLAND_ID) {
-            componentIslandIds[comp] = reusedIsland ? acquirePersistentIsland() : islandId;
+            componentIslandIds[comp] = reusedIsland ? acquireIsland() : islandId;
             reusedIsland = true;
         }
     }
@@ -333,10 +312,10 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         Rigidbody* body = oldBodies[i];
         const int32_t comp = componentOfBody[i];
         const int32_t targetId = componentIslandIds[static_cast<size_t>(comp)];
-        body->solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-        body->solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+        body->islandId = ColliderPair::INVALID_ISLAND_ID;
+        body->islandBodyIndex = Rigidbody::INVALID_INDEX;
         if (targetId != ColliderPair::INVALID_ISLAND_ID) {
-            addBodyToPersistentIsland(persistentIslands[static_cast<size_t>(targetId)], body);
+            addBodyToIsland(islands[static_cast<size_t>(targetId)], body);
         }
     }
 
@@ -347,9 +326,9 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
         const int32_t targetId = comp >= 0 ? componentIslandIds[static_cast<size_t>(comp)]
                                            : ColliderPair::INVALID_ISLAND_ID;
         if (targetId != ColliderPair::INVALID_ISLAND_ID) {
-            PersistentIsland& target = persistentIslands[static_cast<size_t>(targetId)];
-            pair->solverIslandId = targetId;
-            pair->solverIslandContactIndex = static_cast<uint32_t>(target.contacts.size());
+            ContactIsland& target = islands[static_cast<size_t>(targetId)];
+            pair->islandId = targetId;
+            pair->islandContactIndex = static_cast<uint32_t>(target.contacts.size());
             target.contacts.push_back(pair);
             if (hadSleeping) {
                 const auto [rbA, rbB] = pairRigidbodies(pair);
@@ -365,19 +344,19 @@ void PhysicsManager::partitionIslandByComponents(int32_t islandId, int32_t compo
 
     for (int32_t targetId : componentIslandIds) {
         if (targetId != ColliderPair::INVALID_ISLAND_ID) {
-            setPersistentIslandActive(persistentIslands[static_cast<size_t>(targetId)], true);
+            setIslandActive(islands[static_cast<size_t>(targetId)], true);
         }
     }
 
     if (!reusedIsland) {
-        recyclePersistentIsland(islandId);
+        recycleIsland(islandId);
     }
 }
 
 void PhysicsManager::splitDirtyIslands() {
-    auto& persistentIslands = scratch->persistentIslands;
+    auto& islands = scratch->islands;
     for (int32_t islandId : dirtySplitIslandIds) {
-        PersistentIsland& island = persistentIslands[static_cast<size_t>(islandId)];
+        ContactIsland& island = islands[static_cast<size_t>(islandId)];
         island.splitQueued = false;
         if (!island.maySplit) {
             continue;
@@ -401,13 +380,13 @@ void PhysicsManager::enqueueWakeBody(Rigidbody* body) {
     }
 }
 
-void PhysicsManager::wakePersistentIslandEndpoints() {
-    auto& persistentIslands = scratch->persistentIslands;
+void PhysicsManager::wakeIslandEndpoints() {
+    auto& islands = scratch->islands;
     auto& wakeQueue = scratch->wakeQueue;
     wakeQueue.clear();
 
     for (int32_t islandId : activeIslandIds) {
-        PersistentIsland& island = persistentIslands[static_cast<size_t>(islandId)];
+        ContactIsland& island = islands[static_cast<size_t>(islandId)];
         if (!island.hasSleepingEndpoint) {
             continue;
         }

@@ -101,7 +101,7 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState* states, size_t be
 void PhysicsManager::solveDynamics(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     splitDirtyIslands();
-    wakePersistentIslandEndpoints();
+    wakeIslandEndpoints();
     reconcileChangedBodies();
 
     PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());

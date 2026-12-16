@@ -154,14 +154,13 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     moveScratch.fastColliders.resize(totalMoving);
     const size_t awakeCount = awakeDynamicBodies.size();
     tbb::parallel_for(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
-            for (size_t i = range.begin(); i != range.end(); ++i) {
-                const bool isDynamic = i < awakeCount;
-                auto* body =
-                    isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-                moveScratch.bodyChanges[i] = integrateAndClassifyBody(body, isDynamic, timeDelta,
-                                                                      moveScratch.fastColliders[i]);
-            }
-        });
+        for (size_t i = range.begin(); i != range.end(); ++i) {
+            const bool isDynamic = i < awakeCount;
+            auto* body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+            moveScratch.bodyChanges[i] =
+                integrateAndClassifyBody(body, isDynamic, timeDelta, moveScratch.fastColliders[i]);
+        }
+    });
 
     for (size_t i = 0; i < totalMoving; ++i) {
         if (moveScratch.bodyChanges[i] == 0) {
@@ -268,6 +267,7 @@ void PhysicsManager::checkForCollisions(CollisionPhase phase) {
 }
 
 void PhysicsManager::step(double timeDelta) {
+    // Pick up changes since the previous step, including user edits to transforms.
     checkForCollisions(CollisionPhase::PreSolve);
     advanceEventStage();
 
@@ -283,6 +283,7 @@ void PhysicsManager::step(double timeDelta) {
 
     solveDynamics(timeDelta);
     commitMovedBodies(timeDelta);
+    // Events and sleeping decisions need contacts at the committed positions.
     checkForCollisions(CollisionPhase::PostSolve);
     finishStep(timeDelta);
 }
@@ -303,8 +304,8 @@ void PhysicsManager::resetBodyState(Rigidbody& body) noexcept {
     body.activeBodyList = Rigidbody::ActiveList::NONE;
     body.participationQueueIndex = Rigidbody::INVALID_INDEX;
     body.supportContactCount = 0;
-    body.solverIslandId = ColliderPair::INVALID_ISLAND_ID;
-    body.solverIslandBodyIndex = Rigidbody::INVALID_INDEX;
+    body.islandId = ColliderPair::INVALID_ISLAND_ID;
+    body.islandBodyIndex = Rigidbody::INVALID_INDEX;
     body.solverColorMask = 0;
 }
 

@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 #include "platformator/sprite.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 Animator::Animator(GameObject* gameObject)
     : Component(gameObject, ComponentType::ANIMATOR),
@@ -24,9 +24,7 @@ Animator::~Animator() = default;
 
 Component* Animator::clone() const {
     auto cloned = std::make_unique<Animator>();
-    if (currentAnimationClip) {
-        cloned->setCurrentClip(currentAnimationClip.get());
-    }
+    cloned->setCurrentClip(currentAnimationClip);
     cloned->setCurrentFrameIndex(currentFrameIndex);
     cloned->accumulatedTime = accumulatedTime;
     cloned->setPlaybackSpeed(playbackSpeed);
@@ -53,12 +51,12 @@ bool Animator::getIsPaused() const {
     return !playing;
 }
 
-bool Animator::play(AnimationClip* animationClip) {
-    if (animationClip == nullptr || animationClip->getFrames().empty()) {
+bool Animator::play(const AnimationClip& animationClip) {
+    if (animationClip.getFrames().empty()) {
         return false;
     }
 
-    if (currentAnimationClip.get() == animationClip) {
+    if (currentAnimationClip == animationClip) {
         if (!playing) {
             resume();
         }
@@ -83,12 +81,12 @@ void Animator::pause() {
 }
 
 void Animator::resume() {
-    const AnimationClip* clip = getCurrentClip();
-    if (clip == nullptr || clip->getFrames().empty()) {
+    const AnimationClip& clip = getCurrentClip();
+    if (clip.getFrames().empty()) {
         playing = false;
         return;
     }
-    if (!clip->getLoop() && finished) {
+    if (!clip.getLoop() && finished) {
         currentFrameIndex = 0;
         accumulatedTime = 0.0;
         finished = false;
@@ -105,9 +103,8 @@ void Animator::setPlaybackSpeed(float playbackSpeed) {
 }
 
 void Animator::update(double timeDelta) {
-    const AnimationClip* clip = getCurrentClip();
-    if (!playing || !getIsCallbackEligible() || clip == nullptr || clip->getFrames().empty() ||
-        playbackSpeed <= 0.0f) {
+    const AnimationClip& clip = getCurrentClip();
+    if (!playing || !getIsCallbackEligible() || clip.getFrames().empty() || playbackSpeed <= 0.0f) {
         return;
     }
 
@@ -130,9 +127,8 @@ void Animator::update(double timeDelta) {
 }
 
 void Animator::applyCurrentFrame() const {
-    const AnimationClip* clip = getCurrentClip();
-    if (clip == nullptr || clip->getFrames().empty() ||
-        currentFrameIndex >= clip->getFrames().size()) {
+    const AnimationClip& clip = getCurrentClip();
+    if (clip.getFrames().empty() || currentFrameIndex >= clip.getFrames().size()) {
         return;
     }
 
@@ -146,35 +142,34 @@ void Animator::applyCurrentFrame() const {
         return;
     }
 
-    const AnimationFrame& frame = clip->getFrames()[currentFrameIndex];
+    const AnimationFrame& frame = clip.getFrames()[currentFrameIndex];
     sprite->setTextureRegion(frame.region);
 }
 
-const AnimationClip* Animator::getCurrentClip() const {
-    return currentAnimationClip.get();
+const AnimationClip& Animator::getCurrentClip() const {
+    return currentAnimationClip;
 }
 
 double Animator::getCurrentFrameDuration() const {
-    const AnimationClip* clip = getCurrentClip();
-    if (clip == nullptr || clip->getFrames().empty() ||
-        currentFrameIndex >= clip->getFrames().size()) {
+    const AnimationClip& clip = getCurrentClip();
+    if (clip.getFrames().empty() || currentFrameIndex >= clip.getFrames().size()) {
         return 0.0;
     }
 
-    const AnimationFrame& frame = clip->getFrames()[currentFrameIndex];
+    const AnimationFrame& frame = clip.getFrames()[currentFrameIndex];
     return frame.duration > 0.0f ? static_cast<double>(frame.duration) : 0.0;
 }
 
 void Animator::advanceFrame() {
-    const AnimationClip* clip = getCurrentClip();
-    assert(clip != nullptr && !clip->getFrames().empty());
+    const AnimationClip& clip = getCurrentClip();
+    assert(!clip.getFrames().empty());
 
-    if (currentFrameIndex + 1 < clip->getFrames().size()) {
+    if (currentFrameIndex + 1 < clip.getFrames().size()) {
         currentFrameIndex++;
         applyCurrentFrame();
         return;
     }
-    if (clip->getLoop()) {
+    if (clip.getLoop()) {
         currentFrameIndex = 0;
         applyCurrentFrame();
     } else {
@@ -189,19 +184,19 @@ void Animator::advanceFrame() {
     }
 }
 
-void Animator::setCurrentClip(AnimationClip* clip) {
-    if (currentAnimationClip.get() == clip) {
-        if (clip == nullptr || clip->getFrames().empty()) {
+void Animator::setCurrentClip(const AnimationClip& clip) {
+    if (currentAnimationClip == clip) {
+        if (clip.getFrames().empty()) {
             playing = false;
         }
         return;
     }
 
-    currentAnimationClip = Asset::retain(clip);
+    currentAnimationClip = clip;
     currentFrameIndex = 0;
     accumulatedTime = 0.0;
     finished = false;
-    if (clip != nullptr && !clip->getFrames().empty()) {
+    if (!clip.getFrames().empty()) {
         applyCurrentFrame();
     } else {
         playing = false;
@@ -211,17 +206,17 @@ void Animator::setCurrentClip(AnimationClip* clip) {
 void Animator::setGameObject(GameObject* gameObject) {
     Component::setGameObject(gameObject);
 
-    if (gameObject != nullptr && currentAnimationClip != nullptr) {
+    if (gameObject != nullptr && currentAnimationClip) {
         applyCurrentFrame();
     }
 }
 
 void Animator::setCurrentFrameIndex(size_t frameIndex) {
-    const AnimationClip* clip = getCurrentClip();
-    if (clip == nullptr || clip->getFrames().empty()) {
+    const AnimationClip& clip = getCurrentClip();
+    if (clip.getFrames().empty()) {
         currentFrameIndex = 0;
     } else {
-        currentFrameIndex = std::min(frameIndex, clip->getFrames().size() - 1);
+        currentFrameIndex = std::min(frameIndex, clip.getFrames().size() - 1);
     }
     accumulatedTime = 0.0;
     finished = false;

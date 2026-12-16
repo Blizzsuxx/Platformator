@@ -243,7 +243,7 @@ bool DoomPlayer::fireCurrentWeapon() {
         recoil = 1.0f;
         ++shotsFired;
         if (audio && shotgunSound) {
-            audio->playAndForget(shotgunSound.get());
+            audio->playAndForget(shotgunSound);
         }
         constexpr int pelletCount = 7;
         constexpr float spreadHalf = 0.085f;
@@ -264,10 +264,10 @@ bool DoomPlayer::fireCurrentWeapon() {
         recoil = 0.45f;
         ++shotsFired;
         if (audio && plasmaSound) {
-            audio->playAndForget(plasmaSound.get());
+            audio->playAndForget(plasmaSound);
         }
         const Eigen::Vector2f spawnPos = origin + fwd * 22.0f;
-        if (GameObject* boltObj = platformator::instantiate(plasmaBoltTemplate, spawnPos)) {
+        if (GameObject* boltObj = plasmaBoltTemplate.instantiate(spawnPos)) {
             if (auto* proj = platformator::getBehavior<DoomProjectile>(boltObj)) {
                 proj->launch(fwd);
             }
@@ -279,7 +279,7 @@ bool DoomPlayer::fireCurrentWeapon() {
         recoil = 0.7f;
         ++shotsFired;
         if (audio && pistolSound) {
-            audio->playAndForget(pistolSound.get());
+            audio->playAndForget(pistolSound);
         }
         resolveHitscanRay(origin, fwd, MAX_VIEW_DIST, 18, true);
     }
@@ -300,7 +300,7 @@ void DoomPlayer::resolveHitscanRay(const Eigen::Vector2f& origin, const Eigen::V
     if (spawnSpark && hitSparkTemplate) {
         // Pull impact spark slightly toward the viewer so its depth sits cleanly in front of walls.
         const Eigen::Vector2f sparkPos = hit->point - dir * 3.0f;
-        platformator::instantiate(hitSparkTemplate, sparkPos);
+        hitSparkTemplate.instantiate(sparkPos);
     }
     if (hit->gameObject == nullptr) {
         return;
@@ -422,7 +422,7 @@ void DoomPlayer::takeDamage(int damage) {
     hp = std::max(0, hp - direct);
 
     if (audio && hurtSound) {
-        audio->playAndForget(hurtSound.get());
+        audio->playAndForget(hurtSound);
     }
     if (auto* game = DoomGameManager::tryGetInstance()) {
         game->triggerScreenFlash(220, 20, 20, 140, 0.30f);

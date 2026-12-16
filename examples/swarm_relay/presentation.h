@@ -72,7 +72,7 @@ class Presentation {
     void buildOverlay();
 
     platformator::Runtime& runtime;
-    Asset::Reference<TextureWrapper> atlas;
+    Texture atlas;
     GameObject* camera;
     Sprite* arrow = nullptr;
     Sprite* dashFill = nullptr;

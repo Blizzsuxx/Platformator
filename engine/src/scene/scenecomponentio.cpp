@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "assets/assetaccess.h"
 #include "core/inputvalidation.h"
 #include "core/jsonvalidation.h"
 #include "platformator/animationclip.h"
@@ -21,7 +22,7 @@
 #include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
 #include "platformator/sprite.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 #include "scene/referenceresolver.h"
 
 namespace {
@@ -48,7 +49,7 @@ void validate_clip_timing(const nlohmann::json& document) {
     }
 }
 
-void validate_clip_timing(const AnimationClip& clip) {
+void validate_clip_timing(const platformator_detail::AnimationClipResource& clip) {
     for (std::size_t index = 0; index < clip.frames.size(); ++index) {
         if (!is_valid_animation_frame_duration(clip.frames[index].duration)) {
             throw std::runtime_error("animation frame " + std::to_string(index) +
@@ -109,14 +110,16 @@ std::unique_ptr<Component> readComponent(const nlohmann::json& entry,
 }
 }  // namespace
 
-// --- AnimationFrame & AnimationClip ---
+// --- Animation files ---
 
 void to_json(nlohmann::json& j, const AnimationFrame& frame) {
-    const TextureWrapper* wrapper = frame.getTextureWrapper();
+    if (platformator_detail::AssetAccess::isExpired(frame.region.texture)) {
+        throw std::logic_error("Cannot save an animation frame with an expired texture");
+    }
     j = nlohmann::json{{"duration", frame.duration},
                        {"sourceRect", frame.region.sourceRect},
                        {"hasSourceRect", frame.region.hasSourceRect},
-                       {"textureWrapperFilePath", wrapper ? wrapper->getFilePath() : ""}};
+                       {"textureWrapperFilePath", frame.region.texture.getFilePathView()}};
 }
 
 namespace {
@@ -126,10 +129,9 @@ void deserializeValidatedFrame(const nlohmann::json& j, AnimationFrame& frame,
     j.at("hasSourceRect").get_to(frame.region.hasSourceRect);
     j.at("sourceRect").get_to(frame.region.sourceRect);
     frame.duration = validatedDuration;
-    std::string textureWrapperFilePath;
-    j.at("textureWrapperFilePath").get_to(textureWrapperFilePath);
-    frame.setTextureWrapper(
-        textureWrapperFilePath.empty() ? nullptr : resolver.loadTexture(textureWrapperFilePath));
+    Texture texture(j.at("textureWrapperFilePath").get<std::string>());
+    texture.resolve(resolver);
+    frame.region.texture = std::move(texture);
 }
 }  // namespace
 
@@ -139,13 +141,13 @@ void deserialize(const nlohmann::json& j, AnimationFrame& frame,
     deserializeValidatedFrame(j, frame, resolver);
 }
 
-void to_json(nlohmann::json& j, const AnimationClip& clip) {
+void platformator_detail::to_json(nlohmann::json& j, const AnimationClipResource& clip) {
     validate_clip_timing(clip);
     j = nlohmann::json{
         {"frames", clip.frames}, {"loop", clip.loop}, {"filePath", clip.getFilePath()}};
 }
 
-void deserialize(const nlohmann::json& j, AnimationClip& clip,
+void deserialize(const nlohmann::json& j, platformator_detail::AnimationClipResource& clip,
                  platformator::ReferenceResolver& resolver) {
     validate_clip_timing(j);
     std::vector<AnimationFrame> parsedFrames;
@@ -160,40 +162,38 @@ void deserialize(const nlohmann::json& j, AnimationClip& clip,
     std::string filePath;
     j.at("filePath").get_to(filePath);
 
+    clip.setFilePath(std::move(filePath));
     clip.frames = std::move(parsedFrames);
     clip.loop = loop;
-    clip.setFilePath(filePath);
 }
 
 void from_json(const nlohmann::json& j, AnimationFrame& frame) {
     deserializeWithActiveRuntime(j, frame);
 }
 
-void from_json(const nlohmann::json& j, AnimationClip& clip) {
+void platformator_detail::from_json(const nlohmann::json& j, AnimationClipResource& clip) {
     deserializeWithActiveRuntime(j, clip);
 }
 
 // --- Animator ---
 
 void to_json(nlohmann::json& j, const Animator& animator) {
-    const AnimationClip* currentClip = animator.getCurrentClip();
+    const auto& currentClip = animator.getCurrentClip();
     j = nlohmann::json{{"id", animator.getId()},
                        {"currentFrameIndex", animator.getCurrentFrameIndex()},
                        {"playbackSpeed", animator.getPlaybackSpeed()},
                        {"playing", animator.getIsPlaying()},
                        {"finished", animator.finished},
                        {"type", ComponentType::ANIMATOR},
-                       {"animationClipFilePath", currentClip ? currentClip->getFilePath() : ""}};
+                       {"animationClipFilePath", currentClip.getFilePathView()}};
 }
 
 void deserialize(const nlohmann::json& j, Animator& animator,
                  platformator::ReferenceResolver& resolver) {
     animator.setId(parseCheckedJsonInt<int>(j.at("id"), "animator.id", intRange));
 
-    std::string animationClipFilePath;
-    j.at("animationClipFilePath").get_to(animationClipFilePath);
-    AnimationClip* clip =
-        animationClipFilePath.empty() ? nullptr : resolver.loadAnimationClip(animationClipFilePath);
+    AnimationClip clip(j.at("animationClipFilePath").get<std::string>());
+    clip.resolve(resolver);
     animator.setCurrentClip(clip);
 
     animator.setCurrentFrameIndex(parseCheckedJsonInt<size_t>(
@@ -222,9 +222,9 @@ void to_json(nlohmann::json& j, const Audio& audio) {
 void deserialize(const nlohmann::json& j, Audio& audio, platformator::ReferenceResolver& resolver) {
     audio.setId(parseCheckedJsonInt<int>(j.at("id"), "audio.id", intRange));
 
-    std::string filePath;
-    j.at("filePath").get_to(filePath);
-    audio.setAudio(filePath.empty() ? nullptr : resolver.loadAudio(filePath));
+    AudioClip sound(j.at("filePath").get<std::string>());
+    sound.resolve(resolver);
+    audio.setAudio(std::move(sound));
 
     audio.setGain(j.at("gain").get<float>());
     audio.setLoopCount(parseCheckedJsonInt<int>(j.at("loopCount"), "audio.loopCount", intRange));
@@ -353,8 +353,7 @@ void from_json(const nlohmann::json& j, ScriptComponent& scriptComponent) {
 void to_json(nlohmann::json& j, const Sprite& sprite) {
     const SDL_Color color = sprite.getColor();
     j["id"] = sprite.getId();
-    j["textureFilePath"] =
-        sprite.getTextureWrapper() ? sprite.getTextureWrapper()->getFilePath() : "";
+    j["textureFilePath"] = sprite.getTextureRegion().texture.getFilePathView();
     j["flip"] = sprite.getFlip();
     j["width"] = sprite.getWidthWithoutScale();
     j["height"] = sprite.getHeightWithoutScale();
@@ -406,9 +405,8 @@ void deserialize(const nlohmann::json& j, Sprite& sprite,
     }
 
     TextureRegion region;
-    if (!filePath.empty()) {
-        region.setTextureWrapper(resolver.loadTexture(filePath));
-    }
+    region.texture.setFilePath(filePath);
+    region.texture.resolve(resolver);
     if (sourceRectEnabled) {
         region.setSourceRect(sourceRect);
     }

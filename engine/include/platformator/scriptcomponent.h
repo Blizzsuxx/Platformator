@@ -16,7 +16,7 @@ class ScriptComponent : public Component {
     friend class PhysicsManager;
     friend class GameManager;
     friend class SceneBuildContext;
-    friend class Template;
+    friend class platformator_detail::TemplateResource;
 
    public:
     ScriptComponent();

@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 
-#include "platformator/audiowrapper.h"
+#include "platformator/audioclip.h"
 #include "platformator/gameobject.h"
 
 class Audio : public Component {
@@ -14,14 +14,14 @@ class Audio : public Component {
     Audio(GameObject* gameObject);
     Audio(GameObject* gameObject, const char* filePath, float gain = 1.0f, bool autoPlay = false,
           int loopCount = 0);
-    Audio(GameObject* gameObject, AudioWrapper* audioWrapper, float gain = 1.0f,
-          bool autoPlay = false, int loopCount = 0);
+    Audio(GameObject* gameObject, const AudioClip& audio, float gain = 1.0f, bool autoPlay = false,
+          int loopCount = 0);
     Audio();
     ~Audio() override;
     Component* clone() const override;
 
     MIX_Track* getTrack() const;
-    AudioWrapper* getAudioWrapper() const;
+    const AudioClip& getAudioClip() const;
     const std::string& getFilePath() const;
     bool getAutoPlay() const;
 
@@ -35,25 +35,25 @@ class Audio : public Component {
     int getLoopCount() const;
 
     bool play();
-    bool play(AudioWrapper* audioWrapper);
+    bool play(AudioClip audio);
     // A positive fade on a playing track queues the new sound until the fade ends.
     // Returns whether playback started or the replay was scheduled.
-    bool replay(AudioWrapper* audioWrapper, Sint64 fadeOutFrames = 0);
-    bool playAndForget(AudioWrapper* audioWrapper);
+    bool replay(AudioClip audio, Sint64 fadeOutFrames = 0);
+    bool playAndForget(const AudioClip& audio);
     bool playAndForget();
     bool stop(Sint64 fadeOutFrames = 0);
     bool pause();
     bool resume();
 
-    void setAudio(AudioWrapper* audioWrapper);
+    void setAudio(AudioClip audio);
     void setGain(float gain);
     void setLoopCount(int loopCount);
 
    private:
     friend class GameManager;
     friend class AudioManager;
-    Asset::Reference<AudioWrapper> audioWrapper;
-    Asset::Reference<AudioWrapper> pendingReplay;
+    AudioClip clip;
+    AudioClip pendingReplay;
     mutable std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track{nullptr,
                                                                           MIX_DestroyTrack};
     float gain;

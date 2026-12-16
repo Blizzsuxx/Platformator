@@ -283,7 +283,7 @@ int main() {
             auto* doomed =
                 runtime.createGameObject()
                     ->setName("doomed")
-                    ->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr), 16.0f, 16.0f)
+                    ->addComponent<Sprite>(Texture{}, 16.0f, 16.0f)
                     ->addComponent<BoxCollider>(16.0f, 16.0f)
                     ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
                     ->addComponent<ScriptComponent>();

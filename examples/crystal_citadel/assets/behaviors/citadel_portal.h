@@ -3,7 +3,7 @@
 #include <string>
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -23,9 +23,9 @@ class CitadelLevelPortal : public Behavior {
    private:
     std::string targetScenePath = "assets/scenes/hub.scene";
     int requiredGems = 0;
-    platformator::AnimationClipRef portalAnim;
-    platformator::TemplateAssetRef warpFxTemplate;
-    platformator::AudioAssetRef warpSound;
+    AnimationClip portalAnim;
+    Template warpFxTemplate;
+    AudioClip warpSound;
 
     Animator* animator = nullptr;
     Audio* audio = nullptr;

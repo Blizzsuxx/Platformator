@@ -35,7 +35,7 @@ void MarioPatrolEnemy::start() {
     velocity.y() = maxFallSpeed;
     body->setVelocity(velocity);
     sprite->setFlip(direction < 0.0f ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
-    animator->play(walkAnimset.get());
+    animator->play(walkAnimset);
     audio = getGameObject()->getComponent<Audio>();
 }
 
@@ -66,9 +66,9 @@ void MarioPatrolEnemy::handlePlayerContact(MarioPlayer* player, const Collision*
     defeatedTimer = squashDuration;
 
     body->setVelocity(Eigen::Vector2f::Zero());
-    animator->play(squashAnimset.get());
+    animator->play(squashAnimset);
     player->bounceAfterStomp();
-    audio->replay(stompSound.get());
+    audio->replay(stompSound);
 }
 
 void MarioPatrolEnemy::onCollisionEnter(const Collision* collision, Collider* other,

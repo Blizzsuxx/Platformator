@@ -6,7 +6,7 @@
 #include <json.hpp>
 
 #include "platformator/gameobject.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 namespace platformator_detail {
 class SpriteRenderer;
@@ -17,9 +17,9 @@ class Sprite : public Component {
 
    public:
     Sprite();
-    explicit Sprite(GameObject* gameObject, TextureWrapper* textureWrapper = nullptr,
+    explicit Sprite(GameObject* gameObject, const Texture& texture = {},
                     SDL_FlipMode flip = SDL_FLIP_NONE, float width = 0.0f, float height = 0.0f);
-    Sprite(GameObject* gameObject, TextureWrapper* textureWrapper, float width, float height);
+    Sprite(GameObject* gameObject, const Texture& texture, float width, float height);
     Sprite(GameObject* gameObject, const char* filePath, SDL_FlipMode flip = SDL_FLIP_NONE,
            float width = 0.0f, float height = 0.0f);
     Sprite(GameObject* gameObject, const char* filePath, float width, float height);
@@ -27,7 +27,6 @@ class Sprite : public Component {
     Component* clone() const override;
 
     SDL_Texture* getTexture() const;
-    TextureWrapper* getTextureWrapper() const;
     const TextureRegion& getTextureRegion() const;
     SDL_FlipMode getFlip() const;
     float getWidth() const;
@@ -40,7 +39,7 @@ class Sprite : public Component {
     SDL_Color getColor() const;
     std::uint8_t getAlpha() const;
 
-    void setTextureWrapper(TextureWrapper* textureWrapper);
+    void setTexture(const Texture& texture);
     void setTextureRegion(const TextureRegion& region);
     void setFlip(SDL_FlipMode flip);
     void setWidth(float width);

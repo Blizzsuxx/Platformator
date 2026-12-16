@@ -95,10 +95,10 @@ void DoomBarrel::explode() {
     auto& runtime = getRuntime();
 
     if (explosionTemplate) {
-        platformator::instantiate(explosionTemplate, origin);
+        explosionTemplate.instantiate(origin);
     }
     if (auto* audio = getGameObject()->getComponent<Audio>(); audio != nullptr && explodeSound) {
-        audio->playAndForget(explodeSound.get());
+        audio->playAndForget(explodeSound);
     }
 
     const auto hasBlastLos = [&](const Eigen::Vector2f& targetPos) -> bool {

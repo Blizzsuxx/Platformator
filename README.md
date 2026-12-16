@@ -106,6 +106,24 @@ Behaviors added at runtime resolve their references immediately before their fir
 
 All asset references use case-preserving `assets/...` paths beneath the configured asset root. Scene-relative, animation-relative and absolute asset paths are unsupported. `onDestroy` can read attached components but cannot perform structural edits. Interactive running uses fixed 1/120 steps. Explicit stepping executes one caller-specified tick.
 
+## Asset values
+
+Include `<platformator/assets.h>` to declare `Texture`, `AudioClip`, `AnimationClip` and `Template` fields. List them in `SERIALIZABLE_SCRIPT` alongside object references. The scene stores an asset path or `null`, and the loader resolves the path before the behavior starts.
+
+```cpp
+auto icon = runtime.loadTexture("assets/textures/icon.png");
+sprite->setTexture(icon);
+audio->play(runtime.loadAudio("assets/audio/jump.wav"));
+animator->play(runtime.loadAnimationClip("assets/animations/idle.animset"));
+auto* instance = runtime.loadTemplate("assets/templates/item.pttemplate").instantiate();
+```
+
+The runtime loaders return copyable values. Keep a copy while you need the loaded resource. Components retain their own copies. The last copy releases the cached resource, and runtime shutdown invalidates any remaining copies. Check a value with `if (icon)` before use. Read its properties directly with methods such as `icon.getWidth()` and `clip.getFrames()`.
+
+A path constructor such as `Texture icon("assets/textures/icon.png")` defers loading until `icon.resolve(runtime)` or script resolution. The call returns `true` when the asset is bound and `false` for an empty or expired value or a deferred template. A required asset that fails to load raises an exception.
+
+Use `AnimationClip::fromDocument(json)` and `clip.toDocument()` to read and write full animation files.
+
 ## Editor and benchmarks
 
 The optional [native editor](editor/README.md) edits the same scene files as the runner. Linux is the primary development platform. See the editor guide for platform limitations and controls.

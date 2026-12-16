@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "assets/assetaccess.h"
 #include "audio/audiomanager.h"
 #include "core/runtimeaccess.h"
 #include "platformator/runtime.h"
@@ -18,29 +19,28 @@ float sanitizeGain(float gain) {
 }
 }  // namespace
 
-Audio::Audio(GameObject* gameObject)
-    : Audio(gameObject, static_cast<AudioWrapper*>(nullptr), 1.0f, false, 0) {}
+Audio::Audio(GameObject* gameObject) : Audio(gameObject, AudioClip{}, 1.0f, false, 0) {}
 
 Audio::Audio() : Audio(nullptr) {}
 
 Audio::Audio(GameObject* gameObject, const char* filePath, float gain, bool autoPlay, int loopCount)
-    : Audio(gameObject, static_cast<AudioWrapper*>(nullptr), gain, autoPlay, loopCount) {
+    : Audio(gameObject, AudioClip{}, gain, autoPlay, loopCount) {
     if (filePath) {
         setAudio(platformator::Runtime::current().loadAudio(filePath));
     }
 }
 
-Audio::Audio(GameObject* gameObject, AudioWrapper* audioWrapper, float gain, bool autoPlay,
+Audio::Audio(GameObject* gameObject, const AudioClip& audio, float gain, bool autoPlay,
              int loopCount)
     : Component(gameObject, ComponentType::AUDIO),
-      audioWrapper(),
+      clip(),
       gain(sanitizeGain(gain)),
       loopCount(loopCount),
       autoPlay(autoPlay) {
     if (gameObject != nullptr) {
         ensureTrack();
     }
-    setAudio(audioWrapper);
+    setAudio(audio);
 }
 
 void Audio::ensureTrack() const {
@@ -55,7 +55,7 @@ void Audio::ensureTrack() const {
     if (!newTrack) {
         throw std::runtime_error(std::string("Failed to create audio track: ") + SDL_GetError());
     }
-    if (audioWrapper && !MIX_SetTrackAudio(newTrack.get(), audioWrapper->getAudio())) {
+    if (clip && !MIX_SetTrackAudio(newTrack.get(), clip.getAudio())) {
         throw std::runtime_error(std::string("Failed to bind audio track: ") + SDL_GetError());
     }
     MIX_SetTrackGain(newTrack.get(), gain);
@@ -68,7 +68,7 @@ Audio::~Audio() {
 
 Component* Audio::clone() const {
     auto cloned = std::make_unique<Audio>();
-    cloned->setAudio(audioWrapper.get());
+    cloned->setAudio(clip);
     cloned->setGain(gain);
     cloned->setLoopCount(getLoopCount());
     cloned->setAutoPlay(autoPlay);
@@ -80,8 +80,8 @@ MIX_Track* Audio::getTrack() const {
     return track.get();
 }
 
-AudioWrapper* Audio::getAudioWrapper() const {
-    return audioWrapper.get();
+const AudioClip& Audio::getAudioClip() const {
+    return clip;
 }
 
 float Audio::getGain() const {
@@ -98,7 +98,7 @@ bool Audio::isPaused() const {
 
 bool Audio::play() {
     cancelPendingReplay();
-    if (audioWrapper == nullptr) {
+    if (!clip) {
         return false;
     }
     ensureTrack();
@@ -108,20 +108,18 @@ bool Audio::play() {
     return AudioManager::playTrackWithLoops(track.get(), loopCount);
 }
 
-bool Audio::play(AudioWrapper* audioWrapper) {
-    setAudio(audioWrapper);
+bool Audio::play(AudioClip audio) {
+    setAudio(std::move(audio));
     return play();
 }
 
-bool Audio::replay(AudioWrapper* audioWrapper, Sint64 fadeOutFrames) {
-    // Retain before cancellation: the argument may be the pending target's only reference.
-    auto retained = Asset::retain(audioWrapper);
+bool Audio::replay(AudioClip audio, Sint64 fadeOutFrames) {
     cancelPendingReplay();
     if (track && fadeOutFrames > 0 && MIX_TrackPlaying(track.get())) {
         auto* audioManager = platformator_detail::RuntimeAccess::audioManager();
         audioManager->scheduleReplay(this);
-        pendingReplay = std::move(retained);
-        pendingStopClear = (audioWrapper == nullptr);
+        pendingStopClear = !audio;
+        pendingReplay = std::move(audio);
         if (!MIX_StopTrack(track.get(), fadeOutFrames)) {
             cancelPendingReplay();
             return false;
@@ -131,8 +129,7 @@ bool Audio::replay(AudioWrapper* audioWrapper, Sint64 fadeOutFrames) {
     if (!stop(0)) {
         return false;
     }
-    setAudio(audioWrapper);
-
+    setAudio(std::move(audio));
     return play();
 }
 
@@ -161,19 +158,18 @@ bool Audio::resume() {
     return MIX_ResumeTrack(track.get());
 }
 
-void Audio::setAudio(AudioWrapper* audio) {
-    auto retained = Asset::retain(audio);
+void Audio::setAudio(AudioClip audio) {
     cancelPendingReplay();
-    if (audioWrapper.get() == audio) {
+    if (clip == audio) {
         return;
     }
     if (audio && !track && !platformator_detail::RuntimeAccess::audioManager()->getMixer()) {
         throw std::logic_error("Audio assets require an enabled audio backend");
     }
-    if (track && !MIX_SetTrackAudio(track.get(), audio ? audio->getAudio() : nullptr)) {
+    if (track && !MIX_SetTrackAudio(track.get(), audio.getAudio())) {
         throw std::runtime_error(std::string("Failed to bind audio track: ") + SDL_GetError());
     }
-    audioWrapper = std::move(retained);
+    clip = std::move(audio);
 }
 
 void Audio::cancelPendingReplay() {
@@ -182,7 +178,7 @@ void Audio::cancelPendingReplay() {
     }
 
     platformator_detail::RuntimeAccess::audioManager()->cancelReplay(this);
-    pendingReplay.reset();
+    pendingReplay.clear();
     pendingStopClear = false;
 }
 
@@ -191,9 +187,9 @@ void Audio::finishPendingReplay() {
     const bool clearAfterStop = pendingStopClear;
     pendingStopClear = false;
     if (pending) {
-        play(pending.get());
+        play(std::move(pending));
     } else if (clearAfterStop) {
-        setAudio(nullptr);
+        setAudio(std::move(pending));
     }
 }
 
@@ -213,26 +209,25 @@ int Audio::getLoopCount() const {
 }
 
 const std::string& Audio::getFilePath() const {
-    static const std::string emptyString;
-    return audioWrapper != nullptr ? audioWrapper->getFilePath() : emptyString;
+    return platformator_detail::AssetAccess::filePath(clip);
 }
 
 bool Audio::getAutoPlay() const {
     return autoPlay;
 }
 
-bool Audio::playAndForget(AudioWrapper* audioWrapper) {
+bool Audio::playAndForget(const AudioClip& audio) {
     if (loopCount < 0) {
         throw std::invalid_argument("Transient audio loop count must be nonnegative");
     }
-    if (audioWrapper == nullptr) {
+    if (!audio) {
         return false;
     }
 
-    return platformator_detail::RuntimeAccess::audioManager()->playAndForget(audioWrapper, gain,
+    return platformator_detail::RuntimeAccess::audioManager()->playAndForget(audio, gain,
                                                                              loopCount);
 }
 
 bool Audio::playAndForget() {
-    return playAndForget(audioWrapper.get());
+    return playAndForget(clip);
 }

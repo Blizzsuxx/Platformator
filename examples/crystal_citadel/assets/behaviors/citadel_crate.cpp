@@ -26,20 +26,20 @@ void CitadelBreakableCrate::shatter() {
     broken = true;
     const Eigen::Vector2f pos = getGameObject()->getPosition();
 
-    if (audio != nullptr && breakSound.get() != nullptr) {
-        audio->playAndForget(breakSound.get());
+    if (audio != nullptr && breakSound) {
+        audio->playAndForget(breakSound);
     }
     if (bool(breakFxTemplate) || breakFxTemplate.hasFilePath()) {
-        platformator::instantiate(breakFxTemplate, pos);
+        breakFxTemplate.instantiate(pos);
     }
     if (bool(lootTemplate) || lootTemplate.hasFilePath()) {
         for (int i = 0; i < dropCount; ++i) {
             const float offsetX = (i - (dropCount - 1) * 0.5f) * 24.0f;
-            platformator::instantiate(lootTemplate, pos + Eigen::Vector2f(offsetX, -6.0f));
+            lootTemplate.instantiate(pos + Eigen::Vector2f(offsetX, -6.0f));
         }
     }
     if (bool(bonusLootTemplate) || bonusLootTemplate.hasFilePath()) {
-        platformator::instantiate(bonusLootTemplate, pos + Eigen::Vector2f(0.0f, -22.0f));
+        bonusLootTemplate.instantiate(pos + Eigen::Vector2f(0.0f, -22.0f));
     }
 
     getGameObject()->destroy();

@@ -4,7 +4,7 @@
 
 #include "citadel_constants.h"
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
@@ -42,16 +42,16 @@ class CitadelPlayer : public Behavior {
     int maxHp = 5;
     int hp = 5;
     float fireCooldown = 0.28f;
-    platformator::TemplateAssetRef boltTemplate;
-    platformator::TemplateAssetRef jumpFxTemplate;
-    platformator::TemplateAssetRef shieldTemplate;
-    platformator::AnimationClipRef idleAnim;
-    platformator::AnimationClipRef runAnim;
-    platformator::AnimationClipRef jumpAnim;
-    platformator::AnimationClipRef fallAnim;
-    platformator::AudioAssetRef jumpSound;
-    platformator::AudioAssetRef shootSound;
-    platformator::AudioAssetRef hurtSound;
+    Template boltTemplate;
+    Template jumpFxTemplate;
+    Template shieldTemplate;
+    AnimationClip idleAnim;
+    AnimationClip runAnim;
+    AnimationClip jumpAnim;
+    AnimationClip fallAnim;
+    AudioClip jumpSound;
+    AudioClip shootSound;
+    AudioClip hurtSound;
 
     Rigidbody* body = nullptr;
     Animator* animator = nullptr;

@@ -484,8 +484,8 @@ void growAndDestroy() {
 }
 
 void animationMutation() {
-    AnimationClip first({AnimationFrame(nullptr, 0.005f)}, false);
-    AnimationClip second({AnimationFrame(nullptr, 0.005f)}, false);
+    AnimationClip first({AnimationFrame({}, 0.005f)}, false);
+    AnimationClip second({AnimationFrame({}, 0.005f)}, false);
     int callbacks = 0, appended = 0;
     platformator::Runtime runtime;
     auto* owner = runtime.createGameObject()->addComponent<Animator>();
@@ -495,7 +495,7 @@ void animationMutation() {
         for (int i = 0; i < 100; ++i) {
             animator->addOnClipEndCallback([&] { ++appended; });
         }
-        animator->play(&second);
+        animator->play(second);
     });
     animator->addOnClipEndCallback([&] {
         ++callbacks;
@@ -503,19 +503,19 @@ void animationMutation() {
     });
     animator->addOnClipEndCallback(
         [&] { throw std::runtime_error("Callback after retirement must be suppressed"); });
-    animator->play(&first);
+    animator->play(first);
     runtime.simulateFrame(dt);
     require(callbacks == 2 && appended == 0 && !owner->getComponent<Animator>(),
             "Animation callbacks need stable storage and retirement gates");
 }
 
 void animationCatchUpIsBounded() {
-    AnimationClip clip({AnimationFrame(nullptr, 0.1f)}, true);
+    AnimationClip clip({AnimationFrame({}, 0.1f)}, true);
     platformator::Runtime runtime;
     auto* animator = runtime.createGameObject()->addComponent<Animator>()->getComponent<Animator>();
     int callbacks = 0;
     animator->addOnClipEndCallback([&] { ++callbacks; });
-    animator->play(&clip);
+    animator->play(clip);
     animator->setPlaybackSpeed(std::numeric_limits<float>::max());
 
     runtime.simulateFrame(0.125);
@@ -523,7 +523,7 @@ void animationCatchUpIsBounded() {
 
     animator->stop();
     animator->setPlaybackSpeed(1.0f);
-    animator->play(&clip);
+    animator->play(clip);
     runtime.simulateFrame(0.125);
     require(callbacks == 1025, "Restarting must clear the catch-up backlog");
 }

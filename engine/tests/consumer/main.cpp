@@ -44,8 +44,7 @@ int main(int argc, char** argv) {
         ObjectReference<GameObject> reference(object);
         runtime.createMainCameraIfNoMainCameraExists();
         auto* sprite = runtime.createGameObject()
-                           ->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr),
-                                                  SDL_FLIP_NONE, 24.0f, 16.0f)
+                           ->addComponent<Sprite>(Texture{}, SDL_FLIP_NONE, 24.0f, 16.0f)
                            ->getComponent<Sprite>();
         if (sprite == nullptr || sprite->getZOrder() != 0) {
             return 3;

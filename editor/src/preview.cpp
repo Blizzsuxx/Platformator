@@ -27,8 +27,9 @@
 #include <platformator/gameobject.h>
 #include <platformator/runtime.h>
 #include <platformator/sprite.h>
-#include <platformator/texturewrapper.h>
+#include <platformator/texture.h>
 
+#include "assets/assetaccess.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "rendering/spriterendergeometry.h"
@@ -1359,11 +1360,7 @@ void EditorPreview::poll_asset_reloads(const DocumentSession &document)
         Proxy &proxy = found->second;
         if (request.kind == AssetReloadState::Kind::Animation)
             proxy.frameLogicalPaths = preparedFrameLogicalPaths;
-        if (proxy.clip != nullptr)
-        {
-            proxy.clip->removeReferenceAndFreeIfNoReferences();
-            proxy.clip = nullptr;
-        }
+        proxy.clip.clear();
         for (const auto &[path, consumer] : proxy.frameConsumers)
             resourceIndex_->unregister_consumer(path, consumer);
         proxy.frameConsumers.clear();
@@ -1576,6 +1573,8 @@ void EditorPreview::update_proxy(const DocumentSession &document, int documentId
         colliderInputs.offsetX = nested_number(*colliderData, "offset", "x", 0.0f);
         colliderInputs.offsetY = nested_number(*colliderData, "offset", "y", 0.0f);
     }
+    if (animatorInputs.clipPath.empty())
+        proxy.clip.clear();
     sync_asset_consumers(document, documentId, proxy, *spriteData, animatorData);
     const float positionX = nested_number(objectData, "position", "x", 0.0f);
     const float positionY = nested_number(objectData, "position", "y", 0.0f);
@@ -1684,7 +1683,7 @@ void EditorPreview::update_proxy(const DocumentSession &document, int documentId
         proxy.object = runtime_->createGameObject();
     if (proxy.sprite == nullptr)
     {
-        proxy.object->addComponent<Sprite>(static_cast<TextureWrapper *>(nullptr), SDL_FLIP_NONE, 1.0f, 1.0f);
+        proxy.object->addComponent<Sprite>(Texture{}, SDL_FLIP_NONE, 1.0f, 1.0f);
         proxy.sprite = proxy.object->getComponent<Sprite>();
     }
     if (proxy.object == nullptr || proxy.sprite == nullptr)
@@ -1757,26 +1756,22 @@ void EditorPreview::update_proxy(const DocumentSession &document, int documentId
     {
         if (!animationPath.empty())
         {
-            AnimationClip *cachedClip = assets.findAnimationClip(animationPath);
-            if (proxy.clip != cachedClip)
+            auto *cachedClip = assets.findAnimationClip(animationPath);
+            if (platformator_detail::AssetAccess::get(proxy.clip) != cachedClip)
             {
-                if (proxy.clip != nullptr)
-                {
-                    proxy.clip->removeReferenceAndFreeIfNoReferences();
-                    proxy.clip = nullptr;
-                }
-                proxy.clip = cachedClip;
-                if (proxy.clip != nullptr)
-                {
-                    proxy.clip->addReference();
-                    register_frame_consumers(document, documentId, proxy);
-                }
+                if (resourceIndex_)
+                    for (const auto &[path, consumer] : proxy.frameConsumers)
+                        resourceIndex_->unregister_consumer(path, consumer);
+                proxy.frameConsumers.clear();
+                platformator_detail::AssetAccess::bind(proxy.clip, cachedClip);
             }
-            if (proxy.clip != nullptr && frameIndex >= 0 &&
-                static_cast<std::size_t>(frameIndex) < proxy.clip->getFrames().size())
+            if (proxy.clip && proxy.frameConsumers.empty())
+                register_frame_consumers(document, documentId, proxy);
+            if (proxy.clip && frameIndex >= 0 &&
+                static_cast<std::size_t>(frameIndex) < proxy.clip.getFrames().size())
             {
-                const auto &frame = proxy.clip->getFrames()[static_cast<std::size_t>(frameIndex)];
-                if (frame.getTextureWrapper() != nullptr)
+                const auto &frame = proxy.clip.getFrames()[static_cast<std::size_t>(frameIndex)];
+                if (frame.region.texture)
                 {
                     region = frame.region;
                     hasAnimationRegion = true;
@@ -1785,7 +1780,7 @@ void EditorPreview::update_proxy(const DocumentSession &document, int documentId
         }
         if (!hasAnimationRegion && !spritePath.empty())
         {
-            region.setTextureWrapper(assets.findTexture(spritePath));
+            platformator_detail::AssetAccess::bind(region.texture, assets.findTexture(spritePath));
             if (spriteInputs.sourceRectEnabled)
             {
                 region.setSourceRect(SDL_FRect{spriteInputs.sourceRectX, spriteInputs.sourceRectY,
@@ -1866,17 +1861,7 @@ void EditorPreview::destroy_proxy(Proxy &proxy) noexcept
     }
     proxy.object = nullptr;
     proxy.sprite = nullptr;
-    if (proxy.clip != nullptr)
-    {
-        try
-        {
-            proxy.clip->removeReferenceAndFreeIfNoReferences();
-        }
-        catch (...)
-        {
-        }
-        proxy.clip = nullptr;
-    }
+    proxy.clip.clear();
 }
 
 void EditorPreview::clear_asset_consumers(Proxy &proxy) noexcept
@@ -1940,6 +1925,7 @@ void EditorPreview::sync_asset_consumers(const DocumentSession &document, int do
         resourceIndex_->register_consumer(clipPath, ResourceKind::Animation, nextClip);
         proxy.registeredClipPath = clipPath;
         proxy.clipConsumer = nextClip;
+        proxy.hasCachedDocumentState = false;
     }
 
     const auto request_if_missing = [&](const std::string &path, ResourceKind kind, bool cached) {
@@ -1962,7 +1948,7 @@ void EditorPreview::sync_asset_consumers(const DocumentSession &document, int do
 
 void EditorPreview::register_frame_consumers(const DocumentSession &document, int documentId, Proxy &proxy)
 {
-    if (resourceIndex_ == nullptr || !resourceDocument_ || proxy.clip == nullptr)
+    if (resourceIndex_ == nullptr || !resourceDocument_ || !proxy.clip)
         return;
     const auto location = document.indexes.objectsById.find(documentId);
     const Json *animator = nullptr;
@@ -1973,10 +1959,10 @@ void EditorPreview::register_frame_consumers(const DocumentSession &document, in
             animator = component_of_type(*object, 0);
     }
     const int componentId = animator == nullptr ? 0 : integer_value(*animator, "id", 0);
-    for (std::size_t index = 0; index < proxy.clip->getFrames().size(); ++index)
+    for (std::size_t index = 0; index < proxy.clip.getFrames().size(); ++index)
     {
-        const auto *texture = proxy.clip->getFrames()[index].getTextureWrapper();
-        if (texture == nullptr || texture->getFilePath().empty())
+        const auto &texture = proxy.clip.getFrames()[index].region.texture;
+        if (!texture || !texture.hasFilePath())
             continue;
         ResourceConsumer consumer{*resourceDocument_, documentId,
             componentId == 0 ? std::optional<int>{} : std::optional<int>{componentId},
@@ -1984,7 +1970,7 @@ void EditorPreview::register_frame_consumers(const DocumentSession &document, in
         const std::filesystem::path path = index < proxy.frameLogicalPaths.size() &&
                 !proxy.frameLogicalPaths[index].empty()
             ? proxy.frameLogicalPaths[index]
-            : std::filesystem::path(texture->getFilePath());
+            : std::filesystem::path(texture.getFilePathView());
         resourceIndex_->register_consumer(path, ResourceKind::Texture, consumer);
         proxy.frameConsumers.emplace_back(path, std::move(consumer));
     }
@@ -2179,14 +2165,14 @@ PreviewResourceCounts EditorPreview::resource_counts() const
     PreviewResourceCounts counts;
     counts.proxies = proxies_.size();
     counts.renderTargetAllocated = target_ != nullptr;
-    std::unordered_set<TextureWrapper *> textures;
+    std::unordered_set<const platformator_detail::TextureResource *> textures;
     for (const auto &[id, proxy] : proxies_)
     {
         (void)id;
         if (proxy.sprite == nullptr || !proxy.info.textureAvailable)
             continue;
         ++counts.texturedProxies;
-        if (auto *texture = proxy.sprite->getTextureWrapper())
+        if (const auto *texture = platformator_detail::AssetAccess::get(proxy.sprite->getTextureRegion().texture))
             textures.insert(texture);
     }
     counts.uniqueTextureWrappers = textures.size();

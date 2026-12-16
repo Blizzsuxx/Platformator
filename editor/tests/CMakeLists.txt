@@ -192,6 +192,7 @@ target_include_directories(platformator_editor_startup_test PRIVATE
 target_link_libraries(platformator_editor_startup_test PRIVATE platformator_imgui)
 
 platformator_editor_add_test_if_sources(platformator_editor_preview_test preview_test.cpp viewport_cases.cpp)
+target_include_directories(platformator_editor_preview_test PRIVATE "${PLATFORMATOR_ENGINE_DIR}/src")
 target_compile_definitions(platformator_editor_preview_test PRIVATE
     PLATFORMATOR_EDITOR_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 platformator_editor_add_test_if_sources(platformator_editor_resources_test resources_test.cpp)

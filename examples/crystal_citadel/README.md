@@ -12,7 +12,7 @@ Crystal Citadel is a multi-scene, template-driven 2D action-platformer example b
 - **22 Object Templates (`assets/templates/*.pttemplate`)**:
   - Scene instances retain editor template links (`template`, `templateNodeId`, `templateComponentId`).
   - **Runtime instantiation (`platformator::instantiate`)**: player bolts, enemy bolts, crate loot drops, timed spark/jump effects, wave-spawner enemies, boss minions, and the post-boss victory portal.
-  - **Parented template instantiation**: collecting a `ShieldCore` calls `platformator::instantiate(shieldTemplate, getGameObject())` to attach an orbiting `OrbitShield` child object around the player.
+  - Collecting a `ShieldCore` calls `shieldTemplate.instantiate(getGameObject())` to attach an orbiting `OrbitShield` child object to the player.
   - **Composite templates with internal `ObjectReference` remapping**: `ArcaneTurret.pttemplate` (root + child `TurretBarrel`) and `CrystalArchonBoss.pttemplate` (root + `ArchonCrown`, `ArchonOrbL`, `ArchonOrbR`) bind child objects and components via `reference_bindings` and clone remapping.
   - **Self-referential / recursive templates**: `Slime.pttemplate` references itself via `selfTemplate` and instantiates two smaller generation-2 clones on defeat.
 

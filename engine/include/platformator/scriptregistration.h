@@ -3,7 +3,6 @@
 #include <SDL3/SDL.h>
 
 #include <Eigen/Dense>
-#include <concepts>
 #include <cstdint>
 #include <json.hpp>
 #include <stdexcept>
@@ -16,6 +15,7 @@
 #include "platformator/scriptmetadata.h"
 
 class Behavior;
+class Template;
 
 namespace platformator {
 void registerScriptFactory(std::string_view typeName, Behavior* (*factory)());
@@ -34,12 +34,8 @@ void resolveSerializedField(T& value, platformator::ReferenceResolver& resolver,
                             std::string_view field, bool templatesOnly = false) {
     using Value = std::remove_cvref_t<T>;
     if constexpr (requires { value.resolve(resolver); }) {
-        if (templatesOnly) {
-            if constexpr (!(requires {
-                              { value.get() } -> std::same_as<Template*>;
-                          })) {
-                return;
-            }
+        if (templatesOnly && !std::is_same_v<Value, ::Template>) {
+            return;
         }
         try {
             value.resolve(resolver);

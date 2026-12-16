@@ -15,6 +15,7 @@
 class GameManager;
 class GameObject;
 class SceneBuildContext;
+namespace platformator_detail { class TemplateResource; }
 
 enum ComponentType {
     // Serialized scene and template component slots.
@@ -67,7 +68,7 @@ class Component : public BaseObject {
 class GameObject : public BaseObject {
     friend class GameManager;
     friend class SceneBuildContext;
-    friend class Template;
+    friend class platformator_detail::TemplateResource;
     friend class Rigidbody;
     friend class PhysicsManager;
     friend class Collider;

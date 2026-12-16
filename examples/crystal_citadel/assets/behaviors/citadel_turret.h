@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/objectreference.h"
@@ -24,9 +24,9 @@ class CitadelArcaneTurret : public Behavior {
    private:
     ObjectReference<GameObject> barrelObject;
     ObjectReference<Sprite> barrelSprite;
-    platformator::TemplateAssetRef boltTemplate;
-    platformator::TemplateAssetRef muzzleFxTemplate;
-    platformator::AudioAssetRef fireSound;
+    Template boltTemplate;
+    Template muzzleFxTemplate;
+    AudioClip fireSound;
     float fireInterval = 2.1f;
     float detectRange = 460.0f;
     float boltSpeed = 230.0f;

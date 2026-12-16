@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -29,8 +29,8 @@ class DoomDoor : public Behavior {
     float slideSpeed = 140.0f;
     bool requiresRedKey = false;
     float autoCloseDelay = 4.5f;
-    platformator::AudioAssetRef doorSound;
-    platformator::AudioAssetRef lockedSound;
+    AudioClip doorSound;
+    AudioClip lockedSound;
 
     Audio* audio = nullptr;
     Eigen::Vector2f closedPosition = Eigen::Vector2f::Zero();

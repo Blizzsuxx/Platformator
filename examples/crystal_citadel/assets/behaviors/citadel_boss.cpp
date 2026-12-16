@@ -99,7 +99,7 @@ bool CitadelArchonBoss::fireVolleyNow() {
         const float len = dir.norm();
         dir = len > 1e-3f ? (dir / len).eval() : Eigen::Vector2f(0.0f, 1.0f);
 
-        GameObject* bolt = platformator::instantiate(bossBoltTemplate, origin);
+        GameObject* bolt = bossBoltTemplate.instantiate(origin);
         if (bolt != nullptr) {
             if (auto* proj = getBehavior<CitadelProjectile>(bolt)) {
                 proj->configureVelocity(dir.x() * 210.0f, dir.y() * 210.0f, false, 1);
@@ -117,10 +117,10 @@ bool CitadelArchonBoss::summonMinionNow() {
 
     const Eigen::Vector2f spawnPos = getGameObject()->getPosition() + Eigen::Vector2f(0.0f, 44.0f);
     if (bool(explosionFxTemplate) || explosionFxTemplate.hasFilePath()) {
-        platformator::instantiate(explosionFxTemplate, spawnPos);
+        explosionFxTemplate.instantiate(spawnPos);
     }
 
-    GameObject* minion = platformator::instantiate(minionTemplate, spawnPos);
+    GameObject* minion = minionTemplate.instantiate(spawnPos);
     if (minion == nullptr) {
         return false;
     }
@@ -172,21 +172,20 @@ void CitadelArchonBoss::defeatBoss() {
         for (const Eigen::Vector2f& offset :
              {Eigen::Vector2f(-32.0f, -16.0f), Eigen::Vector2f(0.0f, 0.0f),
               Eigen::Vector2f(32.0f, 16.0f)}) {
-            platformator::instantiate(explosionFxTemplate, pos + offset);
+            explosionFxTemplate.instantiate(pos + offset);
         }
     }
 
     if (bool(rewardGemTemplate) || rewardGemTemplate.hasFilePath()) {
         for (int i = -1; i <= 1; ++i) {
-            platformator::instantiate(rewardGemTemplate,
-                                      Eigen::Vector2f(pos.x() + i * 44.0f, 382.0f));
+            rewardGemTemplate.instantiate(Eigen::Vector2f(pos.x() + i * 44.0f, 382.0f));
         }
     }
 
     if (bool(defeatPortalTemplate) || defeatPortalTemplate.hasFilePath()) {
         const float portalX = (arenaMinX + arenaMaxX) * 0.5f;
         GameObject* portal =
-            platformator::instantiate(defeatPortalTemplate, Eigen::Vector2f(portalX, 376.0f));
+            defeatPortalTemplate.instantiate(Eigen::Vector2f(portalX, 376.0f));
         if (portal != nullptr) {
             if (auto* portalBeh = getBehavior<CitadelLevelPortal>(portal)) {
                 portalBeh->setTargetScenePath("assets/scenes/hub.scene");

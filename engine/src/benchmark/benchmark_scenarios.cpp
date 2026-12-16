@@ -85,7 +85,7 @@ void buildRenderScenario(platformator::Runtime& runtime, const BenchmarkRunnerOp
     const size_t columns = std::min(count, static_cast<size_t>(std::ceil(std::sqrt(count * 2.0))));
     const size_t rows = (count + columns - 1) / columns;
     const auto visibleCount = renderVisibleCount(options);
-    auto* texture = runtime.loadTexture(renderTexturePath);
+    auto texture = runtime.loadTexture(renderTexturePath);
     if (profile.moveSprites) {
         state.movingSprites.reserve(count);
     }

@@ -1748,8 +1748,11 @@ int run_editor_impl(int argc, char *argv[], std::optional<EditorAppProbeOptions>
                             ++nextSyntheticObjectId;
                         const int syntheticType =
                             template_component_type_for_target_kind(targetKind).value_or(2);
+                        Json component{{"id", targetId}, {"type", syntheticType}};
+                        if (targetKind == "BoxCollider" || targetKind == "CircleCollider")
+                            component["colliderType"] = targetKind == "BoxCollider" ? 1 : 0;
                         collectionSource.root.push_back(Json{{"id", nextSyntheticObjectId++},
-                            {"components", Json::array({Json{{"id", targetId}, {"type", syntheticType}}})},
+                            {"components", Json::array({std::move(component)})},
                             {"children", Json::array()}});
                     }
                     rebuild_document_indexes(collectionSource);

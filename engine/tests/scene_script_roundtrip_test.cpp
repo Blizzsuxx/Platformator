@@ -12,7 +12,7 @@
 
 #include "core/constants.h"
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/boxcollider.h"
 #include "platformator/camera.h"
@@ -89,9 +89,9 @@ class AnnotatedSceneBehavior : public Behavior {
     Eigen::Vector2f offset;
     ObjectReference<GameObject> targetObject;
     ObjectReference<Audio> emitter;
-    platformator::TextureAssetRef icon;
-    platformator::AnimationClipRef idleClip;
-    platformator::AudioAssetRef sound;
+    Texture icon;
+    AnimationClip idleClip;
+    AudioClip sound;
 
     SERIALIZABLE_SCRIPT(AnnotatedSceneBehavior, displayName, speed, allowDash, precision, offset,
                         targetObject, emitter, icon, idleClip, sound);
@@ -314,14 +314,14 @@ void testSceneVersion2RoundTrip() {
                 "Scene v2 round-trip test failed to restore the animator component id.");
         require(std::abs(animator->getPlaybackSpeed() - 1.5f) <= 1e-5f,
                 "Scene v2 round-trip test failed to restore animator playback speed.");
-        require(animator->getCurrentClip() != nullptr &&
-                    animator->getCurrentClip()->getFilePath() == animationClipAssetPath,
+        require(animator->getCurrentClip() &&
+                    animator->getCurrentClip().getFilePathView() == animationClipAssetPath,
                 "Scene v2 round-trip test failed to restore the animator clip asset.");
 
         const bool wasPlaying = animator->getIsPlaying();
         animator->stop();
-        require(animator->getCurrentClip() != nullptr &&
-                    animator->getCurrentClip()->getFilePath() == animationClipAssetPath,
+        require(animator->getCurrentClip() &&
+                    animator->getCurrentClip().getFilePathView() == animationClipAssetPath,
                 "Stopping an animator must preserve its current clip.");
         if (wasPlaying) {
             animator->resume();
@@ -354,15 +354,15 @@ void testSceneVersion2RoundTrip() {
             "Scene v2 round-trip test failed to resolve the component reference field.");
         require(behavior->icon.getFilePath().has_value() &&
                     *behavior->icon.getFilePath() == textureAssetPath &&
-                    behavior->icon.get() != nullptr,
+                    behavior->icon,
                 "Scene v2 round-trip test failed to resolve the texture asset field.");
         require(behavior->idleClip.getFilePath().has_value() &&
                     *behavior->idleClip.getFilePath() == animationClipAssetPath &&
-                    behavior->idleClip.get() != nullptr,
+                    behavior->idleClip,
                 "Scene v2 round-trip test failed to resolve the animation clip asset field.");
         require(behavior->sound.getFilePath().has_value() &&
                     *behavior->sound.getFilePath() == audioAssetPath &&
-                    behavior->sound.get() != nullptr,
+                    behavior->sound,
                 "Scene v2 round-trip test failed to resolve the audio asset field.");
 
         const auto& loadedBehaviors = scriptComponent->getBehaviors();
@@ -614,8 +614,8 @@ struct NestedRefScript : ::Behavior {
     std::vector<ObjectReference<GameObject>> targets;
     ObjectReference<GameObject> resolver;
     ResolveOnly resolveOnly;
-    std::optional<AssetReference<TextureWrapper>> maybeIcon;
-    AssetReference<TextureWrapper> unassignedIcon;
+    std::optional<Texture> maybeIcon;
+    Texture unassignedIcon;
     Eigen::Vector2f vec{std::numeric_limits<float>::quiet_NaN(), 2.0f};
     SERIALIZABLE_SCRIPT(NestedRefScript, targets, resolver, resolveOnly, maybeIcon, unassignedIcon,
                         vec);
@@ -664,8 +664,8 @@ void testNestedScriptResolutionAndMaskDetection() {
 
     require(nested->targets[0].get() == targetA && nested->targets[1].get() == targetB,
             "SERIALIZABLE_SCRIPT must resolve ObjectReference elements inside std::vector");
-    require(nested->maybeIcon.has_value() && nested->maybeIcon->get() != nullptr,
-            "SERIALIZABLE_SCRIPT must resolve AssetReference inside std::optional");
+    require(nested->maybeIcon.has_value() && *nested->maybeIcon,
+            "SERIALIZABLE_SCRIPT must resolve Texture inside std::optional");
     require(nested->resolver.get() == targetB && nested->resolveOnly.resolutions == 1,
             "SERIALIZABLE_SCRIPT must resolve members called resolver and fields without get()");
     require(derived->updates == 1,
@@ -680,7 +680,7 @@ void testNestedScriptResolutionAndMaskDetection() {
         if (field.name == "unassignedIcon") {
             require(
                 field.value.at("target_kind") == "Texture" && field.value.at("assigned") == false,
-                "Unassigned AssetReference<TextureWrapper> must report target_kind 'Texture'");
+                "Unassigned Texture must report target_kind 'Texture'");
             checkedUnassigned = true;
         } else if (field.name == "vec") {
             require(field.value.at("x") == "NaN" && field.value.at("y") == 2.0,

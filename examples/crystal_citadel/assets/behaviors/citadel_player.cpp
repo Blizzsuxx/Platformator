@@ -128,15 +128,15 @@ bool CitadelPlayer::fireBolt() {
 
     const Eigen::Vector2f pos =
         getGameObject()->getPosition() + Eigen::Vector2f(facing * 24.0f, -2.0f);
-    GameObject* bolt = platformator::instantiate(boltTemplate, pos);
+    GameObject* bolt = boltTemplate.instantiate(pos);
     if (bolt == nullptr) {
         return false;
     }
     if (auto* proj = getBehavior<CitadelProjectile>(bolt)) {
         proj->configureVelocity(facing * BOLT_SPEED, 0.0f, true, 1);
     }
-    if (audio != nullptr && shootSound.get() != nullptr) {
-        audio->playAndForget(shootSound.get());
+    if (audio != nullptr && shootSound) {
+        audio->playAndForget(shootSound);
     }
     fireTimer = fireCooldown;
     ++boltsFired;
@@ -150,7 +150,7 @@ bool CitadelPlayer::grantOrbitShield() {
     if (!bool(shieldTemplate) && !shieldTemplate.hasFilePath()) {
         return false;
     }
-    GameObject* shield = platformator::instantiate(shieldTemplate, getGameObject());
+    GameObject* shield = shieldTemplate.instantiate(getGameObject());
     if (auto* game = CitadelGameManager::tryGetInstance()) {
         game->onPlayerStatusChanged();
     }
@@ -187,8 +187,8 @@ void CitadelPlayer::takeDamage(int amount) {
 
     hp = std::max(0, hp - amount);
     invulnerableTimer = 0.75;
-    if (audio != nullptr && hurtSound.get() != nullptr) {
-        audio->playAndForget(hurtSound.get());
+    if (audio != nullptr && hurtSound) {
+        audio->playAndForget(hurtSound);
     }
     if (hp <= 0) {
         hp = maxHp;
@@ -296,15 +296,15 @@ void CitadelPlayer::updateInput(double timeDelta) {
     if (jumpPressed && !jumpWasPressed) {
         if (grounded) {
             velocity.y() = -jumpSpeed;
-            if (audio != nullptr && jumpSound.get() != nullptr) {
-                audio->replay(jumpSound.get());
+            if (audio != nullptr && jumpSound) {
+                audio->replay(jumpSound);
             }
         } else if (airJumpsRemaining > 0) {
             --airJumpsRemaining;
             velocity.y() = -jumpSpeed * 0.92f;
             spawnJumpBurst();
-            if (audio != nullptr && jumpSound.get() != nullptr) {
-                audio->replay(jumpSound.get());
+            if (audio != nullptr && jumpSound) {
+                audio->replay(jumpSound);
             }
         }
     }
@@ -324,20 +324,20 @@ void CitadelPlayer::updateAnimation() {
     }
     const Eigen::Vector2f velocity = body->getVelocity();
     if (!body->hasSupportContact()) {
-        if (velocity.y() < -5.0f && jumpAnim.get() != nullptr) {
-            animator->play(jumpAnim.get());
-        } else if (fallAnim.get() != nullptr) {
-            animator->play(fallAnim.get());
+        if (velocity.y() < -5.0f && jumpAnim) {
+            animator->play(jumpAnim);
+        } else if (fallAnim) {
+            animator->play(fallAnim);
         }
         return;
     }
 
     if (std::abs(velocity.x()) > 5.0f) {
-        if (runAnim.get() != nullptr) {
-            animator->play(runAnim.get());
+        if (runAnim) {
+            animator->play(runAnim);
         }
-    } else if (idleAnim.get() != nullptr) {
-        animator->play(idleAnim.get());
+    } else if (idleAnim) {
+        animator->play(idleAnim);
     }
 }
 
@@ -345,7 +345,6 @@ void CitadelPlayer::spawnJumpBurst() {
     if (!bool(jumpFxTemplate) && !jumpFxTemplate.hasFilePath()) {
         return;
     }
-    platformator::instantiate(jumpFxTemplate,
-                              getGameObject()->getPosition() + Eigen::Vector2f(0.0f, 14.0f));
+    jumpFxTemplate.instantiate(getGameObject()->getPosition() + Eigen::Vector2f(0.0f, 14.0f));
 }
 }  // namespace citadel

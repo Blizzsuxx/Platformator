@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
@@ -17,9 +17,9 @@ class CitadelWaveSpawner : public Behavior {
     int getMaxSpawns() const;
 
    private:
-    platformator::TemplateAssetRef primaryEnemyTemplate;
-    platformator::TemplateAssetRef secondaryEnemyTemplate;
-    platformator::TemplateAssetRef spawnFxTemplate;
+    Template primaryEnemyTemplate;
+    Template secondaryEnemyTemplate;
+    Template spawnFxTemplate;
     float spawnInterval = 4.0f;
     float activationRange = 640.0f;
     int maxSpawns = 3;

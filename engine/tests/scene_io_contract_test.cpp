@@ -1,5 +1,5 @@
 #include <platformator/animator.h>
-#include <platformator/assetreference.h>
+#include <platformator/assets.h>
 #include <platformator/boxcollider.h>
 #include <platformator/camera.h>
 #include <platformator/objectreference.h>
@@ -33,15 +33,15 @@ struct RequiredCamera : ::Behavior {
 };
 
 struct RequiredTexture : ::Behavior {
-    AssetReference<TextureWrapper> texture;
+    Texture texture;
     SERIALIZABLE_SCRIPT(RequiredTexture, texture);
 };
 
 struct ThrowingResolver : test_support::Behavior {
-    AssetReference<TextureWrapper> texture;
+    Texture texture;
     inline static int destroyed = 0, callbacks = 0, attempts = 0, starts = 0, updates = 0;
     inline static bool published = false;
-    inline static TextureWrapper* shared = nullptr;
+    inline static Texture shared;
 
     ~ThrowingResolver() override {
         ++destroyed;
@@ -65,9 +65,11 @@ struct ThrowingResolver : test_support::Behavior {
         published =
             getRuntime().resolveHandle(object->getHandle(),
                                        platformator_detail::ObjectKind::GameObject) != nullptr;
-        require(resolver.loadTexture("assets/textures/ball.png") == shared,
+        Texture ball("assets/textures/ball.png");
+        require(ball.resolve(resolver) && ball == shared,
                 "Scene preparation must reuse a retained resource");
-        texture.set(resolver.loadTexture("assets/textures/black_circle.png"));
+        texture.setFilePath("assets/textures/black_circle.png");
+        texture.resolve(resolver);
         throw std::runtime_error("intentional resolver failure");
     }
 };
@@ -100,7 +102,6 @@ int main() {
     try {
         platformator::registerScriptFactory("ThrowingResolver",
                                             []() -> ::Behavior* { return new ThrowingResolver(); });
-        AnimationClip clip;  // Must outlive the runtime's animator.
         platformator::Runtime runtime;
         const auto original = directory / "original.scene",
                    candidate = directory / "candidate.scene";
@@ -235,9 +236,9 @@ int main() {
             bad["components"] = Json::array({badCamera});
             rejects(Json::array({bad}));
         }
-        AssetReference<TextureWrapper> retained(runtime.loadTexture("assets/textures/ball.png"));
+        Texture retained(runtime.loadTexture("assets/textures/ball.png"));
         require(static_cast<bool>(retained), "Shared texture fixture must load");
-        ThrowingResolver::shared = retained.get();
+        ThrowingResolver::shared = retained;
         bad = base;
         bad["components"] = {
             {{"id", 2}, {"type", SCRIPT}, {"behaviors", {{{"type", "ThrowingResolver"}}}}}};
@@ -247,10 +248,11 @@ int main() {
                         !ThrowingResolver::published,
                     "Resolver failure must discard the unpublished behavior immediately");
         }
+        ThrowingResolver::shared.clear();
         runtime.simulateFrame(dt);
         require(
             ThrowingResolver::starts == 0 && ThrowingResolver::updates == 0 &&
-                ThrowingResolver::callbacks == 0 && retained->getTexture(),
+                ThrowingResolver::callbacks == 0 && retained.getTexture(),
             "Failed preparation must leave staged behaviors undispatched and live assets valid");
         runtime.loadScene(original.string());
         committed = runtime.getGameObject("committed");
@@ -404,7 +406,7 @@ int main() {
             // Round-trip negative/extreme zOrder through scene save/load.
             runtime.loadScene(original.string());
             auto* zObj = runtime.createGameObject()->setName("z-order-object");
-            zObj->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr), 8.0f, 8.0f);
+            zObj->addComponent<Sprite>(Texture{}, 8.0f, 8.0f);
             zObj->getComponent<Sprite>()->setZOrder(std::numeric_limits<std::int32_t>::min());
             const auto zScenePath = directory / "zorder-roundtrip.scene";
             runtime.saveScene(zScenePath.string());
@@ -419,7 +421,7 @@ int main() {
             // Round-trip Sprite color, omitted legacy default reset, and atomic rejection on
             // invalid color.
             auto* colorObj = runtime.createGameObject()->setName("color-object");
-            colorObj->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr), 8.0f, 8.0f);
+            colorObj->addComponent<Sprite>(Texture{}, 8.0f, 8.0f);
             auto* colorSprite = colorObj->getComponent<Sprite>();
             colorSprite->setColor(12, 34, 56, 78);
 
@@ -482,16 +484,16 @@ int main() {
             // absent/disabled.
             {
                 Sprite populatedSprite;
-                populatedSprite.setTextureWrapper(retained.get());
+                populatedSprite.setTexture(retained);
                 populatedSprite.setSourceRect(SDL_FRect{2.0f, 3.0f, 8.0f, 8.0f});
-                require(populatedSprite.getTextureWrapper() == retained.get() &&
+                require(populatedSprite.getTextureRegion().texture == retained &&
                             populatedSprite.hasSourceRect(),
                         "Precondition: populated sprite must start with texture and source rect");
                 const Json emptySpriteJson{
                     {"id", 9},        {"type", SPRITE},  {"textureFilePath", ""},     {"flip", 0},
                     {"width", 16.0f}, {"height", 16.0f}, {"sourceRectEnabled", false}};
                 from_json(emptySpriteJson, populatedSprite);
-                require(populatedSprite.getTextureWrapper() == nullptr &&
+                require(!populatedSprite.getTextureRegion().texture &&
                             !populatedSprite.hasSourceRect(),
                         "Deserializing empty texture and disabled sourceRect into existing Sprite "
                         "must clear both");
@@ -578,21 +580,18 @@ int main() {
 
         // Finished non-looping Animator::resume() and clone() contracts.
         {
-            clip.loop = false;
-            clip.frames.resize(2);
-            clip.frames[0].duration = 0.05f;
-            clip.frames[1].duration = 0.05f;
+            AnimationClip clip({AnimationFrame({}, 0.05f), AnimationFrame({}, 0.05f)}, false);
             auto* obj = runtime.createGameObject();
             auto* animator = obj->addComponent<Animator>()->getComponent<Animator>();
             int endCount = 0;
             animator->addOnClipEndCallback([&] { ++endCount; });
-            animator->play(&clip);
+            animator->play(clip);
             runtime.simulateFrame(0.15);
             require(
                 !animator->getIsPlaying() && endCount == 1 && animator->getCurrentFrameIndex() == 1,
                 "Non-looping clip must finish on its last frame");
             std::unique_ptr<Animator> cloned(static_cast<Animator*>(animator->clone()));
-            cloned->play(&clip);
+            cloned->play(clip);
             require(cloned->getCurrentFrameIndex() == 0 && cloned->getIsPlaying(),
                     "Cloning a finished non-looping animator must preserve finished state so "
                     "play() restarts at frame 0");

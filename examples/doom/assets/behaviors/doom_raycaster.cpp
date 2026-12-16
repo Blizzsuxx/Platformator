@@ -85,15 +85,15 @@ int DoomRaycaster::getLastRenderedBillboardStrips() const {
     return lastRenderedBillboardStrips;
 }
 
-DoomRaycaster::TexDims DoomRaycaster::getTexDims(TextureWrapper* wrapper) {
-    if (wrapper == nullptr) {
+DoomRaycaster::TexDims DoomRaycaster::getTexDims(const Texture& wrapper) {
+    if (!wrapper) {
         return TexDims{};
     }
-    if (const auto found = texDimsCache.find(wrapper); found != texDimsCache.end()) {
+    if (const auto found = texDimsCache.find(wrapper.getTexture()); found != texDimsCache.end()) {
         return found->second;
     }
     TexDims dims{};
-    if (SDL_Texture* tex = wrapper->getTexture()) {
+    if (SDL_Texture* tex = wrapper.getTexture()) {
         SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
         float w = 0.0f;
         float h = 0.0f;
@@ -102,12 +102,12 @@ DoomRaycaster::TexDims DoomRaycaster::getTexDims(TextureWrapper* wrapper) {
             dims.h = h;
         }
     }
-    texDimsCache.emplace(wrapper, dims);
+    texDimsCache.emplace(wrapper.getTexture(), dims);
     return dims;
 }
 
 DoomRaycaster::PooledSprite DoomRaycaster::createStageSprite(const std::string& name,
-                                                             TextureWrapper* tex, float w, float h,
+                                                             const Texture& tex, float w, float h,
                                                              std::int32_t zOrder, float x,
                                                              float y) {
     GameObject* obj = getRuntime().createGameObject();
@@ -138,78 +138,78 @@ void DoomRaycaster::ensureStagePool() {
     poolCreated = true;
 
     // Prime nearest-neighbor texture filtering for HUD & weapon sheets
-    getTexDims(ceilingTex.get());
-    getTexDims(floorTex.get());
-    getTexDims(hudBarTex.get());
-    getTexDims(digitsTex.get());
-    getTexDims(faceTex.get());
-    getTexDims(crosshairTex.get());
-    getTexDims(keyIconTex.get());
-    getTexDims(whiteTex.get());
-    getTexDims(defaultWallTex.get());
-    getTexDims(pistolTex.get());
-    getTexDims(pistolFireTex.get());
-    getTexDims(shotgunTex.get());
-    getTexDims(shotgunFireTex.get());
-    getTexDims(plasmaTex.get());
-    getTexDims(plasmaFireTex.get());
+    getTexDims(ceilingTex);
+    getTexDims(floorTex);
+    getTexDims(hudBarTex);
+    getTexDims(digitsTex);
+    getTexDims(faceTex);
+    getTexDims(crosshairTex);
+    getTexDims(keyIconTex);
+    getTexDims(whiteTex);
+    getTexDims(defaultWallTex);
+    getTexDims(pistolTex);
+    getTexDims(pistolFireTex);
+    getTexDims(shotgunTex);
+    getTexDims(shotgunFireTex);
+    getTexDims(plasmaTex);
+    getTexDims(plasmaFireTex);
 
     const float centerX = STAGE_ORIGIN_X + VIEW_WIDTH * 0.5f;
     ceilingBackdrop =
-        createStageSprite("Stage_Ceiling", ceilingTex.get(), VIEW_WIDTH, VIEW3D_HEIGHT * 0.5f,
+        createStageSprite("Stage_Ceiling", ceilingTex, VIEW_WIDTH, VIEW3D_HEIGHT * 0.5f,
                           Z_CEILING, centerX, STAGE_ORIGIN_Y + VIEW3D_HEIGHT * 0.25f);
     floorBackdrop =
-        createStageSprite("Stage_Floor", floorTex.get(), VIEW_WIDTH, VIEW3D_HEIGHT * 0.5f, Z_FLOOR,
+        createStageSprite("Stage_Floor", floorTex, VIEW_WIDTH, VIEW3D_HEIGHT * 0.5f, Z_FLOOR,
                           centerX, STAGE_ORIGIN_Y + VIEW3D_HEIGHT * 0.75f);
 
     for (int c = 0; c < RAY_COLUMNS; ++c) {
-        wallColumns[c] = createStageSprite("Stage_Col_" + std::to_string(c), defaultWallTex.get(),
+        wallColumns[c] = createStageSprite("Stage_Col_" + std::to_string(c), defaultWallTex,
                                            1.0f, 1.0f, Z_WALL, PARK_X, PARK_Y);
         wallColumns[c].active = false;
     }
     for (int b = 0; b < MAX_BILLBOARD_STRIPS; ++b) {
         billboardStrips[b] =
-            createStageSprite("Stage_BB_" + std::to_string(b), defaultWallTex.get(), 1.0f, 1.0f,
+            createStageSprite("Stage_BB_" + std::to_string(b), defaultWallTex, 1.0f, 1.0f,
                               Z_BILLBOARD, PARK_X, PARK_Y);
         billboardStrips[b].active = false;
     }
 
-    weaponViewmodel = createStageSprite("Stage_Weapon", pistolTex.get(), 150.0f, 150.0f, Z_WEAPON,
+    weaponViewmodel = createStageSprite("Stage_Weapon", pistolTex, 150.0f, 150.0f, Z_WEAPON,
                                         centerX, STAGE_ORIGIN_Y + VIEW3D_HEIGHT - 75.0f);
-    screenFlashOverlay = createStageSprite("Stage_Flash", whiteTex.get(), VIEW_WIDTH, VIEW3D_HEIGHT,
+    screenFlashOverlay = createStageSprite("Stage_Flash", whiteTex, VIEW_WIDTH, VIEW3D_HEIGHT,
                                            Z_FLASH, PARK_X, PARK_Y);
     screenFlashOverlay.active = false;
     crosshairSprite =
-        createStageSprite("Stage_Crosshair", crosshairTex.get(), 12.0f, 12.0f, Z_CROSSHAIR, centerX,
+        createStageSprite("Stage_Crosshair", crosshairTex, 12.0f, 12.0f, Z_CROSSHAIR, centerX,
                           STAGE_ORIGIN_Y + VIEW3D_HEIGHT * 0.5f);
 
     const float hudCenterY = STAGE_ORIGIN_Y + VIEW3D_HEIGHT + HUD_HEIGHT * 0.5f;
-    hudBarSprite = createStageSprite("Stage_HudBar", hudBarTex.get(), VIEW_WIDTH, HUD_HEIGHT,
+    hudBarSprite = createStageSprite("Stage_HudBar", hudBarTex, VIEW_WIDTH, HUD_HEIGHT,
                                      Z_HUD_BG, centerX, hudCenterY);
-    faceSprite = createStageSprite("Stage_Face", faceTex.get(), 40.0f, 40.0f, Z_HUD_FG,
+    faceSprite = createStageSprite("Stage_Face", faceTex, 40.0f, 40.0f, Z_HUD_FG,
                                    STAGE_ORIGIN_X + 320.0f, hudCenterY);
-    keyBadgeSprite = createStageSprite("Stage_KeyBadge", keyIconTex.get(), 28.0f, 20.0f, Z_HUD_FG,
+    keyBadgeSprite = createStageSprite("Stage_KeyBadge", keyIconTex, 28.0f, 20.0f, Z_HUD_FG,
                                        PARK_X, PARK_Y);
     keyBadgeSprite.active = false;
 
     for (int i = 0; i < 3; ++i) {
         weaponBadges[i] =
-            createStageSprite("Stage_WpnBadge_" + std::to_string(i), whiteTex.get(), 14.0f, 4.0f,
+            createStageSprite("Stage_WpnBadge_" + std::to_string(i), whiteTex, 14.0f, 4.0f,
                               Z_HUD_FG, STAGE_ORIGIN_X + 216.0f + i * 24.0f, hudCenterY + 14.0f);
     }
     for (int i = 0; i < 3; ++i) {
-        ammoDigits[i] = createStageSprite("Stage_AmmoDig_" + std::to_string(i), digitsTex.get(),
+        ammoDigits[i] = createStageSprite("Stage_AmmoDig_" + std::to_string(i), digitsTex,
                                           12.0f, 20.0f, Z_HUD_FG, PARK_X, PARK_Y);
         ammoDigits[i].active = false;
-        hpDigits[i] = createStageSprite("Stage_HpDig_" + std::to_string(i), digitsTex.get(), 12.0f,
+        hpDigits[i] = createStageSprite("Stage_HpDig_" + std::to_string(i), digitsTex, 12.0f,
                                         20.0f, Z_HUD_FG, PARK_X, PARK_Y);
         hpDigits[i].active = false;
-        armorDigits[i] = createStageSprite("Stage_ArmDig_" + std::to_string(i), digitsTex.get(),
+        armorDigits[i] = createStageSprite("Stage_ArmDig_" + std::to_string(i), digitsTex,
                                            12.0f, 20.0f, Z_HUD_FG, PARK_X, PARK_Y);
         armorDigits[i].active = false;
     }
     for (int i = 0; i < 2; ++i) {
-        killDigits[i] = createStageSprite("Stage_KillDig_" + std::to_string(i), digitsTex.get(),
+        killDigits[i] = createStageSprite("Stage_KillDig_" + std::to_string(i), digitsTex,
                                           12.0f, 20.0f, Z_HUD_FG, PARK_X, PARK_Y);
         killDigits[i].active = false;
     }
@@ -298,12 +298,12 @@ void DoomRaycaster::render3DView() {
         }
         u -= std::floor(u);
 
-        TextureWrapper* wallTex = defaultWallTex.get();
+        Texture wallTex = defaultWallTex;
         SDL_Color wallTint{255, 255, 255, 255};
         if (hit->gameObject != nullptr) {
             if (Sprite* srcSprite = hit->gameObject->getComponent<Sprite>()) {
-                if (srcSprite->getTextureWrapper() != nullptr) {
-                    wallTex = srcSprite->getTextureWrapper();
+                if (srcSprite->getTextureRegion().texture) {
+                    wallTex = srcSprite->getTextureRegion().texture;
                 }
                 wallTint = srcSprite->getColor();
             }
@@ -324,7 +324,7 @@ void DoomRaycaster::render3DView() {
         const float light = std::clamp(dirLight * fog + flashBoost, 0.10f, 1.0f);
 
         col.active = true;
-        col.sprite->setTextureWrapper(wallTex);
+        col.sprite->setTexture(wallTex);
         col.sprite->setSourceRect(SDL_FRect{srcX, srcY, 1.0f, srcH});
         col.sprite->setWidth(kColumnWidth);
         col.sprite->setHeight(botClipped - topClipped);
@@ -367,8 +367,8 @@ void DoomRaycaster::render3DView() {
             }
             DoomBillboard* billboard = cand.billboard;
             const TextureRegion region = billboard->getCurrentRegion();
-            TextureWrapper* tex = region.getTextureWrapper();
-            if (tex == nullptr) {
+            const Texture& tex = region.texture;
+            if (!tex) {
                 continue;
             }
 
@@ -470,7 +470,7 @@ void DoomRaycaster::render3DView() {
 
                 PooledSprite& strip = billboardStrips[usedStrips++];
                 strip.active = true;
-                strip.sprite->setTextureWrapper(tex);
+                strip.sprite->setTexture(tex);
                 strip.sprite->setSourceRect(SDL_FRect{srcX, srcY, srcW, srcH});
                 strip.sprite->setWidth(spanW);
                 strip.sprite->setHeight(botClipped - topClipped);
@@ -491,21 +491,21 @@ void DoomRaycaster::render3DView() {
 
     // 3. Update first-person weapon viewmodel, screen flash & bitmap HUD
     const bool firing = player->isWeaponFiring();
-    TextureWrapper* wpnTex = nullptr;
+    Texture wpnTex;
     switch (player->getCurrentWeapon()) {
         case WEAPON_SHOTGUN:
-            wpnTex = firing && shotgunFireTex ? shotgunFireTex.get() : shotgunTex.get();
+            wpnTex = firing && shotgunFireTex ? shotgunFireTex : shotgunTex;
             break;
         case WEAPON_PLASMA:
-            wpnTex = firing && plasmaFireTex ? plasmaFireTex.get() : plasmaTex.get();
+            wpnTex = firing && plasmaFireTex ? plasmaFireTex : plasmaTex;
             break;
         default:
-            wpnTex = firing && pistolFireTex ? pistolFireTex.get() : pistolTex.get();
+            wpnTex = firing && pistolFireTex ? pistolFireTex : pistolTex;
             break;
     }
-    if (wpnTex != nullptr) {
+    if (wpnTex) {
         getTexDims(wpnTex);
-        weaponViewmodel.sprite->setTextureWrapper(wpnTex);
+        weaponViewmodel.sprite->setTexture(wpnTex);
         weaponViewmodel.sprite->setColor(player->isDead() ? SDL_Color{180, 60, 60, 200}
                                                           : SDL_Color{255, 255, 255, 255});
         const float recoilOffset = player->getRecoil() * 14.0f;
@@ -528,7 +528,7 @@ void DoomRaycaster::setDigitGroup(std::array<PooledSprite, 3>& digits, int value
     const int v = std::clamp(value, 0, 999);
     const int d[3] = {v / 100, (v / 10) % 10, v % 10};
     const bool show[3] = {v >= 100, v >= 10, true};
-    const TexDims dims = getTexDims(digitsTex.get());
+    const TexDims dims = getTexDims(digitsTex);
     const float cellW = dims.w / 10.0f;
 
     for (int i = 0; i < 3; ++i) {
@@ -551,7 +551,7 @@ void DoomRaycaster::setDigitPair(std::array<PooledSprite, 2>& digits, int value,
     const int v = std::clamp(value, 0, 99);
     const int d[2] = {v / 10, v % 10};
     const bool show[2] = {v >= 10, true};
-    const TexDims dims = getTexDims(digitsTex.get());
+    const TexDims dims = getTexDims(digitsTex);
     const float cellW = dims.w / 10.0f;
 
     for (int i = 0; i < 2; ++i) {
@@ -598,7 +598,7 @@ void DoomRaycaster::updateHud(int hp, int armor, int ammo, int kills, int weapon
     } else if (hp < 70 || (flashColor.r > 180 && flashColor.a > 20)) {
         faceFrame = 1;
     }
-    const TexDims faceDims = getTexDims(faceTex.get());
+    const TexDims faceDims = getTexDims(faceTex);
     const float faceCellW = faceDims.w / 4.0f;
     faceSprite.sprite->setSourceRect(
         SDL_FRect{static_cast<float>(faceFrame) * faceCellW, 0.0f, faceCellW, faceDims.h});

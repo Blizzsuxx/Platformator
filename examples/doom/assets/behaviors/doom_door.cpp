@@ -48,7 +48,7 @@ void DoomDoor::fixedUpdate(double timeDelta) {
             if (openHoldTimer <= 0.0f && autoCloseDelay > 0.0f) {
                 targetOpen = false;
                 if (audio && doorSound) {
-                    audio->playAndForget(doorSound.get());
+                    audio->playAndForget(doorSound);
                 }
             }
         } else if (playerNear && autoCloseDelay > 0.0f) {
@@ -74,7 +74,7 @@ bool DoomDoor::tryActivate(bool hasRedKey) {
         if (lockedCooldown <= 0.0f) {
             lockedCooldown = 0.4f;
             if (audio && lockedSound) {
-                audio->playAndForget(lockedSound.get());
+                audio->playAndForget(lockedSound);
             }
             if (auto* game = DoomGameManager::tryGetInstance()) {
                 game->triggerScreenFlash(220, 40, 40, 90, 0.2f);
@@ -87,7 +87,7 @@ bool DoomDoor::tryActivate(bool hasRedKey) {
         targetOpen = true;
         openHoldTimer = autoCloseDelay;
         if (audio && doorSound) {
-            audio->playAndForget(doorSound.get());
+            audio->playAndForget(doorSound);
         }
     } else {
         openHoldTimer = autoCloseDelay;

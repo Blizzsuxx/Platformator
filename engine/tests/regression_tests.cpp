@@ -43,7 +43,7 @@
 #include "platformator/scene.h"
 #include "platformator/scriptcomponent.h"
 #include "platformator/sprite.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 #include "test_support.h"
 
 namespace {
@@ -1764,11 +1764,11 @@ void testAnimatorComponentPlayback() {
     };
 
     try {
-        TextureWrapper* frameATexture =
+        auto frameATexture =
             gameManager.loadTexture(canonicalAssetPathForTest(frameAPath));
-        TextureWrapper* frameBTexture =
+        auto frameBTexture =
             gameManager.loadTexture(canonicalAssetPathForTest(frameBPath));
-        require(frameATexture != nullptr && frameBTexture != nullptr,
+        require(frameATexture && frameBTexture,
                 "Animator regression failed to load the test frame textures.");
 
         const std::vector<AnimationFrame> blinkFrames = {AnimationFrame(frameATexture, 0.1f),
@@ -1789,31 +1789,31 @@ void testAnimatorComponentPlayback() {
                 "Animator regression failed to create the animator component.");
         require(sprite != nullptr, "Animator regression failed to create the sprite component.");
 
-        require(animator->play(&blinkAnimationClip),
+        require(animator->play(blinkAnimationClip),
                 "Animator regression failed to start the test animation clip.");
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalFrameAPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalFrameAPath,
                 "Animator regression failed to apply the initial clip frame.");
 
         simulateFrames(gameManager, 4);
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalFrameAPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalFrameAPath,
                 "Animator regression failed to respect the animation clip playback speed.");
 
         simulateFrames(gameManager, 9);
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalFrameBPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalFrameBPath,
                 "Animator regression failed to advance to the second frame.");
 
-        require(animator->play(&blinkAnimationClip),
+        require(animator->play(blinkAnimationClip),
                 "Animator regression restarted instead of reusing the current animation clip.");
         require(animator->getCurrentFrameIndex() == 1,
                 "Animator regression reset the current frame when asked to play the already active "
                 "animation clip.");
 
         simulateFrames(gameManager, 12);
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalFrameAPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalFrameAPath,
                 "Animator regression failed to loop back to the first frame.");
 
         cleanupFiles();
@@ -1840,11 +1840,11 @@ void testAnimatorAdvancedPlayback() {
     };
 
     try {
-        TextureWrapper* idleTexture =
+        auto idleTexture =
             gameManager.loadTexture(canonicalAssetPathForTest(frameAPath));
-        TextureWrapper* sheetTexture =
+        auto sheetTexture =
             gameManager.loadTexture(canonicalAssetPathForTest(sheetPath));
-        require(idleTexture != nullptr && sheetTexture != nullptr,
+        require(idleTexture && sheetTexture,
                 "Advanced animator regression failed to load the clip textures.");
 
         const std::vector<AnimationFrame> idleFrames = {AnimationFrame(idleTexture, 1.0f)};
@@ -1870,27 +1870,27 @@ void testAnimatorAdvancedPlayback() {
         require(sprite != nullptr,
                 "Advanced animator regression failed to create the sprite component.");
 
-        require(animator->play(&stripAnimationClip),
+        require(animator->play(stripAnimationClip),
                 "Advanced animator regression failed to start one-shot playback.");
 
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalSheetPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalSheetPath,
                 "Advanced animator regression failed to apply the strip texture.");
         require(sprite->getSourceRect() != nullptr &&
                     std::abs(sprite->getSourceRect()->x - 0.0f) <= 1e-5f,
                 "Advanced animator regression failed to apply the first strip source rectangle.");
 
         simulateFrames(gameManager, 7);
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalSheetPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalSheetPath,
                 "Advanced animator regression unexpectedly changed the strip texture mid-clip.");
         require(sprite->getSourceRect() != nullptr &&
                     std::abs(sprite->getSourceRect()->x - 4.0f) <= 1e-5f,
                 "Advanced animator regression failed to advance to the second strip frame.");
 
         simulateFrames(gameManager, 7);
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalSheetPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalSheetPath,
                 "Advanced animator regression failed to keep the final one-shot frame active after "
                 "playback completed.");
         require(sprite->getSourceRect() != nullptr &&
@@ -1900,10 +1900,10 @@ void testAnimatorAdvancedPlayback() {
                 "Advanced animator regression failed to stop playback when a non-looping animation "
                 "finished.");
 
-        require(animator->play(&idleAnimationClip),
+        require(animator->play(idleAnimationClip),
                 "Advanced animator regression failed to switch to a replacement animation clip.");
-        require(sprite->getTextureWrapper() != nullptr &&
-                    sprite->getTextureWrapper()->getFilePath() == canonicalFrameAPath,
+        require(sprite->getTextureRegion().texture &&
+                    sprite->getTextureRegion().texture.getFilePathView() == canonicalFrameAPath,
                 "Advanced animator regression failed to switch to the idle animation clip.");
         require(sprite->getSourceRect() == nullptr,
                 "Advanced animator regression failed to clear the sprite source "
@@ -1936,11 +1936,11 @@ void testAnimationClipFileRoundTrip() {
     };
 
     try {
-        TextureWrapper* idleTexture =
+        auto idleTexture =
             gameManager.loadTexture(canonicalAssetPathForTest(frameAPath));
-        TextureWrapper* sheetTexture =
+        auto sheetTexture =
             gameManager.loadTexture(canonicalAssetPathForTest(sheetPath));
-        require(idleTexture != nullptr && sheetTexture != nullptr,
+        require(idleTexture && sheetTexture,
                 "Animation clip file round-trip regression failed to load the source textures.");
 
         const std::vector<AnimationFrame> frames = {
@@ -1948,13 +1948,12 @@ void testAnimationClipFileRoundTrip() {
             AnimationFrame(sheetTexture, SDL_FRect{4.0f, 0.0f, 4.0f, 4.0f}, 0.05f)};
         const AnimationClip sourceClip(frames, false, canonicalAssetPathForTest(clipPath));
 
-        writeJsonFile(clipPath, nlohmann::json(sourceClip),
+        writeJsonFile(clipPath, sourceClip.toDocument(),
                       "Animation clip file round-trip regression failed to create the clip file.");
-        AnimationClip* loadedClipPointer =
+        auto loadedClip =
             gameManager.loadAnimationClip(canonicalAssetPathForTest(clipPath));
-        require(loadedClipPointer != nullptr,
+        require(bool(loadedClip),
                 "Animation clip file round-trip regression failed to load the saved clip file.");
-        const AnimationClip& loadedClip = *loadedClipPointer;
 
         require(!loadedClip.getLoop(),
                 "Animation clip file round-trip regression lost the clip loop flag.");
@@ -1964,14 +1963,14 @@ void testAnimationClipFileRoundTrip() {
         const AnimationFrame& loadedIdleFrame = loadedClip.getFrames()[0];
         const AnimationFrame& loadedStripFrame = loadedClip.getFrames()[1];
 
-        require(loadedIdleFrame.getTextureWrapper() != nullptr &&
-                    loadedIdleFrame.getTextureWrapper()->getFilePath() == canonicalFrameAPath,
+        require(loadedIdleFrame.region.texture &&
+                    loadedIdleFrame.region.texture.getFilePathView() == canonicalFrameAPath,
                 "Animation clip file round-trip regression lost the first frame texture path.");
         require(!loadedIdleFrame.region.hasSourceRect,
                 "Animation clip file round-trip regression added an unexpected source rectangle to "
                 "the first frame.");
-        require(loadedStripFrame.getTextureWrapper() != nullptr &&
-                    loadedStripFrame.getTextureWrapper()->getFilePath() == canonicalSheetPath,
+        require(loadedStripFrame.region.texture &&
+                    loadedStripFrame.region.texture.getFilePathView() == canonicalSheetPath,
                 "Animation clip file round-trip regression lost the second frame texture path.");
         require(loadedStripFrame.region.hasSourceRect,
                 "Animation clip file round-trip regression lost the strip frame source rectangle.");
@@ -1987,7 +1986,7 @@ void testAnimationClipFileRoundTrip() {
         // T061: reject finite positive doubles that overflow or underflow float duration on
         // AnimationClip & AnimationFrame
         for (const double extremeDuration : {1e39, 1e-50}) {
-            AnimationFrame preservedFrame(nullptr, 0.25f);
+            AnimationFrame preservedFrame({}, 0.25f);
             bool frameRejected = false;
             try {
                 const nlohmann::json badFrameJson = {
@@ -2003,7 +2002,7 @@ void testAnimationClipFileRoundTrip() {
                     "AnimationFrame deserialization must reject float-overflow/underflow duration "
                     "without mutation.");
 
-            AnimationClip preservedClip({AnimationFrame(nullptr, 0.5f)}, false,
+            platformator_detail::AnimationClipResource preservedClip({AnimationFrame({}, 0.5f)}, false,
                                         "assets/preserved.animset");
             bool clipRejected = false;
             try {
@@ -2048,7 +2047,7 @@ void testAudioComponentControls() {
 
     Audio* audio = audioObject->getComponent<Audio>();
     require(audio != nullptr, "Audio regression failed to create the audio component.");
-    require(audio->getAudioWrapper() != nullptr,
+    require(bool(audio->getAudioClip()),
             "Audio regression failed to load the test audio asset.");
 
     audio->setGain(0.5f);

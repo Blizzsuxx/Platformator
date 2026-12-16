@@ -50,7 +50,7 @@ bool CitadelArcaneTurret::fireShotNow() {
                                                                   : getGameObject()->getPosition();
     const Eigen::Vector2f muzzlePos = basePos + dir * 20.0f;
 
-    GameObject* bolt = platformator::instantiate(boltTemplate, muzzlePos);
+    GameObject* bolt = boltTemplate.instantiate(muzzlePos);
     if (bolt == nullptr) {
         return false;
     }
@@ -58,10 +58,10 @@ bool CitadelArcaneTurret::fireShotNow() {
         proj->configureVelocity(dir.x() * boltSpeed, dir.y() * boltSpeed, false, 1);
     }
     if (bool(muzzleFxTemplate) || muzzleFxTemplate.hasFilePath()) {
-        platformator::instantiate(muzzleFxTemplate, muzzlePos);
+        muzzleFxTemplate.instantiate(muzzlePos);
     }
-    if (audio != nullptr && fireSound.get() != nullptr) {
-        audio->playAndForget(fireSound.get());
+    if (audio != nullptr && fireSound) {
+        audio->playAndForget(fireSound);
     }
     ++shotsFired;
     return true;

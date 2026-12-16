@@ -4,7 +4,7 @@
 
 #include <string>
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/objectreference.h"
@@ -52,7 +52,7 @@ class CitadelGameManager : public Behavior {
     int enemiesDefeated = 0;
     ObjectReference<GameObject> player;
     ObjectReference<Audio> bgm;
-    platformator::TemplateAssetRef victoryEffectTemplate;
+    Template victoryEffectTemplate;
 
     SDL_Window* window = nullptr;
     int totalGemsInScene = 0;

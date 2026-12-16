@@ -45,7 +45,7 @@ class SpriteBatcher {
         }
     }
 
-    bool resolveUVs(const TextureWrapper* textureWrapper, const SDL_FRect* src, SDL_FlipMode flip,
+    bool resolveUVs(const Texture& asset, const SDL_FRect* src, SDL_FlipMode flip,
                     float& u0, float& v0, float& u1, float& v1) {
         u0 = 0.0f;
         v0 = 0.0f;
@@ -55,13 +55,13 @@ class SpriteBatcher {
             if (src->w <= 0.0f || src->h <= 0.0f) {
                 return false;
             }
-            if (textureWrapper != sizedWrapper) {
-                const float width = textureWrapper->getWidth();
-                const float height = textureWrapper->getHeight();
+            if (asset.getTexture() != sizedTexture) {
+                const float width = asset.getWidth();
+                const float height = asset.getHeight();
                 if (width <= 0.0f || height <= 0.0f) {
                     return false;
                 }
-                sizedWrapper = textureWrapper;
+                sizedTexture = asset.getTexture();
                 texW = width;
                 texH = height;
                 invTexW = 1.0f / width;
@@ -198,7 +198,7 @@ class SpriteBatcher {
     float texH = 0.0f;
     float invTexW = 0.0f;
     float invTexH = 0.0f;
-    const TextureWrapper* sizedWrapper = nullptr;
+    const SDL_Texture* sizedTexture = nullptr;
 };
 }  // namespace
 
@@ -378,8 +378,8 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         const GameObject* object = sprite->getGameObject();
         assert(object->getActive());
 
-        const TextureWrapper* textureWrapper = sprite->getTextureWrapper();
-        SDL_Texture* texture = textureWrapper ? textureWrapper->getTexture() : nullptr;
+        const Texture& asset = sprite->getTextureRegion().texture;
+        SDL_Texture* texture = asset.getTexture();
         if (texture == nullptr) {
             PLATFORMATOR_RENDER_SUBMISSION(sprite);
             return true;
@@ -405,7 +405,7 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         }
 
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
-        if (!batcher.resolveUVs(textureWrapper, sprite->getSourceRect(), sprite->getFlip(), u0, v0,
+        if (!batcher.resolveUVs(asset, sprite->getSourceRect(), sprite->getFlip(), u0, v0,
                                 u1, v1)) {
             return true;
         }

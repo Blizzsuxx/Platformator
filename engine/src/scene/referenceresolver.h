@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "platformator/baseobject.h"
+#include "platformator/detail/assetptr.h"
 #include "platformator/referenceresolver.h"
 #include "platformator/runtime.h"
 
@@ -12,22 +13,22 @@ class GameManager;
 namespace platformator_detail {
 class RuntimeReferenceResolver : public platformator::ReferenceResolver {
    public:
-    using RetainedAssets = std::vector<Asset::Reference<Asset>>;
+    using RetainedAssets = std::vector<AssetPtr<AssetResource>>;
 
     explicit RuntimeReferenceResolver(GameManager& manager,
                                       RetainedAssets* assets = nullptr) noexcept
         : manager(manager), retainedAssets(assets) {}
 
-    TextureWrapper* loadTexture(const std::string& path) override;
-    AudioWrapper* loadAudio(const std::string& path) override;
-    AnimationClip* loadAnimationClip(const std::string& path) override;
-    Template* loadTemplate(const std::string& path) override;
+    TextureResource* loadTexture(const std::string& path) override;
+    AudioResource* loadAudio(const std::string& path) override;
+    AnimationClipResource* loadAnimationClip(const std::string& path) override;
+    TemplateResource* loadTemplate(const std::string& path) override;
 
    protected:
     template <typename T>
     T* retain(T* asset) {
         if (retainedAssets && asset) {
-            retainedAssets->push_back(Asset::retain<Asset>(asset));
+            retainedAssets->push_back(AssetPtr<AssetResource>(asset));
         }
         return asset;
     }

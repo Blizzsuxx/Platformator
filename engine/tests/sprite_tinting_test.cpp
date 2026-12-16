@@ -2,7 +2,7 @@
 #include <platformator/camera.h>
 #include <platformator/runtime.h>
 #include <platformator/sprite.h>
-#include <platformator/texturewrapper.h>
+#include <platformator/texture.h>
 
 #include <cmath>
 #include <cstdint>
@@ -130,11 +130,11 @@ void testSharedTextureRgbAlphaAndBlendRestoration() {
     Camera* camera = camObj->getComponent<Camera>();
     camera->setCamera(SDL_FRect{0.0f, 0.0f, 320.0f, 240.0f});
 
-    TextureWrapper* whiteTex = runtime.loadTexture("assets/textures/white_rgb24.bmp");
-    require(whiteTex != nullptr && whiteTex->getTexture() != nullptr,
+    auto whiteTex = runtime.loadTexture("assets/textures/white_rgb24.bmp");
+    require(whiteTex.getTexture() != nullptr,
             "Failed to load white_rgb24.bmp");
     // Ensure starting blend mode is SDL_BLENDMODE_NONE to exercise RGB24 alpha blend promotion.
-    require(SDL_SetTextureBlendMode(whiteTex->getTexture(), SDL_BLENDMODE_NONE),
+    require(SDL_SetTextureBlendMode(whiteTex.getTexture(), SDL_BLENDMODE_NONE),
             std::string("SDL_SetTextureBlendMode failed: ") + SDL_GetError());
 
     auto makeQuad = [&](const char* name, float cx, float cy, int32_t zOrder) {
@@ -183,7 +183,7 @@ void testSharedTextureRgbAlphaAndBlendRestoration() {
     };
     SDL_BlendMode blendAfter = SDL_BLENDMODE_INVALID;
     const SDL_Color modAfter =
-        renderAndCaptureSamples(runtime, samples, whiteTex->getTexture(), &blendAfter);
+        renderAndCaptureSamples(runtime, samples, whiteTex.getTexture(), &blendAfter);
 
     require(samples[0].r == 255 && samples[0].g == 0 && samples[0].b == 0,
             "Red tinted sprite should render pure red");
@@ -228,7 +228,7 @@ void testZOrderAlphaCompositing() {
     camObj->addComponent<Camera>(320.0f, 240.0f);
     camObj->getComponent<Camera>()->setCamera(SDL_FRect{0.0f, 0.0f, 320.0f, 240.0f});
 
-    TextureWrapper* whiteTex = runtime.loadTexture("assets/textures/white.bmp");
+    auto whiteTex = runtime.loadTexture("assets/textures/white.bmp");
 
     auto makeStackQuad = [&](const char* name, float x, float y, SDL_Color color, int32_t zOrder) {
         GameObject* obj = runtime.createGameObject()->setName(name);
@@ -280,7 +280,7 @@ void testColorEditsDoNotInvalidateCullingOrOrder() {
     camObj->addComponent<Camera>(320.0f, 240.0f);
     camObj->getComponent<Camera>()->setCamera(SDL_FRect{0.0f, 0.0f, 320.0f, 240.0f});
 
-    TextureWrapper* whiteTex = runtime.loadTexture("assets/textures/white.bmp");
+    auto whiteTex = runtime.loadTexture("assets/textures/white.bmp");
     std::vector<Sprite*> sprites;
     for (int i = 0; i < 6; ++i) {
         GameObject* obj = runtime.createGameObject()->setName("Sprite_" + std::to_string(i));
@@ -328,15 +328,15 @@ void testPreModulatedTexturePreservation() {
     camObj->addComponent<Camera>(320.0f, 240.0f);
     camObj->getComponent<Camera>()->setCamera(SDL_FRect{0.0f, 0.0f, 320.0f, 240.0f});
 
-    TextureWrapper* sharedTex = runtime.loadTexture("assets/textures/white.bmp");
-    require(sharedTex != nullptr && sharedTex->getTexture() != nullptr, "Failed to load white.bmp");
+    auto sharedTex = runtime.loadTexture("assets/textures/white.bmp");
+    require(sharedTex.getTexture() != nullptr, "Failed to load white.bmp");
 
     // Pre-modulate the caller-owned SDL_Texture before rendering tinted and default Sprites sharing
     // it.
-    require(SDL_SetTextureColorMod(sharedTex->getTexture(), 100, 150, 200),
+    require(SDL_SetTextureColorMod(sharedTex.getTexture(), 100, 150, 200),
             "Pre-set ColorMod failed");
-    require(SDL_SetTextureAlphaMod(sharedTex->getTexture(), 180), "Pre-set AlphaMod failed");
-    require(SDL_SetTextureBlendMode(sharedTex->getTexture(), SDL_BLENDMODE_BLEND),
+    require(SDL_SetTextureAlphaMod(sharedTex.getTexture(), 180), "Pre-set AlphaMod failed");
+    require(SDL_SetTextureBlendMode(sharedTex.getTexture(), SDL_BLENDMODE_BLEND),
             "Pre-set BlendMode failed");
 
     GameObject* tintedObj = runtime.createGameObject()->setName("TintedOverPreMod");
@@ -359,7 +359,7 @@ void testPreModulatedTexturePreservation() {
     };
     SDL_BlendMode blendAfter = SDL_BLENDMODE_INVALID;
     const SDL_Color modAfter =
-        renderAndCaptureSamples(runtime, samples, sharedTex->getTexture(), &blendAfter);
+        renderAndCaptureSamples(runtime, samples, sharedTex.getTexture(), &blendAfter);
 
     require(samples[0].r == 255 && samples[0].g == 0 && samples[0].b == 0,
             "Non-default tinted Sprite must render its own RGBA regardless of pre-existing texture "
@@ -392,7 +392,7 @@ void testAllRenderPathsSharedTextureTinting() {
         Camera* camera = camObj->getComponent<Camera>();
         camera->setCamera(SDL_FRect{0.0f, 0.0f, 320.0f, 240.0f});
 
-        TextureWrapper* whiteTex = runtime.loadTexture("assets/textures/white.bmp");
+        auto whiteTex = runtime.loadTexture("assets/textures/white.bmp");
         auto makeQuad = [&](const char* name, float x, float y, SDL_Color color, int32_t z) {
             GameObject* o = runtime.createGameObject()->setName(name);
             o->setPosition({x, y});
@@ -517,7 +517,7 @@ void testClearColorOverride() {
         camObj->addComponent<Camera>(160.0f, 120.0f);
         camObj->getComponent<Camera>()->setCamera(SDL_FRect{0.0f, 0.0f, 160.0f, 120.0f});
 
-        TextureWrapper* tex = camRuntime.loadTexture("assets/textures/white.bmp");
+        auto tex = camRuntime.loadTexture("assets/textures/white.bmp");
         GameObject* quadObj = camRuntime.createGameObject()->setName("Quad");
         quadObj->setPosition({40.0f, 60.0f});
         quadObj->addComponent<Sprite>(tex, 20.0f, 20.0f);
@@ -657,8 +657,8 @@ void testDirectAndBatchedSourceRectParity() {
     auto* camera =
         runtime.createGameObject()->addComponent<Camera>(320.f, 240.f)->getComponent<Camera>();
     camera->setCamera({0, 0, 320, 240});
-    auto* asset = runtime.loadTexture("assets/textures/atlas.bmp");
-    auto* texture = asset->getTexture();
+    auto asset = runtime.loadTexture("assets/textures/atlas.bmp");
+    auto* texture = asset.getTexture();
     require(SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE) &&
                 SDL_SetTextureAlphaMod(texture, 128),
             "Set caller-supplied texture blend and alpha");
@@ -761,13 +761,13 @@ void testFilePathSpriteAutoSizing() {
                 pathSprite->getHeight() == 16.0f,
             "Sprite(GameObject*, const char*, 0, 0) must auto-size from texture dimensions");
 
-    TextureWrapper* tex = runtime.loadTexture("assets/textures/sized_16x16.bmp");
+    auto tex = runtime.loadTexture("assets/textures/sized_16x16.bmp");
     GameObject* byTex = runtime.createGameObject()->setName("ByTex");
     byTex->addComponent<Sprite>(tex, 0.0f, 0.0f);
     Sprite* texSprite = byTex->getComponent<Sprite>();
     require(texSprite != nullptr && texSprite->getWidth() == pathSprite->getWidth() &&
                 texSprite->getHeight() == pathSprite->getHeight(),
-            "Sprite filePath and TextureWrapper constructors must agree on 0x0 auto-sizing");
+            "Sprite filePath and Texture constructors must agree on 0x0 auto-sizing");
 }
 }  // namespace
 

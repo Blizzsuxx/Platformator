@@ -1,11 +1,6 @@
 #pragma once
 
-#include <cassert>
-#include <cstddef>
-#include <memory>
 #include <stdexcept>
-#include <string>
-#include <utility>
 
 #include "platformator/objecthandle.h"
 
@@ -58,83 +53,4 @@ class BaseObject {
    private:
     platformator::ObjectHandle handle;
     ObjectLifecycle lifecycle = ObjectLifecycle::Staged;
-};
-
-class Asset {
-    friend class GameManager;
-
-   protected:
-    Asset(std::string filePath) : filePath(std::move(filePath)) {}
-
-    Asset() : filePath("") {}
-
-   public:
-    template <typename T>
-    struct ReleaseReference {
-        void operator()(T* asset) const {
-            if (asset != nullptr) {
-                asset->removeReferenceAndFreeIfNoReferences();
-            }
-        }
-    };
-
-    template <typename T>
-    using Reference = std::unique_ptr<T, ReleaseReference<T>>;
-
-    template <typename T>
-    static Reference<T> retain(T* asset) {
-        if (asset != nullptr) {
-            asset->addReference();
-        }
-        return Reference<T>(asset);
-    }
-
-    Asset(const Asset&) = delete;
-    Asset& operator=(const Asset&) = delete;
-    virtual ~Asset() = default;
-
-    uint64_t getRuntimeSerial() const {
-        return runtimeSerial;
-    }
-
-    const std::string& getFilePath() const {
-        return filePath;
-    }
-
-    void setFilePath(const std::string& newFilePath) {
-        if (runtimeSerial != 0) {
-            throw std::logic_error("Registered asset file paths cannot be changed");
-        }
-        filePath = newFilePath;
-    }
-
-    size_t getReferenceCount() const {
-        return referenceCount;
-    }
-
-    void addReference() {
-        ++referenceCount;
-    }
-
-    bool removeReferenceAndFreeIfNoReferences() {
-        if (referenceCount == 0) {
-            assert(false &&
-                   "Asset::removeReferenceAndFreeIfNoReferences called with zero reference count");
-            return false;
-        }
-        --referenceCount;
-        if (referenceCount == 0 && !filePath.empty()) {
-            freeFromRuntime();
-            return true;
-        }
-        return false;
-    }
-
-   protected:
-    virtual void freeFromRuntime() = 0;
-
-   private:
-    uint64_t runtimeSerial = 0;
-    std::string filePath;
-    mutable size_t referenceCount = 0;
 };

@@ -75,7 +75,7 @@ int main() {
     try {
         writeScene(a, "old");
         writeScene(b, "new");
-        AnimationClip clip({AnimationFrame(nullptr, 0.005f)}, false);
+        AnimationClip clip({AnimationFrame({}, 0.005f)}, false);
         int requests = 0, destroyed = 0;
         platformator::Runtime runtime;
         for (int iteration = 0; iteration < 1000; ++iteration) {
@@ -96,7 +96,7 @@ int main() {
                 driver->addComponent<Animator>();
                 auto* animator = driver->getComponent<Animator>();
                 animator->addOnClipEndCallback([behavior] { behavior->fire(Family::Animation); });
-                animator->play(&clip);
+                animator->play(clip);
             }
             runtime.simulateFrame(dt);
             if (family == Family::Exit) {

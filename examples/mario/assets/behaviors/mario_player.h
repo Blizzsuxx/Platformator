@@ -3,7 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
@@ -36,13 +36,13 @@ class MarioPlayer : public Behavior {
     float gravity;
     float maxFallSpeed;
     float stompBounceFactor;
-    platformator::AnimationClipRef idleAnimset;
-    platformator::AnimationClipRef runAnimset;
-    platformator::AnimationClipRef jumpAnimset;
-    platformator::AnimationClipRef fallAnimset;
-    platformator::AnimationClipRef winAnimset;
-    platformator::AudioAssetRef jumpSound;
-    platformator::AudioAssetRef hurtSound;
+    AnimationClip idleAnimset;
+    AnimationClip runAnimset;
+    AnimationClip jumpAnimset;
+    AnimationClip fallAnimset;
+    AnimationClip winAnimset;
+    AudioClip jumpSound;
+    AudioClip hurtSound;
     Eigen::Vector2f spawn;
     bool jumpWasPressed;
     bool respawnWasPressed;

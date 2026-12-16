@@ -1,7 +1,7 @@
 #pragma once
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -16,8 +16,8 @@ class MarioGoalFlag : public Behavior {
     bool reach();
 
    private:
-    platformator::AnimationClipRef waveAnimset;
-    platformator::AudioAssetRef winSound;
+    AnimationClip waveAnimset;
+    AudioClip winSound;
     Animator* animator;
     Audio* audio;
 

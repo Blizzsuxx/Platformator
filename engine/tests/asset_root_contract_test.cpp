@@ -1,9 +1,10 @@
 #include <SDL3/SDL.h>
-#include <platformator/assetreference.h>
+#include <platformator/assets.h>
 #include <platformator/scene.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/scriptregistration.h>
 
+#include <concepts>
 #include <iostream>
 #include <string_view>
 
@@ -14,9 +15,32 @@ using namespace test_support;
 namespace fs = std::filesystem;
 
 namespace {
+template <class Asset>
+concept PointerLikeAsset = requires(Asset& asset) { asset.get(); } ||
+                           requires(Asset& asset) { asset.operator->(); } ||
+                           requires(Asset& asset) { *asset; };
+
+template <class Asset, class Resource = typename Asset::ResourceType>
+concept AssetValue =
+    !PointerLikeAsset<Asset> && !PointerLikeAsset<const Asset> &&
+    !std::constructible_from<Asset, Resource*> &&
+    !requires(Asset& asset, Resource* resource) { asset.set(resource); } &&
+    !requires(Asset& asset, Resource* resource) { asset.bind(resource); } &&
+    !requires(Asset& asset, Resource* resource) { asset == resource; } &&
+    requires(Asset& asset, platformator::Runtime& runtime, platformator::ReferenceResolver& resolver) {
+        { asset.resolve() } -> std::same_as<bool>;
+        { asset.resolve(runtime) } -> std::same_as<bool>;
+        { asset.resolve(resolver) } -> std::same_as<bool>;
+    };
+
+static_assert(AssetValue<Texture>);
+static_assert(AssetValue<AudioClip>);
+static_assert(AssetValue<AnimationClip>);
+static_assert(AssetValue<Template>);
+
 struct StartupTexture : ::Behavior {
-    AssetReference<TextureWrapper> texture;
-    AssetReference<AnimationClip> clip;
+    Texture texture;
+    AnimationClip clip;
     SERIALIZABLE_SCRIPT(StartupTexture, texture, clip);
 };
 
@@ -58,12 +82,12 @@ void checkUtf8Paths(const fs::path& directory, const fs::path& source) {
     platformator::Runtime runtime(options);
     const auto texture = utf8("assets" / texturePath);
     const auto audio = utf8("assets" / audioPath);
-    auto* wrapper = runtime.loadTexture(texture);
-    auto* sound = runtime.loadAudio(audio);
-    const auto* clip = runtime.loadAnimationClip(utf8("assets" / clipPath));
-    require(wrapper && wrapper->getFilePath() == texture && sound &&
-                sound->getFilePath() == audio && clip &&
-                clip->getFrames()[0].getTextureWrapper() == wrapper &&
+    auto wrapper = runtime.loadTexture(texture);
+    auto sound = runtime.loadAudio(audio);
+    const auto clip = runtime.loadAnimationClip(utf8("assets" / clipPath));
+    require(wrapper && wrapper.getFilePathView() == texture && sound &&
+                sound.getFilePathView() == audio && clip &&
+                clip.getFrames()[0].region.texture == wrapper &&
                 runtime.loadTemplate(utf8("assets" / templatePath)),
             "SDL assets and native JSON streams must load UTF-8 paths under the configured root");
 
@@ -121,9 +145,9 @@ int main() {
             platformator::Runtime runtime(options);
             require(runtime.getAssetRoot() == fs::weakly_canonical(root),
                     "Explicit relative root must normalize once at startup");
-            AssetReference<TextureWrapper> texture(
+            Texture texture(
                 runtime.loadTexture("assets/textures/MiXeD.PNG"));
-            require(texture && runtime.loadTexture("assets\\textures\\MiXeD.PNG") == texture.get(),
+            require(texture && runtime.loadTexture("assets\\textures\\MiXeD.PNG") == texture,
                     "Assets paths preserve filename case and normalize separators");
             const auto rejects = [](auto&& action) {
                 bool failed = false;
@@ -201,25 +225,24 @@ int main() {
             missing("assets/broken.wav", [&](const auto& path) { runtime.loadAudio(path); });
             missing("assets/broken.animset",
                     [&](const auto& path) { runtime.loadAnimationClip(path); });
-            AssetReference<TextureWrapper> explicitMissing(
+            Texture explicitMissing(
                 runtime.loadTexture("assets/textures/missing.png"));
             require(static_cast<bool>(explicitMissing),
                     "Explicit formerly-fallback file remains loadable");
-            require(runtime.loadTexture("") == nullptr && runtime.loadAudio("") == nullptr &&
-                        runtime.loadAnimationClip("") == nullptr,
+            require(!runtime.loadTexture("") && !runtime.loadAudio("") &&
+                        !runtime.loadAnimationClip(""),
                     "Empty paths still represent no asset");
 
             fs::copy_file(source / "textures/missing.png", root / "textures/temporary.png",
                           fs::copy_options::overwrite_existing);
             {
-                AssetReference<TextureWrapper> held(
+                Texture held(
                     runtime.loadTexture("assets/textures/temporary.png"));
-                auto* expected = held.get();
-                require(runtime.loadTexture("assets\\textures\\temporary.png") == expected,
+                require(runtime.loadTexture("assets\\textures\\temporary.png") == held,
                         "Validated aliases share the same resource");
                 fs::remove(root / "textures/temporary.png");
-                require(runtime.loadTexture("assets/textures/temporary.png") == expected &&
-                            runtime.loadTexture("assets\\textures\\temporary.png") == expected,
+                require(runtime.loadTexture("assets/textures/temporary.png") == held &&
+                            runtime.loadTexture("assets\\textures\\temporary.png") == held,
                         "Previously resolved aliases reuse retained resources after deletion");
             }
             missing("assets/textures/temporary.png",
@@ -229,10 +252,9 @@ int main() {
             fs::copy_file(source / "audio/missing.wav", root / "audio/temporary.wav",
                           fs::copy_options::overwrite_existing);
             {
-                AssetReference<AudioWrapper> held(runtime.loadAudio("assets/audio/temporary.wav"));
-                auto* expected = held.get();
+                AudioClip held(runtime.loadAudio("assets/audio/temporary.wav"));
                 fs::remove(root / "audio/temporary.wav");
-                require(runtime.loadAudio("assets/audio/temporary.wav") == expected,
+                require(runtime.loadAudio("assets/audio/temporary.wav") == held,
                         "Retained audio request survives file deletion");
             }
             missing("assets/audio/temporary.wav",
@@ -241,30 +263,28 @@ int main() {
                           root / "animations/nested/temporary.animset",
                           fs::copy_options::overwrite_existing);
             {
-                AssetReference<AnimationClip> held(
+                AnimationClip held(
                     runtime.loadAnimationClip("assets/animations/nested/temporary.animset"));
-                auto* expected = held.get();
                 fs::remove(root / "animations/nested/temporary.animset");
                 require(runtime.loadAnimationClip("assets/animations/nested/temporary.animset") ==
-                            expected,
+                            held,
                         "Retained animation request survives file deletion");
             }
             missing("assets/animations/nested/temporary.animset",
                     [&](const auto& path) { runtime.loadAnimationClip(path); });
             if (symlinks) {
                 fs::create_symlink(root / "textures/MiXeD.PNG", root / "cached-link.png");
-                AssetReference<TextureWrapper> link(runtime.loadTexture("assets/cached-link.png"));
-                auto* expected = link.get();
+                Texture link(runtime.loadTexture("assets/cached-link.png"));
                 fs::remove(root / "cached-link.png");
                 fs::create_symlink(directory / "outside.png", root / "cached-link.png");
-                require(runtime.loadTexture("assets/cached-link.png") == expected,
+                require(runtime.loadTexture("assets/cached-link.png") == link,
                         "Previously validated request remains stable after symlink change");
                 rejects([&] { runtime.loadTexture("assets\\cached-link.png"); });
                 fs::remove(root / "cached-link.png");
             }
             fs::create_directories(directory / "Elsewhere");
             fs::current_path(directory / "Elsewhere");
-            require(runtime.loadTexture("assets/textures/MiXeD.PNG") == texture.get(),
+            require(runtime.loadTexture("assets/textures/MiXeD.PNG") == texture,
                     "Changing cwd cannot alter an active root");
             const auto scene = root / "scenes/Case.scene";
             writeScene(scene, "case");
@@ -297,8 +317,8 @@ int main() {
             auto* behavior = runtime.getGameObject("case")
                                  ->getComponent<ScriptComponent>()
                                  ->getBehavior<StartupTexture>();
-            require(behavior->texture.get() == texture.get() && behavior->clip &&
-                        behavior->clip->getFrames()[0].getTextureWrapper() == texture.get(),
+            require(behavior->texture == texture && behavior->clip &&
+                        behavior->clip.getFrames()[0].region.texture == texture,
                     "Scene preparation resolves behavior assets under the configured root");
             runtime.saveScene(scene.string());
             {

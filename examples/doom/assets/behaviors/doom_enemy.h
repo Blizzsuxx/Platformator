@@ -2,7 +2,7 @@
 
 #include "doom_constants.h"
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
@@ -35,16 +35,16 @@ class DoomEnemy : public Behavior {
     float attackRange = 360.0f;
     float attackCooldown = 1.25f;
     int attackDamage = 10;
-    platformator::TemplateAssetRef fireballTemplate;
-    platformator::TemplateAssetRef dropTemplate;
-    platformator::TemplateAssetRef deathFxTemplate;
-    platformator::AnimationClipRef walkAnim;
-    platformator::AnimationClipRef attackAnim;
-    platformator::AnimationClipRef hurtAnim;
-    platformator::AudioAssetRef alertSound;
-    platformator::AudioAssetRef attackSound;
-    platformator::AudioAssetRef hurtSound;
-    platformator::AudioAssetRef deathSound;
+    Template fireballTemplate;
+    Template dropTemplate;
+    Template deathFxTemplate;
+    AnimationClip walkAnim;
+    AnimationClip attackAnim;
+    AnimationClip hurtAnim;
+    AudioClip alertSound;
+    AudioClip attackSound;
+    AudioClip hurtSound;
+    AudioClip deathSound;
 
     Rigidbody* body = nullptr;
     Animator* animator = nullptr;

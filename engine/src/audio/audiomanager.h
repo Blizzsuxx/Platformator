@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-#include "platformator/audiowrapper.h"
+#include "platformator/audioclip.h"
 
 class Audio;
 
@@ -22,7 +22,7 @@ class AudioManager {
     MIX_Mixer* getMixer() const noexcept;
     bool setPaused(bool paused) noexcept;
 
-    bool playAndForget(AudioWrapper* audioWrapper, float gain = 1.0f, int loopCount = 0);
+    bool playAndForget(const AudioClip& audio, float gain = 1.0f, int loopCount = 0);
     static bool playTrackWithLoops(MIX_Track* track, int loopCount) noexcept;
     void update(bool simulationPaused);
     void clearTransientAudio();
@@ -31,7 +31,7 @@ class AudioManager {
 
    private:
     struct TransientAudioPlayback {
-        Asset::Reference<AudioWrapper> audio;
+        AudioClip audio;
         std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track;
     };
 

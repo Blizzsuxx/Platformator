@@ -15,12 +15,11 @@ void CitadelJumpPad::onCollisionEnter(const Collision*, Collider* other, double)
     }
     if (auto* player = getBehavior<CitadelPlayer>(other->getGameObject())) {
         player->bounce(bounceFactor);
-        if (audio != nullptr && bounceSound.get() != nullptr) {
-            audio->playAndForget(bounceSound.get());
+        if (audio != nullptr && bounceSound) {
+            audio->playAndForget(bounceSound);
         }
         if (bool(burstFxTemplate) || burstFxTemplate.hasFilePath()) {
-            platformator::instantiate(
-                burstFxTemplate, getGameObject()->getPosition() + Eigen::Vector2f(0.0f, -10.0f));
+            burstFxTemplate.instantiate(getGameObject()->getPosition() + Eigen::Vector2f(0.0f, -10.0f));
         }
     }
 }

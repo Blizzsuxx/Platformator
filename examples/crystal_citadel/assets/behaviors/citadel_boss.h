@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/objectreference.h"
@@ -39,11 +39,11 @@ class CitadelArchonBoss : public Behavior {
     ObjectReference<GameObject> crownChild;
     ObjectReference<GameObject> leftOrbChild;
     ObjectReference<GameObject> rightOrbChild;
-    platformator::TemplateAssetRef bossBoltTemplate;
-    platformator::TemplateAssetRef minionTemplate;
-    platformator::TemplateAssetRef rewardGemTemplate;
-    platformator::TemplateAssetRef defeatPortalTemplate;
-    platformator::TemplateAssetRef explosionFxTemplate;
+    Template bossBoltTemplate;
+    Template minionTemplate;
+    Template rewardGemTemplate;
+    Template defeatPortalTemplate;
+    Template explosionFxTemplate;
 
     Rigidbody* body = nullptr;
     Audio* audio = nullptr;

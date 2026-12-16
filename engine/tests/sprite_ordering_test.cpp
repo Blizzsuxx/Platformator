@@ -156,7 +156,8 @@ void checkInitialOverlappingRegistrationOrder() {
     fixture.addSprite(0, 0, 160.0f, 120.0f, 40.0f, 40.0f, FixtureTexture::BlackSquare);
     fixture.addSprite(1, 0, 160.0f, 120.0f, 40.0f, 40.0f, FixtureTexture::RedCircle);
 
-    SDL_Texture* redTex = fixture.texture(FixtureTexture::RedCircle)->getTexture();
+    const Texture redTexture = fixture.texture(FixtureTexture::RedCircle);
+    SDL_Texture* redTex = redTexture.getTexture();
     test_support::require(redTex != nullptr, "Missing red circle texture");
     test_support::require(SDL_SetTextureBlendMode(redTex, SDL_BLENDMODE_BLEND),
                           "Could not set blend mode");
@@ -337,13 +338,13 @@ void checkLifecycleStabilityAndChurn() {
                               (std::vector<SpriteIdentity>{{0, 0}, {3, 0}, {2, 1}}),
                           "Returning A to view must restore A, D, C'");
 
-    fixture.record(3).sprite->setTextureWrapper(nullptr);
+    fixture.record(3).sprite->setTexture({});
     const auto withoutTex = captureRenderedFrame(fixture, 4);
     test_support::require(
         withoutTex.submissions == (std::vector<SpriteIdentity>{{0, 0}, {3, 0}, {2, 1}}) ||
             withoutTex.submissions == (std::vector<SpriteIdentity>{{0, 0}, {2, 1}}),
         "Texture loss frame must keep surviving registration order");
-    fixture.record(3).sprite->setTextureWrapper(fixture.texture(FixtureTexture::RedCircle));
+    fixture.record(3).sprite->setTexture(fixture.texture(FixtureTexture::RedCircle));
     test_support::require(captureRenderedFrame(fixture, 4).submissions ==
                               (std::vector<SpriteIdentity>{{0, 0}, {3, 0}, {2, 1}}),
                           "Restoring D's texture must preserve A, D, C'");
@@ -707,7 +708,7 @@ void checkWorkOnlyScalingContracts() {
         sprites.reserve(1000);
         for (size_t i = 0; i < 1000; ++i) {
             auto* obj = runtime.createGameObject()->setPosition({static_cast<float>(i), 50.0f});
-            auto* sprite = obj->addComponent<Sprite>(static_cast<TextureWrapper*>(nullptr),
+            auto* sprite = obj->addComponent<Sprite>(Texture{},
                                                      SDL_FLIP_NONE, 8.0f, 8.0f)
                                ->getComponent<Sprite>();
             sprite->setZOrder(static_cast<std::int32_t>(i));

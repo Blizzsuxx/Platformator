@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/camera.h"
 #include "platformator/objectreference.h"
@@ -44,21 +44,21 @@ class DoomRaycaster : public Behavior {
     };
 
     ObjectReference<Camera> camera;
-    platformator::TextureAssetRef ceilingTex;
-    platformator::TextureAssetRef floorTex;
-    platformator::TextureAssetRef hudBarTex;
-    platformator::TextureAssetRef digitsTex;
-    platformator::TextureAssetRef faceTex;
-    platformator::TextureAssetRef crosshairTex;
-    platformator::TextureAssetRef keyIconTex;
-    platformator::TextureAssetRef whiteTex;
-    platformator::TextureAssetRef defaultWallTex;
-    platformator::TextureAssetRef pistolTex;
-    platformator::TextureAssetRef pistolFireTex;
-    platformator::TextureAssetRef shotgunTex;
-    platformator::TextureAssetRef shotgunFireTex;
-    platformator::TextureAssetRef plasmaTex;
-    platformator::TextureAssetRef plasmaFireTex;
+    Texture ceilingTex;
+    Texture floorTex;
+    Texture hudBarTex;
+    Texture digitsTex;
+    Texture faceTex;
+    Texture crosshairTex;
+    Texture keyIconTex;
+    Texture whiteTex;
+    Texture defaultWallTex;
+    Texture pistolTex;
+    Texture pistolFireTex;
+    Texture shotgunTex;
+    Texture shotgunFireTex;
+    Texture plasmaTex;
+    Texture plasmaFireTex;
 
     std::array<PooledSprite, RAY_COLUMNS> wallColumns{};
     std::array<PooledSprite, MAX_BILLBOARD_STRIPS> billboardStrips{};
@@ -78,17 +78,17 @@ class DoomRaycaster : public Behavior {
     std::array<PooledSprite, 3> armorDigits{};
     std::array<PooledSprite, 2> killDigits{};
 
-    std::unordered_map<const TextureWrapper*, TexDims> texDimsCache;
+    std::unordered_map<const SDL_Texture*, TexDims> texDimsCache;
     std::vector<BillboardCandidate> visibleBillboards;
     bool poolCreated = false;
     int lastWallHits = 0;
     int lastRenderedBillboardStrips = 0;
 
     void ensureStagePool();
-    PooledSprite createStageSprite(const std::string& name, TextureWrapper* tex, float w, float h,
+    PooledSprite createStageSprite(const std::string& name, const Texture& tex, float w, float h,
                                    std::int32_t zOrder, float x, float y);
     void parkSprite(PooledSprite& slot);
-    TexDims getTexDims(TextureWrapper* wrapper);
+    TexDims getTexDims(const Texture& wrapper);
     void render3DView();
     void updateHud(int hp, int armor, int ammo, int kills, int weapon, bool hasShotgun,
                    bool hasPlasma, bool hasRedKey, float muzzleLight, SDL_Color flashColor);

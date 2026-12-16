@@ -5,7 +5,7 @@
 #include <Eigen/Dense>
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
@@ -72,13 +72,13 @@ class DoomPlayer : public Behavior {
     bool hasShotgun = false;
     bool hasPlasma = false;
 
-    platformator::TemplateAssetRef plasmaBoltTemplate;
-    platformator::TemplateAssetRef hitSparkTemplate;
-    platformator::AudioAssetRef pistolSound;
-    platformator::AudioAssetRef shotgunSound;
-    platformator::AudioAssetRef plasmaSound;
-    platformator::AudioAssetRef hurtSound;
-    platformator::AudioAssetRef emptySound;
+    Template plasmaBoltTemplate;
+    Template hitSparkTemplate;
+    AudioClip pistolSound;
+    AudioClip shotgunSound;
+    AudioClip plasmaSound;
+    AudioClip hurtSound;
+    AudioClip emptySound;
 
     Rigidbody* body = nullptr;
     Audio* audio = nullptr;

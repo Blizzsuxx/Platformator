@@ -9,8 +9,8 @@ namespace citadel {
 void CitadelCollectible::start() {
     animator = getGameObject()->getComponent<Animator>();
     audio = getGameObject()->getComponent<Audio>();
-    if (animator != nullptr && idleAnim.get() != nullptr) {
-        animator->play(idleAnim.get());
+    if (animator != nullptr && idleAnim) {
+        animator->play(idleAnim);
     }
     if (gemValue > 0) {
         if (auto* game = CitadelGameManager::tryGetInstance()) {
@@ -34,11 +34,11 @@ bool CitadelCollectible::collect(CitadelPlayer* player) {
     }
     collected = true;
 
-    if (audio != nullptr && pickupSound.get() != nullptr) {
-        audio->playAndForget(pickupSound.get());
+    if (audio != nullptr && pickupSound) {
+        audio->playAndForget(pickupSound);
     }
     if (bool(pickupFxTemplate) || pickupFxTemplate.hasFilePath()) {
-        platformator::instantiate(pickupFxTemplate, getGameObject()->getPosition());
+        pickupFxTemplate.instantiate(getGameObject()->getPosition());
     }
     if (gemValue > 0) {
         if (auto* game = CitadelGameManager::tryGetInstance()) {

@@ -261,8 +261,7 @@ nlohmann::json script_component_snapshot(const ScriptComponent& component) {
 
 nlohmann::json animator_snapshot(const Animator& value) {
     bool clipNameTruncated = false;
-    const std::string clipPath =
-        value.getCurrentClip() ? value.getCurrentClip()->getFilePath() : std::string{};
+    const auto clipPath = value.getCurrentClip().getFilePathView();
     return {{"playing", value.getIsPlaying()},
             {"paused", value.getIsPaused()},
             {"frame_index", value.getCurrentFrameIndex()},
@@ -311,7 +310,7 @@ nlohmann::json rigidbody_snapshot(const Rigidbody& value) {
 
 nlohmann::json sprite_snapshot(const Sprite& value) {
     bool pathTruncated = false;
-    const auto* texture = value.getTextureWrapper();
+    const auto& texture = value.getTextureRegion().texture;
     const SDL_Color color = value.getColor();
     nlohmann::json properties = {
         {"width", safe_number(value.getWidthWithoutScale())},
@@ -320,7 +319,7 @@ nlohmann::json sprite_snapshot(const Sprite& value) {
         {"z_order", value.getZOrder()},
         {"color", {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}}},
         {"asset_path", texture ? nlohmann::json(bounded_utf8_prefix(
-                                     texture->getFilePath(), MaximumPathBytes, pathTruncated))
+                                     texture.getFilePathView(), MaximumPathBytes, pathTruncated))
                                : nlohmann::json(nullptr)},
         {"path_truncated", pathTruncated}};
     if (value.hasSourceRect()) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -15,8 +15,8 @@ class CitadelJumpPad : public Behavior {
 
    private:
     float bounceFactor = 1.55f;
-    platformator::TemplateAssetRef burstFxTemplate;
-    platformator::AudioAssetRef bounceSound;
+    Template burstFxTemplate;
+    AudioClip bounceSound;
 
     Audio* audio = nullptr;
 

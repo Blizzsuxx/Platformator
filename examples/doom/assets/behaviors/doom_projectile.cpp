@@ -84,7 +84,7 @@ void DoomProjectile::detonate() {
     }
     destroyed = true;
     if (impactFxTemplate) {
-        platformator::instantiate(impactFxTemplate, getGameObject()->getPosition());
+        impactFxTemplate.instantiate(getGameObject()->getPosition());
     }
     getGameObject()->destroy();
 }

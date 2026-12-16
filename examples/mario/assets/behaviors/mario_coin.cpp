@@ -11,12 +11,12 @@ void MarioCoin::start() {
     this->audioComponent = getGameObject()->getComponent<Audio>();
 
     if (animatorComponent != nullptr) {
-        animatorComponent->play(spinAnimset.get());
+        animatorComponent->play(spinAnimset);
     }
 }
 
 bool MarioCoin::collect() {
-    audioComponent->playAndForget(coinSound.get());
+    audioComponent->playAndForget(coinSound);
     MarioGame::getInstance().onCoinCollected();
     getGameObject()->destroy();
     return true;

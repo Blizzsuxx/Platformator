@@ -8,11 +8,11 @@ MarioGoalFlag::MarioGoalFlag() : waveAnimset(), winSound() {}
 void MarioGoalFlag::start() {
     animator = getGameObject()->getComponent<Animator>();
     audio = getGameObject()->getComponent<Audio>();
-    animator->play(waveAnimset.get());
+    animator->play(waveAnimset);
 }
 
 bool MarioGoalFlag::reach() {
-    audio->play(winSound.get());
+    audio->play(winSound);
     MarioGame::getInstance().winLevel();
     return true;
 }

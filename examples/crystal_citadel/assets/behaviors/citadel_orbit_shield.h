@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
@@ -19,7 +19,7 @@ class CitadelOrbitShield : public Behavior {
     float orbitRadius = 34.0f;
     float orbitSpeed = 3.2f;
     float currentAngle = 0.0f;
-    platformator::TemplateAssetRef shatterFxTemplate;
+    Template shatterFxTemplate;
 
     bool consumed = false;
 

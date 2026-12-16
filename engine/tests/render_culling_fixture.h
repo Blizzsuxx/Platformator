@@ -5,7 +5,7 @@
 #include <platformator/camera.h>
 #include <platformator/runtime.h>
 #include <platformator/sprite.h>
-#include <platformator/texturewrapper.h>
+#include <platformator/texture.h>
 
 #include <algorithm>
 #include <array>
@@ -386,7 +386,7 @@ class RenderCullingFixture {
         return records_[slot];
     }
 
-    TextureWrapper* texture(FixtureTexture texture) {
+    Texture texture(FixtureTexture texture) {
         return textureFor(texture);
     }
 
@@ -443,7 +443,7 @@ class RenderCullingFixture {
         object->setActive(active);
         object->setRotation(rotationRadians);
         object->setScale(scale);
-        object->addComponent<Sprite>(headless_ ? nullptr : textureFor(texture), flip, width,
+        object->addComponent<Sprite>(headless_ ? Texture{} : textureFor(texture), flip, width,
                                      height);
         Sprite* sprite = object->getComponent<Sprite>();
         if (sprite == nullptr) {
@@ -473,7 +473,7 @@ class RenderCullingFixture {
         object->setPosition({x, y});
         object->setRotation(rotationRadians);
         object->setScale(scale);
-        object->addComponent<Sprite>(headless_ ? nullptr : textureFor(texture), flip, width,
+        object->addComponent<Sprite>(headless_ ? Texture{} : textureFor(texture), flip, width,
                                      height);
         Sprite* sprite = object->getComponent<Sprite>();
         record = {{slot, generation}, object, sprite};
@@ -514,7 +514,7 @@ class RenderCullingFixture {
                                          SDL_FlipMode flip = SDL_FLIP_NONE) {
         SpriteRecord& record = this->record(slot);
         identities_.erase(record.sprite);
-        record.object->addComponent<Sprite>(headless_ ? nullptr : textureFor(texture), flip, width,
+        record.object->addComponent<Sprite>(headless_ ? Texture{} : textureFor(texture), flip, width,
                                             height);
         record.sprite = record.object->getComponent<Sprite>();
         record.identity.generation = generation;
@@ -576,20 +576,17 @@ class RenderCullingFixture {
         return options;
     }
 
-    TextureWrapper* textureFor(FixtureTexture texture) {
+    Texture textureFor(FixtureTexture texture) {
         static constexpr std::array<const char*, 3> paths = {"assets/textures/black_square.png",
                                                              "assets/textures/red_circle.png",
                                                              "assets/textures/missing.png"};
         const size_t index = static_cast<size_t>(texture);
         if (texture == FixtureTexture::Null) {
-            return nullptr;
+            return {};
         }
         if (index >= paths.size()) {
             throw std::invalid_argument("Unknown render culling fixture texture");
         }
-        // Runtime::loadTexture returns a borrowed wrapper whose lifetime is
-        // governed by Sprite references. Do not retain it across replacement,
-        // removal, or scene-clear operations in the fixture.
         return runtime_.loadTexture(paths[index]);
     }
 };

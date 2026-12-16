@@ -1,7 +1,7 @@
 #pragma once
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
@@ -17,7 +17,7 @@ class CitadelTimedEffect : public Behavior {
     float duration = 0.35f;
     float rotationSpeed = 6.0f;
     float riseSpeed = 24.0f;
-    platformator::AnimationClipRef clip;
+    AnimationClip clip;
 
     Animator* animator = nullptr;
     double remainingTime = 0.0;

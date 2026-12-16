@@ -40,7 +40,7 @@ GameObject* CitadelWaveSpawner::spawnNextNow() {
 
     const bool useSecondary = (spawnedCount % 2 == 1) && (bool(secondaryEnemyTemplate) ||
                                                           secondaryEnemyTemplate.hasFilePath());
-    const platformator::TemplateAssetRef& chosen =
+    const Template& chosen =
         useSecondary ? secondaryEnemyTemplate : primaryEnemyTemplate;
     if (!bool(chosen) && !chosen.hasFilePath()) {
         return nullptr;
@@ -48,10 +48,10 @@ GameObject* CitadelWaveSpawner::spawnNextNow() {
 
     const Eigen::Vector2f pos = getGameObject()->getPosition() + Eigen::Vector2f(0.0f, -24.0f);
     if (bool(spawnFxTemplate) || spawnFxTemplate.hasFilePath()) {
-        platformator::instantiate(spawnFxTemplate, pos);
+        spawnFxTemplate.instantiate(pos);
     }
 
-    GameObject* spawned = platformator::instantiate(chosen, pos);
+    GameObject* spawned = chosen.instantiate(pos);
     if (spawned != nullptr) {
         const float dir = (spawnedCount % 2 == 0) ? -1.0f : 1.0f;
         if (auto* patrol = getBehavior<CitadelPatrolEnemy>(spawned)) {

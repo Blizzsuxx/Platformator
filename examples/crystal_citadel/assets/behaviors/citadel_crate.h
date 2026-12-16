@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -17,10 +17,10 @@ class CitadelBreakableCrate : public Behavior {
    private:
     int hitPoints = 1;
     int dropCount = 2;
-    platformator::TemplateAssetRef lootTemplate;
-    platformator::TemplateAssetRef bonusLootTemplate;
-    platformator::TemplateAssetRef breakFxTemplate;
-    platformator::AudioAssetRef breakSound;
+    Template lootTemplate;
+    Template bonusLootTemplate;
+    Template breakFxTemplate;
+    AudioClip breakSound;
 
     Audio* audio = nullptr;
     bool broken = false;

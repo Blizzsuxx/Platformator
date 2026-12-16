@@ -1,7 +1,7 @@
 #pragma once
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/collider.h"
@@ -34,9 +34,9 @@ class MarioPatrolEnemy : public Behavior {
     float direction;
     float walkSpeed;
     float squashDuration;
-    platformator::AnimationClipRef walkAnimset;
-    platformator::AnimationClipRef squashAnimset;
-    platformator::AudioAssetRef stompSound;
+    AnimationClip walkAnimset;
+    AnimationClip squashAnimset;
+    AudioClip stompSound;
     bool defeated;
     double defeatedTimer;
     float maxFallSpeed;

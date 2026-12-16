@@ -1,7 +1,7 @@
 #pragma once
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 #include "platformator/sprite.h"
@@ -24,8 +24,8 @@ class DoomBarrel : public Behavior {
     int hp = 20;
     float blastRadius = 140.0f;
     int blastDamage = 85;
-    platformator::TemplateAssetRef explosionTemplate;
-    platformator::AudioAssetRef explodeSound;
+    Template explosionTemplate;
+    AudioClip explodeSound;
 
     Sprite* sprite = nullptr;
     bool registered = false;

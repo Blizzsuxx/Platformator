@@ -119,7 +119,7 @@ class Game final : public Behavior {
     Sprite* pilot = nullptr;
     Rigidbody* pilotBody = nullptr;
     Audio* audio = nullptr;
-    std::array<Asset::Reference<AudioWrapper>, SoundPaths.size()> sounds;
+    std::array<AudioClip, SoundPaths.size()> sounds;
     std::array<Drone, WaveSizes.back()> drones{};
     std::array<Spark, 84> sparks{};
     std::array<Sprite*, RelayCount> relays{};
@@ -161,7 +161,7 @@ Game::Game(platformator::Runtime& runtime, bool startImmediately) : view(runtime
     audio->setGain(0.38f);
     trigger(pilotObject(), 0.43f, PilotGroup, DroneGroup | SparkGroup);
     for (std::size_t i = 0; i < sounds.size(); ++i) {
-        sounds[i] = Asset::retain(runtime.loadAudio(SoundPaths[i]));
+        sounds[i] = runtime.loadAudio(SoundPaths[i]);
     }
 
     droneContacts.reserve(drones.size());
@@ -424,7 +424,7 @@ void Game::fixedUpdate(double timeDelta) {
 }
 
 void Game::play(Sound sound) {
-    audio->playAndForget(sounds[static_cast<std::size_t>(sound)].get());
+    audio->playAndForget(sounds[static_cast<std::size_t>(sound)]);
 }
 
 void Game::chargeUp(int amount, int points) {

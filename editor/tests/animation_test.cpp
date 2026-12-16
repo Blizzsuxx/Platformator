@@ -223,16 +223,16 @@ void test_clip_document_validation_and_serialization()
     require(hasIssue(validate_animation_clip_document(wrongFilePathType), "/filePath"),
             "wrong-kind runtime root filePath data must be field-addressed");
 
-    AnimationClip clip({AnimationFrame(nullptr, 0.25f)}, true);
-    const nlohmann::json serialized = clip;
+    AnimationClip clip({AnimationFrame({}, 0.25f)}, true);
+    const nlohmann::json serialized = clip.toDocument();
     require(serialized["frames"][0]["duration"] == 0.25f,
             "engine serialization retains a positive frame duration");
 
-    AnimationClip invalidClip({AnimationFrame(nullptr, -0.1f)}, true);
+    AnimationClip invalidClip({AnimationFrame({}, -0.1f)}, true);
     bool rejected = false;
     try
     {
-        const nlohmann::json ignored = invalidClip;
+        const nlohmann::json ignored = invalidClip.toDocument();
         (void)ignored;
     }
     catch (const std::runtime_error &)
@@ -778,15 +778,16 @@ void test_add_frame_ui_semantics_save_reload_and_runtime_consumption()
                 preview.frames[2].durationSeconds == 0.1,
             "saved preview order and durations must preserve explicit timing and empty/assigned paths");
 
-    AnimationClip *loaded = runtime.loadAnimationClip("assets/animations/added.animset");
-    require(loaded != nullptr && loaded->frames.size() == 3 &&
-                std::abs(loaded->frames[0].duration - 0.125f) < 1e-6f &&
-                std::abs(loaded->frames[1].duration - 0.1f) < 1e-6f &&
-                std::abs(loaded->frames[2].duration - 0.1f) < 1e-6f &&
-                loaded->frames[0].getTextureWrapper() != nullptr &&
-                loaded->frames[1].getTextureWrapper() == nullptr &&
-                loaded->frames[2].getTextureWrapper() != nullptr &&
-                !loaded->frames[1].region.hasSourceRect && loaded->frames[1].region.sourceRect.w == 0.0f,
+    auto loaded = runtime.loadAnimationClip("assets/animations/added.animset");
+    const auto &frames = loaded.getFrames();
+    require(loaded && frames.size() == 3 &&
+                std::abs(frames[0].duration - 0.125f) < 1e-6f &&
+                std::abs(frames[1].duration - 0.1f) < 1e-6f &&
+                std::abs(frames[2].duration - 0.1f) < 1e-6f &&
+                frames[0].region.texture &&
+                !frames[1].region.texture &&
+                frames[2].region.texture &&
+                !frames[1].region.hasSourceRect && frames[1].region.sourceRect.w == 0.0f,
             "ordinary Runtime loading must preserve explicit durations and consume empty/assigned frames");
 
     const auto invalidPath = animationDirectory / "invalid-frame-schema.animset";
@@ -846,7 +847,7 @@ void test_authored_sprite_dimensions_preserved_across_animation_and_preview()
 
     gameObject->addComponent<Animator>();
     Animator *animator = gameObject->getComponent<Animator>();
-    animator->play(&clip);
+    animator->play(clip);
 
     require(sprite->getWidth() == 48.0f && sprite->getHeight() == 64.0f,
             "Animator::applyCurrentFrame must preserve positive authored Sprite width and height");
@@ -949,8 +950,7 @@ void test_animation_clip_optional_dimensions_validation_and_deserialization()
     require(validationValid.valid(),
             "AnimationClip document without width/height/name/framesPerSecond must validate cleanly");
 
-    AnimationClip clip;
-    from_json(minimal, clip);
+    const auto clip = AnimationClip::fromDocument(minimal);
     require(clip.getFrames().size() == 1 && clip.getLoop() && clip.getFilePath() == "test.animset",
             "AnimationClip deserialized from minimal schema must preserve frames, loop, and filePath");
 }

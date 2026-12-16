@@ -21,7 +21,6 @@
 #include "rendering/sdlwindow.h"
 
 class Animator;
-class Asset;
 class ScriptComponent;
 
 namespace platformator {
@@ -38,7 +37,7 @@ class EditorPreviewAccess;
 
 class GameManager {
     friend class SceneBuildContext;
-    friend class Template;
+    friend class platformator_detail::TemplateResource;
     friend class platformator::Runtime;
     friend class platformator_detail::AssetStore;
     friend class platformator_detail::RuntimeAccess;
@@ -192,7 +191,7 @@ class GameManager {
     std::vector<GameObject*> transformStack;
 
     // AssetStore helpers
-    void tagAssetRuntime(Asset& asset) const;
+    void tagAssetRuntime(platformator_detail::AssetResource& asset) const;
 
     // Object & scene lifecycle
     void assignFileId(BaseObject& object);

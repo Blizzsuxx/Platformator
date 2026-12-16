@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <SDL3/SDL_render.h>
+#include <platformator/animationclip.h>
 
 #include "authoringindex.h"
 #include "document.h"
@@ -19,7 +20,6 @@
 
 class GameObject;
 class Sprite;
-struct AnimationClip;
 class Camera;
 
 namespace platformator
@@ -175,7 +175,7 @@ class EditorPreview
 
         GameObject *object = nullptr;
         Sprite *sprite = nullptr;
-        AnimationClip *clip = nullptr;
+        AnimationClip clip;
         PreviewObjectInfo info;
         SpriteInputs cachedSpriteInputs;
         AnimatorInputs cachedAnimatorInputs;

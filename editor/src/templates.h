@@ -86,7 +86,7 @@ inline std::optional<int> template_component_type_for_target_kind(std::string_vi
     if (kind == "Animator") return 0;
     if (kind == "Audio") return 1;
     if (kind == "Camera") return 2;
-    if (kind == "Collider") return 3;
+    if (kind == "Collider" || kind == "BoxCollider" || kind == "CircleCollider") return 3;
     if (kind == "Rigidbody") return 4;
     if (kind == "ScriptComponent") return 5;
     if (kind == "Sprite") return 6;

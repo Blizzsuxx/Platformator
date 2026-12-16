@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
 #include "platformator/scriptregistration.h"
@@ -25,7 +25,7 @@ class DoomProjectile : public Behavior {
     float speed = 440.0f;
     int damage = 20;
     float lifetime = 2.0f;
-    platformator::TemplateAssetRef impactFxTemplate;
+    Template impactFxTemplate;
 
     Rigidbody* body = nullptr;
     double elapsed = 0.0;

@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "assets/assetaccess.h"
 #include "platformator/camera.h"
 #include "platformator/runtime.h"
 #include "platformator/sprite.h"
@@ -15,6 +16,8 @@
 #include "test_support.h"
 
 namespace {
+using platformator_detail::AssetAccess;
+
 void require(bool condition, const std::string& message) {
     if (!condition) {
         throw std::runtime_error(message);
@@ -107,16 +110,32 @@ int main() {
             std::filesystem::copy_options::overwrite_existing);
         RuntimeOptions assetOptions;
         assetOptions.assetRoot = assetRoot.string();
+        Texture retained;
+        TextureRegion region;
         {
             platformator::Runtime first(assetOptions);
-            require(first.loadTexture("assets/textures/recreated.png") != nullptr,
-                    "Initial asset must load");
+            retained = first.loadTexture("assets/textures/recreated.png");
+            region.texture = retained;
+            require(retained.getTexture() && retained.getWidth() > 0, "Initial asset must load");
             std::filesystem::remove(assetRoot / "textures/recreated.png");
-            require(first.loadTexture("assets/textures/recreated.png") != nullptr,
+            require(first.loadTexture("assets/textures/recreated.png") == retained,
                     "Retained cached request survives file deletion");
+            {
+                TextureRegion second = region;
+                second.texture = retained;
+                require(AssetAccess::get(retained)->getReferenceCount() == 3,
+                        "Region copies and reassignment must each retain exactly once");
+            }
+            require(region.texture.getTexture() && AssetAccess::get(retained)->getReferenceCount() == 2,
+                    "Releasing a region copy must preserve the original");
         }
         {
             platformator::Runtime second(assetOptions);
+            require(!retained && !region.texture && !retained.getTexture() &&
+                        !retained.resolve(second) && nlohmann::json(region.texture).is_null(),
+                    "Old texture bindings expire without accessing the destroyed runtime");
+            retained.clear();
+            region = {};
             bool rejected = false;
             try {
                 second.loadTexture("assets/textures/recreated.png");
@@ -138,7 +157,7 @@ int main() {
             auto* cameraObject = runtime.createGameObject();
             cameraObject->addComponent<Camera>(320.0f, 240.0f);
             auto* spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
-            auto* texture = runtime.loadTexture("assets/textures/black_square.png");
+            auto texture = runtime.loadTexture("assets/textures/black_square.png");
             spriteObject->addComponent<Sprite>(texture, SDL_FLIP_NONE, 32.0f, 28.0f);
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Render-culling runtime recreation fixture did not render");
@@ -162,7 +181,7 @@ int main() {
             auto* cameraObject = runtime.createGameObject();
             cameraObject->addComponent<Camera>(320.0f, 240.0f);
             auto* spriteObject = runtime.createGameObject()->setPosition({70.0f, 80.0f});
-            auto* texture = runtime.loadTexture("assets/textures/black_square.png");
+            auto texture = runtime.loadTexture("assets/textures/black_square.png");
             spriteObject->addComponent<Sprite>(texture, SDL_FLIP_NONE, 32.0f, 28.0f);
             require(runtime.simulateAndRenderFrame(1.0 / 120.0),
                     "Recreated render-culling runtime did not render");

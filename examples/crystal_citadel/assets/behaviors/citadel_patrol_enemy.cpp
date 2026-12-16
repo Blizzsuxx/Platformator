@@ -16,8 +16,8 @@ void CitadelPatrolEnemy::start() {
         maxX = x + 90.0f;
     }
     applyDirection();
-    if (animator != nullptr && walkAnim.get() != nullptr) {
-        animator->play(walkAnim.get());
+    if (animator != nullptr && walkAnim) {
+        animator->play(walkAnim);
     }
 }
 
@@ -72,8 +72,8 @@ void CitadelPatrolEnemy::takeDamage(int amount) {
         return;
     }
     hp -= amount;
-    if (audio != nullptr && hitSound.get() != nullptr) {
-        audio->playAndForget(hitSound.get());
+    if (audio != nullptr && hitSound) {
+        audio->playAndForget(hitSound);
     }
     if (hp > 0) {
         return;
@@ -84,16 +84,16 @@ void CitadelPatrolEnemy::takeDamage(int amount) {
     if (body != nullptr) {
         body->setVelocity(Eigen::Vector2f::Zero());
     }
-    if (animator != nullptr && squashAnim.get() != nullptr) {
-        animator->play(squashAnim.get());
+    if (animator != nullptr && squashAnim) {
+        animator->play(squashAnim);
     }
 
     const Eigen::Vector2f pos = getGameObject()->getPosition();
     if (bool(deathFxTemplate) || deathFxTemplate.hasFilePath()) {
-        platformator::instantiate(deathFxTemplate, pos);
+        deathFxTemplate.instantiate(pos);
     }
     if (bool(dropTemplate) || dropTemplate.hasFilePath()) {
-        platformator::instantiate(dropTemplate, pos + Eigen::Vector2f(0.0f, -6.0f));
+        dropTemplate.instantiate(pos + Eigen::Vector2f(0.0f, -6.0f));
     }
     if (auto* game = CitadelGameManager::tryGetInstance()) {
         game->onEnemyDefeated();

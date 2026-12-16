@@ -225,7 +225,7 @@ void captureNextRenderedFrame() {
 }
 
 void animatorCallbackCanStopFrameTransitions() {
-    AnimationClip clip({AnimationFrame(nullptr, 0.125f), AnimationFrame(nullptr, 0.125f)}, true);
+    AnimationClip clip({AnimationFrame({}, 0.125f), AnimationFrame({}, 0.125f)}, true);
     platformator::Runtime runtime(physicsOnly());
     auto* object = runtime.createGameObject()->addComponent<Animator>();
     auto* animator = object->getComponent<Animator>();
@@ -234,7 +234,7 @@ void animatorCallbackCanStopFrameTransitions() {
         ++ends;
         animator->setPlaybackSpeed(0.0f);
     });
-    require(animator->play(&clip), "The looping clip must start");
+    require(animator->play(clip), "The looping clip must start");
     runtime.simulateFrame(0.375);
     require(ends == 1 && animator->getCurrentFrameIndex() == 0,
             "Setting speed to zero at clip end must stop this step at the loop boundary");
@@ -248,11 +248,11 @@ void animatorCallbackCanStopFrameTransitions() {
 }
 
 void animatorClonePreservesPartialFrameTime() {
-    AnimationClip clip({AnimationFrame(nullptr, 0.125f), AnimationFrame(nullptr, 0.125f)}, true);
+    AnimationClip clip({AnimationFrame({}, 0.125f), AnimationFrame({}, 0.125f)}, true);
     platformator::Runtime runtime(physicsOnly());
     auto* object = runtime.createGameObject()->addComponent<Animator>();
     auto* animator = object->getComponent<Animator>();
-    require(animator->play(&clip), "The looping clip must start");
+    require(animator->play(clip), "The looping clip must start");
     runtime.simulateFrame(0.1875);
     auto* copy = runtime.createGameObject();
     copy->addComponent(animator->clone());
@@ -456,29 +456,29 @@ int main() {
 
             // Animator bounds, clear-clip pause, negative timeDelta, and finished non-looping
             // replay.
-            AnimationClip oneShot({AnimationFrame(nullptr, 0.05f), AnimationFrame(nullptr, 0.05f)},
+            AnimationClip oneShot({AnimationFrame({}, 0.05f), AnimationFrame({}, 0.05f)},
                                   false);
             auto* animObj = stepRuntime.createGameObject()->addComponent<Animator>();
             auto* animator = animObj->getComponent<Animator>();
-            require(animator->play(&oneShot), "Animator must start one-shot clip");
+            require(animator->play(oneShot), "Animator must start one-shot clip");
             animator->setCurrentFrameIndex(999);
             require(animator->getCurrentFrameIndex() == 1,
                     "setCurrentFrameIndex must clamp out-of-bounds index");
             stepRuntime.simulateFrame(0.1);
             require(!animator->getIsPlaying() && animator->getCurrentFrameIndex() == 1,
                     "Non-looping clip must finish on last frame");
-            require(animator->play(&oneShot) && animator->getIsPlaying() &&
+            require(animator->play(oneShot) && animator->getIsPlaying() &&
                         animator->getCurrentFrameIndex() == 0,
                     "play(sameClip) on a finished non-looping clip must restart from frame 0");
-            animator->setCurrentClip(nullptr);
-            require(!animator->getIsPlaying(), "setCurrentClip(nullptr) must stop playback");
+            animator->setCurrentClip({});
+            require(!animator->getIsPlaying(), "setCurrentClip({}) must stop playback");
 
             // Deserializing empty clip / playing=false into a playing Animator must clear clip &
             // pause.
             Animator populatedAnimator;
-            populatedAnimator.play(&oneShot);
+            populatedAnimator.play(oneShot);
             require(
-                populatedAnimator.getCurrentClip() == &oneShot && populatedAnimator.getIsPlaying(),
+                populatedAnimator.getCurrentClip() == oneShot && populatedAnimator.getIsPlaying(),
                 "Precondition: animator must start playing with a clip");
             const nlohmann::json emptyAnimJson{{"id", 10},
                                                {"type", ANIMATOR},
@@ -489,7 +489,7 @@ int main() {
             platformator_detail::ActiveReferenceResolver resolver(stepRuntime);
             deserialize(emptyAnimJson, populatedAnimator, resolver);
             require(
-                populatedAnimator.getCurrentClip() == nullptr && !populatedAnimator.getIsPlaying(),
+                !populatedAnimator.getCurrentClip() && !populatedAnimator.getIsPlaying(),
                 "Deserializing empty clip into playing Animator must clear clip and pause");
         }
         std::cout << "[PASS] simulation step and clock contracts\n";

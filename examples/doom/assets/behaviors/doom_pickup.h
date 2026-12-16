@@ -3,7 +3,7 @@
 #include <string>
 
 #include "doom_constants.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
 
@@ -25,7 +25,7 @@ class DoomPickup : public Behavior {
     int pickupKind = PICKUP_AMMO;
     int amount = 25;
     std::string targetScenePath = "";
-    platformator::AudioAssetRef pickupSound;
+    AudioClip pickupSound;
 
     bool collected = false;
 

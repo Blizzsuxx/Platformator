@@ -543,12 +543,12 @@ std::vector<FrameResult> captureDistantTexturelessSequence(const char* mode) {
         frames.push_back(std::move(frame));
     };
     captureMutation([&] {
-        fixture.record(0).sprite->setTextureWrapper(fixture.texture(FixtureTexture::BlackSquare));
+        fixture.record(0).sprite->setTexture(fixture.texture(FixtureTexture::BlackSquare));
     });
-    captureMutation([&] { fixture.record(0).sprite->setTextureWrapper(nullptr); });
+    captureMutation([&] { fixture.record(0).sprite->setTexture({}); });
     captureMutation([&] { fixture.camera()->getGameObject()->setPosition({1000.0f, 0.0f}); });
     captureMutation([&] {
-        fixture.record(0).sprite->setTextureWrapper(fixture.texture(FixtureTexture::RedCircle));
+        fixture.record(0).sprite->setTexture(fixture.texture(FixtureTexture::RedCircle));
     });
     captureMutation([&] { fixture.camera()->getGameObject()->setPosition({0.0f, 0.0f}); });
     return frames;
@@ -702,7 +702,7 @@ void checkRenderedDynamicSequence() {
                 sprite.sprite->setSourceRect(SDL_FRect{4.0f, 3.0f, 22.0f, 18.0f});
                 sprite.object->setScale({1.2f, 0.85f});
                 sprite.object->setRotation(0.61f);
-                sprite.sprite->setTextureWrapper(fixture.texture(FixtureTexture::BlackSquare));
+                sprite.sprite->setTexture(fixture.texture(FixtureTexture::BlackSquare));
             }
             if (step == 250) {
                 fixture.camera()->setCamera(SDL_FRect{40.0f, 25.0f, 520.0f, 300.0f});
@@ -855,9 +855,9 @@ void checkTextureLifetimeRegressions() {
     checkTextureLifetimeScenario(
         "single-user-texture-switches", singleBlack,
         [](RenderCullingFixture& fixture, const auto& capture) {
-            fixture.record(0).sprite->setTextureWrapper(fixture.texture(FixtureTexture::RedCircle));
+            fixture.record(0).sprite->setTexture(fixture.texture(FixtureTexture::RedCircle));
             capture();
-            fixture.record(0).sprite->setTextureWrapper(
+            fixture.record(0).sprite->setTexture(
                 fixture.texture(FixtureTexture::BlackSquare));
             capture();
         });
@@ -1011,7 +1011,7 @@ void checkLifecycleRegressions() {
             child.sprite->setSourceRect(SDL_FRect{4.0f, 5.0f, 24.0f, 18.0f});
             child.sprite->setFlip(
                 static_cast<SDL_FlipMode>(SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL));
-            child.sprite->setTextureWrapper(fixture.texture(FixtureTexture::RedCircle));
+            child.sprite->setTexture(fixture.texture(FixtureTexture::RedCircle));
             child.object->setScale({1.35f, 0.75f});
             child.object->setRotation(0.83f);
         });

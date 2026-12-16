@@ -1,7 +1,7 @@
 #pragma once
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -24,9 +24,9 @@ class CitadelCollectible : public Behavior {
     int gemValue = 1;
     int healAmount = 0;
     bool grantsShield = false;
-    platformator::AnimationClipRef idleAnim;
-    platformator::TemplateAssetRef pickupFxTemplate;
-    platformator::AudioAssetRef pickupSound;
+    AnimationClip idleAnim;
+    Template pickupFxTemplate;
+    AudioClip pickupSound;
 
     Animator* animator = nullptr;
     Audio* audio = nullptr;

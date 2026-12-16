@@ -7,8 +7,8 @@ void CitadelTimedEffect::start() {
     animator = getGameObject()->getComponent<Animator>();
     remainingTime = std::max(0.05f, duration);
     destroying = false;
-    if (animator != nullptr && clip.get() != nullptr) {
-        animator->play(clip.get());
+    if (animator != nullptr && clip) {
+        animator->play(clip);
     }
 }
 

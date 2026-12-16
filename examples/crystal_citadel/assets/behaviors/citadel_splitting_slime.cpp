@@ -24,8 +24,8 @@ void CitadelSplittingSlime::start() {
     if (sprite != nullptr) {
         sprite->setFlip(direction < 0.0f ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     }
-    if (animator != nullptr && bounceAnim.get() != nullptr) {
-        animator->play(bounceAnim.get());
+    if (animator != nullptr && bounceAnim) {
+        animator->play(bounceAnim);
     }
 }
 
@@ -103,18 +103,18 @@ void CitadelSplittingSlime::splitAndDefeat() {
     defeated = true;
     const Eigen::Vector2f pos = getGameObject()->getPosition();
 
-    if (audio != nullptr && splitSound.get() != nullptr) {
-        audio->playAndForget(splitSound.get());
+    if (audio != nullptr && splitSound) {
+        audio->playAndForget(splitSound);
     }
     if (bool(splitFxTemplate) || splitFxTemplate.hasFilePath()) {
-        platformator::instantiate(splitFxTemplate, pos);
+        splitFxTemplate.instantiate(pos);
     }
 
     if (generation < maxGeneration && (bool(selfTemplate) || selfTemplate.hasFilePath())) {
         const Eigen::Vector2f childScale = getGameObject()->getScale() * 0.72f;
         for (int side : {-1, 1}) {
             const Eigen::Vector2f offset(side * 18.0f, -8.0f);
-            GameObject* child = platformator::instantiate(selfTemplate, pos + offset);
+            GameObject* child = selfTemplate.instantiate(pos + offset);
             if (child != nullptr) {
                 child->setScale(childScale);
                 if (auto* childSlime = getBehavior<CitadelSplittingSlime>(child)) {
@@ -124,7 +124,7 @@ void CitadelSplittingSlime::splitAndDefeat() {
             }
         }
     } else if (bool(gemTemplate) || gemTemplate.hasFilePath()) {
-        platformator::instantiate(gemTemplate, pos + Eigen::Vector2f(0.0f, -6.0f));
+        gemTemplate.instantiate(pos + Eigen::Vector2f(0.0f, -6.0f));
     }
 
     if (auto* game = CitadelGameManager::tryGetInstance()) {

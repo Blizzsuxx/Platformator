@@ -3,25 +3,25 @@
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "platformator/animationclip.h"
-#include "platformator/audiowrapper.h"
+#include "platformator/audioclip.h"
 #include "platformator/baseobject.h"
 #include "platformator/template.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 namespace platformator_detail {
-TextureWrapper* RuntimeReferenceResolver::loadTexture(const std::string& path) {
+TextureResource* RuntimeReferenceResolver::loadTexture(const std::string& path) {
     return retain(manager.assetStore().loadTexture(path, true));
 }
 
-AudioWrapper* RuntimeReferenceResolver::loadAudio(const std::string& path) {
+AudioResource* RuntimeReferenceResolver::loadAudio(const std::string& path) {
     return retain(manager.assetStore().loadAudio(path, true));
 }
 
-AnimationClip* RuntimeReferenceResolver::loadAnimationClip(const std::string& path) {
+AnimationClipResource* RuntimeReferenceResolver::loadAnimationClip(const std::string& path) {
     return retain(manager.assetStore().loadAnimationClip(path, *this, true));
 }
 
-Template* RuntimeReferenceResolver::loadTemplate(const std::string& path) {
+TemplateResource* RuntimeReferenceResolver::loadTemplate(const std::string& path) {
     return retain(manager.assetStore().loadTemplate(path, true));
 }
 

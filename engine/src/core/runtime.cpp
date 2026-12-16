@@ -137,12 +137,12 @@ void Runtime::createMainCameraIfNoMainCameraExists() {
     gameManager->createMainCameraIfNoMainCameraExists();
 }
 
-AnimationClip* Runtime::loadAnimationClip(const std::string& filePath) const {
-    return gameManager->assetStore().loadAnimationClip(filePath);
+AnimationClip Runtime::loadAnimationClip(const std::string& filePath) const {
+    return AnimationClip(gameManager->assetStore().loadAnimationClip(filePath));
 }
 
-AudioWrapper* Runtime::loadAudio(const std::string& filePath) const {
-    return gameManager->assetStore().loadAudio(filePath);
+AudioClip Runtime::loadAudio(const std::string& filePath) const {
+    return AudioClip(gameManager->assetStore().loadAudio(filePath));
 }
 
 void Runtime::loadScene(const Scene& scene) {
@@ -154,12 +154,12 @@ void Runtime::loadScene(const std::string& sceneFilePath) {
     gameManager->loadScene(scene);
 }
 
-TextureWrapper* Runtime::loadTexture(const std::string& filePath) const {
-    return gameManager->assetStore().loadTexture(filePath);
+Texture Runtime::loadTexture(const std::string& filePath) const {
+    return Texture(gameManager->assetStore().loadTexture(filePath));
 }
 
-Template* Runtime::loadTemplate(const std::string& filePath) const {
-    return gameManager->assetStore().loadTemplate(filePath);
+Template Runtime::loadTemplate(const std::string& filePath) const {
+    return Template(gameManager->assetStore().loadTemplate(filePath));
 }
 
 void Runtime::saveScene(const Scene& scene) {

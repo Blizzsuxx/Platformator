@@ -1,10 +1,12 @@
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 #include "assets/assetstore.h"
 #include "core/runtimeaccess.h"
 
-TextureWrapper::TextureWrapper(SDL_Texture* texture, const std::string& filePath)
-    : Asset(filePath), texture(texture) {
+using platformator_detail::TextureResource;
+
+TextureResource::TextureResource(SDL_Texture* texture, const std::string& filePath)
+    : AssetResource(filePath), texture(texture) {
     if (texture != nullptr) {
         float w = 0.0f;
         float h = 0.0f;
@@ -15,16 +17,16 @@ TextureWrapper::TextureWrapper(SDL_Texture* texture, const std::string& filePath
     }
 }
 
-TextureWrapper::~TextureWrapper() {
+TextureResource::~TextureResource() {
     if (texture != nullptr) {
         SDL_DestroyTexture(texture);
     }
 }
 
-SDL_Texture* TextureWrapper::getTexture() const {
+SDL_Texture* TextureResource::getTexture() const {
     return texture;
 }
 
-void TextureWrapper::freeFromRuntime() {
+void TextureResource::freeFromRuntime() {
     platformator_detail::RuntimeAccess::assetStore().freeTexture(this);
 }

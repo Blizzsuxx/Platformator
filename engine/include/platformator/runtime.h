@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "platformator/assets.h"
 #include "platformator/collisiontypes.h"
 #include "platformator/objecthandle.h"
 #include "platformator/runtimeoptions.h"
@@ -20,10 +21,6 @@ class Camera;
 class GameManager;
 class GameObject;
 class Scene;
-struct AnimationClip;
-class AudioWrapper;
-class Template;
-class TextureWrapper;
 class PathManager;
 
 namespace platformator_detail {
@@ -66,11 +63,12 @@ class Runtime {
 
     // --- Asset loading -----------------------------------------------------
     // Nonempty asset requests must exist and load successfully; failures throw.
-    // A retained cached resource is reused without rechecking its filesystem path.
-    AnimationClip* loadAnimationClip(const std::string& filePath) const;
-    AudioWrapper* loadAudio(const std::string& filePath) const;
-    Template* loadTemplate(const std::string& filePath) const;
-    TextureWrapper* loadTexture(const std::string& filePath) const;
+    // Copies share one cached resource until the last value is released. Runtime
+    // shutdown invalidates outstanding values before destroying the SDL backends.
+    AnimationClip loadAnimationClip(const std::string& filePath) const;
+    AudioClip loadAudio(const std::string& filePath) const;
+    Template loadTemplate(const std::string& filePath) const;
+    Texture loadTexture(const std::string& filePath) const;
 
     // --- Execution & stepping ----------------------------------------------
     // Stop and release all independent fire-and-forget tracks.

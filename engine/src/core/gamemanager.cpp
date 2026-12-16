@@ -34,7 +34,7 @@ GameManager::~GameManager() {
     window->attachAudioManager(nullptr);
 }
 
-void GameManager::tagAssetRuntime(Asset& asset) const {
+void GameManager::tagAssetRuntime(platformator_detail::AssetResource& asset) const {
     asset.runtimeSerial = registry.serial();
 }
 

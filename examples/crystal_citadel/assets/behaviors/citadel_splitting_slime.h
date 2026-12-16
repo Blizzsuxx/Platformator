@@ -2,7 +2,7 @@
 
 #include "citadel_constants.h"
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
@@ -32,11 +32,11 @@ class CitadelSplittingSlime : public Behavior {
     float minX = 0.0f;
     float maxX = 0.0f;
     float direction = -1.0f;
-    platformator::TemplateAssetRef selfTemplate;
-    platformator::TemplateAssetRef gemTemplate;
-    platformator::TemplateAssetRef splitFxTemplate;
-    platformator::AnimationClipRef bounceAnim;
-    platformator::AudioAssetRef splitSound;
+    Template selfTemplate;
+    Template gemTemplate;
+    Template splitFxTemplate;
+    AnimationClip bounceAnim;
+    AudioClip splitSound;
 
     Rigidbody* body = nullptr;
     Animator* animator = nullptr;

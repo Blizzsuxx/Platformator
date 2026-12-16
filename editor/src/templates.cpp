@@ -1578,7 +1578,14 @@ bool component_matches_target_kind(const Json &component, std::string_view kind)
     if (kind == "Component")
         return true;
     const auto wanted = template_component_type_for_target_kind(kind);
-    return wanted.has_value() && *parsed == *wanted;
+    if (!wanted || *parsed != *wanted)
+        return false;
+    if (kind == "BoxCollider" || kind == "CircleCollider")
+    {
+        const auto shape = component.find("colliderType");
+        return shape != component.end() && read_identity(*shape) == (kind == "BoxCollider" ? 1 : 0);
+    }
+    return true;
 }
 
 bool document_target_matches_kind(const DocumentSession &document, int id,

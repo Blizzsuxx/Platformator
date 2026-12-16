@@ -1,6 +1,7 @@
 #include "catalog_fixture.h"
 #include "test_support.h"
 #include "../src/behaviorcatalog.h"
+#include "../src/assetformats.h"
 #include "../src/sourcescanner.h"
 #include "../src/editorprocess.h"
 #include <editor/editorprotocol.h>
@@ -360,24 +361,35 @@ void run_process_query_cases()
 
     {
         std::ofstream tplHeader(srcDir / "TemplateSpawner.h", std::ios::binary | std::ios::trunc);
-        tplHeader << "class TemplateSpawner : public Behavior {\n"
+        tplHeader << "namespace ui { enum class Texture { Flat, Rough }; }\n"
+                     "class TemplateSpawner : public Behavior {\n"
                      "public:\n"
-                     "    platformator::TemplateAssetRef primary;\n"
-                     "    TemplateRef secondary;\n"
-                     "    AssetReference<Template> genericRef;\n"
-                     "    SERIALIZABLE_SCRIPT(TemplateSpawner, primary, secondary, genericRef)\n"
+                     "    Texture icon;\n"
+                     "    platformator::AudioClip jump;\n"
+                     "    AnimationClip idle;\n"
+                     "    platformator::Template enemy;\n"
+                     "    ui::Texture surface = ui::Texture::Flat;\n"
+                     "    SERIALIZABLE_SCRIPT(TemplateSpawner, icon, jump, idle, enemy, surface)\n"
                      "};\n";
     }
     const auto tplScan = scanner.scan_project(tempDir, tempDir / "assets");
     const auto tplBeh = tplScan.behaviors.find("TemplateSpawner");
-    require(tplBeh != tplScan.behaviors.end() && tplBeh->second.fields.size() == 3,
-            "SourceBehaviorScanner must extract TemplateSpawner behavior with 3 template reference fields");
-    for (const char *name : {"primary", "secondary", "genericRef"})
-    {
-        const auto *f = field_named(tplBeh->second, name);
-        require(f != nullptr && f->kind == "asset_reference" && f->targetType == "Template" && f->nullable,
-                std::string("Template reference field '") + name + "' must scan as nullable Template asset_reference");
-    }
+    require(tplBeh != tplScan.behaviors.end() && tplBeh->second.fields.size() == 5,
+            "SourceBehaviorScanner must extract all four asset types and the user enum");
+    const auto *surface = field_named(tplBeh->second, "surface");
+    require(surface && surface->kind == "enum" && surface->enumValues.size() == 2,
+            "A user-defined ui::Texture must retain its enum picker");
+    const auto checkAsset = [&](const char *name, const char *kind, const char *file) {
+        const auto *field = field_named(tplBeh->second, name);
+        require(field && field->nullable && field->kind == "asset_reference" &&
+                    field->targetType == kind &&
+                    platformator_editor::asset_reference_extension_matches(field->targetType, file),
+                std::string("Scanner and asset picker disagree for ") + name);
+    };
+    checkAsset("icon", "Texture", "icon.png");
+    checkAsset("jump", "Audio", "jump.wav");
+    checkAsset("idle", "AnimationClip", "idle.animset");
+    checkAsset("enemy", "Template", "enemy.pttemplate");
 
     write_braced_source("SERIALIZABLE_SCRIPT(BracedDefaults, ratio, factor)");
     const auto recoveredScan = scanner.scan_project(tempDir, tempDir / "assets");

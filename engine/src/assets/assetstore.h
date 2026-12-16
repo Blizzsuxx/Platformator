@@ -12,9 +12,9 @@
 
 #include "assets/assetrequestaliases.h"
 #include "platformator/animationclip.h"
-#include "platformator/audiowrapper.h"
+#include "platformator/audioclip.h"
 #include "platformator/template.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 class GameManager;
 
@@ -27,26 +27,27 @@ class AssetStore {
    public:
     explicit AssetStore(GameManager& owner);
 
-    TextureWrapper* loadTexture(const std::string& filePath, bool required = false);
-    TextureWrapper* findTexture(const std::string& filePath) const;
+    TextureResource* loadTexture(const std::string& filePath, bool required = false);
+    TextureResource* findTexture(const std::string& filePath) const;
     std::uint64_t textureCacheBytes() const noexcept;
-    TextureWrapper* reloadTexture(const std::string& filePath, SDL_Surface* preparedSurface);
-    void freeTexture(TextureWrapper* textureWrapper);
+    TextureResource* reloadTexture(const std::string& filePath, SDL_Surface* preparedSurface);
+    void freeTexture(TextureResource* textureWrapper);
 
-    AudioWrapper* loadAudio(const std::string& filePath, bool required = false);
-    void freeAudio(AudioWrapper* audioWrapper);
+    AudioResource* loadAudio(const std::string& filePath, bool required = false);
+    void freeAudio(AudioResource* audioWrapper);
 
-    AnimationClip* loadAnimationClip(const std::string& filePath);
-    AnimationClip* loadAnimationClip(const std::string& filePath,
-                                     platformator::ReferenceResolver& resolver, bool required);
-    AnimationClip* findAnimationClip(const std::string& filePath) const;
-    AnimationClip* reloadAnimationClip(const std::string& filePath,
-                                       const nlohmann::json& preparedDocument);
-    void freeAnimationClip(AnimationClip* animationClip);
+    AnimationClipResource* loadAnimationClip(const std::string& filePath);
+    AnimationClipResource* loadAnimationClip(const std::string& filePath,
+                                             platformator::ReferenceResolver& resolver,
+                                             bool required);
+    AnimationClipResource* findAnimationClip(const std::string& filePath) const;
+    AnimationClipResource* reloadAnimationClip(const std::string& filePath,
+                                               const nlohmann::json& preparedDocument);
+    void freeAnimationClip(AnimationClipResource* animationClip);
 
-    Template* loadTemplate(const std::string& filePath, bool required = false,
-                           bool* deferredCyclic = nullptr);
-    void freeTemplate(Template* tpl);
+    TemplateResource* loadTemplate(const std::string& filePath, bool required = false,
+                                   bool* deferredCyclic = nullptr);
+    void freeTemplate(TemplateResource* tpl);
 
     void freeAll();
 
@@ -70,11 +71,11 @@ class AssetStore {
 
     void requireIdleReloadBoundary() const;
     SDL_Renderer* requireRenderer(const std::string& filePath) const;
-    void rebindReloadedClipFrameTextures(AnimationClip& replacement,
+    void rebindReloadedClipFrameTextures(AnimationClipResource& replacement,
                                          const nlohmann::json& preparedDocument);
-    std::unique_ptr<TextureWrapper> wrapTexture(SDL_Texture* rawTexture,
-                                                const std::string& filePath,
-                                                const std::string& canonicalPath) const;
+    std::unique_ptr<TextureResource> wrapTexture(SDL_Texture* rawTexture,
+                                                 const std::string& filePath,
+                                                 const std::string& canonicalPath) const;
     template <typename Resource, typename BuildFn>
     Resource* loadCached(Cache<Resource>& cache, const std::string& filePath,
                          const std::string& resolveRequest, bool required, const char* emptyMessage,
@@ -86,10 +87,10 @@ class AssetStore {
     void freeCached(Cache<Resource>& cache, Resource* resource, const char* label);
 
     GameManager& owner;
-    Cache<TextureWrapper> textures;
-    Cache<AudioWrapper> audio;
-    Cache<AnimationClip> animations;
-    Cache<Template> templates;
+    Cache<TextureResource> textures;
+    Cache<AudioResource> audio;
+    Cache<AnimationClipResource> animations;
+    Cache<TemplateResource> templates;
     std::unordered_set<std::string> activeTemplateLoads;
 };
 }  // namespace platformator_detail

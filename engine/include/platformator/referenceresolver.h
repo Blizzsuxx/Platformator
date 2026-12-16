@@ -4,10 +4,12 @@
 
 #include "platformator/objecthandle.h"
 
-class TextureWrapper;
-class AudioWrapper;
-struct AnimationClip;
-class Template;
+namespace platformator_detail {
+class TextureResource;
+class AudioResource;
+struct AnimationClipResource;
+class TemplateResource;
+}  // namespace platformator_detail
 
 namespace platformator {
 class ReferenceResolver {
@@ -15,10 +17,11 @@ class ReferenceResolver {
     virtual ~ReferenceResolver() = default;
     virtual BaseObject* findObject(int id, platformator_detail::ObjectKind kind) = 0;
     virtual BaseObject* findHandle(ObjectHandle handle, platformator_detail::ObjectKind kind) = 0;
-    virtual TextureWrapper* loadTexture(const std::string& path) = 0;
-    virtual AudioWrapper* loadAudio(const std::string& path) = 0;
-    virtual AnimationClip* loadAnimationClip(const std::string& path) = 0;
-    virtual Template* loadTemplate(const std::string& path) = 0;
+    virtual platformator_detail::TextureResource* loadTexture(const std::string& path) = 0;
+    virtual platformator_detail::AudioResource* loadAudio(const std::string& path) = 0;
+    virtual platformator_detail::AnimationClipResource* loadAnimationClip(
+        const std::string& path) = 0;
+    virtual platformator_detail::TemplateResource* loadTemplate(const std::string& path) = 0;
 
     virtual bool allowDeferredTemplate(const std::string&) {
         return false;

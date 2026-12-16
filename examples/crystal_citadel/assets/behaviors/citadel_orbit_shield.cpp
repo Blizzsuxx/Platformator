@@ -24,7 +24,7 @@ void CitadelOrbitShield::absorbHit() {
     }
     consumed = true;
     if (bool(shatterFxTemplate) || shatterFxTemplate.hasFilePath()) {
-        platformator::instantiate(shatterFxTemplate, getGameObject()->getPosition());
+        shatterFxTemplate.instantiate(getGameObject()->getPosition());
     }
     getGameObject()->destroy();
 }

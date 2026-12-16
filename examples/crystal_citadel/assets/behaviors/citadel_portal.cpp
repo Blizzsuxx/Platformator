@@ -9,8 +9,8 @@ namespace citadel {
 void CitadelLevelPortal::start() {
     animator = getGameObject()->getComponent<Animator>();
     audio = getGameObject()->getComponent<Audio>();
-    if (animator != nullptr && portalAnim.get() != nullptr) {
-        animator->play(portalAnim.get());
+    if (animator != nullptr && portalAnim) {
+        animator->play(portalAnim);
     }
 }
 
@@ -42,11 +42,11 @@ bool CitadelLevelPortal::activatePortal() {
     }
 
     triggered = true;
-    if (audio != nullptr && warpSound.get() != nullptr) {
-        audio->playAndForget(warpSound.get());
+    if (audio != nullptr && warpSound) {
+        audio->playAndForget(warpSound);
     }
     if (bool(warpFxTemplate) || warpFxTemplate.hasFilePath()) {
-        platformator::instantiate(warpFxTemplate, getGameObject()->getPosition());
+        warpFxTemplate.instantiate(getGameObject()->getPosition());
     }
 
     if (auto* game = CitadelGameManager::tryGetInstance()) {

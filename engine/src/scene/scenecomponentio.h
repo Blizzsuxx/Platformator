@@ -7,9 +7,9 @@
 
 class Component;
 class Animator;
-struct AnimationClip;
 void deserialize(const nlohmann::json&, Animator&, platformator::ReferenceResolver&);
-void deserialize(const nlohmann::json&, AnimationClip&, platformator::ReferenceResolver&);
+void deserialize(const nlohmann::json&, platformator_detail::AnimationClipResource&,
+                 platformator::ReferenceResolver&);
 
 namespace platformator_detail {
 std::unique_ptr<Component> deserializeComponent(const nlohmann::json&,

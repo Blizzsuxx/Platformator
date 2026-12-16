@@ -20,14 +20,17 @@
 
 #include "platformator/rigidbody.h"
 
-template <typename T>
-class AssetReference;
+namespace platformator_detail {
+class TextureResource;
+class AudioResource;
+struct AnimationClipResource;
+class TemplateResource;
+template <class T> class AssetHandle;
+}
 template <typename T>
 class ObjectReference;
-struct AnimationClip;
 class Animator;
 class Audio;
-class AudioWrapper;
 class Behavior;
 class BoxCollider;
 class Camera;
@@ -35,8 +38,6 @@ class CircleCollider;
 class Collider;
 class ScriptComponent;
 class Sprite;
-class Template;
-class TextureWrapper;
 
 namespace platformator {
 enum class ScriptFieldKind {
@@ -146,12 +147,13 @@ struct IsObjectReference<::ObjectReference<T>> : std::true_type {
     using Target = T;
 };
 
-template <typename T>
+template <typename T, typename = void>
 struct IsAssetReference : std::false_type {};
 
 template <typename T>
-struct IsAssetReference<::AssetReference<T>> : std::true_type {
-    using Target = T;
+struct IsAssetReference<T, std::void_t<typename T::ResourceType>>
+    : std::is_base_of<platformator_detail::AssetHandle<typename T::ResourceType>, T> {
+    using Target = typename T::ResourceType;
 };
 
 template <typename T>
@@ -185,13 +187,13 @@ constexpr std::pair<std::string_view, std::string_view> object_type_names() noex
 
 template <typename T>
 constexpr std::string_view asset_target_name() noexcept {
-    if constexpr (std::is_same_v<T, TextureWrapper>) {
+    if constexpr (std::is_same_v<T, platformator_detail::TextureResource>) {
         return "Texture";
-    } else if constexpr (std::is_same_v<T, AudioWrapper>) {
+    } else if constexpr (std::is_same_v<T, platformator_detail::AudioResource>) {
         return "Audio";
-    } else if constexpr (std::is_same_v<T, AnimationClip>) {
+    } else if constexpr (std::is_same_v<T, platformator_detail::AnimationClipResource>) {
         return "AnimationClip";
-    } else if constexpr (std::is_same_v<T, Template>) {
+    } else if constexpr (std::is_same_v<T, platformator_detail::TemplateResource>) {
         return "Template";
     } else {
         return "Asset";

@@ -8,9 +8,9 @@
 
 #include <Eigen/Dense>
 #include <SDL3/SDL.h>
-#include <platformator/camera.h>
-#include <platformator/assetreference.h>
+#include <platformator/assets.h>
 #include <platformator/behavior.h>
+#include <platformator/camera.h>
 #include <platformator/objectreference.h>
 #include <platformator/scriptregistration.h>
 
@@ -49,7 +49,7 @@ class TypedCatalogFixture final : public Behavior
     std::string label;
     SDL_FRect bounds{};
     BodyType bodyType = DYNAMIC;
-    AssetReference<TextureWrapper> texture;
+    Texture texture;
     ObjectReference<GameObject> target;
     ObjectReference<Camera> cameraTarget;
     CatalogOpaqueValue opaque;

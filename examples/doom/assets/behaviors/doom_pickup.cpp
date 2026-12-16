@@ -106,7 +106,7 @@ bool DoomPickup::collect(DoomPlayer* player) {
 
     collected = true;
     if (auto* audio = getGameObject()->getComponent<Audio>(); audio != nullptr && pickupSound) {
-        audio->playAndForget(pickupSound.get());
+        audio->playAndForget(pickupSound);
     }
     if (pickupKind != PICKUP_EXIT_PORTAL) {
         getGameObject()->destroy();

@@ -110,7 +110,7 @@ void CitadelGameManager::onGemCollected(int value) {
         levelCleared = true;
         if (victoryEffectTemplate.hasFilePath() || bool(victoryEffectTemplate)) {
             if (GameObject* playerObj = player.get()) {
-                platformator::instantiate(victoryEffectTemplate, playerObj->getPosition());
+                victoryEffectTemplate.instantiate(playerObj->getPosition());
             }
         }
     }

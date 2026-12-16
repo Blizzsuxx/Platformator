@@ -2,32 +2,33 @@
 
 #include "core/runtimeaccess.h"
 #include "platformator/runtime.h"
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 #include "rendering/sdlwindow.h"
 
 Sprite::Sprite()
     : Component(ComponentType::SPRITE), region(), flip(SDL_FLIP_NONE), width(0.0f), height(0.0f) {}
 
-Sprite::Sprite(GameObject* gameObject, TextureWrapper* textureWrapper, float width, float height)
-    : Sprite(gameObject, textureWrapper, SDL_FLIP_NONE, width, height) {}
+Sprite::Sprite(GameObject* gameObject, const Texture& texture, float width, float height)
+    : Sprite(gameObject, texture, SDL_FLIP_NONE, width, height) {}
 
 Sprite::Sprite(GameObject* gameObject, const char* filePath, float width, float height)
     : Sprite(gameObject, filePath, SDL_FLIP_NONE, width, height) {}
 
 Sprite::Sprite(GameObject* gameObject, const char* filePath, SDL_FlipMode flip, float width,
                float height)
-    : Sprite(gameObject,
-             filePath != nullptr ? platformator::Runtime::current().loadTexture(filePath) : nullptr,
-             flip, width, height) {}
+    : Sprite(
+          gameObject,
+          filePath != nullptr ? platformator::Runtime::current().loadTexture(filePath) : Texture{},
+          flip, width, height) {}
 
-Sprite::Sprite(GameObject* gameObject, TextureWrapper* textureWrapper, SDL_FlipMode flip,
-               float width, float height)
+Sprite::Sprite(GameObject* gameObject, const Texture& texture, SDL_FlipMode flip, float width,
+               float height)
     : Component(gameObject, SPRITE), region(), flip(flip), width(width), height(height) {
-    if (textureWrapper != nullptr && width == 0 && height == 0) {
-        this->width = textureWrapper->getWidth();
-        this->height = textureWrapper->getHeight();
+    if (texture && width == 0 && height == 0) {
+        this->width = texture.getWidth();
+        this->height = texture.getHeight();
     }
-    setTextureWrapper(textureWrapper);
+    setTexture(texture);
 }
 
 Component* Sprite::clone() const {
@@ -42,8 +43,7 @@ Component* Sprite::clone() const {
 }
 
 SDL_Texture* Sprite::getTexture() const {
-    const TextureWrapper* wrapper = region.getTextureWrapper();
-    return wrapper != nullptr ? wrapper->getTexture() : nullptr;
+    return region.texture.getTexture();
 }
 
 SDL_FlipMode Sprite::getFlip() const {
@@ -86,10 +86,6 @@ bool Sprite::hasSourceRect() const {
 
 const SDL_FRect* Sprite::getSourceRect() const {
     return region.hasSourceRect ? &region.sourceRect : nullptr;
-}
-
-TextureWrapper* Sprite::getTextureWrapper() const {
-    return region.getTextureWrapper();
 }
 
 const TextureRegion& Sprite::getTextureRegion() const {
@@ -146,9 +142,9 @@ void Sprite::setAlpha(std::uint8_t alpha) {
     color.a = alpha;
 }
 
-void Sprite::setTextureWrapper(TextureWrapper* textureWrapper) {
+void Sprite::setTexture(const Texture& texture) {
     const bool hadTexture = getTexture() != nullptr;
-    region.setTextureWrapper(textureWrapper);
+    region.texture = texture;
     if (hadTexture != (getTexture() != nullptr)) {
         invalidateVisibility();
     }

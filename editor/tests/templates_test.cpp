@@ -2148,6 +2148,23 @@ void test_component_subtype_bindings_and_mario_manager_export()
     require(sawExternalAudio && sawInternalCamera && sawInternalScript,
             "exported reference_bindings must preserve specific component subtype target_kind");
 
+    for (const auto *kind : {"CircleCollider", "BoxCollider"})
+    {
+        Json shaped = savedJson;
+        for (auto &binding : shaped["reference_bindings"])
+            if (binding.value("target_kind", std::string{}) == "Collider")
+                binding["target_kind"] = kind;
+        auto &components = shaped.at("root").at("components");
+        auto collider = std::find_if(components.begin(), components.end(),
+            [](const auto &item) { return item.value("type", -1) == 3; });
+        require(collider != components.end(), "Fixture must include a collider");
+        const int shape = std::string_view(kind) == "CircleCollider" ? 0 : 1;
+        (*collider)["colliderType"] = shape;
+        require(static_cast<bool>(load_template_envelope(shaped)), "Matching collider shape must bind");
+        (*collider)["colliderType"] = 1 - shape;
+        require(!load_template_envelope(shaped), "A reference to the other collider shape must fail");
+    }
+
     // Wrong component type in envelope or unsupported target kind must still be rejected.
     {
         Json mismatchEnvelope = savedJson;
@@ -2230,9 +2247,9 @@ void test_component_subtype_bindings_and_mario_manager_export()
     std::filesystem::remove_all(tempDir, ec);
 }
 
-void test_template_asset_ref_preserved_across_export_duplicate_and_revert()
+void test_template_field_preserved_across_export_duplicate_and_revert()
 {
-    const auto tempDir = std::filesystem::temp_directory_path() / "platformator_template_asset_ref_test";
+    const auto tempDir = std::filesystem::temp_directory_path() / "platformator_template_field_test";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
     const auto assets = tempDir / "assets";
@@ -2266,12 +2283,12 @@ void test_template_asset_ref_preserved_across_export_duplicate_and_revert()
     require(static_cast<bool>(collected) && collected.assured &&
                 collected.bindings.size() == 1 &&
                 collected.bindings[0].value("path", std::string{}) == "/behaviors/0/targetObj",
-            "TemplateAssetRef must be preserved as an asset path, NOT collected as an object_reference binding");
+            "Template fields must remain asset paths and produce no object bindings");
 
     EditCommandService cmds;
     const auto exported = export_object_as_template(srcDoc, cmds, 20, tmplDir, catalog);
     require(exported.succeeded && std::filesystem::exists(exported.outputPath),
-            "Exporting object with TemplateAssetRef must succeed: " + exported.message);
+            "Failed to export object with a Template field. " + exported.message);
 
     std::ifstream in(exported.outputPath);
     const Json savedJson = Json::parse(in);
@@ -2495,7 +2512,7 @@ int main()
         test_unsaved_inventory_covers_inactive_scene_template_and_animation_tabs();
         test_template_position_override_duplicate_revert_and_open_tab_apply_sync();
         test_component_subtype_bindings_and_mario_manager_export();
-        test_template_asset_ref_preserved_across_export_duplicate_and_revert();
+        test_template_field_preserved_across_export_duplicate_and_revert();
         test_template_sprite_z_order_override_revert_and_duplicate();
         test_template_sprite_color_override_revert_and_duplicate();
         std::cout << "Template, binding, insertion, and duplicate cases passed\n";

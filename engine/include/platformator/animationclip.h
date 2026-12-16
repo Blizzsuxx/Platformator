@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "platformator/texturewrapper.h"
+#include "platformator/texture.h"
 
 struct AnimationFrame {
     TextureRegion region;
@@ -14,25 +14,18 @@ struct AnimationFrame {
 
     AnimationFrame() = default;
 
-    AnimationFrame(TextureWrapper* textureWrapper, float duration)
-        : region(textureWrapper), duration(duration) {}
+    AnimationFrame(Texture texture, float duration)
+        : region(std::move(texture)), duration(duration) {}
 
-    AnimationFrame(TextureWrapper* textureWrapper, const SDL_FRect& sourceRect, float duration)
-        : region(textureWrapper, sourceRect), duration(duration) {}
-
-    void setTextureWrapper(TextureWrapper* newTextureWrapper) {
-        region.setTextureWrapper(newTextureWrapper);
-    }
-
-    TextureWrapper* getTextureWrapper() const noexcept {
-        return region.getTextureWrapper();
-    }
+    AnimationFrame(Texture texture, const SDL_FRect& rect, float duration)
+        : region(std::move(texture), rect), duration(duration) {}
 };
 
-struct AnimationClip : public Asset {
-    AnimationClip();
-    AnimationClip(std::vector<AnimationFrame> frames, bool loop, std::string filePath = "");
-    ~AnimationClip() override;
+namespace platformator_detail {
+struct AnimationClipResource : public AssetResource {
+    AnimationClipResource();
+    AnimationClipResource(std::vector<AnimationFrame> frames, bool loop, std::string filePath = "");
+    ~AnimationClipResource() override;
 
     const std::vector<AnimationFrame>& getFrames() const;
     bool getLoop() const;
@@ -44,10 +37,40 @@ struct AnimationClip : public Asset {
     void freeFromRuntime() override;
 };
 
+void to_json(nlohmann::json& j, const AnimationClipResource& clip);
+void from_json(const nlohmann::json& j, AnimationClipResource& clip);
+}  // namespace platformator_detail
+
+class AnimationClip
+    : public platformator_detail::AssetHandle<platformator_detail::AnimationClipResource> {
+   public:
+    using AssetHandle::AssetHandle;
+
+    // A script field stores a path. Animation files store the complete frame document.
+    static AnimationClip fromDocument(const nlohmann::json& document);
+    nlohmann::json toDocument() const;
+
+    AnimationClip(std::vector<AnimationFrame> frames, bool loop, std::string path = {})
+        : AssetHandle(platformator_detail::AssetPtr<ResourceType>::make(std::move(frames), loop,
+                                                                        std::move(path))) {}
+
+    const std::vector<AnimationFrame>& getFrames() const & {
+        static const std::vector<AnimationFrame> empty;
+        return get() ? get()->getFrames() : empty;
+    }
+
+    const std::vector<AnimationFrame>& getFrames() const && = delete;
+
+    bool getLoop() const noexcept {
+        return get() && get()->getLoop();
+    }
+};
+
+namespace platformator {
+using ::AnimationClip;
+}
+
 bool is_valid_animation_frame_duration(double durationSeconds) noexcept;
 
 void to_json(nlohmann::json& j, const AnimationFrame& frame);
 void from_json(const nlohmann::json& j, AnimationFrame& frame);
-
-void to_json(nlohmann::json& j, const AnimationClip& clip);
-void from_json(const nlohmann::json& j, AnimationClip& clip);

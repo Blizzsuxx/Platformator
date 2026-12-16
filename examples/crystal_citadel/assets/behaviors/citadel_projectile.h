@@ -1,6 +1,6 @@
 #pragma once
 
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/behavior.h"
 #include "platformator/rigidbody.h"
 #include "platformator/scriptregistration.h"
@@ -24,7 +24,7 @@ class CitadelProjectile : public Behavior {
     float lifetime = 1.6f;
     int damage = 1;
     bool friendly = true;
-    platformator::TemplateAssetRef impactFxTemplate;
+    Template impactFxTemplate;
 
     Rigidbody* body = nullptr;
     Sprite* sprite = nullptr;

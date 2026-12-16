@@ -21,9 +21,9 @@ constexpr int OverlayLayer = 40;
 
 Presentation::Presentation(platformator::Runtime& owner)
     : runtime(owner),
-      atlas(Asset::retain(runtime.loadTexture("assets/atlas.png"))),
+      atlas(runtime.loadTexture("assets/atlas.png")),
       camera(runtime.createGameObject()) {
-    SDL_SetTextureScaleMode(atlas->getTexture(), SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(atlas.getTexture(), SDL_SCALEMODE_NEAREST);
     camera->setName("Courier Camera")->addComponent<Camera>(ViewWidth, ViewHeight);
     buildArena();
     buildHud();
@@ -37,7 +37,7 @@ Sprite* Presentation::sprite(Tile tile, const Vec& position, const Vec& size, in
     if (parent) {
         parent->addChild(object);
     }
-    object->setLocalPosition(position)->addComponent<Sprite>(atlas.get(), size.x(), size.y());
+    object->setLocalPosition(position)->addComponent<Sprite>(atlas, size.x(), size.y());
     Sprite* image = object->getComponent<Sprite>();
     const int index = static_cast<int>(tile);
     if (tile == Tile::Pixel) {

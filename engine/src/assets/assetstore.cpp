@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "assets/assetaccess.h"
 #include "audio/audiomanager.h"
 #include "buildconfig.h"
 #include "core/gamemanager.h"
@@ -112,9 +113,9 @@ void AssetStore::Cache<Resource>::clear() {
     // resource destruction (e.g. Template or AnimationClip) never invalidate iterators.
     auto cached = std::move(entries);
     auto retiredLocal = std::move(retired);
-    if constexpr (std::is_same_v<Resource, Template>) {
+    if constexpr (std::is_same_v<Resource, TemplateResource>) {
         // Keep both sets of templates alive while releasing all nested references.
-        const auto releaseDependencies = [](Template& asset) {
+        const auto releaseDependencies = [](TemplateResource& asset) {
             asset.objects.clear();
             asset.retainedAssets.clear();
         };
@@ -163,15 +164,15 @@ void AssetStore::requireIdleReloadBoundary() const {
     }
 }
 
-std::unique_ptr<TextureWrapper> AssetStore::wrapTexture(SDL_Texture* rawTexture,
-                                                        const std::string& filePath,
-                                                        const std::string& canonicalPath) const {
+std::unique_ptr<TextureResource> AssetStore::wrapTexture(SDL_Texture* rawTexture,
+                                                         const std::string& filePath,
+                                                         const std::string& canonicalPath) const {
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(rawTexture,
                                                                         SDL_DestroyTexture);
     if (!texture) {
         throw std::runtime_error("Texture '" + filePath + "': " + SDL_GetError());
     }
-    auto wrapper = std::make_unique<TextureWrapper>(texture.get(), canonicalPath);
+    auto wrapper = std::make_unique<TextureResource>(texture.get(), canonicalPath);
     texture.release();
     return wrapper;
 }
@@ -206,7 +207,7 @@ SDL_Renderer* AssetStore::requireRenderer(const std::string& filePath) const {
     return renderer;
 }
 
-TextureWrapper* AssetStore::loadTexture(const std::string& filePath, bool required) {
+TextureResource* AssetStore::loadTexture(const std::string& filePath, bool required) {
     return loadCached(textures, filePath, filePath, required, "Required texture path is empty",
                       [&](const auto& resolved) {
                           return wrapTexture(IMG_LoadTexture(requireRenderer(filePath),
@@ -215,13 +216,13 @@ TextureWrapper* AssetStore::loadTexture(const std::string& filePath, bool requir
                       });
 }
 
-TextureWrapper* AssetStore::findTexture(const std::string& filePath) const {
+TextureResource* AssetStore::findTexture(const std::string& filePath) const {
     return textures.find(filePath);
 }
 
 std::uint64_t AssetStore::textureCacheBytes() const noexcept {
     std::uint64_t total = 0;
-    const auto account = [&](const TextureWrapper* wrapper) noexcept {
+    const auto account = [&](const TextureResource* wrapper) noexcept {
         const float width = wrapper->getWidth();
         const float height = wrapper->getHeight();
         if (width > 0.0f && height > 0.0f) {
@@ -237,8 +238,8 @@ std::uint64_t AssetStore::textureCacheBytes() const noexcept {
     return total;
 }
 
-TextureWrapper* AssetStore::reloadTexture(const std::string& filePath,
-                                          SDL_Surface* preparedSurface) {
+TextureResource* AssetStore::reloadTexture(const std::string& filePath,
+                                           SDL_Surface* preparedSurface) {
     return reloadCached(
         textures, filePath, "Prepared texture reload requires a path and decoded surface",
         [&](const auto& resolved) {
@@ -249,11 +250,11 @@ TextureWrapper* AssetStore::reloadTexture(const std::string& filePath,
         preparedSurface != nullptr);
 }
 
-void AssetStore::freeTexture(TextureWrapper* textureWrapper) {
+void AssetStore::freeTexture(TextureResource* textureWrapper) {
     freeCached(textures, textureWrapper, "texture");
 }
 
-AudioWrapper* AssetStore::loadAudio(const std::string& filePath, bool required) {
+AudioResource* AssetStore::loadAudio(const std::string& filePath, bool required) {
     return loadCached(
         audio, filePath, filePath, required, "Required audio path is empty",
         [&](const auto& resolved) {
@@ -267,24 +268,24 @@ AudioWrapper* AssetStore::loadAudio(const std::string& filePath, bool required) 
             if (!loaded) {
                 throw std::runtime_error("Audio '" + filePath + "': " + SDL_GetError());
             }
-            auto wrapper = std::make_unique<AudioWrapper>(loaded.get(), resolved.canonicalPath);
+            auto wrapper = std::make_unique<AudioResource>(loaded.get(), resolved.canonicalPath);
             loaded.release();
             return wrapper;
         });
 }
 
-void AssetStore::freeAudio(AudioWrapper* audioWrapper) {
+void AssetStore::freeAudio(AudioResource* audioWrapper) {
     freeCached(audio, audioWrapper, "audio");
 }
 
-AnimationClip* AssetStore::loadAnimationClip(const std::string& filePath) {
+AnimationClipResource* AssetStore::loadAnimationClip(const std::string& filePath) {
     ActiveReferenceResolver resolver(owner);
     return loadAnimationClip(filePath, resolver, false);
 }
 
-AnimationClip* AssetStore::loadAnimationClip(const std::string& filePath,
-                                             platformator::ReferenceResolver& resolver,
-                                             bool required) {
+AnimationClipResource* AssetStore::loadAnimationClip(const std::string& filePath,
+                                                     platformator::ReferenceResolver& resolver,
+                                                     bool required) {
     return loadCached(
         animations, filePath, filePath, required, "Required animation path is empty",
         [&](const auto& resolved) {
@@ -292,7 +293,7 @@ AnimationClip* AssetStore::loadAnimationClip(const std::string& filePath,
             if (!file) {
                 throw std::runtime_error("Cannot open animation: " + filePath);
             }
-            auto clip = std::make_unique<AnimationClip>();
+            auto clip = std::make_unique<AnimationClipResource>();
             try {
                 deserialize(nlohmann::json::parse(file), *clip, resolver);
             } catch (const std::exception& error) {
@@ -303,11 +304,11 @@ AnimationClip* AssetStore::loadAnimationClip(const std::string& filePath,
         });
 }
 
-AnimationClip* AssetStore::findAnimationClip(const std::string& filePath) const {
+AnimationClipResource* AssetStore::findAnimationClip(const std::string& filePath) const {
     return animations.find(filePath);
 }
 
-void AssetStore::rebindReloadedClipFrameTextures(AnimationClip& replacement,
+void AssetStore::rebindReloadedClipFrameTextures(AnimationClipResource& replacement,
                                                  const nlohmann::json& preparedDocument) {
     // Deserialization can resolve a frame through a cached logical request
     // alias that still points at the prior symlink target. The editor has
@@ -321,7 +322,7 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip& replacement,
 
     struct PendingFrameRebind {
         std::size_t index;
-        Asset::Reference<TextureWrapper> texture;
+        AssetPtr<TextureResource> texture;
         std::string request;
         std::string canonicalPath;
     };
@@ -347,19 +348,19 @@ void AssetStore::rebindReloadedClipFrameTextures(AnimationClip& replacement,
         if (cachedTexture == textures.entries.end()) {
             continue;
         }
-        pending.push_back({index, Asset::retain(cachedTexture->second.get()), request,
-                           resolvedTexture.canonicalPath});
+        pending.push_back(
+            {index, AssetPtr(cachedTexture->second.get()), request, resolvedTexture.canonicalPath});
     }
     for (const auto& entry : pending) {
-        replacement.frames[entry.index].setTextureWrapper(entry.texture.get());
+        AssetAccess::bind(replacement.frames[entry.index].region.texture, entry.texture.get());
         textures.aliases.rebind(entry.request, entry.canonicalPath);
     }
 }
 
-AnimationClip* AssetStore::reloadAnimationClip(const std::string& filePath,
-                                               const nlohmann::json& preparedDocument) {
+AnimationClipResource* AssetStore::reloadAnimationClip(const std::string& filePath,
+                                                       const nlohmann::json& preparedDocument) {
     return reloadCached(animations, filePath, "Animation path is empty", [&](const auto& resolved) {
-        auto replacement = std::make_unique<AnimationClip>();
+        auto replacement = std::make_unique<AnimationClipResource>();
         ActiveReferenceResolver resolver(owner);
         try {
             deserialize(preparedDocument, *replacement, resolver);
@@ -373,12 +374,12 @@ AnimationClip* AssetStore::reloadAnimationClip(const std::string& filePath,
     });
 }
 
-void AssetStore::freeAnimationClip(AnimationClip* animationClip) {
+void AssetStore::freeAnimationClip(AnimationClipResource* animationClip) {
     freeCached(animations, animationClip, "animation clip");
 }
 
-Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
-                                   bool* deferredCyclic) {
+TemplateResource* AssetStore::loadTemplate(const std::string& filePath, bool required,
+                                           bool* deferredCyclic) {
     if (deferredCyclic != nullptr) {
         *deferredCyclic = false;
     }
@@ -388,7 +389,7 @@ Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
             : filePath;
     return loadCached(
         templates, filePath, normalizedRequest, required, "Required template path is empty",
-        [&](const auto& resolved) -> std::unique_ptr<Template> {
+        [&](const auto& resolved) -> std::unique_ptr<TemplateResource> {
             if (activeTemplateLoads.contains(resolved.canonicalPath)) {
                 if (deferredCyclic != nullptr) {
                     *deferredCyclic = true;
@@ -410,7 +411,7 @@ Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
             activeTemplateLoads.insert(resolved.canonicalPath);
             ActiveLoadGuard activeGuard{activeTemplateLoads, resolved.canonicalPath};
 
-            auto tpl = std::make_unique<Template>();
+            auto tpl = std::make_unique<TemplateResource>();
             try {
                 tpl->loadFromJsonDocument(nlohmann::json::parse(file), owner);
             } catch (const std::exception& error) {
@@ -421,7 +422,7 @@ Template* AssetStore::loadTemplate(const std::string& filePath, bool required,
         });
 }
 
-void AssetStore::freeTemplate(Template* tpl) {
+void AssetStore::freeTemplate(TemplateResource* tpl) {
     freeCached(templates, tpl, "template");
 }
 

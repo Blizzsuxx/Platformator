@@ -57,7 +57,7 @@ void MarioPlayer::respawn() {
 void MarioPlayer::defeat() {
     MarioGame& game = MarioGame::getInstance();
 
-    audio->replay(hurtSound.get());
+    audio->replay(hurtSound);
     respawn();
 }
 
@@ -146,7 +146,7 @@ void MarioPlayer::updateInput(double timeDelta) {
 
     if (jumpPressed && !jumpWasPressed && isGrounded) {
         velocity.y() = -jumpSpeed;
-        audio->replay(jumpSound.get());
+        audio->replay(jumpSound);
     }
 
     body->setVelocity(velocity);
@@ -156,24 +156,24 @@ void MarioPlayer::updateInput(double timeDelta) {
 void MarioPlayer::updateAnimation() {
     MarioGame& game = MarioGame::getInstance();
     if (game.isGameWon()) {
-        animator->play(winAnimset.get());
+        animator->play(winAnimset);
         return;
     }
 
     const Eigen::Vector2f velocity = body->getVelocity();
     if (!body->hasSupportContact()) {
         if (velocity.y() < -5.0f) {
-            animator->play(jumpAnimset.get());
+            animator->play(jumpAnimset);
         } else {
-            animator->play(fallAnimset.get());
+            animator->play(fallAnimset);
         }
         return;
     }
 
     if (std::abs(velocity.x()) > 5.0f) {
-        animator->play(runAnimset.get());
+        animator->play(runAnimset);
     } else {
-        animator->play(idleAnimset.get());
+        animator->play(idleAnimset);
     }
 }
 }  // namespace mario

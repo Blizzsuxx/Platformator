@@ -123,7 +123,7 @@ void CitadelProjectile::detonate() {
     }
     consumed = true;
     if (bool(impactFxTemplate) || impactFxTemplate.hasFilePath()) {
-        platformator::instantiate(impactFxTemplate, getGameObject()->getPosition());
+        impactFxTemplate.instantiate(getGameObject()->getPosition());
     }
     getGameObject()->destroy();
 }

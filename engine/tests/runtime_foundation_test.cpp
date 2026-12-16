@@ -1,6 +1,6 @@
 #include <platformator/animationclip.h>
 #include <platformator/animator.h>
-#include <platformator/assetreference.h>
+#include <platformator/assets.h>
 #include <platformator/audio.h>
 #include <platformator/behaviorquery.h>
 #include <platformator/boxcollider.h>
@@ -18,8 +18,10 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <string_view>
 
+#include "assets/assetaccess.h"
 #include "audio/audiomanager.h"
 #include "buildconfig.h"
 #include "core/runtimeaccess.h"
@@ -31,6 +33,8 @@ using test_support::dt;
 using test_support::require;
 
 namespace {
+using platformator_detail::AssetAccess;
+
 struct Counter : test_support::Behavior {
     explicit Counter(int& value) : value(value) {}
 
@@ -199,17 +203,35 @@ void identities() {
 }
 
 void resourceRetention() {
-    AnimationClip clip;
-    AssetReference<AnimationClip> retained(&clip);
+    AnimationClip retained({}, true);
+    const auto& clip = *AssetAccess::get(retained);
     require(clip.getReferenceCount() == 1, "Asset reference must retain clip");
     Runtime runtime;
     auto* animator = runtime.createGameObject()->addComponent<Animator>()->getComponent<Animator>();
-    animator->setCurrentClip(&clip);
+    animator->setCurrentClip(retained);
     require(clip.getReferenceCount() == 2, "Animator must retain its clip");
-    animator->setCurrentClip(&clip);
+    animator->setCurrentClip(retained);
     require(clip.getReferenceCount() == 2, "Same clip assignment must preserve ownership");
     runtime.clearScene();
     require(clip.getReferenceCount() == 1, "Animator retirement must release its clip");
+}
+
+void pendingComponentAssets() {
+    Animator animator;
+    const AnimationClip pending("assets/animations/idle.animset");
+    animator.setCurrentClip(pending);
+    std::unique_ptr<Animator> clone(static_cast<Animator*>(animator.clone()));
+    require(!clone->getCurrentClip() && clone->getCurrentClip() == pending &&
+                nlohmann::json(*clone).at("animationClipFilePath") == pending.getFilePathView(),
+            "Cloning must preserve an unresolved animation path without loading the clip");
+
+    Audio audio;
+    audio.setAudio(AudioClip("assets/audio/jump.wav"));
+    require(!audio.getAudioClip() && audio.getFilePath() == "assets/audio/jump.wav" &&
+                nlohmann::json(audio).at("filePath") == audio.getFilePath(),
+            "Audio inspection and serialization must agree on an unresolved path");
+    audio.setAudio({});
+    require(audio.getFilePath().empty(), "Clearing audio must clear its pending path");
 }
 
 struct StartCounter : Counter {
@@ -281,29 +303,30 @@ bool waitForAudio(const std::function<bool()>& complete) {
 }
 
 void audioRetention() {
+    AudioClip retained;
     {
         Runtime runtime;
-        auto* cached = runtime.loadAudio(audioPath);
-        require(cached, "Audio fixture must load");
-        AssetReference<AudioWrapper> retained(cached);
-        auto* owner = runtime.createGameObject()->addComponent<Audio>(cached);
+        retained = runtime.loadAudio(audioPath);
+        require(bool(retained), "Audio fixture must load");
+        auto* owner = runtime.createGameObject()->addComponent<Audio>(retained);
         owner->destroy();
-        require(retained->getAudio() != nullptr,
+        require(retained.getAudio() != nullptr,
                 "Audio component must not release another owner's asset");
     }
+    require(!retained && !retained.getAudio(), "Shutdown must invalidate audio bindings");
     {
         Runtime runtime;
-        auto* cached = runtime.loadAudio(audioPath);
+        auto cached = runtime.loadAudio(audioPath);
         auto* owner = runtime.createGameObject()->addComponent<Audio>(cached);
         auto* audio = owner->getComponent<Audio>();
         audio->setLoopCount(100);
         require(audio->playAndForget(), "Transient playback must start");
         owner->destroy();
-        require(runtime.loadAudio(audioPath) == cached,
+        require(AssetAccess::get(cached)->getReferenceCount() == 2 &&
+                    runtime.loadAudio(audioPath) == cached,
                 "Transient playback must retain its audio after component destruction");
-        cached->addReference();
         runtime.stopTransientAudio();
-        require(cached->removeReferenceAndFreeIfNoReferences(),
+        require(AssetAccess::get(cached)->getReferenceCount() == 1,
                 "Stopping transient audio must release the playback's resource reference");
         runtime.simulateFrame(dt);
     }
@@ -314,8 +337,7 @@ void audioTransientCleanup() {
     auto* window = platformator_detail::RuntimeAccess::window();
     require(window->enableEditorSessionControls() && window->setEditorSessionPaused(true),
             "Transient audio fixture must pause the game");
-    auto* cached = runtime.loadAudio(audioPath);
-    cached->addReference();
+    auto cached = runtime.loadAudio(audioPath);
     auto* owner = runtime.createGameObject()->addComponent<Audio>(cached);
     require(owner->getComponent<Audio>()->playAndForget(), "Finite transient playback must start");
     owner->destroy();
@@ -323,21 +345,15 @@ void audioTransientCleanup() {
     for (int frame = 0; frame < 8; ++frame) {
         runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++steps; });
         SDL_Delay(20);
-        require(!cached->removeReferenceAndFreeIfNoReferences(),
+        require(AssetAccess::get(cached)->getReferenceCount() > 1,
                 "Paused transient playback must retain its asset even after its original owner is "
                 "destroyed");
-        cached->addReference();
     }
     require(steps == 0, "Paused transient playback must not advance simulation");
     require(window->setEditorSessionPaused(false), "Transient playback must resume with the game");
     require(waitForAudio([&] {
                 runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++steps; });
-                // Release our probe reference, restoring it while playback still retains the asset.
-                if (cached->removeReferenceAndFreeIfNoReferences()) {
-                    return true;
-                }
-                cached->addReference();
-                return false;
+                return AssetAccess::get(cached)->getReferenceCount() == 1;
             }),
             "Runtime frames must release completed transient audio");
 }
@@ -412,7 +428,7 @@ void checkAudioPauseControls(bool editorControls) {
     std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> previewTrack(
         MIX_CreateTrack(preview.get()), MIX_DestroyTrack);
     require(previewTrack &&
-                MIX_SetTrackAudio(previewTrack.get(), queued->getAudioWrapper()->getAudio()) &&
+                MIX_SetTrackAudio(previewTrack.get(), queued->getAudioClip().getAudio()) &&
                 MIX_PlayTrack(previewTrack.get(), 0),
             "Independent preview must start");
     require(waitForAudio([&] { return !MIX_TrackPlaying(previewTrack.get()); }),
@@ -476,7 +492,7 @@ void audioPausedStartup() {
 
 void audioAutoplay() {
     Runtime runtime;
-    auto* cached = runtime.loadAudio(audioPath);
+    auto cached = runtime.loadAudio(audioPath);
     auto* owner = runtime.createGameObject()->setActive(false)->addComponent<Audio>(cached, 1.0f,
                                                                                     true, -1.0f);
     auto* audio = owner->getComponent<Audio>();
@@ -491,14 +507,14 @@ void audioAutoplay() {
     require(!audio->isPlaying(), "Deactivation stops component playback");
     owner->setActive(true);
     require(audio->isPlaying(), "Reactivation restarts autoplay");
-    const size_t references = cached->getReferenceCount();
+    const size_t references = AssetAccess::get(cached)->getReferenceCount();
     bool rejected = false;
     try {
         audio->playAndForget();
     } catch (const std::invalid_argument&) {
         rejected = true;
     }
-    require(rejected && cached->getReferenceCount() == references,
+    require(rejected && AssetAccess::get(cached)->getReferenceCount() == references,
             "Negative transient loop counts must be rejected before retaining the asset");
     audio->setLoopCount(0);
     require(audio->playAndForget(), "Independent finite playback must start");
@@ -515,13 +531,13 @@ void checkAudioReplayCompletion(bool paused) {
         require(window->enableEditorSessionControls() && window->setEditorSessionPaused(true),
                 "Replay fixture must pause the game");
     }
-    auto* original = runtime.loadAudio(audioPath);
-    auto* next = runtime.loadAudio(otherAudioPath);
+    auto original = runtime.loadAudio(audioPath);
+    auto next = runtime.loadAudio(otherAudioPath);
     require(original && next && original != next, "Replay requires two distinct audio assets");
     auto* owner = runtime.createGameObject()->addComponent<Audio>(original, 1.0f, true, -1.0f);
     auto* audio = owner->getComponent<Audio>();
     require(audio->replay(next, 800), "Replay must schedule a fade-out");
-    require(audio->getAudioWrapper() == original,
+    require(audio->getAudioClip() == original,
             "The original sound stays bound until the fade finishes");
     int steps = 0;
     if (paused) {
@@ -530,7 +546,7 @@ void checkAudioReplayCompletion(bool paused) {
         for (int frame = 0; frame < 8; ++frame) {
             runtime.simulateAndRenderFrameWithCustomCallback(dt, [&](double) { ++steps; });
             SDL_Delay(20);
-            require(audio->getAudioWrapper() == original &&
+            require(audio->getAudioClip() == original &&
                         MIX_GetTrackPlaybackPosition(audio->getTrack()) == position &&
                         MIX_GetTrackFadeFrames(audio->getTrack()) == fade,
                     "Game pause must freeze the fade, playhead and pending replacement");
@@ -544,10 +560,10 @@ void checkAudioReplayCompletion(bool paused) {
                 } else {
                     runtime.simulateFrame(dt);
                 }
-                return audio->getAudioWrapper() == next && audio->isPlaying();
+                return audio->getAudioClip() == next && audio->isPlaying();
             }),
             "Replay must start the distinct target after fading");
-    require(MIX_GetTrackAudio(audio->getTrack()) == next->getAudio(),
+    require(MIX_GetTrackAudio(audio->getTrack()) == next.getAudio(),
             "The mixer must use the replacement asset");
     require(MIX_GetTrackFadeFrames(audio->getTrack()) == 0,
             "The restarted track is no longer fading");
@@ -563,29 +579,29 @@ void audioReplayWhilePaused() {
 
 void audioReplayCancellation() {
     Runtime runtime;
-    AssetReference<AudioWrapper> original(runtime.loadAudio(audioPath));
+    AudioClip original(runtime.loadAudio(audioPath));
     auto* owner =
-        runtime.createGameObject()->addComponent<Audio>(original.get(), 1.0f, true, -1.0f);
+        runtime.createGameObject()->addComponent<Audio>(original, 1.0f, true, -1.0f);
     auto* audio = owner->getComponent<Audio>();
-    require(audio->replay(original.get(), 480000), "Replay can queue the current sound");
+    require(audio->replay(original, 480000), "Replay can queue the current sound");
     require(MIX_GetTrackFadeFrames(audio->getTrack()) < 0, "Replay retains the requested fade-out");
     require(audio->stop(), "Stopping cancels a pending replay");
     runtime.simulateFrame(dt);
     require(!audio->isPlaying(), "A cancelled replay must not restart");
     require(audio->play(), "Playback can restart after cancellation");
-    auto* next = runtime.loadAudio(otherAudioPath);
+    auto next = runtime.loadAudio(otherAudioPath);
     require(audio->replay(next, 480000), "A different sound can be queued for replay");
     require(audio->replay(next, 480000), "Replacing a pending replay retains its target");
     audio->setAudio(next);
     runtime.simulateFrame(dt);
-    require(audio->getAudioWrapper() == next, "Setting a pending target keeps it alive");
-    require(audio->replay(original.get(), 480000), "Replay must schedule before deactivation");
+    require(audio->getAudioClip() == next, "Setting a pending target keeps it alive");
+    require(audio->replay(original, 480000), "Replay must schedule before deactivation");
     owner->setActive(false);
     runtime.simulateFrame(dt);
-    require(!audio->isPlaying() && audio->getAudioWrapper() == next,
+    require(!audio->isPlaying() && audio->getAudioClip() == next,
             "Deactivation cancels a pending replay");
     owner->setActive(true);
-    require(audio->replay(original.get(), 480000), "Replay must schedule before destruction");
+    require(audio->replay(original, 480000), "Replay must schedule before destruction");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) { owner->destroy(); });
 }
 
@@ -699,9 +715,9 @@ void wave2EdgeCaseRegressions() {
     }
 
     // 2. Camera immediate worldToScreenPoint, null render guards, Animator empty clip,
-    // AssetReference in-memory.
+    // In-memory animation clips.
     {
-        AnimationClip inMemoryClip;
+        AnimationClip inMemoryClip({}, true);
         platformator::Runtime runtime(test_support::physicsOnly());
         auto* camObj = runtime.createGameObject()->addComponent<Camera>(100.0f, 100.0f);
         auto* cam = camObj->getComponent<Camera>();
@@ -713,16 +729,16 @@ void wave2EdgeCaseRegressions() {
         require(std::abs(screen.x() - 20.0f) < 1e-4f && std::abs(screen.y() - 40.0f) < 1e-4f,
                 "Camera::worldToScreenPoint must reflect immediate owner position");
 
-        AssetReference<AnimationClip> clipRef(&inMemoryClip);
+        auto clipRef = inMemoryClip;
         require(!clipRef.hasFilePath() && !clipRef.getFilePath().has_value(),
                 "In-memory asset reference must not report a file path");
-        require(clipRef.resolve(runtime) == &inMemoryClip,
-                "Resolving an already-bound in-memory AssetReference must keep the object");
+        require(clipRef.resolve(runtime) && clipRef == inMemoryClip,
+                "Resolving an already-bound in-memory AnimationClip must keep the object");
 
         auto* animObj = runtime.createGameObject()->addComponent<Animator>();
         auto* anim = animObj->getComponent<Animator>();
         anim->addOnClipEndCallback({});
-        anim->setCurrentClip(&inMemoryClip);
+        anim->setCurrentClip(clipRef);
         require(!anim->getIsPlaying(), "Setting an empty clip must leave Animator not playing");
     }
 }
@@ -739,6 +755,7 @@ int main(int argc, char** argv) {
         {"hierarchy", hierarchy},
         {"identity", identities},
         {"resources", resourceRetention},
+        {"pending_component_assets", pendingComponentAssets},
         {"activation", activation},
         {"callback_failure", callbackFailure},
         {"audio_resources", audioRetention},

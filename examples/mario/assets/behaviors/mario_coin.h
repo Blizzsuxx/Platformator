@@ -1,7 +1,7 @@
 #pragma once
 
 #include "platformator/animator.h"
-#include "platformator/assetreference.h"
+#include "platformator/assets.h"
 #include "platformator/audio.h"
 #include "platformator/behavior.h"
 #include "platformator/scriptregistration.h"
@@ -16,8 +16,8 @@ class MarioCoin : public Behavior {
     bool collect();
 
    private:
-    platformator::AnimationClipRef spinAnimset;
-    platformator::AudioAssetRef coinSound;
+    AnimationClip spinAnimset;
+    AudioClip coinSound;
     Audio* audioComponent;
     Animator* animatorComponent;
 

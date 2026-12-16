@@ -113,14 +113,14 @@ bool AudioManager::playTrackWithLoops(MIX_Track* track, int loopCount) noexcept 
     return played;
 }
 
-bool AudioManager::playAndForget(AudioWrapper* audioWrapper, float gain, int loopCount) {
-    if (audioWrapper == nullptr || mixer == nullptr) {
+bool AudioManager::playAndForget(const AudioClip& audio, float gain, int loopCount) {
+    if (!audio || mixer == nullptr) {
         return false;
     }
 
     std::unique_ptr<MIX_Track, decltype(&MIX_DestroyTrack)> track(MIX_CreateTrack(mixer),
                                                                   MIX_DestroyTrack);
-    if (!track || !MIX_SetTrackAudio(track.get(), audioWrapper->getAudio())) {
+    if (!track || !MIX_SetTrackAudio(track.get(), audio.getAudio())) {
         return false;
     }
 
@@ -130,7 +130,7 @@ bool AudioManager::playAndForget(AudioWrapper* audioWrapper, float gain, int loo
         return false;
     }
 
-    transientAudioPlaybacks.push_back({Asset::retain(audioWrapper), std::move(track)});
+    transientAudioPlaybacks.push_back({audio, std::move(track)});
     return true;
 }
 

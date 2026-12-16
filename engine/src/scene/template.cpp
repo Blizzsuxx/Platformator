@@ -13,8 +13,10 @@
 #include "scene/referenceresolver.h"
 #include "scene/scenebuilder.h"
 
-struct Template::BuildContext final : platformator_detail::SubtreeBuilder {
-    BuildContext(GameManager& manager, Template& target)
+using platformator_detail::TemplateResource;
+
+struct TemplateResource::BuildContext final : platformator_detail::SubtreeBuilder {
+    BuildContext(GameManager& manager, TemplateResource& target)
         : SubtreeBuilder(manager, target.retainedAssets), target(target) {}
 
     GameObject* allocateStagedObject() override {
@@ -49,9 +51,9 @@ struct Template::BuildContext final : platformator_detail::SubtreeBuilder {
         return nullptr;
     }
 
-    Template* loadTemplate(const std::string& path) override {
+    TemplateResource* loadTemplate(const std::string& path) override {
         bool deferred = false;
-        Template* loaded = manager.assetStore().loadTemplate(path, true, &deferred);
+        TemplateResource* loaded = manager.assetStore().loadTemplate(path, true, &deferred);
         if (deferred) {
             deferredCyclicPaths.insert(path);
             return nullptr;
@@ -63,7 +65,7 @@ struct Template::BuildContext final : platformator_detail::SubtreeBuilder {
         return deferredCyclicPaths.contains(path);
     }
 
-    Template& target;
+    TemplateResource& target;
     std::unordered_map<int, platformator_detail::ObjectKind> protoKinds;
     std::unordered_set<std::string> deferredCyclicPaths;
 };
@@ -97,16 +99,16 @@ class CloneReferenceResolver final : public platformator_detail::RuntimeReferenc
 };
 }  // namespace
 
-struct Template::CloneContext {
+struct TemplateResource::CloneContext {
     std::vector<GameObject::Owned> clones;
     platformator_detail::FlatIdMap protoIdToClone;
     std::vector<ScriptComponent*> clonedScripts;
     bool trackIds = false;
 };
 
-GameObject* Template::cloneSubtree(const GameObject& proto, GameObject* clonedParent,
-                                   const Eigen::Vector2f& localPosition, float rotation,
-                                   CloneContext& context) {
+GameObject* TemplateResource::cloneSubtree(const GameObject& proto, GameObject* clonedParent,
+                                           const Eigen::Vector2f& localPosition, float rotation,
+                                           CloneContext& context) {
     context.clones.push_back(GameObject::Owned(new GameObject()));
     auto* rawClone = context.clones.back().get();
 
@@ -150,14 +152,14 @@ GameObject* Template::cloneSubtree(const GameObject& proto, GameObject* clonedPa
     return rawClone;
 }
 
-Template::Template() = default;
-Template::~Template() = default;
+TemplateResource::TemplateResource() = default;
+TemplateResource::~TemplateResource() = default;
 
-void Template::freeFromRuntime() {
+void TemplateResource::freeFromRuntime() {
     platformator_detail::RuntimeAccess::assetStore().freeTemplate(this);
 }
 
-void Template::loadFromJsonDocument(const nlohmann::json& document, GameManager& manager) {
+void TemplateResource::loadFromJsonDocument(const nlohmann::json& document, GameManager& manager) {
     if (!document.is_object()) {
         throw std::invalid_argument("Template document must be a JSON object");
     }
@@ -194,22 +196,23 @@ void Template::loadFromJsonDocument(const nlohmann::json& document, GameManager&
     }
 }
 
-GameObject* Template::instantiate(GameObject* parent) const {
+GameObject* TemplateResource::instantiate(GameObject* parent) const {
     return instantiateImpl(std::nullopt, std::nullopt, parent);
 }
 
-GameObject* Template::instantiate(const Eigen::Vector2f& worldPosition, float worldRotation,
-                                  GameObject* parent) const {
+GameObject* TemplateResource::instantiate(const Eigen::Vector2f& worldPosition, float worldRotation,
+                                          GameObject* parent) const {
     return instantiateImpl(worldPosition, worldRotation, parent);
 }
 
-GameObject* Template::instantiate(const Eigen::Vector2f& worldPosition, GameObject* parent) const {
+GameObject* TemplateResource::instantiate(const Eigen::Vector2f& worldPosition,
+                                          GameObject* parent) const {
     return instantiateImpl(worldPosition, std::nullopt, parent);
 }
 
-GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPosition,
-                                      std::optional<float> worldRotation,
-                                      GameObject* parent) const {
+GameObject* TemplateResource::instantiateImpl(std::optional<Eigen::Vector2f> worldPosition,
+                                              std::optional<float> worldRotation,
+                                              GameObject* parent) const {
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
     manager.assertCanMutate();
 
@@ -254,7 +257,7 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
         cloneSubtree(protoRoot, nullptr, initialRootPos, initialRootRot, context);
 
     CloneReferenceResolver cloneResolver(manager, context.protoIdToClone);
-    // Resolve deferred cyclic TemplateAssetRef paths while clones remain Staged so failures roll
+    // Resolve deferred cyclic template paths while clones remain Staged so failures roll
     // back via RAII.
     for (ScriptComponent* script : context.clonedScripts) {
         for (Behavior* behavior : script->getPendingBehaviors()) {
@@ -314,4 +317,27 @@ GameObject* Template::instantiateImpl(std::optional<Eigen::Vector2f> worldPositi
     manager.flushIfIdle();
     rollbackGuard.committed = true;
     return clonedRoot;
+}
+
+Template Template::requireBound() const {
+    if (*this) {
+        return *this;
+    }
+    if (!hasFilePath()) {
+        throw std::invalid_argument("Cannot instantiate an unset template");
+    }
+    return platformator::Runtime::current().loadTemplate(*getFilePath());
+}
+
+GameObject* Template::instantiate(GameObject* parent) const {
+    return requireBound().get()->instantiate(parent);
+}
+
+GameObject* Template::instantiate(const Eigen::Vector2f& position, float rotation,
+                                  GameObject* parent) const {
+    return requireBound().get()->instantiate(position, rotation, parent);
+}
+
+GameObject* Template::instantiate(const Eigen::Vector2f& position, GameObject* parent) const {
+    return requireBound().get()->instantiate(position, parent);
 }

@@ -1,5 +1,5 @@
 #include <platformator/animator.h>
-#include <platformator/assetreference.h>
+#include <platformator/assets.h>
 #include <platformator/audio.h>
 #include <platformator/behaviorquery.h>
 #include <platformator/boxcollider.h>
@@ -13,7 +13,7 @@
 #include <platformator/scriptregistration.h>
 #include <platformator/sprite.h>
 #include <platformator/template.h>
-#include <platformator/texturewrapper.h>
+#include <platformator/texture.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "assets/assetaccess.h"
 #include "runtime_work_probe.h"
 #include "test_support.h"
 
@@ -115,15 +116,15 @@ struct RuntimeTemplateTestState {
 
 class SpawnerBehavior : public ::Behavior {
    public:
-    platformator::TemplateAssetRef enemyTemplate;
-    platformator::TemplateAssetRef unsetTemplate;
+    Template enemyTemplate;
+    Template unsetTemplate;
     SERIALIZABLE_SCRIPT(SpawnerBehavior, enemyTemplate, unsetTemplate)
 };
 
 class EnemyTagBehavior : public ::Behavior {
    public:
     int hp = 10;
-    platformator::TextureAssetRef badgeTexture;
+    Texture badgeTexture;
     SERIALIZABLE_SCRIPT(EnemyTagBehavior, hp, badgeTexture)
 };
 
@@ -250,10 +251,10 @@ class CloneReconciliationFailure : public ::Behavior {
 class SlimeCycleBehavior : public ::Behavior {
    public:
     int generation = 1;
-    platformator::TemplateAssetRef selfTemplate;
+    Template selfTemplate;
 
     GameObject* spawnSplit(const Eigen::Vector2f& pos) {
-        return platformator::instantiate(selfTemplate, pos);
+        return selfTemplate.instantiate(pos);
     }
 
     void start() override {
@@ -266,7 +267,7 @@ class SlimeCycleBehavior : public ::Behavior {
 class CycleNodeBehavior : public ::Behavior {
    public:
     std::string nodeName;
-    platformator::TemplateAssetRef otherTemplate;
+    Template otherTemplate;
 
     void start() override {
         require(bool(otherTemplate),
@@ -277,15 +278,14 @@ class CycleNodeBehavior : public ::Behavior {
 
 class StepAndCollisionSpawner : public ::Behavior {
    public:
-    platformator::TemplateAssetRef unitTemplate;
+    Template unitTemplate;
     int pendingUpdateSpawns = 0;
     int pendingCollisionSpawns = 0;
 
     void update(double) override {
         while (pendingUpdateSpawns > 0) {
             --pendingUpdateSpawns;
-            platformator::instantiate(unitTemplate,
-                                      Eigen::Vector2f(10.0f + gState.updateSpawns, 0.0f));
+            unitTemplate.instantiate(Eigen::Vector2f(10.0f + gState.updateSpawns, 0.0f));
             ++gState.updateSpawns;
         }
     }
@@ -293,8 +293,7 @@ class StepAndCollisionSpawner : public ::Behavior {
     void onCollisionEnter(const Collision*, Collider*, double) override {
         while (pendingCollisionSpawns > 0) {
             --pendingCollisionSpawns;
-            platformator::instantiate(unitTemplate,
-                                      Eigen::Vector2f(100.0f + gState.collisionSpawns, 0.0f));
+            unitTemplate.instantiate(Eigen::Vector2f(100.0f + gState.collisionSpawns, 0.0f));
             ++gState.collisionSpawns;
         }
     }
@@ -524,21 +523,21 @@ void testUs1PrototypeIsolationTransformsAssetsAndErrors() {
 
     auto* spawnerGo = runtime.getGameObject("Spawner");
     auto* spawner = spawnerGo->getComponent<ScriptComponent>()->getBehavior<SpawnerBehavior>();
-    require(spawner && bool(spawner->enemyTemplate), "TemplateAssetRef must resolve on scene load");
-    require(!bool(spawner->unsetTemplate), "Null TemplateAssetRef must remain unset");
+    require(spawner && bool(spawner->enemyTemplate), "Template must resolve on scene load");
+    require(!bool(spawner->unsetTemplate), "Null Template must remain unset");
 
     // Preloaded asset check: wall.png is already retained >= 2 (EnemyProto Sprite + Animator +
     // badgeTexture).
-    TextureWrapper* wallTex = runtime.loadTexture("assets/wall.png");
-    require(wallTex->getReferenceCount() >= 2,
+    auto wallTex = runtime.loadTexture("assets/wall.png");
+    require(platformator_detail::AssetAccess::get(wallTex)->getReferenceCount() >= 3,
             "Template dependencies must be preloaded & retained before spawn");
 
     // Boundary error: instantiating unset reference must throw clearly.
-    requireThrow([&] { platformator::instantiate(spawner->unsetTemplate); },
-                 "Instantiating unset TemplateAssetRef must throw");
+    requireThrow([&] { spawner->unsetTemplate.instantiate(); },
+                 "Instantiating unset Template must throw");
 
     // 1. Default instantiation (authored local pos/rot preserved).
-    GameObject* instA = platformator::instantiate(spawner->enemyTemplate);
+    GameObject* instA = spawner->enemyTemplate.instantiate();
     require(instA != nullptr && bool(instA->getHandle()) && !instA->isRetired(),
             "instA must be live");
     require(instA->getLocalPosition().isApprox(Eigen::Vector2f(5.0f, 7.0f), 1e-4f),
@@ -554,7 +553,7 @@ void testUs1PrototypeIsolationTransformsAssetsAndErrors() {
     // 2. Parented default instantiation (keeps authored local position relative to parent).
     GameObject* parentGo =
         runtime.createGameObject()->setName("Parent")->setPosition({10.0f, 20.0f});
-    GameObject* instB = spawner->enemyTemplate->instantiate(parentGo);
+    GameObject* instB = spawner->enemyTemplate.instantiate(parentGo);
     require(instB->getParent() == parentGo, "Parented spawn must attach to parent");
     require(instB->getLocalPosition().isApprox(Eigen::Vector2f(5.0f, 7.0f), 1e-4f),
             "Parented default spawn must keep prototype local offset");
@@ -564,8 +563,7 @@ void testUs1PrototypeIsolationTransformsAssetsAndErrors() {
             "Parented default spawn must preserve prototype rotation");
 
     // 3. Explicit world position + rotation even when parented, preserving child local offset.
-    GameObject* instC = platformator::instantiate(spawner->enemyTemplate,
-                                                  Eigen::Vector2f(30.0f, 40.0f), 1.25f, parentGo);
+    GameObject* instC = spawner->enemyTemplate.instantiate(Eigen::Vector2f(30.0f, 40.0f), 1.25f, parentGo);
     require(instC->getParent() == parentGo, "Parented world spawn must attach to parent");
     require(instC->getPosition().isApprox(Eigen::Vector2f(30.0f, 40.0f), 1e-4f),
             "Explicit world placement must set root world position even when parented");
@@ -715,9 +713,9 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing() {
     runtime.loadScene((tmp.dir / "assets" / "scenes" / "dest.scene").string());
     require(runtime.getObjectById(999) != nullptr, "Destination scene must contain object ID 999");
 
-    Template* compTpl = runtime.loadTemplate("assets/templates/composite.pttemplate");
-    GameObject* instA = compTpl->instantiate();
-    GameObject* instB = compTpl->instantiate();
+    auto compTpl = runtime.loadTemplate("assets/templates/composite.pttemplate");
+    GameObject* instA = compTpl.instantiate();
+    GameObject* instB = compTpl.instantiate();
     runtime.simulateFrame(dt);
 
     auto* behA = instA->getComponent<ScriptComponent>()->getBehavior<CompositeRefsBehavior>();
@@ -737,8 +735,8 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing() {
 
     // Wrong internal target kind must throw & roll back atomically without leaving partial objects.
     const size_t countBeforeFailure = runtime.getAllGameObjects().size();
-    Template* wrongTpl = runtime.loadTemplate("assets/templates/wrongkind.pttemplate");
-    requireThrow([&] { wrongTpl->instantiate(); }, "Wrong internal target kind must throw");
+    auto wrongTpl = runtime.loadTemplate("assets/templates/wrongkind.pttemplate");
+    requireThrow([&] { wrongTpl.instantiate(); }, "Wrong internal target kind must throw");
     require(
         runtime.getAllGameObjects().size() == countBeforeFailure && gState.wrongKindDestroys == 0,
         "Failed idle instantiation must roll back before registration and without invoking "
@@ -747,7 +745,7 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing() {
     bool midStepThrew = false;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         try {
-            wrongTpl->instantiate();
+            wrongTpl.instantiate();
         } catch (const std::exception&) {
             midStepThrew = true;
         }
@@ -764,7 +762,7 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing() {
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         for (int index = 0; index < 128; ++index) {
             const auto capacity = runtime.getAllGameObjects().capacity();
-            compTpl->instantiate();
+            compTpl.instantiate();
             growths += runtime.getAllGameObjects().capacity() != capacity;
         }
     });
@@ -783,10 +781,10 @@ void testUs2AndUs4CompositeAndRollbackAndExternalClearing() {
     }
     writeJsonFile(tmp.dir / "assets/templates/failing-registration.pttemplate",
                   makeTemplateDoc("FailingRegistration", failingRoot));
-    auto* failingTemplate =
+    auto failingTemplate =
         runtime.loadTemplate("assets/templates/failing-registration.pttemplate");
     const auto countBeforeRollback = runtime.getAllGameObjects().size();
-    requireThrow([&] { failingTemplate->instantiate(); },
+    requireThrow([&] { failingTemplate.instantiate(); },
                  "Published clone resolution must exercise rollback");
     require(CloneResolutionFailure::attemptedClone &&
                 !runtime.resolveHandle(CloneResolutionFailure::attemptedClone,
@@ -817,13 +815,13 @@ void testTemplateRollbackAfterReconciliationFailure() {
                                      nlohmann::json::array({animator, script}));
     writeJsonFile(tmp.dir / "assets/templates/reconciliation.pttemplate",
                   makeTemplateDoc("Rollback Clone", root));
-    auto* tpl = runtime.loadTemplate("assets/templates/reconciliation.pttemplate");
+    auto tpl = runtime.loadTemplate("assets/templates/reconciliation.pttemplate");
     auto* parent = runtime.createGameObject();
     const auto originalCount = runtime.getAllGameObjects().size();
 
     bool failed = false;
     try {
-        tpl->instantiate(parent);
+        tpl.instantiate(parent);
     } catch (const std::bad_alloc&) {
         failed = true;
     }
@@ -837,7 +835,7 @@ void testTemplateRollbackAfterReconciliationFailure() {
             "An idle reconciliation failure must remove the published clone without destruction "
             "callbacks");
 
-    auto* clone = tpl->instantiate(parent);
+    auto* clone = tpl.instantiate(parent);
     require(parent->getChildren().size() == 1 && parent->getChildren().front() == clone &&
                 clone->getComponent<Animator>()->getIsCallbackEligible() &&
                 runtime.getAllGameObjects().size() == originalCount + 1,
@@ -848,7 +846,7 @@ void testTemplateRollbackAfterReconciliationFailure() {
     parent->addComponent(last.get());
     last.release();
     const auto before = runtime.getAllGameObjects().size();
-    requireThrow([&] { tpl->instantiate(parent); }, "Only the clone root has an available ID");
+    requireThrow([&] { tpl.instantiate(parent); }, "Only the clone root has an available ID");
     require(runtime.getAllGameObjects().size() == before && parent->getChildren().size() == 1 &&
                 !runtime.getObjectById(std::numeric_limits<int>::max()),
             "ID exhaustion during registration must discard the partial clone");
@@ -920,8 +918,8 @@ void testUs4CyclesMidStepCollisionAndCleanup() {
         runtime.createMainCameraIfNoMainCameraExists();
 
         // Direct self-cycle load + live recursive spawn.
-        Template* slimeTpl = runtime.loadTemplate("assets/templates/slime.pttemplate");
-        GameObject* slime1 = slimeTpl->instantiate();
+        auto slimeTpl = runtime.loadTemplate("assets/templates/slime.pttemplate");
+        GameObject* slime1 = slimeTpl.instantiate();
         auto* slime1Beh =
             slime1->getComponent<ScriptComponent>()->getBehavior<SlimeCycleBehavior>();
         require(bool(slime1Beh->selfTemplate), "Spawned cyclic Slime must bind selfTemplate");
@@ -933,23 +931,23 @@ void testUs4CyclesMidStepCollisionAndCleanup() {
                 "Second-generation split from cyclic Slime must also spawn and bind");
 
         // Mutual cycle load + alternating spawn.
-        Template* cycleATpl = runtime.loadTemplate("assets/templates/cycle_a.pttemplate");
-        GameObject* instA = cycleATpl->instantiate();
+        auto cycleATpl = runtime.loadTemplate("assets/templates/cycle_a.pttemplate");
+        GameObject* instA = cycleATpl.instantiate();
         auto* behA = instA->getComponent<ScriptComponent>()->getBehavior<CycleNodeBehavior>();
         require(behA->nodeName == "A" && bool(behA->otherTemplate), "CycleA must bind CycleB");
-        GameObject* instB = platformator::instantiate(behA->otherTemplate);
+        GameObject* instB = behA->otherTemplate.instantiate();
         auto* behB = instB->getComponent<ScriptComponent>()->getBehavior<CycleNodeBehavior>();
         require(behB->nodeName == "B" && bool(behB->otherTemplate), "CycleB must bind CycleA");
 
         // Mid-update (50) + collision-callback (50) spawns = 100 instances with internal remapping
         // before start().
-        Template* unitTpl = runtime.loadTemplate("assets/templates/unit.pttemplate");
+        auto unitTpl = runtime.loadTemplate("assets/templates/unit.pttemplate");
         auto* spawnerGo = runtime.createGameObject()->setPosition({0.0f, 0.0f});
         spawnerGo->addComponent<BoxCollider>(10.0f, 10.0f);
         spawnerGo->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
         spawnerGo->addComponent<ScriptComponent>();
         auto* stepSpawner = new StepAndCollisionSpawner();
-        stepSpawner->unitTemplate.set(unitTpl);
+        stepSpawner->unitTemplate = unitTpl;
         stepSpawner->pendingUpdateSpawns = 50;
         stepSpawner->pendingCollisionSpawns = 50;
         spawnerGo->getComponent<ScriptComponent>()->addBehavior(stepSpawner);
@@ -1017,7 +1015,7 @@ void testEngineCleanupContracts() {
     platformator::Runtime runtime(opts);
     runtime.simulateFrame(dt);
 
-    // Optional "" AssetReference slots remain unset cleanly while "templates/..." resolves
+    // Optional "" template slots remain unset cleanly while "templates/..." resolves
     // identically to "assets/templates/...".
     auto* spawnerGo = runtime.getGameObject("Spawner");
     require(spawnerGo != nullptr, "Startup scene must load via Runtime(opts)");
@@ -1025,24 +1023,24 @@ void testEngineCleanupContracts() {
     require(spawner != nullptr && ::getBehavior<SpawnerBehavior>(spawnerGo) == spawner,
             "getBehavior free helpers must resolve script behaviors");
     require(
-        !spawner->unsetTemplate.hasFilePath() && spawner->unsetTemplate.resolve(runtime) == nullptr,
-        "Empty string optional AssetReference must remain unset cleanly");
+        !spawner->unsetTemplate.hasFilePath() && !spawner->unsetTemplate.resolve(runtime),
+        "Empty template path must remain unset cleanly");
     require(bool(spawner->enemyTemplate) &&
-                spawner->enemyTemplate.get() ==
+                spawner->enemyTemplate ==
                     runtime.loadTemplate("assets/templates/unit.pttemplate") &&
-                runtime.loadTemplate("templates/unit.pttemplate") == spawner->enemyTemplate.get(),
+                runtime.loadTemplate("templates/unit.pttemplate") == spawner->enemyTemplate,
             "templates/... and assets/templates/... must resolve to the same canonical Template");
 
     // Empty ctor/setFilePath clearing
-    AssetReference<TextureWrapper> texRef("");
-    require(!texRef.hasFilePath(), "Constructing AssetReference with empty string must stay unset");
+    Texture texRef("");
+    require(!texRef.hasFilePath(), "Constructing Texture with empty string must stay unset");
     texRef.setFilePath("assets/wall.png");
     require(texRef.hasFilePath(), "setFilePath must store non-empty path");
     texRef.setFilePath("");
-    require(!texRef.hasFilePath(), "setFilePath(\"\") must clear AssetReference");
+    require(!texRef.hasFilePath(), "setFilePath(\"\") must clear Texture");
 
     // 24-field SERIALIZABLE_SCRIPT round-trip & inspection
-    GameObject* spawned = platformator::instantiate(spawner->enemyTemplate);
+    GameObject* spawned = spawner->enemyTemplate.instantiate();
     require(spawned != nullptr, "Instantiating 24-field template must succeed");
     auto* large = platformator::getBehavior<LargeSerializedBehavior>(spawned);
     require(large != nullptr && large->f1 == 101 && large->f17 == 217 && large->f24 == 324,
@@ -1077,8 +1075,8 @@ void testSpriteZOrderTemplateInstantiationAndClone() {
         opts.assetRoot = (tmp.dir / "assets").string();
         platformator::Runtime runtime(opts);
 
-        Template* tpl = runtime.loadTemplate("assets/templates/zorder.pttemplate");
-        GameObject* inst = tpl->instantiate();
+        auto tpl = runtime.loadTemplate("assets/templates/zorder.pttemplate");
+        GameObject* inst = tpl.instantiate();
         Sprite* sprite = inst->getComponent<Sprite>();
         require(sprite != nullptr && sprite->getZOrder() == -77,
                 "Instantiated template Sprite must retain authored zOrder -77");
@@ -1142,11 +1140,11 @@ void testSpriteZOrderTemplateInstantiationAndClone() {
     platformator::Runtime renderRuntime(renderOpts);
     GameObject* camObj = renderRuntime.createGameObject();
     camObj->addComponent<Camera>(320.0f, 240.0f);
-    Template* hierarchyTpl =
+    auto hierarchyTpl =
         renderRuntime.loadTemplate("assets/templates/hierarchy_ties.pttemplate");
 
-    GameObject* inst1 = hierarchyTpl->instantiate();
-    GameObject* inst2 = hierarchyTpl->instantiate();
+    GameObject* inst1 = hierarchyTpl.instantiate();
+    GameObject* inst2 = hierarchyTpl.instantiate();
     require(inst1 != inst2 &&
                 inst1->getChildren()[0]->getComponent<Sprite>() !=
                     inst2->getChildren()[0]->getComponent<Sprite>() &&
@@ -1253,8 +1251,8 @@ void testSpriteColorTemplateInstantiationAndClone() {
 
     const auto tintedTpl = runtime.loadTemplate("assets/templates/tinted.pttemplate");
     const auto legacyTpl = runtime.loadTemplate("assets/templates/legacy.pttemplate");
-    GameObject* tintedObj = tintedTpl->instantiate();
-    GameObject* legacyObj = legacyTpl->instantiate();
+    GameObject* tintedObj = tintedTpl.instantiate();
+    GameObject* legacyObj = legacyTpl.instantiate();
     require(tintedObj != nullptr && legacyObj != nullptr, "Templates must instantiate cleanly");
 
     Sprite* tintedSprite = tintedObj->getComponent<Sprite>();
@@ -1321,8 +1319,8 @@ void testAppendingBehaviorToTemplateInstanceDoesNotReresolveTemplateBehaviors() 
     platformator::Runtime runtime(options);
 
     GameObject* sceneTarget = runtime.createGameObject()->setName("SceneTarget");
-    auto* tpl = runtime.loadTemplate("assets/templates/resolve_unit.pttemplate");
-    GameObject* instance = tpl->instantiate();
+    auto tpl = runtime.loadTemplate("assets/templates/resolve_unit.pttemplate");
+    GameObject* instance = tpl.instantiate();
     require(instance != nullptr && instance->getChildren().size() == 1,
             "Template instance must spawn with child");
 
@@ -1388,7 +1386,7 @@ void testAnimatorAttachmentAndFinishedRoundTrip() {
     platformator::Runtime runtime(options);
     const auto hasLastFrame = [](const GameObject& object) {
         const auto* sprite = object.getComponent<Sprite>();
-        return sprite->getTextureWrapper() && sprite->hasSourceRect() &&
+        return sprite->getTextureRegion().texture && sprite->hasSourceRect() &&
                sprite->getSourceRect()->x == 4;
     };
     runtime.loadScene(scenePath);
@@ -1411,15 +1409,15 @@ void testAnimatorAttachmentAndFinishedRoundTrip() {
     require(animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
             "A reloaded finished animator must restart on resume");
 
-    auto* instance = runtime.loadTemplate("assets/templates/animated.pttemplate")->instantiate();
+    auto* instance = runtime.loadTemplate("assets/templates/animated.pttemplate").instantiate();
     require(
         hasLastFrame(*instance),
         "A cloned template sprite must show its animator's current frame before the first step");
 }
 
 struct TemplateShutdownLink : test_support::Behavior {
-    inline static AssetReference<Template>* prototypeLink = nullptr;
-    AssetReference<Template> peer;
+    inline static Template* prototypeLink = nullptr;
+    Template peer;
 
     void resolveReferences(platformator::ReferenceResolver&) override {
         prototypeLink = &peer;
@@ -1456,22 +1454,22 @@ void testNestedTemplateFreeAndShutdown() {
                   makeTemplateDoc("ParentHolder", parentRoot));
 
     {
-        AssetReference<Template> holder(runtime.loadTemplate("assets/templates/holder.pttemplate"));
-        require(holder.get() != nullptr, "Parent template must load");
+        Template holder(runtime.loadTemplate("assets/templates/holder.pttemplate"));
+        require(bool(holder), "Parent template must load");
         // Releasing holder drops parent's refcount to 0 -> Cache<Template>::free(parent)
         // -> ~Template() releases child ref -> re-entrant Cache<Template>::free(child).
-        const std::string path = holder->getFilePath();
-        holder.setFilePath(holder->getFilePath());
+        const std::string path(holder.getFilePathView());
+        holder.setFilePath(platformator_detail::AssetAccess::get(holder)->getFilePath());
         require(!holder && holder.getFilePathView() == path,
                 "Setting a path owned by the last retained template must preserve the path");
     }
     // Reloading afterwards must succeed cleanly with intact cache state.
     TemplateShutdownLink::prototypeLink = nullptr;
-    auto* reloaded = runtime.loadTemplate("assets/templates/holder.pttemplate");
-    require(reloaded != nullptr && TemplateShutdownLink::prototypeLink != nullptr,
+    auto reloaded = runtime.loadTemplate("assets/templates/holder.pttemplate");
+    require(reloaded && TemplateShutdownLink::prototypeLink != nullptr,
             "Cache must remain valid after re-entrant nested Template free");
     // Keep both templates cached. The back-reference makes shutdown independent of bucket order.
-    TemplateShutdownLink::prototypeLink->set(reloaded);
+    *TemplateShutdownLink::prototypeLink = reloaded;
     TemplateShutdownLink::prototypeLink = nullptr;
 }
 }  // namespace

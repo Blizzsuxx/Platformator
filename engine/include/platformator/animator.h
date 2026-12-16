@@ -24,14 +24,14 @@ class Animator : public Component {
     bool getIsPlaying() const;
     bool getIsPaused() const;
 
-    bool play(AnimationClip* animationClip);
+    bool play(const AnimationClip& clip);
     void stop();
     void pause();
     void resume();
     void setPlaybackSpeed(float playbackSpeed);
 
-    const AnimationClip* getCurrentClip() const;
-    void setCurrentClip(AnimationClip* clip);
+    const AnimationClip& getCurrentClip() const;
+    void setCurrentClip(const AnimationClip& clip);
     void setCurrentFrameIndex(size_t frameIndex);
     void addOnClipEndCallback(const std::function<void()>& callback);
 
@@ -45,7 +45,7 @@ class Animator : public Component {
     friend void deserialize(const nlohmann::json& j, Animator& animator,
                             platformator::ReferenceResolver& resolver);
 
-    Asset::Reference<AnimationClip> currentAnimationClip;
+    AnimationClip currentAnimationClip;
     size_t currentFrameIndex;
     double accumulatedTime;
     float playbackSpeed;

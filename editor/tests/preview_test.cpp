@@ -1,3 +1,4 @@
+#include "assets/assetaccess.h"
 #include "document.h"
 #include "editorapp.h"
 #include "editorwork.h"
@@ -14,7 +15,7 @@
 #include <platformator/runtimeoptions.h>
 #include <platformator/camera.h>
 #include <platformator/animationclip.h>
-#include <platformator/texturewrapper.h>
+#include <platformator/texture.h>
 
 #include <cmath>
 #include <array>
@@ -389,7 +390,7 @@ void check_preview_versioned_asset_reload()
     const auto clipPath = assets.root / "assets" / "animations" / "preview.animset";
     const auto clipLogicalPath = std::string("assets/animations/preview.animset");
     auto adoptedClip = runtime.loadAnimationClip(clipLogicalPath);
-    require(adoptedClip != nullptr, "the preview fixture animation must be loaded before hot reload");
+    require(bool(adoptedClip), "the preview fixture animation must be loaded before hot reload");
     const auto stagedTexturePath = assets.root / "assets" / "textures" / "staged-frame.png";
     write_solid_png(stagedTexturePath, 12, 220, 24);
     Json replacementClip;
@@ -424,9 +425,9 @@ void check_preview_versioned_asset_reload()
                     ResourcePreparationState::Ready,
             "all referenced frame textures must be prepared before the replacement clip is committed");
     const auto refreshedClip = runtime.loadAnimationClip(clipLogicalPath);
-    require(refreshedClip != nullptr && !refreshedClip->getFrames().empty() &&
-                refreshedClip->getFrames().front().getTextureWrapper() != nullptr &&
-                refreshedClip->getFrames().front().getTextureWrapper()->getFilePath() ==
+    require(refreshedClip && !refreshedClip.getFrames().empty() &&
+                refreshedClip.getFrames().front().region.texture &&
+                refreshedClip.getFrames().front().region.texture.getFilePathView() ==
                     "assets/textures/staged-frame.png",
             "the committed clip must bind its staged canonical frame texture");
 
@@ -458,9 +459,9 @@ void check_preview_versioned_asset_reload()
     }
     const auto retriedClip = runtime.loadAnimationClip(clipLogicalPath);
     require(animationResources.resolve(clipPath, ResourceKind::Animation).preparation == ResourcePreparationState::Ready &&
-                retriedClip != refreshedClip && retriedClip != nullptr &&
-                retriedClip->getFrames().front().getTextureWrapper() != nullptr &&
-                    retriedClip->getFrames().front().getTextureWrapper()->getFilePath() ==
+                retriedClip != refreshedClip && retriedClip &&
+                retriedClip.getFrames().front().region.texture &&
+                    retriedClip.getFrames().front().region.texture.getFilePathView() ==
                     "assets/textures/missing-staged-frame.png" &&
                 animationResources.resolve("assets/textures/unrelated.png", ResourceKind::Texture).logicalVersion ==
                     unrelatedTextureVersion,
@@ -1046,8 +1047,8 @@ void check_shared_animation_dependency_reload()
     const auto logicalB = std::string("assets/animations/shared-b.animset");
     auto oldA = runtime.loadAnimationClip(logicalA);
     auto oldB = runtime.loadAnimationClip(logicalB);
-    require(oldA != nullptr && oldB != nullptr,
-            "both last-good animation wrappers must be loaded before their shared dependency changes");
+    require(oldA && oldB,
+            "both last-good animation clips must be loaded before their shared dependency changes");
 
 #if defined(PLATFORMATOR_EDITOR_WORK_COUNTERS)
     const auto countersBeforeReload = work::snapshot();
@@ -1086,9 +1087,11 @@ void check_shared_animation_dependency_reload()
             "shared sprite and clip demand must decode the same texture content version only once (observed " +
                 std::to_string(sharedDecodeCount) + ")");
 #endif
-    require(runtime.loadAnimationClip(logicalA) != oldA && runtime.loadAnimationClip(logicalB) != oldB &&
-                runtime.loadAnimationClip(logicalA)->getFrames().front().getTextureWrapper() != nullptr &&
-                runtime.loadAnimationClip(logicalB)->getFrames().front().getTextureWrapper() != nullptr,
+    const auto refreshedA = runtime.loadAnimationClip(logicalA);
+    const auto refreshedB = runtime.loadAnimationClip(logicalB);
+    require(refreshedA != oldA && refreshedB != oldB &&
+                !refreshedA.getFrames().empty() && refreshedA.getFrames().front().region.texture &&
+                !refreshedB.getFrames().empty() && refreshedB.getFrames().front().region.texture,
             "both clips must adopt their shared, already prepared frame texture");
     preview.release();
 }
@@ -1124,7 +1127,7 @@ void check_animation_dependency_queue_recovery_and_stale_generation()
     wait_for_asset_preparation(preview, document);
     const auto logicalClip = std::string("assets/animations/queue-retry.animset");
     auto lastGood = runtime.loadAnimationClip(logicalClip);
-    require(lastGood != nullptr, "queue recovery must retain an initial good clip");
+    require(bool(lastGood), "queue recovery must retain an initial good clip");
 
     write_animation(clipPath, animation_asset("assets/textures/queue-retry.png", logicalClip, "Queue retry"));
     resources.invalidate(clipPath);
@@ -1611,6 +1614,35 @@ void check_preview_render_and_lifetimes()
             "explicit asset refresh must retry a formerly missing resource");
     require(runtime.getMainCamera() == mainCameraBefore,
             "preview must not create or mutate the gameplay camera");
+    {
+        const auto held = runtime.loadAnimationClip("assets/animations/preview.animset");
+        const auto *resource = platformator_detail::AssetAccess::get(held);
+        require(resource != nullptr, "The preview animation must be loaded");
+        const auto hasFrameConsumer = [&] {
+            const auto consumers = resources.affected_consumers(
+                assets.root / "assets" / "textures" / "black_square.png");
+            return std::any_of(consumers.begin(), consumers.end(), [](const auto &consumer) {
+                return consumer.objectId == 50 && consumer.role.starts_with("animation.frame.");
+            });
+        };
+        auto &components = document.root[5]["components"];
+        const Json animator = components.at(1);
+        const auto reconcileAnimator = [&] {
+            ++document.structureRevision;
+            rebuild_document_indexes(document);
+            preview.reconcile(document, true);
+        };
+        require(resource->getReferenceCount() == 2 && hasFrameConsumer(),
+                "The preview must own one clip reference and index frame dependencies");
+        components.erase(1);
+        reconcileAnimator();
+        require(resource->getReferenceCount() == 1 && !hasFrameConsumer(),
+                "Removing an animator must release its clip and frame consumers");
+        components.push_back(animator);
+        reconcileAnimator();
+        require(resource->getReferenceCount() == 2 && hasFrameConsumer(),
+                "Restoring the same cached clip must restore its frame consumers");
+    }
     preview.release();
     require(resources.affected_consumers(assets.root / "assets" / "textures" / "black_square.png").empty() &&
                 resources.affected_consumers(assets.root / "assets" / "animations" / "preview.animset").empty(),

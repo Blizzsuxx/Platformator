@@ -939,42 +939,16 @@ void resolve_field_type(const std::string &rawCppType,
         out.kind = "rectangle";
         return;
     }
-    if (t == "AnimationClipRef" || t == "platformator::AnimationClipRef")
+    std::string_view assetType = t;
+    if (assetType.starts_with("::"))
+        assetType.remove_prefix(2);
+    if (assetType.starts_with("platformator::"))
+        assetType.remove_prefix(std::string_view("platformator::").size());
+    if (assetType == "Texture" || assetType == "AudioClip" ||
+        assetType == "AnimationClip" || assetType == "Template")
     {
         out.kind = "asset_reference";
-        out.targetType = "AnimationClip";
-        out.nullable = true;
-        return;
-    }
-    if (t == "AudioAssetRef" || t == "platformator::AudioAssetRef")
-    {
-        out.kind = "asset_reference";
-        out.targetType = "Audio";
-        out.nullable = true;
-        return;
-    }
-    if (t == "TextureAssetRef" || t == "platformator::TextureAssetRef")
-    {
-        out.kind = "asset_reference";
-        out.targetType = "Texture";
-        out.nullable = true;
-        return;
-    }
-    if (t == "TemplateAssetRef" || t == "platformator::TemplateAssetRef" ||
-        t == "TemplateRef" || t == "platformator::TemplateRef")
-    {
-        out.kind = "asset_reference";
-        out.targetType = "Template";
-        out.nullable = true;
-        return;
-    }
-    auto assetArg = extract_template_arg(t, "AssetReference");
-    if (!assetArg)
-        assetArg = extract_template_arg(t, "AssetRef");
-    if (assetArg)
-    {
-        out.kind = "asset_reference";
-        out.targetType = strip_namespace_qualifiers(*assetArg);
+        out.targetType = assetType == "AudioClip" ? "Audio" : assetType;
         out.nullable = true;
         return;
     }

@@ -39,7 +39,7 @@ void DoomEnemy::start() {
     }
     ensureRegistered();
     if (animator && walkAnim) {
-        animator->play(walkAnim.get());
+        animator->play(walkAnim);
     }
 }
 
@@ -122,7 +122,7 @@ void DoomEnemy::fixedUpdate(double timeDelta) {
     if (!alerted && hasLos) {
         alerted = true;
         if (audio && alertSound) {
-            audio->playAndForget(alertSound.get());
+            audio->playAndForget(alertSound);
         }
     }
 
@@ -162,11 +162,11 @@ void DoomEnemy::update(double) {
 
 void DoomEnemy::performAttack(const Eigen::Vector2f& dirToPlayer) {
     if (animator && attackAnim) {
-        animator->play(attackAnim.get());
+        animator->play(attackAnim);
         animHoldTimer = 0.28f;
     }
     if (audio && attackSound) {
-        audio->playAndForget(attackSound.get());
+        audio->playAndForget(attackSound);
     }
 
     auto* game = DoomGameManager::tryGetInstance();
@@ -198,7 +198,7 @@ void DoomEnemy::performAttack(const Eigen::Vector2f& dirToPlayer) {
         const Eigen::Vector2f shotDir(dirToPlayer.x() * c - dirToPlayer.y() * s,
                                       dirToPlayer.x() * s + dirToPlayer.y() * c);
         const Eigen::Vector2f spawnPos = origin + shotDir * 24.0f;
-        if (GameObject* projObj = platformator::instantiate(fireballTemplate, spawnPos)) {
+        if (GameObject* projObj = fireballTemplate.instantiate(spawnPos)) {
             if (auto* proj = platformator::getBehavior<DoomProjectile>(projObj)) {
                 proj->launch(shotDir);
             }
@@ -218,8 +218,8 @@ void DoomEnemy::updateAnimationState() {
     if (animator == nullptr || animHoldTimer > 0.0f) {
         return;
     }
-    if (walkAnim && animator->getCurrentClip() != walkAnim.get()) {
-        animator->play(walkAnim.get());
+    if (walkAnim && animator->getCurrentClip() != walkAnim) {
+        animator->play(walkAnim);
     }
 }
 
@@ -234,13 +234,13 @@ void DoomEnemy::takeDamage(int damage) {
         sprite->setColor(255, 85, 85, 255);
     }
     if (animator && hurtAnim) {
-        animator->play(hurtAnim.get());
+        animator->play(hurtAnim);
         animHoldTimer = 0.18f;
     }
 
     if (hp > 0) {
         if (audio && hurtSound) {
-            audio->playAndForget(hurtSound.get());
+            audio->playAndForget(hurtSound);
         }
         return;
     }
@@ -255,15 +255,15 @@ void DoomEnemy::takeDamage(int damage) {
         game->onEnemyDefeated();
     }
     if (audio && deathSound) {
-        audio->playAndForget(deathSound.get());
+        audio->playAndForget(deathSound);
     }
 
     const Eigen::Vector2f pos = getGameObject()->getPosition();
     if (deathFxTemplate) {
-        platformator::instantiate(deathFxTemplate, pos);
+        deathFxTemplate.instantiate(pos);
     }
     if (dropTemplate) {
-        platformator::instantiate(dropTemplate, pos);
+        dropTemplate.instantiate(pos);
     }
 
     getGameObject()->destroy();

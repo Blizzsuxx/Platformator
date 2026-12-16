@@ -58,11 +58,8 @@ platformator_detail::SpriteRenderView Camera::prepareRenderView(int outputWidth,
     const float scaleX = getScaleX(outputWidth);
     const float scaleY = getScaleY(outputHeight);
     platformator_detail::SpriteRenderView view{
-        cameraPosition.x(), cameraPosition.y(), scaleX, scaleY, outputWidth, outputHeight, false};
-    const bool validMapping = outputWidth > 0 && outputHeight > 0 && std::isfinite(view.cameraX) &&
-                              std::isfinite(view.cameraY) && std::isfinite(scaleX) &&
-                              scaleX > 0.0f && std::isfinite(scaleY) && scaleY > 0.0f;
-    view.cullingEligible = cullingEligible && validMapping;
+        cameraPosition.x(), cameraPosition.y(), scaleX, scaleY, outputWidth, outputHeight,
+        cullingEligible && outputWidth > 0 && outputHeight > 0};
     PLATFORMATOR_RENDER_VIEW_PREPARED();
     return view;
 }

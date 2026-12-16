@@ -3,7 +3,6 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
-#include <limits>
 
 namespace platformator_detail {
 // One frame's camera/output mapping. This type contains values only; it never
@@ -43,20 +42,11 @@ inline bool shouldPromoteSpriteAlphaBlend(SDL_Color color, SDL_BlendMode blendMo
     return color.a < 255 && blendMode == SDL_BLENDMODE_NONE;
 }
 
-inline bool isSafeSpriteRenderDestination(const SDL_FRect& destination) noexcept {
-    // The SDL software backend converts coordinates to integers and uses fixed-point
-    // vertices. Leave room for rotated corners and differences between vertices.
-    constexpr float limit = static_cast<float>(std::numeric_limits<int>::max() / 8);
-    return std::abs(destination.x) <= limit && std::abs(destination.y) <= limit &&
-           destination.w > 0.0f && destination.w <= limit && destination.h > 0.0f &&
-           destination.h <= limit;
-}
-
 inline bool submitSpriteRender(SDL_Renderer* renderer, SDL_Texture* texture,
                                const SDL_FRect* source, const SDL_FRect& destination,
                                float angleDegrees, SDL_FlipMode flip,
                                SDL_Color color = SDL_Color{255, 255, 255, 255}) {
-    if (!isSafeSpriteRenderDestination(destination) || !std::isfinite(angleDegrees)) {
+    if (destination.w <= 0.0f || destination.h <= 0.0f) {
         return false;
     }
 
@@ -91,8 +81,8 @@ inline bool submitSpriteRender(SDL_Renderer* renderer, SDL_Texture* texture,
 }
 
 inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float sine, float cosine,
-                            const SpriteRenderView& view, bool safeToSubmit) noexcept {
-    if (!view.cullingEligible || !safeToSubmit) {
+                            const SpriteRenderView& view) noexcept {
+    if (!view.cullingEligible) {
         return true;
     }
 
@@ -116,12 +106,5 @@ inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float si
     constexpr float margin = 1.0f;
     return right >= -margin && bottom >= -margin && left <= view.outputWidth + margin &&
            top <= view.outputHeight + margin;
-}
-
-inline bool isSpriteVisible(const SDL_FRect& destination, bool rotated, float sine, float cosine,
-                            const SpriteRenderView& view) noexcept {
-    const bool safeToSubmit = isSafeSpriteRenderDestination(destination) &&
-                              (!rotated || (std::isfinite(sine) && std::isfinite(cosine)));
-    return isSpriteVisible(destination, rotated, sine, cosine, view, safeToSubmit);
 }
 }  // namespace platformator_detail

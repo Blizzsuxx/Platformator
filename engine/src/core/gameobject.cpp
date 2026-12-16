@@ -116,12 +116,8 @@ GameObject* GameObject::setActive(const bool active) {
 GameObject* GameObject::setPosition(const Eigen::Vector2f& position) {
     validateMutation();
     platformator_detail::finite(position, "position");
-    if (parent != nullptr) {
-        const Eigen::Vector2f local = position - parent->getPosition();
-        platformator_detail::finite(local, "position");
-        return applyLocalPosition(local);
-    }
-    return applyLocalPosition(position);
+    return applyLocalPosition(parent != nullptr ? (position - parent->getPosition()).eval()
+                                                : position);
 }
 
 GameObject* GameObject::setLocalPosition(const Eigen::Vector2f& localPosition) {
@@ -145,9 +141,6 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
     if (this->position == localPosition) {
         return this;
     }
-    const Eigen::Vector2f nextWorld =
-        parent ? (parent->resolveWorldPosition() + localPosition).eval() : localPosition;
-    platformator_detail::finite(nextWorld, "position");
 
     queueTransform();
     position = localPosition;
@@ -335,12 +328,7 @@ void GameObject::addChild(GameObject* child) {
     if (child->parent == this) {
         return;
     }
-    const auto world = child->getPosition();
-    const auto parentWorld = getPosition();
-    const auto newLocal = (world - parentWorld).eval();
-    platformator_detail::finite(newLocal, "position");
-    const auto nextWorld = (parentWorld + newLocal).eval();
-    platformator_detail::finite(nextWorld, "position");
+    const auto newLocal = (child->getPosition() - getPosition()).eval();
     child->queueTransform();
     children.push_back(child);
     child->detachFromParent();

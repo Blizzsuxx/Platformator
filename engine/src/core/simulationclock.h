@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 
 namespace platformator_detail {
@@ -30,14 +29,7 @@ class SimulationClock {
             return 0;
         }
         accumulator += elapsed;
-        const double rawSteps = std::floor((accumulator + step * 1e-10) / step);
-        if (!std::isfinite(rawSteps) ||
-            rawSteps >= static_cast<double>(std::numeric_limits<uint64_t>::max())) {
-            accumulator = 0.0;
-            dropped = std::numeric_limits<uint64_t>::max();
-            return maximumSteps;
-        }
-        const auto whole = static_cast<uint64_t>(rawSteps);
+        const auto whole = static_cast<uint64_t>(std::floor((accumulator + step * 1e-10) / step));
         const auto count = static_cast<unsigned>(std::min<uint64_t>(whole, maximumSteps));
         accumulator = std::max(0., accumulator - whole * step);
         const uint64_t extra = whole - count;

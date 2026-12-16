@@ -29,9 +29,6 @@ Rigidbody::Rigidbody(GameObject* gameObject, BodyType bodyType, bool gravity)
       supportContactCount(0),
       mass(1.0f),
       sleepTimer(0.0) {
-    if (bodyType > KINEMATIC) {
-        throw std::invalid_argument("Unknown body type");
-    }
     refreshMassProperties();
 }
 
@@ -158,7 +155,7 @@ Rigidbody* Rigidbody::setMass(const float mass) {
     if (this->mass == mass) {
         return this;
     }
-    this->mass = mass > 0.0f ? mass : 0.0f;
+    this->mass = mass;
     wakeUp();
     refreshMassProperties();
     return this;
@@ -211,9 +208,6 @@ Rigidbody* Rigidbody::setRestitution(const float restitution) {
 }
 
 Rigidbody* Rigidbody::setBodyType(const BodyType bodyType) {
-    if (bodyType > KINEMATIC) {
-        throw std::invalid_argument("Unknown body type");
-    }
     if (this->bodyType == bodyType) {
         return this;
     }

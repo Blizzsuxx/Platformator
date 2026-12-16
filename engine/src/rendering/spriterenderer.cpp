@@ -391,19 +391,18 @@ void SpriteRenderer::renderSpritesBatched(SDL_Renderer* renderer, bool isSoftwar
         const float rotation = object->getRotation();
         const float sinRot = object->getSinRotation();
         const float cosRot = object->getCosRotation();
-        const bool safeToSubmit = platformator_detail::isSafeSpriteRenderDestination(dst) &&
-                                  std::isfinite(rotation);
+        const bool hasArea = dst.w > 0.0f && dst.h > 0.0f;
         if (checkVisibility) {
             PLATFORMATOR_RENDER_VISIBILITY_CHECK();
-            if (!platformator_detail::isSpriteVisible(dst, rotation != 0.0f, sinRot, cosRot, view,
-                                                       safeToSubmit)) {
+            if (hasArea && !platformator_detail::isSpriteVisible(dst, rotation != 0.0f, sinRot,
+                                                                 cosRot, view)) {
                 return false;
             }
         }
 
         PLATFORMATOR_RENDER_SUBMISSION(sprite);
 
-        if (!safeToSubmit) {
+        if (!hasArea) {
             return true;
         }
 

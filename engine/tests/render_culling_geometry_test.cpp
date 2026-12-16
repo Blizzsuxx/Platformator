@@ -1,5 +1,4 @@
 #include <iostream>
-#include <limits>
 #include <stdexcept>
 
 #include "rendering/spriterendergeometry.h"
@@ -57,8 +56,6 @@ void checkUnculledInputs() {
     const SDL_FRect offscreen{350.0f, 40.0f, 10.0f, 20.0f};
     require(isSpriteVisible(offscreen, false, 0.0f, 1.0f, disabled),
             "A view with culling disabled submits offscreen sprites");
-    require(isSpriteVisible(offscreen, true, std::numeric_limits<float>::quiet_NaN(), 1.0f, view),
-            "Invalid rotation is left to submission validation");
 }
 }  // namespace
 

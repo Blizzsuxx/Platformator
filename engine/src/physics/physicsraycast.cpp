@@ -27,14 +27,13 @@ Eigen::Vector2d validateAndNormalizeRay(const Eigen::Vector2f& origin,
         throw std::invalid_argument(
             "Raycast origin, direction, and non-negative maxDistance must be finite");
     }
-    const float maxAbs = direction.cwiseAbs().maxCoeff();
-    if (maxAbs == 0.0f || (maxAbs <= 1e-6f && direction.squaredNorm() <= 1e-12f)) {
+    const Eigen::Vector2d dir(static_cast<double>(direction.x()),
+                              static_cast<double>(direction.y()));
+    const double len = dir.norm();
+    if (len <= 1e-6) {
         throw std::invalid_argument("Raycast direction must be non-zero");
     }
-    const double scale = static_cast<double>(maxAbs);
-    const Eigen::Vector2d scaled(static_cast<double>(direction.x()) / scale,
-                                 static_cast<double>(direction.y()) / scale);
-    return scaled / std::hypot(scaled.x(), scaled.y());
+    return dir / len;
 }
 
 bool clipRayToSlab(double origin, double dir, double minBound, double maxBound, double& tMin,
@@ -85,10 +84,6 @@ bool intersectCircleRay(const CircleCollider* circle, const Eigen::Vector2f& cen
                         const Eigen::Vector2f& origin, const Eigen::Vector2d& dir, double maxDist,
                         double maxTol, double pruneLimit, platformator::RaycastHit& hit) noexcept {
     const float radius = circle->getPublishedRadius();
-    // Positive dimensions and scales can still underflow when multiplied.
-    if (radius == 0.0f) {
-        return false;
-    }
 
     const double dirX = dir.x();
     const double dirY = dir.y();
@@ -144,9 +139,6 @@ bool intersectBoxRay(const BoxCollider* box, const Eigen::Vector2f& center,
                      double maxTol, double pruneLimit, platformator::RaycastHit& hit) noexcept {
     const float halfW = box->getPublishedHalfWidth();
     const float halfH = box->getPublishedHalfHeight();
-    if (halfW == 0.0f || halfH == 0.0f) {
-        return false;
-    }
 
     const Eigen::Vector2f& xAxis = box->getPublishedXAxis();
     const double cosR = static_cast<double>(xAxis.x());

@@ -111,11 +111,7 @@ void Animator::update(double timeDelta) {
         return;
     }
 
-    const double elapsed = accumulatedTime + timeDelta * static_cast<double>(playbackSpeed);
-    if (!std::isfinite(elapsed)) {
-        throw std::overflow_error("Animation elapsed time must be finite");
-    }
-    accumulatedTime = elapsed;
+    accumulatedTime += timeDelta * static_cast<double>(playbackSpeed);
 
     // Keep representable backlog for the next update while bounding callbacks in a single update.
     constexpr size_t maxFrameTransitions = 1024;
@@ -166,8 +162,7 @@ double Animator::getCurrentFrameDuration() const {
     }
 
     const AnimationFrame& frame = clip->getFrames()[currentFrameIndex];
-    return is_valid_animation_frame_duration(frame.duration) ? static_cast<double>(frame.duration)
-                                                             : 0.0;
+    return frame.duration > 0.0f ? static_cast<double>(frame.duration) : 0.0;
 }
 
 void Animator::advanceFrame() {

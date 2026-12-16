@@ -220,7 +220,7 @@ void Grid::queuePairIfNeeded(ColliderPair* pair, const Collider* changed) {
         return pair->getObjectA()->overlapsTightBounds(*pair->getObjectB());
     };
     if (prepareNarrowPhasePair(pair, changed, false, overlaps)) {
-        membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, true);
+        indexedAdd(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex);
     }
 }
 
@@ -281,7 +281,7 @@ void Grid::registerCandidatePair(ColliderPair* pair) {
 }
 
 void Grid::unregisterCandidatePair(ColliderPair* pair) {
-    membership(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex, false);
+    indexedRemove(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex);
     for (Collider* endpoint : {pair->getObjectA(), pair->getObjectB()}) {
         auto& adjacency = endpoint->adjacentPairs;
         if (pair->getAdjacencyIndex(endpoint) < adjacency.size()) {
@@ -675,13 +675,13 @@ void Grid::clearAll() {
 }
 
 void Grid::queueAddCollider(Collider* collider) {
-    membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true);
+    indexedAdd(pendingColliderOperations, collider, &Collider::gridQueueIndex);
     collider->dirty |= Collider::Geometry;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
 
 void Grid::queueRemoveCollider(Collider* collider) {
-    membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, false);
+    indexedRemove(pendingColliderOperations, collider, &Collider::gridQueueIndex);
     if (collider->getIsRegisteredInGrid()) {
         collider->dirty &= Collider::Filter;
         pendingRetiredColliders.push_back(collider);
@@ -692,7 +692,7 @@ void Grid::queueRemoveCollider(Collider* collider) {
 }
 
 void Grid::queueSyncCollider(Collider* collider) {
-    if (membership(pendingColliderOperations, collider, &Collider::gridQueueIndex, true)) {
+    if (indexedAdd(pendingColliderOperations, collider, &Collider::gridQueueIndex)) {
         PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, 1);
     }
 }

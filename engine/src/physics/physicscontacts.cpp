@@ -88,14 +88,14 @@ void PhysicsManager::updateSolverMembership(ColliderPair* pair, Collision::Colli
         response == Collision::DYNAMIC && (rbA->isAwakeDynamic() || rbB->isAwakeDynamic() ||
                                            rbA->isMovingKinematic() || rbB->isMovingKinematic());
     if (solveDynamic) {
-        membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, false);
+        indexedRemove(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex);
         ensureDynamicContact(pair, rbA, rbB);
         return;
     }
 
     removeContactFromIsland(pair);
     const bool kinematic = response == Collision::KINEMATIC;
-    membership(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, kinematic);
+    indexedSet(kinematicSolverPairs, pair, &ColliderPair::kinematicSolverIndex, kinematic);
     pair->cachedRbA = kinematic ? rbA : nullptr;
     pair->cachedRbB = kinematic ? rbB : nullptr;
 }
@@ -195,7 +195,7 @@ void PhysicsManager::removeContactFromGraph(ColliderPair* pair) {
     assert(color != ColliderPair::UNCOLORED && graph.contactCount > 0);
     --graph.contactCount;
     const uint8_t coloredMask = pair->solverColoredMask;
-    membership(graph.buckets[color], pair, &ColliderPair::solverColorSlot, false);
+    indexedRemove(graph.buckets[color], pair, &ColliderPair::solverColorSlot);
     pair->clearColorState();
     if (color < ConstraintGraph::MAX_PARALLEL_COLORS) {
         const uint16_t clearMask = static_cast<uint16_t>(~(1u << color));

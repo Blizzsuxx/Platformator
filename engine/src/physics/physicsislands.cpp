@@ -104,7 +104,7 @@ void PhysicsManager::detachBodyFromIsland(Rigidbody* body) {
     }
     const int32_t islandId = body->islandId;
     ContactIsland& island = scratch->islands[static_cast<size_t>(islandId)];
-    membership(island.bodies, body, &Rigidbody::islandBodyIndex, false);
+    indexedRemove(island.bodies, body, &Rigidbody::islandBodyIndex);
     body->islandId = ColliderPair::INVALID_ISLAND_ID;
 
     if (island.bodies.empty() || island.contacts.empty()) {
@@ -164,7 +164,7 @@ void PhysicsManager::removeContactFromIsland(ColliderPair* pair) {
     // Use the original endpoints because a body may already have changed type.
     const bool connectedBodies = pair->solverColoredMask == 3u;
     removeContactFromGraph(pair);
-    membership(island.contacts, pair, &ColliderPair::islandContactIndex, false);
+    indexedRemove(island.contacts, pair, &ColliderPair::islandContactIndex);
     pair->clearIslandState();
 
     if (island.contacts.empty()) {

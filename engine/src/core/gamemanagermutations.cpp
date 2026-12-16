@@ -15,7 +15,7 @@
 // ============================================================================
 
 void GameManager::queueTransform(GameObject* object) {
-    membership(dirtyTransforms, object, &GameObject::transformQueueIndex, true);
+    indexedAdd(dirtyTransforms, object, &GameObject::transformQueueIndex);
 }
 
 void GameManager::synchronizeNode(GameObject* node) {

@@ -166,7 +166,8 @@ void GameObject::updateCollider() {
 }
 
 void GameObject::updateColliderForRotation() {
-    if (auto* collider = getComponent<Collider>(); collider && collider->rotationAffectsGeometry()) {
+    if (auto* collider = getComponent<Collider>();
+        collider && collider->rotationAffectsGeometry()) {
         collider->scheduleSync();
     }
 }
@@ -371,7 +372,7 @@ void GameObject::detachFromParent() {
         return;
     }
     const auto world = getPosition().eval();
-    membership(parent->children, this, &GameObject::parentIndex, false);
+    indexedRemove(parent->children, this, &GameObject::parentIndex);
     parent = nullptr;
     position = world;
 }

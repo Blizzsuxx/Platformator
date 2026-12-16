@@ -3,7 +3,7 @@
 #include "physics/physicsmanager.h"
 
 void PhysicsManager::queueBodyParticipationChange(Rigidbody* body) {
-    if (membership(pendingBodyChanges, body, &Rigidbody::participationQueueIndex, true)) {
+    if (indexedAdd(pendingBodyChanges, body, &Rigidbody::participationQueueIndex)) {
         PLATFORMATOR_WORK_ADD(bodyParticipationEnqueues, 1);
     }
 }
@@ -32,11 +32,11 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
     const bool activeListChanged = body->activeBodyList != desiredList;
     if (activeListChanged) {
         if (auto* oldList = activeListFor(body->activeBodyList)) {
-            membership(*oldList, body, &Rigidbody::activeBodyIndex, false);
+            indexedRemove(*oldList, body, &Rigidbody::activeBodyIndex);
         }
         body->activeBodyList = desiredList;
         if (auto* newList = activeListFor(desiredList)) {
-            membership(*newList, body, &Rigidbody::activeBodyIndex, true);
+            indexedAdd(*newList, body, &Rigidbody::activeBodyIndex);
         }
     }
     if (activeListChanged || !dynamic) {

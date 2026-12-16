@@ -292,7 +292,7 @@ void SpriteRenderer::add(Sprite* spriteComponent) {
         return;
     }
 
-    membership(spriteComponents, spriteComponent, &Sprite::windowIndex, true);
+    indexedAdd(spriteComponents, spriteComponent, &Sprite::windowIndex);
     if (renderingEnabled) {
         auto& order = spriteDrawOrder;
         const auto capacity = spriteComponents.capacity();
@@ -340,7 +340,7 @@ void SpriteRenderer::remove(Sprite* spriteComponent) {
         order.sequenceBySlot.pop_back();
     }
 
-    membership(spriteComponents, spriteComponent, &Sprite::windowIndex, false);
+    indexedRemove(spriteComponents, spriteComponent, &Sprite::windowIndex);
     invalidateVisibility();
     publishCapacityObservation();
 }

@@ -127,8 +127,8 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject::Owned> subtree
 
 void GameManager::retireGameObjectNode(GameObject* node) {
     node->detachFromParent();
-    membership(gameObjects, node, &GameObject::gameManagerIndex, false);
-    membership(dirtyTransforms, node, &GameObject::transformQueueIndex, false);
+    indexedRemove(gameObjects, node, &GameObject::gameManagerIndex);
+    indexedRemove(dirtyTransforms, node, &GameObject::transformQueueIndex);
     idToObjectMap.erase(node->getId());
     registry.retire(*node);
     for (Component* component : node->components) {
@@ -411,7 +411,7 @@ void GameManager::applyRegistration(Component* component, bool registered) {
             }
             break;
         case ComponentType::ANIMATOR:
-            membership(animatorComponents, static_cast<Animator*>(component),
+            indexedSet(animatorComponents, static_cast<Animator*>(component),
                        &Animator::gameManagerIndex, registered);
             break;
         case ComponentType::SCRIPT: {
@@ -458,11 +458,11 @@ void GameManager::applyRegistration(Component* component, bool registered) {
 }
 
 void GameManager::setScriptUpdateLists(ScriptComponent* script, uint8_t mask) {
-    membership(fixedUpdateScripts, script, &ScriptComponent::fixedUpdateListIndex,
+    indexedSet(fixedUpdateScripts, script, &ScriptComponent::fixedUpdateListIndex,
                (mask & BEHAVIOR_UPDATE_FIXED) != 0);
-    membership(updateScripts, script, &ScriptComponent::updateListIndex,
+    indexedSet(updateScripts, script, &ScriptComponent::updateListIndex,
                (mask & BEHAVIOR_UPDATE_FRAME) != 0);
-    membership(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex,
+    indexedSet(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex,
                (mask & BEHAVIOR_UPDATE_LATE) != 0);
 }
 

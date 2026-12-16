@@ -196,7 +196,7 @@ void PhysicsManager::addRigidBodyComponent(Rigidbody* rigidBodyComponent) {
 void PhysicsManager::addColliderComponent(Collider* colliderComponent) {
     assert(colliderComponent != nullptr && !colliderComponent->getIsRegisteredInPhysicsManager());
     grid.queueAddCollider(colliderComponent);
-    membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, true);
+    indexedAdd(colliderComponents, colliderComponent, &Collider::physicsManagerIndex);
     if (colliderComponent->getIsRegisteredInGrid()) {
         colliderComponent->invalidateResponse();
     }
@@ -217,14 +217,14 @@ void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
         }
     }
     rigidBodyComponent->supportContactCount = 0;
-    membership(pendingBodyChanges, rigidBodyComponent, &Rigidbody::participationQueueIndex, false);
+    indexedRemove(pendingBodyChanges, rigidBodyComponent, &Rigidbody::participationQueueIndex);
     reconcileBodyParticipation(rigidBodyComponent);
 }
 
 void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {
     assert(colliderComponent != nullptr && colliderComponent->getIsRegisteredInPhysicsManager());
     grid.queueRemoveCollider(colliderComponent);
-    membership(colliderComponents, colliderComponent, &Collider::physicsManagerIndex, false);
+    indexedRemove(colliderComponents, colliderComponent, &Collider::physicsManagerIndex);
 }
 
 bool PhysicsManager::hasPendingCommitWork(GridFlush mode) const noexcept {

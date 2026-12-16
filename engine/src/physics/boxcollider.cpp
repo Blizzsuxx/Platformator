@@ -54,7 +54,7 @@ void BoxCollider::setWidth(const float width) {
         return;
     }
     this->width = width;
-    notifyShapeChanged();
+    notifyShapeChanged(true);
 }
 
 void BoxCollider::setHeight(const float height) {
@@ -63,7 +63,7 @@ void BoxCollider::setHeight(const float height) {
         return;
     }
     this->height = height;
-    notifyShapeChanged();
+    notifyShapeChanged(true);
 }
 
 BoxCollider::RotatedFrame BoxCollider::computeRotatedFrame(

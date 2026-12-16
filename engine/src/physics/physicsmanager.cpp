@@ -116,8 +116,6 @@ void PhysicsManager::finishMovedBody(Rigidbody* body, uint8_t flags, Collider* f
         return;
     }
     if (translated) {
-        // Mark hierarchies after workers join so moving ancestors and descendants stay disjoint.
-        object->noteLargeLocalPosition();
         object->markWorldPositionDirty();
         manager.queueTransform(object);
     } else if (rotated) {

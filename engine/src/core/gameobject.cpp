@@ -1,7 +1,6 @@
 #include "platformator/gameobject.h"
 
 #include <cmath>
-#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -142,33 +141,6 @@ void GameObject::markWorldPositionDirty() noexcept {
     }
 }
 
-void GameObject::noteLargeLocalPosition() noexcept {
-    // Under round-to-nearest, an offset below half an ULP at float max cannot overflow
-    // when added to a finite parent position. Keep the ancestor flags set after removals
-    // so removals need no rescans.
-    constexpr float largeOffset =
-        std::numeric_limits<float>::max() * (std::numeric_limits<float>::epsilon() / 4.0f);
-    if (parent == nullptr ||
-        (!hasLargeDescendantPosition && position.cwiseAbs().maxCoeff() < largeOffset)) {
-        return;
-    }
-    for (auto* ancestor = parent; ancestor && !ancestor->hasLargeDescendantPosition;
-         ancestor = ancestor->parent) {
-        ancestor->hasLargeDescendantPosition = true;
-    }
-}
-
-void GameObject::validateDescendantWorldPositions(const Eigen::Vector2f& nextWorld) const {
-    if (!hasLargeDescendantPosition) {
-        return;
-    }
-    for (const auto* child : children) {
-        const Eigen::Vector2f nextChild = nextWorld + child->position;
-        platformator_detail::finite(nextChild, "position");
-        child->validateDescendantWorldPositions(nextChild);
-    }
-}
-
 GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition) {
     if (this->position == localPosition) {
         return this;
@@ -176,11 +148,9 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
     const Eigen::Vector2f nextWorld =
         parent ? (parent->resolveWorldPosition() + localPosition).eval() : localPosition;
     platformator_detail::finite(nextWorld, "position");
-    validateDescendantWorldPositions(nextWorld);
 
     queueTransform();
     position = localPosition;
-    noteLargeLocalPosition();
     markWorldPositionDirty();
     if (auto* body = getComponent<Rigidbody>()) {
         body->wakeUp();
@@ -371,14 +341,12 @@ void GameObject::addChild(GameObject* child) {
     platformator_detail::finite(newLocal, "position");
     const auto nextWorld = (parentWorld + newLocal).eval();
     platformator_detail::finite(nextWorld, "position");
-    child->validateDescendantWorldPositions(nextWorld);
     child->queueTransform();
     children.push_back(child);
     child->detachFromParent();
     child->parentIndex = children.size() - 1;
     child->parent = this;
     child->position = newLocal;
-    child->noteLargeLocalPosition();
     child->markWorldPositionDirty();
 }
 

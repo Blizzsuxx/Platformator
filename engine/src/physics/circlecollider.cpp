@@ -31,7 +31,7 @@ void CircleCollider::setRadius(const float radius) {
         return;
     }
     this->radius = radius;
-    notifyShapeChanged();
+    notifyShapeChanged(true);
 }
 
 GridCellRange CircleCollider::updateColliderGeometry(const Eigen::Vector2f& position,

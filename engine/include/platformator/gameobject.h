@@ -185,13 +185,10 @@ class GameObject : public BaseObject {
     size_t gameManagerIndex;
     bool active;
     mutable bool worldDirty = false;
-    bool hasLargeDescendantPosition = false;
 
     void validateMutation() const;
     const Eigen::Vector2f& resolveWorldPosition() const noexcept;
     void markWorldPositionDirty() noexcept;
-    void noteLargeLocalPosition() noexcept;
-    void validateDescendantWorldPositions(const Eigen::Vector2f& nextWorld) const;
     GameObject* applyLocalPosition(const Eigen::Vector2f& localPosition);
     void detachFromParent();
     void updateCollider();

@@ -436,9 +436,6 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message& me
     }
 
     if (!hasCursor) {
-        if (nextInspectionRevision_ == 0) {
-            return respond("unavailable", {{"message", "inspection revision space is exhausted"}});
-        }
         std::vector<HierarchySnapshotEntry> newSnapshot;
         std::string snapshotError;
         if (!build_hierarchy_snapshot(runtime, newSnapshot, snapshotError)) {
@@ -446,11 +443,7 @@ bool EditorSessionService::handle_list_objects(const editor_session::Message& me
             return respond("limit_exceeded", {{"message", std::move(snapshotError)}});
         }
         hierarchySnapshot_ = std::move(newSnapshot);
-        hierarchySnapshotRevision_ = nextInspectionRevision_;
-        nextInspectionRevision_ =
-            nextInspectionRevision_ == std::numeric_limits<std::uint64_t>::max()
-                ? 0
-                : nextInspectionRevision_ + 1;
+        hierarchySnapshotRevision_ = nextInspectionRevision_++;
         nextHierarchyCursor_ = 0;
         snapshotRevision = hierarchySnapshotRevision_;
         cursor = 0;

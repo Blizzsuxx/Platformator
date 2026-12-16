@@ -186,8 +186,7 @@ void PhysicsManager::narrowPhase(CollisionPhase phase) {
     };
     // Collect geometry changes before any transition wakes a body, at every worker count.
     if (runParallel) {
-        platformator_detail::parallelForIndexIsolated(size_t(0), chunkCount,
-                                                      collectTransitions);
+        tbb::parallel_for(size_t(0), chunkCount, collectTransitions);
     } else {
         collectTransitions(0);
     }

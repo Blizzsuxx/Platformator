@@ -114,7 +114,7 @@ bool AudioManager::playTrackWithLoops(MIX_Track* track, int loopCount) noexcept 
 }
 
 bool AudioManager::playAndForget(AudioWrapper* audioWrapper, float gain, int loopCount) {
-    if (audioWrapper == nullptr || mixer == nullptr || !std::isfinite(gain)) {
+    if (audioWrapper == nullptr || mixer == nullptr) {
         return false;
     }
 

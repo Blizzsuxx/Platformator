@@ -1,7 +1,5 @@
 #include "platformator/texturewrapper.h"
 
-#include <cmath>
-
 #include "assets/assetstore.h"
 #include "core/runtimeaccess.h"
 
@@ -10,8 +8,7 @@ TextureWrapper::TextureWrapper(SDL_Texture* texture, const std::string& filePath
     if (texture != nullptr) {
         float w = 0.0f;
         float h = 0.0f;
-        if (SDL_GetTextureSize(texture, &w, &h) && std::isfinite(w) && std::isfinite(h) &&
-            w > 0.0f && h > 0.0f) {
+        if (SDL_GetTextureSize(texture, &w, &h) && w > 0.0f && h > 0.0f) {
             width = w;
             height = h;
         }

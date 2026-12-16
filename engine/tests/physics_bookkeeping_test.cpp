@@ -9,9 +9,7 @@
 #include "runtime_work_probe.h"
 #endif
 #include <oneapi/tbb/global_control.h>
-#include <oneapi/tbb/task.h>
 #include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
 #include <platformator/boxcollider.h>
 #include <platformator/circlecollider.h>
 #include <platformator/rigidbody.h>
@@ -430,143 +428,9 @@ Rigidbody* addSolverBox(platformator::Runtime& runtime, float x, float y, float 
         ->getComponent<Rigidbody>();
 }
 
-SolverResult solveWithCancelledCaller(size_t workers, bool cancel) {
-    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
-    platformator::Runtime runtime(physicsOnly());
-    constexpr int count = 128;
-    for (float y : {-9.5f, 9.5f}) {
-        addSolverBox(runtime, count * 10.f, y, count * 20.f + 20, STATIC);
-    }
-    std::vector<Rigidbody*> bodies;
-    for (int i = 0; i < count; ++i) {
-        bodies.push_back(addSolverBox(runtime, i * 20.f, 0, 10, DYNAMIC)->setVelocity({0, 15}));
-    }
-
-    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
-    require(physics.getActiveContactCount() == count * 2,
-            "Cancellation fixture starts with 256 cached contacts");
-    require(physics.getGrid().getPendingNarrowPhasePairs().empty(),
-            "Narrow phase needs no worker batch");
-
-    tbb::task_group caller;
-    const auto status = caller.run_and_wait([&] {
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            if (cancel) {
-                caller.cancel();
-            }
-        });
-    });
-    require(status == (cancel ? tbb::canceled : tbb::complete),
-            "The outer task reports its own cancellation");
-    require(bodies.front()->getVelocity().y() < 0, "The simulation still applies contact impulses");
-    return captureSolverResult(physics, bodies);
-}
-
-constexpr size_t cancellationTriggerPairs = 80;
-
-void addCancellationTriggerPairs(platformator::Runtime& runtime,
-                                 size_t count = cancellationTriggerPairs) {
-    for (size_t i = 0; i < count; ++i) {
-        const float x = float(i * 40);
-        runtime.createGameObject()->setPosition({x, 0})->addComponent<CircleCollider>(2.f);
-        runtime.createGameObject()
-            ->setPosition({x + 2, 0})
-            ->addComponent<CircleCollider>(2.f)
-            ->getComponent<CircleCollider>()
-            ->setIsTrigger(true);
-    }
-}
-
-void simulateWithCancelledCaller(platformator::Runtime& runtime,
-                                 const std::function<void()>& setup = {}) {
-    tbb::task_group caller;
-    const auto status = caller.run_and_wait([&] {
-        auto* callerContext = tbb::task::current_context();
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            require(tbb::task::current_context() == callerContext,
-                    "User hook keeps its caller's context");
-            if (setup) {
-                setup();
-            }
-            caller.cancel();
-        });
-    });
-    require(status == tbb::canceled, "The parent still reports cancellation");
-}
-
-void cancellationPreservesMotionAndPendingContacts(size_t workers) {
-    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
-    platformator::Runtime runtime(physicsOnly());
-    std::vector<Rigidbody*> bodies;
-    for (int i = 0; i < 300; ++i) {
-        bodies.push_back(runtime.createGameObject()
-                             ->addComponent<Rigidbody>(DYNAMIC, true)
-                             ->getComponent<Rigidbody>());
-    }
-    addCancellationTriggerPairs(runtime);
-
-    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    const auto& grid = physics.getGrid();
-    const auto queued = grid.getPendingNarrowPhasePairs();
-    require(queued.size() == cancellationTriggerPairs,
-            "Trigger contacts are queued before the cancelled step");
-    simulateWithCancelledCaller(runtime);
-
-    require(std::ranges::all_of(bodies,
-                                [](const auto* body) {
-                                    return body->getVelocity().y() > 0 &&
-                                           body->getGameObject()->getPosition().y() > 0;
-                                }),
-            "The physics phase integrates forces and movement for all bodies");
-    require(physics.getActiveContactCount() == cancellationTriggerPairs,
-            "Narrow phase processes all pending pairs");
-    require(grid.getPendingNarrowPhasePairs().empty() &&
-                std::ranges::none_of(
-                    queued, [](const auto* pair) { return pair->getIsQueuedForNarrowPhase(); }),
-            "The consumed queue and its per-pair markers agree");
-    runtime.simulateFrame(dt);
-    require(physics.getActiveContactCount() == cancellationTriggerPairs,
-            "The next step keeps all trigger contacts");
-}
-
-void cancellationPreservesDeferredGridFlush(size_t workers) {
-    constexpr size_t deferredPairCount =
-        600;  // Two collider operations per pair exceed the parallel queue threshold.
-    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
-    platformator::Runtime runtime(physicsOnly());
-
-    struct AddPairsOnUpdate : test_support::Behavior {
-        void update(double) override {
-            if (added) {
-                return;
-            }
-            added = true;
-            addCancellationTriggerPairs(getRuntime(), deferredPairCount);
-        }
-
-        bool added = false;
-    };
-
-    runtime.createGameObject()
-        ->addComponent<ScriptComponent>()
-        ->getComponent<ScriptComponent>()
-        ->addBehavior(new AddPairsOnUpdate);
-    simulateWithCancelledCaller(runtime);
-    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    require(physics.getGrid().hasPendingOperations() &&
-                physics.getGrid().getPendingNarrowPhasePairs().empty(),
-            "Retirement-only cleanup leaves newly added pairs queued until the next step");
-    simulateWithCancelledCaller(runtime);
-    require(physics.getActiveContactCount() == deferredPairCount,
-            "All deferred trigger pairs flush and reach narrow phase on the following step even "
-            "under cancellation");
-}
-
 enum class ColumnPlatform { None, Distant, Touching };
 
 std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = false,
-                                                bool solverOnly = false,
                                                 ColumnPlatform platform = ColumnPlatform::None) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
@@ -602,17 +466,7 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
 #endif
     std::vector<SolverResult> results;
     for (int step = 0; step < 2; ++step) {
-        if (solverOnly) {
-            // Cancel only around the solver to exercise the global solver context in isolation.
-            tbb::task_group caller;
-            require(caller.run_and_wait([&] {
-                caller.cancel();
-                physics.solveDynamics(dt);
-            }) == tbb::canceled,
-                    "The enclosing task was cancelled");
-        } else {
-            runtime.simulateFrame(dt);
-        }
+        runtime.simulateFrame(dt);
         results.push_back(captureSolverResult(physics, bodies));
     }
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -853,20 +707,6 @@ void gridSizingIsFixedPerScene() {
 #endif
     runtime.clearScene();
     require(physics->getGridCellSize() == GRID_CELL_SIZE, "Clearing resets the default size");
-}
-
-void gridSizingFallsBackForDistantColliders() {
-    platformator::Runtime runtime(physicsOnly());
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-        for (int i = 0; i < 32; ++i) {
-            runtime.createGameObject()
-                ->setPosition({i == 31 ? 1.0e11f : i * 100.f, 0.f})
-                ->addComponent<BoxCollider>(1.f, 1.f);
-        }
-    });
-    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGridCellSize() == GRID_CELL_SIZE,
-            "Small cells that overflow a distant cell index must fall back to the default");
 }
 
 std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
@@ -1280,9 +1120,9 @@ int main() {
     headlessEnvironment();
     try {
         bodyTypeMassProperties();
-        const auto material = platformator_detail::mixContactMaterial(1e20f, 4e20f, 0.25f, 0.5f);
-        require(std::abs(material.friction / 2e20f - 1.f) < 1e-6f && material.restitution == 0.5f,
-                "Friction mixing must retain a finite geometric mean when the product overflows");
+        const auto material = platformator_detail::mixContactMaterial(0.25f, 1.0f, 0.25f, 0.5f);
+        require(std::abs(material.friction - 0.5f) < 1e-6f && material.restitution == 0.5f,
+                "Friction mixing must compute geometric mean and max restitution");
         for (size_t workers : {size_t(1), size_t(6)}) {
             baselineControls(workers);
             queueLifecycle(workers);
@@ -1291,29 +1131,22 @@ int main() {
             bodyParticipation(workers);
             sameValuesAndWakeThresholds(workers);
             sleepTransitionsAndGroups(workers);
-            cancellationPreservesMotionAndPendingContacts(workers);
-            cancellationPreservesDeferredGridFlush(workers);
             checkDetachedIslandBodyIntegration(workers, false);
             checkDetachedIslandBodyIntegration(workers, true);
         }
         const auto serial = solveAgainstSharedKinematicFloor(1);
         require(serial == solveAgainstSharedKinematicFloor(6),
                 "Solving independent contacts in parallel preserves velocities exactly");
-        require(solveWithCancelledCaller(1, false) == solveWithCancelledCaller(6, true),
-                "Caller cancellation preserves solver velocities and cached impulses");
         const auto connectedSerial = solveConnectedColumns(1);
         require(connectedSerial == solveConnectedColumns(6) &&
                     connectedSerial == solveConnectedColumns(6, true),
                 "Dense and sparse ordered batches preserve serial velocities and cached impulses");
-        require(solveConnectedColumns(1, false, true) == solveConnectedColumns(6, false, true),
-                "The ordered solver is isolated from cancellation without the runtime's own task "
-                "context");
         require(
-            connectedSerial == solveConnectedColumns(1, false, false, ColumnPlatform::Distant) &&
-                connectedSerial == solveConnectedColumns(6, false, false, ColumnPlatform::Distant),
+            connectedSerial == solveConnectedColumns(1, false, ColumnPlatform::Distant) &&
+                connectedSerial == solveConnectedColumns(6, false, ColumnPlatform::Distant),
             "A distant moving platform must leave the pile trajectory unchanged");
-        require(solveConnectedColumns(1, false, false, ColumnPlatform::Touching) ==
-                    solveConnectedColumns(6, false, false, ColumnPlatform::Touching),
+        require(solveConnectedColumns(1, false, ColumnPlatform::Touching) ==
+                    solveConnectedColumns(6, false, ColumnPlatform::Touching),
                 "Solving with a moving platform must remain deterministic");
         require(solveUnbalancedIslands(1) == solveUnbalancedIslands(6),
                 "Dense and sparse body registration preserve serial outputs across registered slot "
@@ -1326,7 +1159,6 @@ int main() {
         checkStationaryKinematicContact();
         gridSizingSampleBound();
         gridSizingIsFixedPerScene();
-        gridSizingFallsBackForDistantColliders();
         checkColorReuseAcrossIslandChanges();
         require(staticFloorBecomesDynamic(1) == staticFloorBecomesDynamic(6),
                 "Converting a shared static floor to dynamic must preserve deterministic colored "

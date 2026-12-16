@@ -925,26 +925,6 @@ void testSimultaneousGridCornerCrossings() {
                      {-200.0f, -200.0f}, "x+y=-400 (-1,+1) clipped at corner");
 }
 
-void testRaycastNearGridIndexLimits() {
-    for (const float gridLimit : {static_cast<float>(std::numeric_limits<int>::min()),
-                                  static_cast<float>(std::numeric_limits<int>::max())}) {
-        platformator::Runtime runtime(physicsOnly());
-        const float edge = std::nextafter(gridLimit * GRID_CELL_SIZE, 0.0f);
-        auto* object = runtime.createGameObject()
-                           ->setPosition({edge, 100.0f})
-                           ->addComponent<BoxCollider>(10.0f, 10.0f);
-        auto* collider = object->getComponent<BoxCollider>();
-        const Eigen::Vector2f origin{edge, 80.0f};
-        const Eigen::Vector2f direction{0.0f, 1.0f};
-        auto closest = runtime.raycast(origin, direction, 40.0f);
-        auto all = runtime.raycastAll(origin, direction, 40.0f);
-        require(closest && closest->collider == collider && nearFloat(closest->distance, 15.0f) &&
-                    all.size() == 1 && all.front().collider == collider,
-                "Ray traversal must hit a collider even when boundary padding exceeds the grid "
-                "index range");
-    }
-}
-
 void testObliqueTangentCircles() {
     platformator::Runtime runtime(physicsOnly());
 
@@ -1168,7 +1148,6 @@ int main() {
         testEqualFloatDistanceRoundingTieOrderIndependence();
         testFixedUpdateBehaviorRaycasts();
         testSimultaneousGridCornerCrossings();
-        testRaycastNearGridIndexLimits();
         testObliqueTangentCircles();
         testPrunedLimitDoesNotClampFartherCollider();
         testRaycastAfterGridPreparationFailure(1);

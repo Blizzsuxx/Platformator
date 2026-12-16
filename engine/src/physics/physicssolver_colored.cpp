@@ -100,10 +100,9 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
         return;
     }
 
-    tbb::task_group_context context(tbb::task_group_context::isolated);
     // Preparation and writeback only modify the individual constraints, so colors can overlap.
     const auto forEachBatch = [&](auto&& fn) {
-        parallelOrSerialRange(0, count, 2, 1, allowParallel, context,
+        parallelOrSerialRange(0, count, 2, 1, allowParallel,
                               [&](size_t first, size_t last) {
                                   for (size_t i = first; i < last; ++i) {
                                       fn(batches[colors[i]], colors[i]);
@@ -135,13 +134,13 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             }
             if (!batch.wide.empty()) {
                 const size_t n = batch.wide.size();
-                parallelOrSerialRange(0, n, 32, std::max<size_t>(8, n / 16), allowParallel, context,
+                parallelOrSerialRange(0, n, 32, std::max<size_t>(8, n / 16), allowParallel,
                                       [&](size_t first, size_t last) { wide(batch, first, last); });
             }
             if (!batch.scalar.empty()) {
                 parallelOrSerialRange(0, batch.scalar.size(), 128, 32,
                                       allowParallel && color != ConstraintGraph::OVERFLOW_COLOR,
-                                      context, [&](size_t first, size_t last) {
+                                      [&](size_t first, size_t last) {
                                           for (size_t j = first; j < last; ++j) {
                                               auto& sc = batch.scalar[j];
                                               scalar(sc, states[sc.bodyIndexA],
@@ -154,7 +153,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     platformator_detail::runSoftSteps(
         params, restitution,
         [&] {
-            parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel, context,
+            parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel,
                                   [&](size_t first, size_t last) {
                                       integrateSolverVelocities(states, buf.forces.data(), first,
                                                                 last, params.h);
@@ -178,7 +177,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                  });
         },
         [&] {
-            parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel, context,
+            parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel,
                                   [&](size_t first, size_t last) {
                                       integrateSolverPositions(states, first, last, params.h);
                                   });

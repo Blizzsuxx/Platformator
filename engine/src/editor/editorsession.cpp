@@ -643,9 +643,8 @@ bool EditorSessionService::readback_frame_to_slot(std::uint64_t runtimeSerial,
         fail("session renderer output is not exactly 640x360", runtimeSerial);
         return false;
     }
-    if (mappingAddress_ == nullptr || mappingBytes_ != EmbeddedFrameMappingBytes ||
-        nextFrameSequence_ == 0) {
-        fail("session frame mapping or sequence is unavailable", runtimeSerial);
+    if (mappingAddress_ == nullptr || mappingBytes_ != EmbeddedFrameMappingBytes) {
+        fail("session frame mapping is unavailable", runtimeSerial);
         return false;
     }
 
@@ -704,8 +703,7 @@ void EditorSessionService::publish_frame_ready(std::uint64_t runtimeSerial, std:
     }
 
     frameSlotSequences_[slotIndex] = frameSequence;
-    nextFrameSequence_ =
-        frameSequence == std::numeric_limits<std::uint64_t>::max() ? 0 : frameSequence + 1;
+    ++nextFrameSequence_;
     lastFrameCapture_ = now;
     flush_events();
 }
@@ -736,7 +734,7 @@ void EditorSessionService::capture_frame(std::uint64_t runtimeSerial, ::SDL_Rend
 
 bool EditorSessionService::enqueue_event(std::string type, nlohmann::json body,
                                          std::uint64_t runtimeSerial, bool reliable) {
-    if (!helloAccepted_ || nextEventSequence_ == 0 || runtimeSerial == 0) {
+    if (!helloAccepted_ || runtimeSerial == 0) {
         return false;
     }
     editor_session::Message event;
@@ -749,9 +747,7 @@ bool EditorSessionService::enqueue_event(std::string type, nlohmann::json body,
     if (!outgoing_.enqueue(event, reliable)) {
         return false;
     }
-    nextEventSequence_ = nextEventSequence_ == std::numeric_limits<std::uint64_t>::max()
-                             ? 0
-                             : nextEventSequence_ + 1;
+    ++nextEventSequence_;
     return true;
 }
 

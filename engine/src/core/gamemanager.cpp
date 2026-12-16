@@ -10,7 +10,6 @@
 #include "core/constants.h"
 #include "core/membership.h"
 #include "core/simulationclock.h"
-#include "physics/physicstaskcontext.h"
 #include "platformator/animator.h"
 #include "platformator/audio.h"
 #include "platformator/camera.h"
@@ -224,10 +223,8 @@ void GameManager::assignFileId(BaseObject& object) {
 
 void GameManager::runPhysicsStep(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(Physics);
-    platformator_detail::runPhysicsWork([&] {
-        reconcileComponents(/*physicsOnly=*/true);
-        physicsManager->step(timeDelta);
-    });
+    reconcileComponents(/*physicsOnly=*/true);
+    physicsManager->step(timeDelta);
 }
 
 void GameManager::assertValidTimeDelta(double timeDelta) {

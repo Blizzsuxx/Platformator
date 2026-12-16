@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <vector>
 
 #include "benchmark/workprobe.h"
@@ -53,8 +52,7 @@ class SpriteBatcher {
         u1 = 1.0f;
         v1 = 1.0f;
         if (src != nullptr) {
-            if (!std::isfinite(src->x) || !std::isfinite(src->y) || !std::isfinite(src->w) ||
-                !std::isfinite(src->h) || src->w <= 0.0f || src->h <= 0.0f) {
+            if (src->w <= 0.0f || src->h <= 0.0f) {
                 return false;
             }
             if (textureWrapper != sizedWrapper) {

@@ -4,6 +4,7 @@
 #include <SDL3_mixer/SDL_mixer.h>
 
 #include <algorithm>
+#include <cassert>
 #include <fstream>
 #include <stdexcept>
 #include <type_traits>
@@ -21,10 +22,8 @@ template <typename Resource>
 Resource* AssetStore::Cache<Resource>::lookupAlias(const std::string& request) const {
     if (const auto* canonical = aliases.find(request)) {
         const auto found = entries.find(*canonical);
-        if (found != entries.end()) {
-            return found->second.get();
-        }
-        throw std::logic_error("Stale asset request alias");
+        assert(found != entries.end() && "Stale asset request alias");
+        return found->second.get();
     }
     return nullptr;
 }

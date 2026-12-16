@@ -244,12 +244,8 @@ bool intersectColliderRay(Collider* collider, const Eigen::Vector2f& origin,
     return true;
 }
 
-// The endpoint tolerance can extend past the grid key limits. Keep even the
-// clamped indices wide so stepping and inclusive endpoint loops cannot overflow.
-inline std::int64_t clampRayCellIndex(double position, double cellSize) noexcept {
-    constexpr double minKey = std::numeric_limits<int>::min();
-    constexpr double maxKey = std::numeric_limits<int>::max();
-    return static_cast<std::int64_t>(std::clamp(std::floor(position / cellSize), minKey, maxKey));
+inline int rayCellIndex(double position, double cellSize) noexcept {
+    return static_cast<int>(std::floor(position / cellSize));
 }
 
 struct RayGridSegment {
@@ -263,9 +259,9 @@ struct RayGridSegment {
     double startY;
     double endX;
     double endY;
-    std::int64_t startCx;
-    std::int64_t startCy;
-    std::int64_t maxSteps;
+    int startCx;
+    int startCy;
+    int maxSteps;
 
     double clampedEnd(double limit) const noexcept {
         return std::max(tStart, std::min(limit, tEnd));
@@ -276,7 +272,7 @@ template <typename CellVisitor>
 void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBounds, double cellSize,
                       const RayGridSegment& seg, const double& limit,
                       const CellVisitor& visitCell) {
-    const auto axisStep = [&](double origin, double direction, std::int64_t cell) {
+    const auto axisStep = [&](double origin, double direction, int cell) {
         constexpr double inf = std::numeric_limits<double>::infinity();
         if (direction == 0.0) {
             return std::tuple{0, inf, inf};
@@ -297,12 +293,12 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
     std::array<GridCellKey, 16> recentCells{};
     size_t recentCount = 0;
     size_t recentWrite = 0;
-    const auto visitOnce = [&](std::int64_t vx, std::int64_t vy, double t0, double t1) {
+    const auto visitOnce = [&](int vx, int vy, double t0, double t1) {
         if (vx < activeBounds.minX || vx > activeBounds.maxX || vy < activeBounds.minY ||
             vy > activeBounds.maxY) {
             return;
         }
-        const GridCellKey key(static_cast<int>(vx), static_cast<int>(vy));
+        const GridCellKey key(vx, vy);
         for (size_t i = 0; i < recentCount; ++i) {
             if (recentCells[i] == key) {
                 return;
@@ -319,16 +315,12 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
     };
 
     const auto visitBoundaryCells = [&](double px, double py, double t, auto&& predicate) {
-        const auto minCx = std::max(clampRayCellIndex(px - boundaryCoordEps, cellSize),
-                                    std::int64_t{activeBounds.minX});
-        const auto maxCx = std::min(clampRayCellIndex(px + boundaryCoordEps, cellSize),
-                                    std::int64_t{activeBounds.maxX});
-        const auto minCy = std::max(clampRayCellIndex(py - boundaryCoordEps, cellSize),
-                                    std::int64_t{activeBounds.minY});
-        const auto maxCy = std::min(clampRayCellIndex(py + boundaryCoordEps, cellSize),
-                                    std::int64_t{activeBounds.maxY});
-        for (auto bx = minCx; bx <= maxCx; ++bx) {
-            for (auto by = minCy; by <= maxCy; ++by) {
+        const int minCx = std::max(rayCellIndex(px - boundaryCoordEps, cellSize), activeBounds.minX);
+        const int maxCx = std::min(rayCellIndex(px + boundaryCoordEps, cellSize), activeBounds.maxX);
+        const int minCy = std::max(rayCellIndex(py - boundaryCoordEps, cellSize), activeBounds.minY);
+        const int maxCy = std::min(rayCellIndex(py + boundaryCoordEps, cellSize), activeBounds.maxY);
+        for (int bx = minCx; bx <= maxCx; ++bx) {
+            for (int by = minCy; by <= maxCy; ++by) {
                 if (predicate(bx, by)) {
                     visitOnce(bx, by, t, t);
                 }
@@ -336,24 +328,24 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
         }
     };
 
-    const auto sMinCx = clampRayCellIndex(seg.startX - boundaryCoordEps, cellSize);
-    const auto sMaxCx = clampRayCellIndex(seg.startX + boundaryCoordEps, cellSize);
-    const auto sMinCy = clampRayCellIndex(seg.startY - boundaryCoordEps, cellSize);
-    const auto sMaxCy = clampRayCellIndex(seg.startY + boundaryCoordEps, cellSize);
-    visitBoundaryCells(seg.startX, seg.startY, seg.tStart, [&](std::int64_t bx, std::int64_t by) {
+    const int sMinCx = rayCellIndex(seg.startX - boundaryCoordEps, cellSize);
+    const int sMaxCx = rayCellIndex(seg.startX + boundaryCoordEps, cellSize);
+    const int sMinCy = rayCellIndex(seg.startY - boundaryCoordEps, cellSize);
+    const int sMaxCy = rayCellIndex(seg.startY + boundaryCoordEps, cellSize);
+    visitBoundaryCells(seg.startX, seg.startY, seg.tStart, [&](int bx, int by) {
         return (stepX != 0 && (bx - seg.startCx) * stepX < 0) ||
                (stepY != 0 && (by - seg.startCy) * stepY < 0);
     });
-    const auto parallelAltCx = sMinCx == seg.startCx ? sMaxCx : sMinCx;
+    const int parallelAltCx = sMinCx == seg.startCx ? sMaxCx : sMinCx;
     const bool hasParallelAltX = (stepX == 0 && sMinCx != sMaxCx);
-    const auto parallelAltCy = sMinCy == seg.startCy ? sMaxCy : sMinCy;
+    const int parallelAltCy = sMinCy == seg.startCy ? sMaxCy : sMinCy;
     const bool hasParallelAltY = (stepY == 0 && sMinCy != sMaxCy);
 
-    auto cx = seg.startCx;
-    auto cy = seg.startCy;
+    int cx = seg.startCx;
+    int cy = seg.startCy;
     double tCellEnter = seg.tStart;
-    const std::int64_t stepBudget = seg.maxSteps + 4;
-    for (std::int64_t step = 0; step <= stepBudget; ++step) {
+    const int stepBudget = seg.maxSteps + 4;
+    for (int step = 0; step <= stepBudget; ++step) {
         const double activeEnd = seg.clampedEnd(limit);
         if (tCellEnter > activeEnd + tCornerEps) {
             break;
@@ -399,7 +391,7 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
 
     const double finalEnd = seg.clampedEnd(limit);
     visitBoundaryCells(seg.ox + finalEnd * seg.dx, seg.oy + finalEnd * seg.dy, finalEnd,
-                       [](std::int64_t, std::int64_t) { return true; });
+                       [](int, int) { return true; });
 }
 
 template <typename CellVisitor>
@@ -452,18 +444,21 @@ void visitRayCells(const Grid& grid, const Eigen::Vector2f& origin, const Eigen:
     const double startY = oy + tStart * dy;
     const double endX = ox + tEnd * dx;
     const double endY = oy + tEnd * dy;
-    const auto startCx = clampRayCellIndex(startX, cellSize);
-    const auto startCy = clampRayCellIndex(startY, cellSize);
-    const auto endCx = clampRayCellIndex(endX, cellSize);
-    const auto endCy = clampRayCellIndex(endY, cellSize);
-    const std::int64_t maxSteps = std::abs(endCx - startCx) + std::abs(endCy - startCy) + 1;
+    const int startCx = rayCellIndex(startX, cellSize);
+    const int startCy = rayCellIndex(startY, cellSize);
+    const int endCx = rayCellIndex(endX, cellSize);
+    const int endCy = rayCellIndex(endY, cellSize);
+    const std::int64_t maxSteps =
+        std::abs(static_cast<std::int64_t>(endCx) - startCx) +
+        std::abs(static_cast<std::int64_t>(endCy) - startCy) + 1;
 
     constexpr std::int64_t kMaxGridDdaSteps = 65536;
     const std::int64_t sparseStepLimit =
         std::min<std::int64_t>(kMaxGridDdaSteps, static_cast<std::int64_t>(cells.size()) * 2 + 16);
     if (maxSteps <= sparseStepLimit) {
-        const RayGridSegment seg{ox,     oy,   dx,   dy,      tStart,  tEnd,    startX,
-                                 startY, endX, endY, startCx, startCy, maxSteps};
+        const RayGridSegment seg{ox,     oy,     dx,      dy,      tStart,
+                                 tEnd,   startX, startY,  endX,    endY,
+                                 startCx, startCy, static_cast<int>(maxSteps)};
         visitRayCellsDDA(cells, activeBounds, cellSize, seg, limit, visitCell);
         return;
     }

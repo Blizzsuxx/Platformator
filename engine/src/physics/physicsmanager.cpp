@@ -2,6 +2,7 @@
 
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
 
 #include <algorithm>
@@ -15,7 +16,6 @@
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicssolvertypes.h"
-#include "physics/physicstaskcontext.h"
 #include "platformator/scriptcomponent.h"
 
 // ============================================================================
@@ -153,8 +153,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     moveScratch.bodyChanges.resize(totalMoving);
     moveScratch.fastColliders.resize(totalMoving);
     const size_t awakeCount = awakeDynamicBodies.size();
-    platformator_detail::parallelForIsolated(
-        tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
             for (size_t i = range.begin(); i != range.end(); ++i) {
                 const bool isDynamic = i < awakeCount;
                 auto* body =

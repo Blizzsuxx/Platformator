@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
@@ -26,30 +25,13 @@ bool Grid::rangeFitsCellCache(const GridCellRange& range) noexcept {
 
 Grid::Grid(PhysicsManager* owner) : owner(owner) {}
 
-namespace {
-// Smaller cells can put distant colliders outside the signed cell index range.
-template <typename Prepare>
-float prepareInitialCells(float size, Prepare prepare) {
-    try {
-        prepare(size);
-        return size;
-    } catch (const std::out_of_range&) {
-        if (size >= GRID_CELL_SIZE) {
-            throw;
-        }
-        prepare(GRID_CELL_SIZE);
-        return GRID_CELL_SIZE;
-    }
-}
-}  // namespace
-
 float Grid::validateSceneColliders(const std::vector<Collider*>& colliders) {
-    return prepareInitialCells(initialCellSize(colliders), [&](float size) {
-        for (auto* collider : colliders) {
-            assert(collider->getLifecycle() == ObjectLifecycle::Staged);
-            collider->prepareSyncFromCache(size);
-        }
-    });
+    const float size = initialCellSize(colliders);
+    for (auto* collider : colliders) {
+        assert(collider->getLifecycle() == ObjectLifecycle::Staged);
+        collider->prepareSyncFromCache(size);
+    }
+    return size;
 }
 
 void Grid::initializeCellSize(float size) noexcept {
@@ -82,9 +64,6 @@ float Grid::initialCellSize(const std::vector<Collider*>& colliders) {
         assert(c->getIsRegisteredInPhysicsManager() ||
                c->getLifecycle() == ObjectLifecycle::Staged);
         const float extent = c->computeTightExtent();
-        if (!std::isfinite(extent) || extent <= 0.0f) {
-            continue;
-        }
         allExtents[allCount++] = extent;
         if (c->hasNonStaticRigidbody()) {
             dynamicExtents[dynamicCount++] = extent;
@@ -416,7 +395,7 @@ void Grid::flushPendingCellUpdates() {
         return;
     }
 
-    platformator_detail::runPhysicsWork([&] { flushPendingWork(); });
+    flushPendingWork();
 }
 
 size_t Grid::drainRetiredColliders() {
@@ -441,7 +420,7 @@ void Grid::flushRetiredColliders() {
         return;
     }
 
-    platformator_detail::runPhysicsWork([&] { flushCellUpdates(removedFromGrid); });
+    flushCellUpdates(removedFromGrid);
 }
 
 // ============================================================================
@@ -493,9 +472,9 @@ size_t Grid::preparePendingColliders(bool hasWorkers) {
         runPendingPrep(*cellSize, runPrepParallel, prepChunkCount);
     } else {
         // Procedural scenes have no staging pass. Size them on their first nonempty batch.
-        cellSize = prepareInitialCells(initialCellSize(pendingColliderOperations), [&](float size) {
-            runPendingPrep(size, runPrepParallel, prepChunkCount);
-        });
+        const float nextCellSize = initialCellSize(pendingColliderOperations);
+        runPendingPrep(nextCellSize, runPrepParallel, prepChunkCount);
+        cellSize = nextCellSize;
     }
     return prepChunkCount;
 }

@@ -3,7 +3,6 @@
 #include <cassert>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
 #include <vector>
 
 #include "platformator/baseobject.h"
@@ -19,9 +18,6 @@ class ObjectRegistry {
         assert(!object.handle);
         uint32_t index = INVALID_SLOT;
         if (freeHead == INVALID_SLOT) {
-            if (slots.size() == INVALID_SLOT) {
-                throw std::overflow_error("Object handle slots exhausted");
-            }
             index = static_cast<uint32_t>(slots.size());
             slots.emplace_back();
         } else {

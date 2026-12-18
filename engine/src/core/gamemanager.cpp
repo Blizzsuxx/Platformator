@@ -26,7 +26,6 @@ GameManager::GameManager(const WindowSettings& windowSettings, const DebugSettin
         window->attachAudioManager(nullptr);
         throw std::runtime_error("Failed to attach audio manager to SDLWindow");
     }
-    PLATFORMATOR_BENCH_RESET();
 }
 
 GameManager::~GameManager() {
@@ -221,11 +220,6 @@ void GameManager::assignFileId(BaseObject& object) {
 // Simulation Loop & Frame Stepping
 // ============================================================================
 
-void GameManager::runPhysicsStep(double timeDelta) {
-    PLATFORMATOR_BENCH_SCOPE(Physics);
-    physicsManager->step(timeDelta);
-}
-
 void GameManager::assertValidTimeDelta(double timeDelta) {
     if (!std::isfinite(timeDelta) || timeDelta <= 0) {
         throw std::invalid_argument("Simulation timestep must be finite and positive");
@@ -236,19 +230,17 @@ void GameManager::runSimulationStep(double timeDelta,
                                     const std::function<void(double)>& customCallback) {
     std::exception_ptr error;
     window->clearDebugObjects();
-    PLATFORMATOR_BENCH_FRAME_BEGIN();
     try {
         // Callbacks can edit objects throughout the step. Registration and deletion are deferred.
         PhaseGuard simulation(*this, Phase::Simulation);
         startPendingScripts();
         if (customCallback) {
-            PLATFORMATOR_BENCH_SCOPE(StepHook);
             customCallback(timeDelta);
         }
 
         runFixedUpdate(timeDelta);
         reconcilePhysicsComponents();
-        runPhysicsStep(timeDelta);
+        physicsManager->step(timeDelta);
         physicsManager->handlePendingPhysicsEvents(timeDelta);
 
         runUpdate(timeDelta);
@@ -260,8 +252,7 @@ void GameManager::runSimulationStep(double timeDelta,
     }
 
     try {
-        PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        commitMutationsAndSceneChanges(Grid::ChangeScope::RetirementsOnly);
+        commitMutationsAndSceneChanges(CommitPoint::AfterStep);
     } catch (...) {
         if (!error) {
             error = std::current_exception();
@@ -273,7 +264,6 @@ void GameManager::runSimulationStep(double timeDelta,
     }
 
     PLATFORMATOR_BENCH_SET_COUNTER(ObjectCount, gameObjects.size());
-    PLATFORMATOR_BENCH_FRAME_END();
 
     if (error) {
         std::rethrow_exception(error);
@@ -342,6 +332,7 @@ bool GameManager::simulateAndRenderFrame(double timeDelta,
 
     if (window->getSimulationMode() != platformator_detail::SimulationMode::Paused) {
         assertValidTimeDelta(timeDelta);
+        PLATFORMATOR_BENCH_STEP();
         runSimulationStep(timeDelta, customCallback);
     } else {
         updateWithoutSimulation();

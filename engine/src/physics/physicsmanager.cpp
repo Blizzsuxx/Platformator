@@ -226,38 +226,19 @@ void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {
     indexedRemove(colliderComponents, colliderComponent, &Collider::physicsManagerIndex);
 }
 
-bool PhysicsManager::hasPendingCommitWork(Grid::ChangeScope scope) const noexcept {
-    return !pendingPhysicsEvents.empty() || !pendingColliderResponses.empty() ||
-           grid.hasPendingChanges(scope);
-}
-
-void PhysicsManager::commitPhysicsChanges(Grid::ChangeScope scope) {
+void PhysicsManager::commitPhysicsChanges(CommitPoint point) {
     // Retirement exits follow any step events still queued after a failure.
     advanceEventStage();
-    commitGridAndContactChanges(scope);
+    if (point == CommitPoint::AfterStep) {
+        grid.deferChangesUntilNextStep();
+    }
+    grid.applyImmediateChanges();
+    refreshChangedContactResponses();
     reconcileBodyParticipationChanges();
 }
 
-void PhysicsManager::commitGridAndContactChanges(Grid::ChangeScope scope) {
-#if PLATFORMATOR_ENABLE_BENCHMARKS
-    // Preserve the existing timing boundary. Only full commits charge responses to the grid.
-    std::optional<platformator_detail::BenchmarkScopeTimer> timer;
-    if (grid.hasPendingChanges(scope) ||
-        (scope == Grid::ChangeScope::All && !pendingColliderResponses.empty())) {
-        timer.emplace(platformator_detail::BenchmarkScopeId::DeferredGridFlush);
-    }
-#endif
-    grid.applyPendingChanges(scope);
-#if PLATFORMATOR_ENABLE_BENCHMARKS
-    if (scope == Grid::ChangeScope::RetirementsOnly) {
-        timer.reset();
-    }
-#endif
-    refreshChangedContactResponses();
-}
-
 void PhysicsManager::broadPhase() {
-    PLATFORMATOR_BENCH_SCOPE(BroadPhase);
+    PLATFORMATOR_BENCH_PHASE(BroadPhase);
 
     grid.applyPendingChanges();
 
@@ -284,6 +265,7 @@ void PhysicsManager::refreshCollisions(CollisionPhase phase) {
 }
 
 void PhysicsManager::step(double timeDelta) {
+    PLATFORMATOR_BENCH_PHASE(Physics);
     // Pick up changes since the previous step, including user edits to transforms.
     synchronizeTransformsAndRefreshCollisions(CollisionPhase::PreSolve);
     advanceEventStage();

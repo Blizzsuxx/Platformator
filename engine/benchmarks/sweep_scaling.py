@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent schema-v5 runs; raw artifacts are retained beside the aggregate."""
+"""Independent schema-v6 runs; raw artifacts are retained beside the aggregate."""
 import argparse
 import csv
 import io
@@ -86,6 +86,9 @@ def build_result_row(args, count, metrics):
            "repetitions": len(metrics), "steady_count": args.steady_count if is_add_remove_scenario(args.scenario) else 0,
            "add_count": count if is_add_remove_scenario(args.scenario) else 0,
            "remove_count": count if is_add_remove_scenario(args.scenario) else 0}
+    if len({run["phase_timings"] for run in metrics}) != 1:
+        raise ValueError("Cannot combine standard and diagnostic timings")
+    row["phase_timings"] = int(metrics[0]["phase_timings"])
     row["scripted_endpoints"] = args.scripted_endpoints if args.scenario == "persistent_contacts" else 0
     row["validation_mode"] = "per-step" if args.validate_invariants else "boundary-only"
     row["timing_eligible"] = not args.validate_invariants
@@ -94,12 +97,6 @@ def build_result_row(args, count, metrics):
         row.update({f"{name}_avg_ms": statistics.mean(averages), f"{name}_p95_ms": statistics.mean(run[f"scope.{name}.p95"] for run in metrics),
                     f"{name}_run_median_ms": statistics.median(averages), f"{name}_run_stdev_ms": statistics.stdev(averages) if len(averages) > 1 else 0,
                     f"{name}_run_min_ms": min(averages), f"{name}_run_max_ms": max(averages)})
-    # These scopes are paired within each process. Preserve their covariance in the error bars.
-    grid = [run["scope.broad_phase.avg"] + run["scope.deferred_grid_flush.avg"] for run in metrics]
-    cleanup = [run["scope.cleanup.avg"] - run["scope.deferred_grid_flush.avg"] for run in metrics]
-    for name, values in (("broad_phase_grid", grid), ("cleanup_non_grid", cleanup)):
-        row[f"{name}_avg_ms"] = statistics.mean(values)
-        row[f"{name}_run_stdev_ms"] = statistics.stdev(values) if len(values) > 1 else 0
     for name in COUNTERS:
         row[f"{name}_avg"] = statistics.mean(run[f"counter.{name}.avg"] for run in metrics)
         row[f"{name}_min"] = min(run[f"counter.{name}.min"] for run in metrics)

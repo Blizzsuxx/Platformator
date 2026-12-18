@@ -12,8 +12,17 @@ using namespace test_support;
 using namespace platformator_detail;
 
 namespace {
+void measureStep(platformator::Runtime& runtime, const std::function<void(double)>& hook = {}) {
+    BenchmarkStepTimer timer;
+    if (hook) {
+        runtime.simulateFrameWithCustomCallback(dt, hook);
+    } else {
+        runtime.simulateFrame(dt);
+    }
+}
+
 struct Trace {
-    bool callbacks = true, destructors = true, transition = false;
+    bool callbacks = true, destructors = true;
     int destroyed = 0;
 };
 
@@ -29,17 +38,12 @@ struct RetiredWork : test_support::Behavior {
 
     void onDestroy() override {
         auto& recorder = BenchmarkRecorder::getInstance();
-        trace.callbacks &= recorder.scopeActive(BenchmarkScopeId::CompleteStep) &&
-                           recorder.scopeActive(BenchmarkScopeId::Cleanup) &&
-                           recorder.scopeActive(BenchmarkScopeId::Retirement);
-        trace.transition |= recorder.scopeActive(BenchmarkScopeId::SceneTransition);
+        trace.callbacks &= recorder.scopeActive(BenchmarkScopeId::CompleteStep);
     }
 
     ~RetiredWork() override {
         auto& recorder = BenchmarkRecorder::getInstance();
-        trace.destructors &= recorder.scopeActive(BenchmarkScopeId::CompleteStep) &&
-                             recorder.scopeActive(BenchmarkScopeId::Cleanup) &&
-                             recorder.scopeActive(BenchmarkScopeId::Retirement);
+        trace.destructors &= recorder.scopeActive(BenchmarkScopeId::CompleteStep);
         ++trace.destroyed;
     }
 
@@ -51,9 +55,9 @@ void collisionPassCounters() {
     platformator::Runtime runtime(physicsOnly());
     auto& recorder = BenchmarkRecorder::getInstance();
     recorder.reset();
-    auto* mover = runtime.createGameObject()
-                      ->addComponent<BoxCollider>(10, 10)
-                      ->addComponent<Rigidbody>(KINEMATIC, false);
+    auto* mover =
+        runtime.createGameObject()->addComponent<BoxCollider>(10, 10)->addComponent<Rigidbody>(
+            KINEMATIC, false);
     mover->getComponent<Collider>()->setIsTrigger(true);
     runtime.createGameObject()
         ->setPosition({0, 8})
@@ -75,28 +79,28 @@ void collisionPassCounters() {
                     count(BenchmarkCounterId::ActiveCollisionCount) == 1,
                 "End-of-step snapshots must include persistent contacts even on idle steps");
     };
-    runtime.simulateFrame(dt);
-    runtime.simulateFrame(dt);
+    measureStep(runtime);
+    measureStep(runtime);
     check(0, 0, 0);
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+    measureStep(runtime, [&](double) {
         mover->setPosition({0.5f, 0});
         mover->getComponent<Rigidbody>()->setVelocity({12, 0});
     });
     check(1, 0, 1);
-    runtime.simulateFrame(dt);
+    measureStep(runtime);
     check(0, 0, 1);
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+    measureStep(runtime, [&](double) {
         mover->getComponent<Rigidbody>()->setVelocity({0, 0});
         mover->setPosition({1, 0});
     });
     check(1, 0, 0);
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+    measureStep(runtime, [&](double) {
         mover->getComponent<Collider>()->setIsTrigger(false);
         mover->setPosition({0, 0});
         mover->getComponent<Rigidbody>()->setVelocity({12, 0});
     });
     check(1, 1, 1);
-    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+    measureStep(runtime, [&](double) {
         // Exactly touching the wall stops normal motion without correcting position.
         mover->setPosition({0, -2});
         mover->getComponent<Rigidbody>()->setVelocity({0, 120});
@@ -126,14 +130,14 @@ void generatedEventCounters() {
         const auto count = [&](BenchmarkCounterId id) {
             return recorder.samples().back().counters[static_cast<size_t>(id)];
         };
-        runtime.simulateFrame(dt);
+        measureStep(runtime);
         require(count(BenchmarkCounterId::CollisionEnterEventCount) == 1,
                 "Generated Enter is one pair regardless of recipients");
-        runtime.simulateFrame(dt);
+        measureStep(runtime);
         require(count(BenchmarkCounterId::CollisionEnterEventCount) == 0 &&
                     count(BenchmarkCounterId::CollisionExitEventCount) == 0,
                 "Persistent contact does not increment transition counters");
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        measureStep(runtime, [&](double) {
             a->destroy();
             b->destroy();
         });
@@ -141,11 +145,11 @@ void generatedEventCounters() {
                 "Both-retired cleanup Exit belongs to the current complete step");
         a = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
         b = runtime.createGameObject()->addComponent<BoxCollider>(20, 20);
-        runtime.simulateFrame(dt);
+        measureStep(runtime);
         require(count(BenchmarkCounterId::CollisionEnterEventCount) == 1,
                 "New listener-free lifetime is counted");
         a->destroy();  // No active recording frame.
-        runtime.simulateFrame(dt);
+        measureStep(runtime);
         require(count(BenchmarkCounterId::CollisionExitEventCount) == 0,
                 "Out-of-frame Exit cannot leak into next sample");
     }
@@ -175,38 +179,25 @@ int main() {
                                ->addComponent<ScriptComponent>()
                                ->addComponent<BoxCollider>(20, 20);
             object->getComponent<ScriptComponent>()->addBehavior(new RetiredWork(trace, true));
-            runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-                require(recorder.scopeActive(BenchmarkScopeId::StepHook),
-                        "The custom callback is timed as step hook");
+            measureStep(runtime, [&](double) {
+                require(recorder.scopeActive(BenchmarkScopeId::CompleteStep),
+                        "The complete step includes the custom callback");
             });
             const auto& firstStep = recorder.samples().front().scopeDurationsNanoseconds;
-            const auto duration = [&firstStep](BenchmarkScopeId scope) {
-                return firstStep[static_cast<size_t>(scope)];
-            };
-            require(duration(BenchmarkScopeId::StepHook) > 0 &&
-                        duration(BenchmarkScopeId::Retirement) > 0 &&
-                        duration(BenchmarkScopeId::DeferredGridFlush) > 0 &&
-                        duration(BenchmarkScopeId::Retirement) +
-                                duration(BenchmarkScopeId::DeferredGridFlush) <=
-                            duration(BenchmarkScopeId::Cleanup),
-                    "Lifecycle timings include work and fit their cleanup parent scope");
+            const auto elapsed = firstStep[static_cast<size_t>(BenchmarkScopeId::CompleteStep)];
+            const auto physics = firstStep[static_cast<size_t>(BenchmarkScopeId::Physics)];
+            require(elapsed > 0 && physics <= elapsed &&
+                        (physics > 0) == bool(PLATFORMATOR_BENCHMARK_PHASE_TIMINGS),
+                    "Only diagnostic builds time physics within the complete step");
             object = runtime.createGameObject()->addComponent<ScriptComponent>();
             object->getComponent<ScriptComponent>()->addBehavior(new RetiredWork(trace));
             runtime.requestClearScene();
-            runtime.simulateFrame(dt);
-            require(
-                trace.callbacks && trace.destructors && trace.transition && trace.destroyed == 2,
-                "Complete-step, cleanup, retirement and selected-transition scopes must include "
-                "callbacks and "
-                "destructors");
+            measureStep(runtime);
+            require(trace.callbacks && trace.destructors && trace.destroyed == 2,
+                    "Complete steps include both retirement and scene teardown");
             for (int i = 2; i < 64; ++i) {
-                runtime.simulateFrame(dt);
+                measureStep(runtime);
             }
-            const auto& idleStep = recorder.samples().back().scopeDurationsNanoseconds;
-            require(idleStep[static_cast<size_t>(BenchmarkScopeId::StepHook)] == 0 &&
-                        idleStep[static_cast<size_t>(BenchmarkScopeId::Retirement)] == 0 &&
-                        idleStep[static_cast<size_t>(BenchmarkScopeId::DeferredGridFlush)] == 0,
-                    "An idle step has no custom callback, retirement, or deferred flush time");
             require(recorder.samples().size() == 64 && recorder.sampleCapacity() == capacity,
                     "Measured steps must reuse reserved sample storage");
             const auto path = std::filesystem::absolute("benchmark-contract.csv");
@@ -216,7 +207,7 @@ int main() {
                 std::ifstream file(path.parent_path() / "benchmark-contract.manifest.json");
                 file >> manifest;
             }
-            require(manifest.at("schema_version") == 5 && manifest.at("measured_steps") == 64 &&
+            require(manifest.at("schema_version") == 6 && manifest.at("measured_steps") == 64 &&
                         manifest.at("complete_capture") == true &&
                         manifest.contains("boundaries") && manifest.contains("build") &&
                         manifest.contains("machine") && manifest.contains("dependencies"),
@@ -229,9 +220,11 @@ int main() {
                             (PLATFORMATOR_ENABLE_DEBUG_LOGGING || PLATFORMATOR_ENABLE_DEBUG_DRAW),
                     "The manifest records both debug features and their combined state");
             const auto& boundaries = manifest.at("boundaries");
-            require(boundaries.contains("step_hook") && boundaries.contains("retirement") &&
-                        boundaries.contains("deferred_grid_flush"),
-                    "The manifest declares all lifecycle timing scopes");
+            require(boundaries.size() == 6 && boundaries.contains("complete_step") &&
+                        boundaries.contains("physics") && boundaries.contains("render") &&
+                        boundaries.contains("broad_phase") && boundaries.contains("narrow_phase") &&
+                        boundaries.contains("resolve_collisions"),
+                    "Unexpected timing scopes");
             require(std::filesystem::is_regular_file(path.parent_path() /
                                                      "benchmark-contract.samples.csv"),
                     "Raw step samples must accompany the summary");
@@ -279,7 +272,7 @@ int main() {
                                    {"repetitions", 1},
                                    {"rendering", false}});
             for (int i = 0; i < 6; ++i) {
-                runtime.simulateFrame(dt);
+                measureStep(runtime);
             }
             require(recorder.sampleCapacity() == 4 && recorder.samples().size() == 4,
                     "Ring buffer must wrap at configured expectedSamples rather than "
@@ -315,7 +308,7 @@ int main() {
             std::string line;
             bool checkedPhysicsMedian = false;
             while (std::getline(csv, line)) {
-                if (line.rfind("5,scope,physics,", 0) == 0) {
+                if (line.rfind("6,scope,physics,", 0) == 0) {
                     // Columns: schema,category,name,samples,avg,median,...
                     std::vector<std::string> cols;
                     size_t start = 0;

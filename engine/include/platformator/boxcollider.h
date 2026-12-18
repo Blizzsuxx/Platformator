@@ -70,19 +70,6 @@ class BoxCollider : public Collider {
     }
 
    private:
-    struct RotatedFrame {
-        float halfWidth;
-        float halfHeight;
-        float c;
-        float s;
-        float hxX;
-        float hxY;
-        float hyX;
-        float hyY;
-        float extentX;
-        float extentY;
-    };
-
     float width;
     float height;
     float publishedHalfWidth;
@@ -90,8 +77,8 @@ class BoxCollider : public Collider {
     std::array<Eigen::Vector2f, 4> vertices;
     Eigen::Vector2f xAxis;
 
-    RotatedFrame computeRotatedFrame(const GameObject& object) const noexcept;
-    GridCellRange updateColliderGeometry(const Eigen::Vector2f& position, float cellSize) final;
+    Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept final;
+    void publishShape(const PreparedShape& shape) noexcept final;
     float computeTightExtent() const noexcept final;
 };
 

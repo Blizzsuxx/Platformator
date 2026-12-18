@@ -119,28 +119,31 @@ void Collider::markDirty(Dirty change) {
 void Collider::prepareSync() {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
     const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    (void)prepareSyncFromCache(physics->getGridCellSize());
-}
-
-GridCellRange Collider::prepareSyncFromCache(float cellSize) {
-    const auto* object = getGameObject();
-    if (object == nullptr) {
-        return gridCellRange;
+    if (getGameObject()) {
+        syncFromCache(physics->getGridCellSize());
     }
-    assert(!object->worldDirty);
-    const Eigen::Vector2f nextCachedPos = computeOffsetWorldPosition(object, object->worldPosition);
-    const GridCellRange nextRange = updateColliderGeometry(nextCachedPos, cellSize);
-    cachedWorldPosition = nextCachedPos;
-    return nextRange;
 }
 
-GridCellRange Collider::publishTightBounds(float minX, float maxX, float minY, float maxY,
-                                           float cellSize) {
+void Collider::syncFromCache(float cellSize) {
+    PreparedGeometry geometry;
+    prepareSyncFromCache(cellSize, geometry);
+    publishGeometry(geometry);
+}
+
+void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) const {
+    const auto* object = getGameObject();
+    assert(object && !object->worldDirty);
+    geometry.center = computeOffsetWorldPosition(object, object->worldPosition);
+    const auto& center = geometry.center;
+    const auto extent = prepareShape(geometry.shape);
+    geometry.tight = {center.x() - extent.x(), center.x() + extent.x(), center.y() - extent.y(),
+                      center.y() + extent.y()};
+    const auto [minX, maxX, minY, maxY] = geometry.tight;
     if (isFatBoundsValid() && getIsRegisteredInGrid() && minX >= fatMinX && maxX <= fatMaxX &&
         minY >= fatMinY && maxY <= fatMaxY) {
-        // The cached fat bounds may still be waiting for a previously interrupted grid flush.
-        setTightBounds(minX, maxX, minY, maxY);
-        return isBroadPhaseSyncNeeded() ? computeCellRange(cellSize) : gridCellRange;
+        geometry.range = isBroadPhaseSyncNeeded() ? computeCellRange(cellSize) : gridCellRange;
+        geometry.replaceFatBounds = false;
+        return;
     }
 
     float newMinX = minX;
@@ -173,16 +176,24 @@ GridCellRange Collider::publishTightBounds(float minX, float maxX, float minY, f
         }
     }
 
-    const GridCellRange nextRange =
-        computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
-    setTightBounds(minX, maxX, minY, maxY);
-    fatMinX = newMinX;
-    fatMaxX = newMaxX;
-    fatMinY = newMinY;
-    fatMaxY = newMaxY;
-    setFlag(FAT_BOUNDS_VALID, true);
-    setFlag(BROADPHASE_SYNC_NEEDED, true);
-    return nextRange;
+    geometry.range = computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
+    geometry.fat = {newMinX, newMaxX, newMinY, newMaxY};
+    geometry.replaceFatBounds = true;
+}
+
+void Collider::publishGeometry(const PreparedGeometry& geometry) noexcept {
+    cachedWorldPosition = geometry.center;
+    const auto& tight = geometry.tight;
+    setTightBounds(tight.minX, tight.maxX, tight.minY, tight.maxY);
+    if (geometry.replaceFatBounds) {
+        fatMinX = geometry.fat.minX;
+        fatMaxX = geometry.fat.maxX;
+        fatMinY = geometry.fat.minY;
+        fatMaxY = geometry.fat.maxY;
+        setFlag(FAT_BOUNDS_VALID, true);
+        setFlag(BROADPHASE_SYNC_NEEDED, true);
+    }
+    publishShape(geometry.shape);
 }
 
 void Collider::setCollisionGroup(const uint64_t collisionGroup) {

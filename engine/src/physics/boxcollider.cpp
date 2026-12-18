@@ -66,8 +66,8 @@ void BoxCollider::setHeight(const float height) {
     notifyShapeChanged(true);
 }
 
-BoxCollider::RotatedFrame BoxCollider::computeRotatedFrame(
-    const GameObject& object) const noexcept {
+Eigen::Vector2f BoxCollider::prepareShape(PreparedShape& shape) const noexcept {
+    const auto& object = *getGameObject();
     const Eigen::Vector2f& scale = object.getScale();
     const float halfWidth = width * scale.x() * 0.5f;
     const float halfHeight = height * scale.y() * 0.5f;
@@ -77,24 +77,13 @@ BoxCollider::RotatedFrame BoxCollider::computeRotatedFrame(
     const float hxY = s * halfWidth;
     const float hyX = -s * halfHeight;
     const float hyY = c * halfHeight;
-    return {halfWidth,
-            halfHeight,
-            c,
-            s,
-            hxX,
-            hxY,
-            hyX,
-            hyY,
-            std::abs(hxX) + std::abs(hyX),
-            std::abs(hxY) + std::abs(hyY)};
+    shape.box = {halfWidth, halfHeight, c, s, hxX, hxY, hyX, hyY};
+    return {std::abs(hxX) + std::abs(hyX), std::abs(hxY) + std::abs(hyY)};
 }
 
-GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f& center, float cellSize) {
-    const RotatedFrame f = computeRotatedFrame(*getGameObject());
-    const GridCellRange nextRange =
-        publishTightBounds(center.x() - f.extentX, center.x() + f.extentX, center.y() - f.extentY,
-                           center.y() + f.extentY, cellSize);
-
+void BoxCollider::publishShape(const PreparedShape& shape) noexcept {
+    const auto& center = cachedWorldPosition;
+    const auto& f = shape.box;
     publishedHalfWidth = f.halfWidth;
     publishedHalfHeight = f.halfHeight;
     xAxis = Eigen::Vector2f(f.c, f.s);
@@ -103,14 +92,13 @@ GridCellRange BoxCollider::updateColliderGeometry(const Eigen::Vector2f& center,
     vertices[1] = Eigen::Vector2f(center.x() + f.hxX - f.hyX, center.y() + f.hxY - f.hyY);
     vertices[2] = Eigen::Vector2f(center.x() + f.hxX + f.hyX, center.y() + f.hxY + f.hyY);
     vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
-    return nextRange;
 }
 
 float BoxCollider::computeTightExtent() const noexcept {
-    const GameObject* object = getGameObject();
-    if (object == nullptr) {
+    if (!getGameObject()) {
         return 0.0f;
     }
-    const RotatedFrame f = computeRotatedFrame(*object);
-    return 2.0f * std::max(f.extentX, f.extentY);
+    PreparedShape shape;
+    const auto extent = prepareShape(shape);
+    return 2.0f * std::max(extent.x(), extent.y());
 }

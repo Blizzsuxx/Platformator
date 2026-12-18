@@ -82,30 +82,18 @@ SERIES_LABELS: Dict[str, Dict[str, str]] = {
         "complete_step_avg_ms": "Complete step mean",
         "complete_step_p95_ms": "Complete step p95",
         "broad_phase_avg_ms": "Broad Phase Avg",
-        "broad_phase_grid_avg_ms": "Broad Phase (grid)",
         "narrow_phase_avg_ms": "Narrow Phase Avg",
         "resolve_collisions_avg_ms": "Collision Resolution Avg",
-        "cleanup_avg_ms": "Cleanup Avg",
-        "cleanup_non_grid_avg_ms": "Cleanup (excl. grid)",
         "physics_avg_ms": "Physics Total Avg",
-        "step_hook_avg_ms": "Step Hook Avg",
-        "retirement_avg_ms": "Retirement Avg",
-        "deferred_grid_flush_avg_ms": "Deferred Grid Flush Avg",
     },
     "sr": {
         "render_avg_ms": "Renderovanje (prosek)",
         "complete_step_avg_ms": "Ukupan korak (prosek)",
         "complete_step_p95_ms": "Ukupan korak (p95)",
         "broad_phase_avg_ms": "Široka faza (prosek)",
-        "broad_phase_grid_avg_ms": "Široka faza (mreža)",
         "narrow_phase_avg_ms": "Uska faza (prosek)",
         "resolve_collisions_avg_ms": "Rešavanje kolizija (prosek)",
-        "cleanup_avg_ms": "Čišćenje / završna faza",
-        "cleanup_non_grid_avg_ms": "Čišćenje (bez mreže)",
         "physics_avg_ms": "Fizika ukupno (prosek)",
-        "step_hook_avg_ms": "Korisnički korak (step hook)",
-        "retirement_avg_ms": "Uklanjanje objekata",
-        "deferred_grid_flush_avg_ms": "Odloženo ažuriranje mreže",
     },
 }
 
@@ -149,13 +137,13 @@ def load_rows(csv_path):
     with open(csv_path, newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         columns = set(reader.fieldnames or ())
-        required = {"schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "seed", "repetitions",
+        required = {"phase_timings", "schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "seed", "repetitions",
                     "validation_mode", "timing_eligible", "steady_count", "add_count", "remove_count", "scripted_endpoints",
-                    "comparison_workload"}
+                    "comparison_workload", "raw_directory"}
         required |= {f"{counter}_{suffix}" for counter in COUNTERS for suffix in ("avg", "min", "max")}
         required |= {f"{scope}_{suffix}" for scope in SCOPES for suffix in
                      ("avg_ms", "p95_ms", "run_median_ms", "run_stdev_ms", "run_min_ms", "run_max_ms")}
-        if not required <= columns or len(columns) != len(reader.fieldnames or ()):
+        if required != columns or len(columns) != len(reader.fieldnames or ()):
             raise ValueError(f"Expected benchmark aggregate schema {SCHEMA_VERSION}")
         rows = []
         for row in reader:
@@ -307,15 +295,12 @@ def fit_power_law_slope(counts: Sequence[float], values: Sequence[float], tail_f
 
 
 def _default_series(
-    include_cleanup: bool,
+    phase_timings: bool,
     include_physics: bool,
     rendering: bool,
     lang: str = "en",
-    merge_deferred_grid: bool = False,
 ) -> List[Tuple[str, str, str]]:
     labels = SERIES_LABELS.get(lang, SERIES_LABELS["en"])
-    bp_key = "broad_phase_grid_avg_ms" if merge_deferred_grid else "broad_phase_avg_ms"
-    cln_key = "cleanup_non_grid_avg_ms" if merge_deferred_grid else "cleanup_avg_ms"
     if rendering:
         series = [("render_avg_ms", labels["render_avg_ms"], "o"),
                   ("complete_step_avg_ms", labels["complete_step_avg_ms"], "s")]
@@ -323,18 +308,12 @@ def _default_series(
         series = [
             ("complete_step_avg_ms", labels["complete_step_avg_ms"], "o"),
             ("complete_step_p95_ms", labels["complete_step_p95_ms"], "s"),
-            (bp_key, labels[bp_key], "^"),
+            ("broad_phase_avg_ms", labels["broad_phase_avg_ms"], "^"),
             ("narrow_phase_avg_ms", labels["narrow_phase_avg_ms"], "D"),
             ("resolve_collisions_avg_ms", labels["resolve_collisions_avg_ms"], "v"),
         ]
-    if include_cleanup:
-        series.extend([
-            (cln_key, labels[cln_key], "P"),
-            ("step_hook_avg_ms", labels["step_hook_avg_ms"], "<"),
-            ("retirement_avg_ms", labels["retirement_avg_ms"], ">"),
-        ])
-        if not merge_deferred_grid:
-            series.append(("deferred_grid_flush_avg_ms", labels["deferred_grid_flush_avg_ms"], "h"))
+    if not phase_timings:
+        return [item for item in series if item[0].startswith(("complete_step_", "render_"))]
     if include_physics:
         series.append(("physics_avg_ms", labels["physics_avg_ms"], "X"))
     return series
@@ -555,13 +534,11 @@ def main(argv=None) -> int:
     parser.add_argument("--fit-slope", action="store_true", help="Annotate empirical log-log power-law slope alpha.")
     parser.add_argument("--budget-lines", action="store_true", help="Overlay 120 Hz (8.33 ms) and 60 Hz (16.67 ms) lines when relevant.")
     parser.add_argument("--hide-zero-series", action="store_true", help="Hide inactive subscopes (<0.002 ms) on the linear panel.")
-    parser.add_argument("--merge-deferred-grid", action="store_true", help="Merge broad_phase and deferred_grid_flush into one grid-update series and subtract it from cleanup.")
     parser.add_argument("--log-x", action="store_true", help="Use logarithmic X axis for counts.")
     parser.add_argument("--log-y", action="store_true", help="Use logarithmic Y axis for durations.")
     parser.add_argument("--log-log", action="store_true", help="Use logarithmic X and Y axes.")
     parser.add_argument("--two-panel", action="store_true", help="Plot linear Time (ms) alongside log-log scaling with reference lines.")
     parser.add_argument("--normalized", action="store_true", help="Plot amortized cost per item (us / N) on the scaling panel.")
-    parser.add_argument("--include-cleanup", action="store_true", help="Include cleanup and lifecycle timing series.")
     parser.add_argument("--include-physics", action="store_true", help="Include physics_avg_ms series.")
     parser.add_argument("--references", default="", help="Comma-separated reference complexity curves: 1,logN,N,NlogN,N2")
     parser.add_argument("--ref-target", help="Metric key to anchor reference curves to.")
@@ -582,16 +559,17 @@ def main(argv=None) -> int:
     if compare_rows is not None:
         compare_rows.sort(key=lambda item: float(item[x_axis_key]))
 
-    merge_grid = args.merge_deferred_grid
-    if merge_grid:
-        for row in rows + (compare_rows or []):
-            for scope in ("broad_phase_grid", "cleanup_non_grid"):
-                if any(f"{scope}_{field}" not in row for field in ("avg_ms", "run_stdev_ms")):
-                    raise ValueError("Merged plots require paired grid and cleanup statistics from the sweeper")
+    modes = {row["phase_timings"] for row in rows + (compare_rows or [])}
+    if len(modes) != 1 or not modes <= {0, 1}:
+        raise ValueError("Choose a single phase timing mode for each plot")
+    phase_timings = bool(modes.pop())
+    if not phase_timings and (args.include_physics or (args.ref_target or "").startswith(
+            ("physics_", "broad_phase_", "narrow_phase_", "resolve_collisions_"))):
+        raise ValueError("Rebuild with PLATFORMATOR_BENCHMARK_PHASE_TIMINGS=ON for phase plots")
 
     counts = [float(row[x_axis_key]) for row in rows]
     rendering = rows[0]["scenario"] == "render_culling"
-    series = _default_series(args.include_cleanup, args.include_physics, rendering, args.lang, merge_grid)
+    series = _default_series(phase_timings, args.include_physics, rendering, args.lang)
     if not args.ref_target:
         args.ref_target = "render_avg_ms" if rendering else "complete_step_avg_ms"
     references = parse_references(args.references)

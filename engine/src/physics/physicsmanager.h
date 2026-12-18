@@ -18,6 +18,7 @@
 #include "platformator/rigidbody.h"
 
 class GameManager;
+enum class CommitPoint;
 
 namespace platformator_solver_simd {
 struct WideConstraint8;
@@ -165,9 +166,12 @@ class PhysicsManager {
         }
     }
 
-    void commitPhysicsChanges(Grid::ChangeScope scope);
-    void commitGridAndContactChanges(Grid::ChangeScope scope);
-    bool hasPendingCommitWork(Grid::ChangeScope scope) const noexcept;
+    void commitPhysicsChanges(CommitPoint point);
+
+    bool hasPendingEvents() const noexcept {
+        return !pendingPhysicsEvents.empty();
+    }
+
     void queueColliderResponse(Collider* collider);
     void refreshChangedContactResponses();
 

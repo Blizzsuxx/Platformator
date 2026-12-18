@@ -92,15 +92,10 @@ class Grid {
         return pendingNarrowPhasePairs;
     }
 
-    enum class ChangeScope { All, RetirementsOnly };
-
     void mergePairWitnessDeltas();
-    void applyPendingChanges(ChangeScope scope = ChangeScope::All);
+    void applyPendingChanges();
 
-    bool hasPendingChanges(ChangeScope scope = ChangeScope::All) const noexcept {
-        if (scope == ChangeScope::RetirementsOnly) {
-            return !pendingRetiredColliders.empty();
-        }
+    bool hasPendingChanges() const noexcept {
         return !pendingColliderOperations.empty() || !pendingRetiredColliders.empty() ||
                !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() || pairDeltasPending;
     }
@@ -125,6 +120,7 @@ class Grid {
         std::vector<PairDelta> pairDeltas;
         std::vector<GridCellPendingOps> cellPendingOps;
         tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
+        std::vector<Collider::PreparedGeometry> geometry;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
         std::vector<std::vector<ColliderPair*>> pairQueueChunks;
         std::vector<size_t> pairQueueOffsets;
@@ -135,18 +131,33 @@ class Grid {
             for (auto& local : batchAddScratch) {
                 local.clear();
             }
+            geometry.clear();
             structuralWorkChunks.clear();
             pairQueueChunks.clear();
             pairQueueOffsets.clear();
         }
     };
 
+    // Post-step edits occupy the front of the queue until the next physics pass.
+    // Idle registration can publish the suffix without exposing that earlier work.
+    void deferChangesUntilNextStep() noexcept {
+        deferredCount = pendingColliderOperations.size();
+    }
+
+    std::span<Collider* const> immediateChanges() const noexcept {
+        return std::span<Collider* const>(pendingColliderOperations).subspan(deferredCount);
+    }
+
+    void applyImmediateChanges();
+    void cancelColliderChange(Collider* collider);
+
     // Grid update stages
     void commitCellChanges(size_t operationWeight);
-    size_t stageColliderRemovals();
-    size_t prepareColliderGeometry();
-    void preparePendingRange(size_t start, size_t end, float activeCellSize,
-                             std::vector<StructuralWorkItem>& structuralOut) const;
+    void stageColliderRemovals();
+    size_t updateColliderGeometry();
+    void prepareGeometryRange(size_t start, size_t end, float activeCellSize);
+    void publishGeometryRange(size_t start, size_t end,
+                              std::vector<StructuralWorkItem>& structuralOut);
     void applyStructuralChanges(size_t prepChunkCount);
     void reclaimEmptyCells();
     void queuePairsForNarrowPhase();
@@ -156,7 +167,7 @@ class Grid {
     void updateDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds
-    static float initialCellSize(const std::vector<Collider*>& colliders);
+    static float initialCellSize(std::span<Collider* const> colliders);
     static bool rangeFitsCellCache(const GridCellRange& range) noexcept;
     void expandActiveCellBounds(const GridCellRange& range) noexcept;
     void recomputeActiveCellBounds() noexcept;
@@ -216,6 +227,7 @@ class Grid {
     std::vector<GridCell*> potentiallyEmptyCells;
     std::vector<GridCell*> cellsWithOperations;
     std::vector<Collider*> pendingColliderOperations;
+    size_t deferredCount = 0;
     std::vector<Collider*> pendingRetiredColliders;
     FlushScratch scratch;
     PairDeltaCollector activePairDeltaCollector;

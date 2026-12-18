@@ -130,10 +130,9 @@ def read_platformator(engine, scenario, count, repeat, raw, timing):
     if scenario in DYNAMIC_BROAD_PHASE:
         if observations["mean_active_collisions"] or observations["mean_awake_dynamic_bodies"] != count:
             raise ValueError(f"Expected awake dynamic bodies without physical contacts in {raw}")
-        observations.update(avg_grid_ms=run.metrics["scope.broad_phase.avg"],
-                            avg_deferred_grid_ms=run.metrics["scope.deferred_grid_flush.avg"],
-                            avg_step_hook_ms=run.metrics["scope.step_hook.avg"],
-                            avg_candidates=run.metrics["counter.candidate_pair_count.avg"],
+        if run.manifest["build"]["phase_timings"]:
+            observations["avg_grid_ms"] = run.metrics["scope.broad_phase.avg"]
+        observations.update(avg_candidates=run.metrics["counter.candidate_pair_count.avg"],
                             avg_geometry_checks=run.metrics["counter.pending_narrow_phase_pair_count.avg"])
     return run.manifest["build"], [ns / 1e6 for ns in run.step_ns], observations, raw.with_suffix(".samples.csv")
 
@@ -229,7 +228,7 @@ def summarize(row, engines):
 def write_broad_phase_table(result, path, limits):
     # These are diagnostics with different boundaries, never a ratio of equivalent phases.
     fields = ["scenario", "bodies", "workers", "platformator_step_ms", "box2d_step_ms",
-              "avg_grid_ms", "avg_deferred_grid_ms", "avg_step_hook_ms", "avg_candidates",
+              "avg_grid_ms", "avg_candidates",
               "avg_geometry_checks", "avg_pairs_ms", "avg_refit_ms", "avg_contacts"]
     with path.open("x", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
@@ -305,7 +304,7 @@ def capture(args):
     if dynamic:
         meta["broad_phase"] = {
             "workload": "Dynamic, no gravity, no touching pairs. Timed steps include pre-step edits.",
-            "platformator": "Grid flushes. Deferred grid and input hook reported separately.",
+            "platformator": "Diagnostic grid timing covers broad-phase updates during physics. Input edits and cleanup are included in the complete step.",
             "box2d_v3": "pairs includes contact creation. refit excludes asynchronous tree work.",
             "warnings": "Phase timings and contact counters have different definitions across engines."}
         for key, identity in identities.items():

@@ -36,7 +36,7 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
         "dt": 1 / 120, "measured_steps": 10, "requested_measured_steps": 10, "warmup_steps": warmup, "repetitions": 5, "repetition_index": repetition,
         "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
         "resolved_parameters": {}, "validation_mode": "boundary-only", "timing_eligible": True,
-        "build": {"commit": "fixture", "dirty": False, "source_sha256": "a" * 64, "compiler": "fixture", "flags": "-O3", "configuration": "Release", "sanitizer": "none", "work_probes": False, "debug_tools": False, "debug_logging": False, "debug_draw": False},
+        "build": {"commit": "fixture", "dirty": False, "source_sha256": "a" * 64, "compiler": "fixture", "flags": "-O3", "configuration": "Release", "sanitizer": "none", "work_probes": False, "phase_timings": True, "debug_tools": False, "debug_logging": False, "debug_draw": False},
         "machine": {"cpu": "fixture"}, "dependencies": {"test": "fixture"}, "boundaries": {name: "fixture" for name in SCOPES},
         "physical_invariants": {"finite": True, "populations_valid": True, "supports_valid": True}}))
     with path.with_suffix(".samples.csv").open("w", newline="") as handle:
@@ -47,16 +47,16 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
 
 
 class SweepContract(unittest.TestCase):
-    def test_lifecycle_scopes_require_complete_matching_capture(self):
+    def test_phase_scopes_require_complete_matching_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "run.csv"
             fixture(path)
             metrics = data.read_run(path).metrics
-            for scope in ("step_hook", "retirement", "deferred_grid_flush"):
+            for scope in ("broad_phase", "narrow_phase", "resolve_collisions"):
                 self.assertEqual(metrics[f"scope.{scope}.avg"], 1)
             manifest_path = path.with_suffix(".manifest.json")
             manifest = json.loads(manifest_path.read_text())
-            for scope in ("step_hook", "retirement", "deferred_grid_flush"):
+            for scope in ("broad_phase", "narrow_phase", "resolve_collisions"):
                 del manifest["boundaries"][scope]
             manifest_path.write_text(json.dumps(manifest))
             with self.assertRaisesRegex(ValueError, "Incomplete machine/dependency/scope metadata"):
@@ -65,7 +65,7 @@ class SweepContract(unittest.TestCase):
     def test_current_schema_rejects_historical_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "run.csv"
-            for version in (2, 3, 4, sweep.SCHEMA_VERSION):
+            for version in (sweep.SCHEMA_VERSION - 1, sweep.SCHEMA_VERSION):
                 fixture(path)
                 manifest_path = path.with_suffix(".manifest.json")
                 manifest = json.loads(manifest_path.read_text())
@@ -147,20 +147,23 @@ class SweepContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "schema"):
                 paired.read_platformator_run(source, args, 1)
 
-    def test_merged_scope_error_bars_keep_paired_process_means(self):
+    def test_disabled_phase_timings(self):
+        self.assertEqual([key for key, *_ in plot._default_series(False, False, False)],
+                         ["complete_step_avg_ms", "complete_step_p95_ms"])
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "run.csv"
             fixture(source)
             run = data.read_run(source, collect_steps=True)
             self.assertEqual(run.step_ns, [1000000] * 10)
-            pairs = [{**run.metrics, "scope.broad_phase.avg": 6 - x, "scope.deferred_grid_flush.avg": x,
-                      "scope.cleanup.avg": 1 + x} for x in range(5)]
-            row = sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0,
-                                                         validate_invariants=False), 10, pairs)
-            self.assertEqual(row["broad_phase_grid_avg_ms"], 6)
-            self.assertEqual(row["cleanup_non_grid_avg_ms"], 1)
-            self.assertEqual(row["broad_phase_grid_run_stdev_ms"], 0)
-            self.assertEqual(row["cleanup_non_grid_run_stdev_ms"], 0)
+            with self.assertRaisesRegex(ValueError, "standard and diagnostic"):
+                sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0,
+                                                       validate_invariants=False), 10,
+                                       [run.metrics, dict(run.metrics, phase_timings=False)])
+            path = source.with_suffix(".manifest.json")
+            run.manifest["build"]["phase_timings"] = False
+            path.write_text(json.dumps(run.manifest))
+            with self.assertRaisesRegex(ValueError, "standard capture"):
+                data.read_run(source)
 
     def test_three_collision_passes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -378,6 +381,7 @@ class PlotAndFailureContract(unittest.TestCase):
             fixture(source)
             row = sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0, validate_invariants=False), 10,
                                          [data.read_run(source).metrics] * 5)
+            row["raw_directory"] = "runs"
             row["comparison_workload"] = json.dumps(sweep.comparison_workload(data.load_manifest(source)))
             def write():
                 with path.open("w", newline="") as handle:
@@ -437,6 +441,7 @@ class PlotAndFailureContract(unittest.TestCase):
                     rows.append(sweep.build_result_row(
                         SimpleNamespace(scenario="broad_phase", workers=workers, seed=0, validate_invariants=False),
                         count, [data.read_run(src).metrics] * 5))
+                    rows[-1]["raw_directory"] = "runs"
                     rows[-1]["comparison_workload"] = json.dumps(sweep.comparison_workload(data.load_manifest(src)))
                 with csv_path.open("w", newline="") as handle:
                     writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -450,7 +455,7 @@ class PlotAndFailureContract(unittest.TestCase):
                     "--input", str(csv_w1),
                     "--compare", str(csv_w6),
                     "--two-panel",
-                    "--include-cleanup", "--merge-deferred-grid",
+                    "--include-physics",
                     "--references", "logN,N,NlogN,N2",
                     "--output", str(out_png),
                 ]

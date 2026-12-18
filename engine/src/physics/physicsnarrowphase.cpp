@@ -134,7 +134,7 @@ void PhysicsManager::processNarrowPhaseRange(
 }
 
 void PhysicsManager::narrowPhase(CollisionPhase phase) {
-    PLATFORMATOR_BENCH_SCOPE(NarrowPhase);
+    PLATFORMATOR_BENCH_PHASE(NarrowPhase);
 
     const auto& pendingPairs = grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();

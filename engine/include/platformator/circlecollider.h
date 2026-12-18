@@ -24,7 +24,8 @@ class CircleCollider : public Collider {
     float radius;
     float publishedRadius;
 
-    GridCellRange updateColliderGeometry(const Eigen::Vector2f& position, float cellSize) final;
+    Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept final;
+    void publishShape(const PreparedShape& shape) noexcept final;
     float computeTightExtent() const noexcept final;
 };
 

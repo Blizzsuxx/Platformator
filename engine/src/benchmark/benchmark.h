@@ -14,15 +14,10 @@ namespace platformator_detail {
 enum class BenchmarkScopeId : uint8_t {
     CompleteStep,
     Physics,
-    Cleanup,
-    SceneTransition,
     Render,
     BroadPhase,
     NarrowPhase,
     ResolveCollisions,
-    StepHook,
-    Retirement,
-    DeferredGridFlush,
     COUNT
 };
 enum class BenchmarkCounterId : uint8_t {
@@ -97,6 +92,20 @@ class BenchmarkRecorder {
     nlohmann::json metadata;
 };
 
+class BenchmarkStepTimer {
+   public:
+    BenchmarkStepTimer() {
+        BenchmarkRecorder::getInstance().beginFrame();
+    }
+
+    ~BenchmarkStepTimer() {
+        BenchmarkRecorder::getInstance().endFrame();
+    }
+
+    BenchmarkStepTimer(const BenchmarkStepTimer&) = delete;
+    BenchmarkStepTimer& operator=(const BenchmarkStepTimer&) = delete;
+};
+
 class BenchmarkScopeTimer {
    public:
     explicit BenchmarkScopeTimer(BenchmarkScopeId scope);
@@ -117,22 +126,22 @@ class BenchmarkScopeTimer {
 #define PLATFORMATOR_BENCH_SCOPE(scope)                                 \
     platformator_detail::BenchmarkScopeTimer PLATFORMATOR_BENCH_CONCAT( \
         benchmarkScope_, __LINE__)(platformator_detail::BenchmarkScopeId::scope)
-#define PLATFORMATOR_BENCH_FRAME_BEGIN() \
-    platformator_detail::BenchmarkRecorder::getInstance().beginFrame()
-#define PLATFORMATOR_BENCH_FRAME_END() \
-    platformator_detail::BenchmarkRecorder::getInstance().endFrame()
+#define PLATFORMATOR_BENCH_STEP() platformator_detail::BenchmarkStepTimer benchmarkStepTimer
 #define PLATFORMATOR_BENCH_SET_COUNTER(counter, value)                \
     platformator_detail::BenchmarkRecorder::getInstance().setCounter( \
         platformator_detail::BenchmarkCounterId::counter, static_cast<int64_t>(value))
 #define PLATFORMATOR_BENCH_ADD_COUNTER(counter, delta)                \
     platformator_detail::BenchmarkRecorder::getInstance().addCounter( \
         platformator_detail::BenchmarkCounterId::counter, static_cast<int64_t>(delta))
-#define PLATFORMATOR_BENCH_RESET() platformator_detail::BenchmarkRecorder::getInstance().reset()
 #else
 #define PLATFORMATOR_BENCH_SCOPE(scope) ((void)0)
-#define PLATFORMATOR_BENCH_FRAME_BEGIN() ((void)0)
-#define PLATFORMATOR_BENCH_FRAME_END() ((void)0)
+#define PLATFORMATOR_BENCH_STEP() ((void)0)
 #define PLATFORMATOR_BENCH_SET_COUNTER(counter, value) ((void)0)
 #define PLATFORMATOR_BENCH_ADD_COUNTER(counter, delta) ((void)0)
-#define PLATFORMATOR_BENCH_RESET() ((void)0)
+#endif
+
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+#define PLATFORMATOR_BENCH_PHASE(scope) PLATFORMATOR_BENCH_SCOPE(scope)
+#else
+#define PLATFORMATOR_BENCH_PHASE(scope) ((void)0)
 #endif

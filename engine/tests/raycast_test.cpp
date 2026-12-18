@@ -725,6 +725,22 @@ void testPublishedGeometryPublicationOrdering() {
                 nearFloat(postCircleSingle->distance, 12.0f) &&
                 nearFloat(postCircleAll[0].distance, 12.0f),
             "Published circle resize/scale/offset/move must agree across raycast and raycastAll");
+
+    // Reverse the queue order so each shape reuses the other shape's scratch slot.
+    circle->setRadius(3.0f);
+    circleObj->setScale({1.5f, 2.5f});
+    box->setWidth(8.0f);
+    boxObj->setRotation(0.0f);
+    runtime.simulateFrame(dt);
+
+    require(
+        nearFloat(circle->getPublishedRadius(), 7.5f) && nearFloat(circle->getTightMinX(), 232.5f),
+        "A reused slot must publish the new scaled circle radius and matching bounds");
+    require(nearFloat(box->getPublishedHalfWidth(), 12.0f) &&
+                nearVec(box->getPublishedXAxis(), {1.0f, 0.0f}) &&
+                nearVec(box->getVertices().front(), {268.0f, -2.0f}) &&
+                nearFloat(box->getTightMinX(), 268.0f),
+            "A reused slot must publish the new box frame and matching bounds");
 }
 
 void testEqualFloatDistanceRoundingTieOrderIndependence() {
@@ -998,6 +1014,10 @@ void testRaycastAfterGridPreparationFailure(size_t workers) {
     tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
     platformator::Runtime runtime(physicsOnly());
     auto* moved = runtime.createGameObject()->addComponent<BoxCollider>(4.0f, 4.0f);
+    auto* circle = runtime.createGameObject()
+                       ->setPosition({0.0f, -50.0f})
+                       ->addComponent<CircleCollider>(3.0f)
+                       ->getComponent<CircleCollider>();
     auto* invalid = runtime.createGameObject()
                         ->setPosition({-30.0f, 0.0f})
                         ->addComponent<BoxCollider>(4.0f, 4.0f);
@@ -1022,6 +1042,7 @@ void testRaycastAfterGridPreparationFailure(size_t workers) {
     try {
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
             moved->setPosition({1000.0f, 0.0f});
+            circle->setRadius(6.0f);
             invalid->getComponent<BoxCollider>()->setWidth(12.0f);
             invalid->setPosition({1e14f, 0.0f});
             for (auto* object : fillers) {
@@ -1032,12 +1053,25 @@ void testRaycastAfterGridPreparationFailure(size_t workers) {
         rejected = true;
     }
     require(rejected, "The out-of-range collider must interrupt grid preparation");
+    require(nearFloat(circle->getPublishedRadius(), 3.0f),
+            "A failed batch must preserve the previously published circle radius");
+    const auto oldHit = runtime.raycast({-5.0f, 0.0f}, {1.0f, 0.0f}, 10.0f);
+    require(oldHit && oldHit->gameObject == moved && nearFloat(oldHit->distance, 3.0f) &&
+                !runtime.raycast({995.0f, 0.0f}, {1.0f, 0.0f}, 5.0f),
+            "An invalid batch must preserve the published position of earlier valid colliders");
+    for (auto* object : fillers) {
+        require(object->getComponent<BoxCollider>()->getCachedWorldPosition().y() == 50,
+                "Workers must not publish another chunk before every projection is valid");
+    }
     require(invalidCollider->getCachedWorldPosition() == oldCenter &&
                 invalidCollider->getVertices().front() == oldVertex &&
                 invalidCollider->getTightMinX() == oldMinX,
             "A rejected range must preserve the last valid collider geometry");
     invalid->setPosition({-30.0f, 0.0f});
+    circle->setRadius(8.0f);
     runtime.simulateFrame(dt);
+    require(nearFloat(circle->getPublishedRadius(), 8.0f),
+            "Recovery must prepare the latest radius instead of publishing the rejected one");
 
     const auto hit = runtime.raycast({990.0f, 0.0f}, {1.0f, 0.0f}, 25.0f);
     require(hit && hit->gameObject == moved && nearFloat(hit->distance, 8.0f),

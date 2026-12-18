@@ -466,6 +466,87 @@ void cleanupCallbackGeometryWriteSettledImmediately() {
             "Transform write queued by cleanup collision exit must publish before the next solve");
 }
 
+void exitVelocityChangeReconcilesBeforeDestruction() {
+    struct RetireAfterPhysics : test_support::Behavior {
+        explicit RetireAfterPhysics(bool& settled) : settled(settled) {}
+
+        bool& settled;
+
+        void update(double) override {
+            getGameObject()->destroy();
+        }
+
+        void onDestroy() override {
+            auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+            physics->forEachContactPair(
+                [&](const ColliderPair* pair) { settled |= pair->isInSolver(); });
+        }
+    };
+
+    Counts counts;
+    bool settled = false;
+    platformator::Runtime runtime(physicsOnly());
+    auto* sleeper = runtime.createGameObject()
+                        ->addComponent<CircleCollider>(1)
+                        ->addComponent<Rigidbody>(DYNAMIC, false)
+                        ->getComponent<Rigidbody>();
+    auto* platform = runtime.createGameObject()
+                         ->setPosition({0, 2})
+                         ->addComponent<CircleCollider>(1)
+                         ->addComponent<Rigidbody>(KINEMATIC, false)
+                         ->getComponent<Rigidbody>();
+    auto* victim =
+        runtime.createGameObject()->setPosition({100, 0})->addComponent<BoxCollider>(2, 2);
+    auto* listener = attach(
+        runtime.createGameObject()->setPosition({100, 0})->addComponent<BoxCollider>(2, 2), counts);
+    runtime.simulateFrame(dt);
+    sleeper->setIsSleeping(true);
+    runtime.simulateFrame(dt);
+    require(sleeper->getIsSleeping(), "Setup requires a sleeping contact");
+
+    listener->exitAction = [&] { platform->setVelocity({0, -0.01f}); };
+    victim->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        new RetireAfterPhysics(settled));
+    runtime.simulateFrame(dt);
+    require(counts.exits == 1 && settled && platform->getGameObject()->getY() == 2,
+            "A velocity-only exit edit must restore solver participation before destruction "
+            "without moving the platform");
+}
+
+void idleRegistrationPreservesDeferredMovement() {
+    struct MoveOnce : test_support::Behavior {
+        void update(double) override {
+            if (!moved) {
+                moved = true;
+                getGameObject()->setPosition({500, 0});
+            }
+        }
+
+        bool moved = false;
+    };
+
+    Counts counts;
+    platformator::Runtime runtime(physicsOnly());
+    auto* mover = runtime.createGameObject()
+                      ->addComponent<BoxCollider>(2, 2)
+                      ->addComponent<ScriptComponent>();
+    mover->getComponent<ScriptComponent>()->addBehavior(new MoveOnce);
+    attach(runtime.createGameObject()->addComponent<BoxCollider>(2, 2), counts);
+    runtime.simulateFrame(dt);
+    require(counts.enters == 1 && mover->getX() == 500, "Setup must leave a late move queued");
+
+    runtime.createGameObject()->addComponent<ScriptComponent>();
+    auto* fresh =
+        runtime.createGameObject()->setPosition({800, 0})->addComponent<BoxCollider>(2, 2);
+    auto hit = runtime.raycast({795, 0}, {1, 0}, 10);
+    require(hit && hit->gameObject == fresh, "Idle additions must be visible immediately");
+    require(counts.exits == 0 && !runtime.raycast({495, 0}, {1, 0}, 10),
+            "Unrelated idle edits must not publish late geometry or send an early exit");
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { mover->setPosition({0, 0}); });
+    require(counts.enters == 1 && counts.exits == 0,
+            "Moving back before the solve must preserve the original contact");
+}
+
 void postStepSeparationExitBeforeUpdateWithStepDt() {
     struct Probe : test_support::Behavior {
         int enters = 0;
@@ -841,6 +922,8 @@ int main(int argc, char** argv) {
             cleanupFailure();
             mutationAndFailure();
             cleanupCallbackGeometryWriteSettledImmediately();
+            exitVelocityChangeReconcilesBeforeDestruction();
+            idleRegistrationPreservesDeferredMovement();
             postStepSeparationExitBeforeUpdateWithStepDt();
             retirementDrainsColliderResponses();
             sceneClearUnbindsBeforeOnDestroy();

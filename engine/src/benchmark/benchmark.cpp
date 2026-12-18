@@ -24,18 +24,9 @@
 
 namespace {
 using namespace platformator_detail;
-constexpr int schemaVersion = 5;
-constexpr std::array<const char*, BENCHMARK_SCOPE_COUNT> scopeNames = {"complete_step",
-                                                                       "physics",
-                                                                       "cleanup",
-                                                                       "scene_transition",
-                                                                       "render",
-                                                                       "broad_phase",
-                                                                       "narrow_phase",
-                                                                       "resolve_collisions",
-                                                                       "step_hook",
-                                                                       "retirement",
-                                                                       "deferred_grid_flush"};
+constexpr int schemaVersion = 6;
+constexpr std::array<const char*, BENCHMARK_SCOPE_COUNT> scopeNames = {
+    "complete_step", "physics", "render", "broad_phase", "narrow_phase", "resolve_collisions"};
 constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "object_count",
     "occupied_cell_count",
@@ -282,6 +273,7 @@ nlohmann::json BenchmarkRecorder::manifest() const {
         {"flags", PLATFORMATOR_BENCH_FLAGS},
         {"configuration", PLATFORMATOR_BENCH_CONFIGURATION},
         {"sanitizer", PLATFORMATOR_BENCH_SANITIZER},
+        {"phase_timings", bool(PLATFORMATOR_BENCHMARK_PHASE_TIMINGS)},
         {"work_probes", bool(PLATFORMATOR_ENABLE_WORK_PROBES)},
         {"debug_logging", bool(PLATFORMATOR_ENABLE_DEBUG_LOGGING)},
         {"debug_draw", bool(PLATFORMATOR_ENABLE_DEBUG_DRAW)},
@@ -307,22 +299,12 @@ nlohmann::json BenchmarkRecorder::manifest() const {
          "transform synchronization, broad/narrow phase, support reduction, forces, solve, "
          "movement and "
          "cache publication; nested in complete_step"},
-        {"cleanup",
-         "transient audio and mutation/scene commit including destruction/free; nested in "
-         "complete_step"},
-        {"step_hook", "custom step callback, when supplied; nested in complete_step"},
-        {"retirement",
-         "retirement drain including destroy callbacks, registry removal and frees; nested in "
-         "cleanup"},
-        {"deferred_grid_flush",
-         "grid/cell reconciliation during mutation commit; nested in cleanup"},
-        {"scene_transition",
-         "selected request preparation through replacement/clear publication; nested in cleanup"},
         {"render", "independent render calls after cleanup; not nested in complete_step"},
         {"broad_phase", "nonempty grid updates for edits, kinematic corrections and movement"},
         {"narrow_phase",
          "queued pairs for edits, kinematic corrections and movement, including transitions"},
-        {"resolve_collisions", "kinematic and dynamic solving, excluding the contact refresh between them"}};
+        {"resolve_collisions",
+         "kinematic and dynamic solving, excluding the contact refresh between them"}};
     if (!result.contains("physical_invariants")) {
         result["physical_invariants"] = {{"validation", "not_run"}};
     }
@@ -417,6 +399,11 @@ void BenchmarkRecorder::printSummary(FILE* output) const {
     std::fprintf(output, "[Benchmark] schema_version=%d complete_steps=%zu render_samples=%zu\n",
                  schemaVersion, frames.size(), renders.size());
     for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope) {
+        if (!PLATFORMATOR_BENCHMARK_PHASE_TIMINGS &&
+            scope != static_cast<size_t>(BenchmarkScopeId::CompleteStep) &&
+            scope != static_cast<size_t>(BenchmarkScopeId::Render)) {
+            continue;
+        }
         auto values = collectScopeMilliseconds(scope);
         const auto stats = statistics(values);
         std::fprintf(output,

@@ -96,7 +96,7 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState* states, size_t be
 // ============================================================================
 
 void PhysicsManager::solveDynamics(double timeDelta) {
-    PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
+    PLATFORMATOR_BENCH_PHASE(ResolveCollisions);
     splitDirtyIslands();
     wakeIslandEndpoints();
     reconcileBodyParticipationChanges();
@@ -119,7 +119,7 @@ PhysicsManager::KinematicResolution PhysicsManager::resolveKinematicPairs() {
     if (kinematicSolverPairs.empty()) {
         return result;
     }
-    PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
+    PLATFORMATOR_BENCH_PHASE(ResolveCollisions);
     for (ColliderPair* pair : kinematicSolverPairs) {
         SolverContactPair contact;
         if (!extractSolverContactPair(pair, contact)) {

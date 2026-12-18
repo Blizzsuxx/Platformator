@@ -16,7 +16,7 @@ python3 engine/benchmarks --help
 | [cross and plot-cross](#compare-engines) | Compare the same scenario across engines | JSON, raw samples and plots |
 | [box2d](#upstream-box2d-scenes) | Compare a port with the original Box2D scene | JSON and raw samples |
 
-All Platformator benchmark readers require **schema 5**. Use a fresh output path for each capture. The [capture limits](../../AGENTS.md) are 600 seconds and 50 MiB across all processes in a capture. Failures leave partial files for diagnosis. Keep reports under `build/`, separate from build trees. Use `python3 engine/benchmarks <command> --help` for options.
+All Platformator benchmark readers require **schema 6**. Use a fresh output path for each capture. The [capture limits](../../AGENTS.md) are 600 seconds and 50 MiB across all processes in a capture. Failures leave partial files for diagnosis. Keep reports under `build/`, separate from build trees. Use `python3 engine/benchmarks <command> --help` for options.
 
 ## Platformator scaling
 
@@ -47,11 +47,16 @@ python3 engine/benchmarks plot --input build/lanes/w1.csv --compare build/lanes/
   --two-panel --lang sr --fit-slope --output build/lanes/comparison.png
 ```
 
-The default comparison and slope use the mean complete step for physics workloads. To isolate grid timing, pass `--merge-deferred-grid --ref-target broad_phase_grid_avg_ms`. The merge adds deferred grid work to broad-phase time and subtracts it from cleanup per process before computing the mean and sample standard deviation. The p95 series averages the individual process percentiles. The slope fits log time against log population over the largest 65% of positive points, rounded up with at least three points when available.
+The default comparison and slope use the mean complete step for physics workloads. The p95 series averages the individual process percentiles. The slope fits log time against log population over the largest 65% of positive points, rounded up with at least three points when available.
 
 ### Timing and work counters
 
-- `complete_step` covers simulation through retirement and transient cleanup. It includes `physics`. Rendering is timed separately.
+Standard builds time the complete headless simulation call from the runner. The interval includes input edits, callbacks, physics, scene changes and destruction. Rendered runs time the simulation after event polling and record rendering separately. Both modes retain workload counters.
+
+For phase diagnostics, configure with `cmake --preset benchmark -DPLATFORMATOR_BENCHMARK_PHASE_TIMINGS=ON` and rebuild the runner. Set the option back to `OFF` and rebuild for standard measurements. Compare builds with the same setting.
+
+- Diagnostic builds measure `physics`, `broad_phase`, `narrow_phase` and `resolve_collisions`. Broad-phase timing covers grid updates during physics. Cleanup is included only in `complete_step`.
+- Both modes use the same schema. When `build.phase_timings` is false, the four disabled timings contain zero placeholders. Plots omit those series. Use `--include-physics` and `--ref-target broad_phase_avg_ms` with diagnostic data.
 - `pre_solve_geometry_pairs`, `kinematic_correction_geometry_pairs` and `post_solve_geometry_pairs` sum to `pending_narrow_phase_pair_count`. A pair checked twice contributes twice.
 - `broad_phase_pass_count` and `narrow_phase_pass_count` count nonempty grid updates and batches of queued pairs. Each ranges from zero to three. A kinematic position correction can trigger an incremental refresh before solving dynamics. A queued pair can require a narrow phase without a new grid update.
 - `resolve_collisions` excludes the refresh. Occupied cells, candidate pairs and active collisions describe the final physics state.
@@ -125,7 +130,7 @@ Each point defaults to three processes per engine, 120 warmup steps and **96 mea
 
 The native charts compare Platformator's complete headless step to Box2D's input edits plus `b2World_Step`. In particular, both timings include replacements. The companion `broad_phase.csv` gives additional diagnostics in milliseconds and counts per step.
 
-- Platformator reports grid flush time, deferred grid work, the input hook, candidate pairs and geometry checks. The input hook includes object creation requests. Deferred grid time can include collider response work.
+- Platformator reports candidate pairs and geometry checks. Diagnostic builds also report broad-phase time within physics.
 - Box2D reports `b2World_GetProfile().pairs` (pair discovery and contact creation) and `refit` (tree refitting). Other tree work can overlap the step. Box2D's allocated contacts and Platformator's candidates use different retention rules. Avoid deriving a grid-versus-tree speedup by adding or dividing these timers.
 
 **Check correctness.** The benchmark test verifies both engines’ trajectories and compares Platformator’s rendered and headless physics counters using SDL’s dummy driver. The regular physics test checks the grid’s exact candidate pairs against brute force for the same four paths, using tight trigger boxes. It runs independently of Box2D and collects no timings.

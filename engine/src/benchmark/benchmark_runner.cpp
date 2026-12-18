@@ -482,10 +482,13 @@ void runBenchmark(const BenchmarkRunnerOptions& options) {
             running = callback ? runtime.simulateAndRenderFrameWithCustomCallback(options.timeDelta,
                                                                                   callback)
                                : runtime.simulateAndRenderFrame(options.timeDelta);
-        } else if (callback) {
-            runtime.simulateFrameWithCustomCallback(options.timeDelta, callback);
         } else {
-            runtime.simulateFrame(options.timeDelta);
+            platformator_detail::BenchmarkStepTimer stepTimer;
+            if (callback) {
+                runtime.simulateFrameWithCustomCallback(options.timeDelta, callback);
+            } else {
+                runtime.simulateFrame(options.timeDelta);
+            }
         }
         if (options.validateInvariants && running) {
             validatePhysicalState(runtime, options, scenario.expectedPopulation);

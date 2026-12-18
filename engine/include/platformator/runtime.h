@@ -109,7 +109,8 @@ class Runtime {
     // geometry. Pending edits publish before solving to refresh solver contacts.
     // New or moved colliders written in Update/LateUpdate publish on the next step.
     // Retired or deactivated colliders are unbound immediately at step cleanup.
-    // Idle scene loads and idle structural mutations publish immediately.
+    // Idle structural edits publish immediately, leaving unrelated late edits queued.
+    // Scene replacement publishes the new scene in full.
     // Thread-safe for concurrent read-only queries on a stable scene while no mutations occur.
     std::optional<RaycastHit> raycast(const Eigen::Vector2f& origin,
                                       const Eigen::Vector2f& direction, float maxDistance,

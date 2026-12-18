@@ -2,7 +2,6 @@
 #include <cassert>
 #include <exception>
 
-#include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/gamemanager.h"
 #include "core/membership.h"
@@ -171,7 +170,7 @@ void GameManager::retireComponent(Component* component) {
 
 void GameManager::flushIfIdle() {
     if (isIdle()) {
-        commitLocalMutations(Grid::ChangeScope::All);
+        commitLocalMutations(CommitPoint::Immediate);
     }
 }
 
@@ -185,19 +184,17 @@ void GameManager::dispatchCleanupPhysicsEvents(std::exception_ptr& error) {
     }
 }
 
-bool GameManager::hasPendingMutations(Grid::ChangeScope scope) const {
-    return !reconciliations.empty() || !dirtyTransforms.empty() ||
-           physicsManager->hasPendingCommitWork(scope);
-}
-
-void GameManager::drainPendingMutations(std::exception_ptr& error, Grid::ChangeScope scope) {
-    // Exit callbacks can queue further edits before retired objects are released.
-    do {
+void GameManager::drainPendingMutations(std::exception_ptr& error, CommitPoint point) {
+    for (;;) {
         reconcileAllComponents();
         synchronizeTransforms();
-        physicsManager->commitPhysicsChanges(scope);
+        physicsManager->commitPhysicsChanges(point);
+        if (!physicsManager->hasPendingEvents()) {
+            return;
+        }
+        // Callbacks can change any subsystem. Settle their edits before freeing retired objects.
         dispatchCleanupPhysicsEvents(error);
-    } while (hasPendingMutations(scope));
+    }
 }
 
 template <typename Fn>
@@ -282,17 +279,16 @@ void GameManager::drainRetirements(std::exception_ptr& error,
         return;
     }
 
-    PLATFORMATOR_BENCH_SCOPE(Retirement);
     deliverRetirementDestructionCallbacks(error, extraObjects);
     // All callbacks finish before any batch allocation is freed.
     deleteRetiredEntities(extraObjects);
 }
 
-void GameManager::commitLocalMutations(Grid::ChangeScope scope) {
+void GameManager::commitLocalMutations(CommitPoint point) {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try {
-        drainPendingMutations(error, scope);
+        drainPendingMutations(error, point);
     } catch (...) {
         if (error) {
             std::rethrow_exception(error);
@@ -305,14 +301,14 @@ void GameManager::commitLocalMutations(Grid::ChangeScope scope) {
     }
 }
 
-void GameManager::commitMutationsAndSceneChanges(Grid::ChangeScope scope) {
+void GameManager::commitMutationsAndSceneChanges(CommitPoint point) {
     if (!pendingSceneRequest) {
-        commitLocalMutations(scope);
+        commitLocalMutations(point);
     }
     // A cleanup callback may have requested a scene change during the local commit.
     if (pendingSceneRequest) {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
-        commitSceneTransition(std::move(selected), scope);
+        commitSceneTransition(std::move(selected), point);
     }
 }

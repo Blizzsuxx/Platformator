@@ -35,6 +35,8 @@ namespace platformator_editor_detail {
 class EditorPreviewAccess;
 }
 
+enum class CommitPoint { Immediate, AfterStep };
+
 class GameManager {
     friend class SceneBuildContext;
     friend class platformator_detail::TemplateResource;
@@ -73,7 +75,7 @@ class GameManager {
         }
     }
 
-    void commitMutationsAndSceneChanges(Grid::ChangeScope scope = Grid::ChangeScope::All);
+    void commitMutationsAndSceneChanges(CommitPoint point = CommitPoint::Immediate);
     void flushIfIdle();
     void shutdown();
     void clearObjects();
@@ -203,15 +205,14 @@ class GameManager {
     void retireGameObjectNode(GameObject* node);
     void clearAllSceneObjects(std::exception_ptr& error);
     void retireSceneComponent(Component* component);
-    void commitLocalMutations(Grid::ChangeScope scope);
-    void commitSceneTransition(SceneRequest selected, Grid::ChangeScope scope);
-    void drainPendingMutations(std::exception_ptr& error, Grid::ChangeScope scope);
+    void commitLocalMutations(CommitPoint point);
+    void commitSceneTransition(SceneRequest selected, CommitPoint point);
+    void drainPendingMutations(std::exception_ptr& error, CommitPoint point);
     void reconcilePhysicsComponents();
     void reconcileAllComponents();
     template <typename Select>
     void reconcileMatchingComponents(Select select);
     void dispatchCleanupPhysicsEvents(std::exception_ptr& error);
-    bool hasPendingMutations(Grid::ChangeScope scope) const;
     void drainRetirements(std::exception_ptr& error,
                           std::span<GameObject* const> extraObjects = {});
     void deliverRetirementDestructionCallbacks(std::exception_ptr& error,
@@ -243,7 +244,6 @@ class GameManager {
     void runSimulationStep(double timeDelta,
                            const std::function<void(double)>& customCallback = {});
     void runFixedUpdate(double timeDelta);
-    void runPhysicsStep(double timeDelta);
     void runUpdate(double timeDelta);
     void runLateUpdate(double timeDelta);
     void updateWithoutSimulation();

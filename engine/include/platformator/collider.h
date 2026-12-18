@@ -192,16 +192,27 @@ class Collider : public Component {
         dst.setCollisionMask(collisionMask);
     }
 
-    void notifyShapeChanged(bool refreshInertia = true);
-    GridCellRange publishTightBounds(float minX, float maxX, float minY, float maxY,
-                                     float cellSize);
+    struct BoxFrame {
+        float halfWidth, halfHeight;
+        float c, s;
+        float hxX, hxY, hyX, hyY;
+    };
 
-    virtual GridCellRange updateColliderGeometry(const Eigen::Vector2f& position,
-                                                 float cellSize) = 0;
+    // The same collider prepares and publishes a slot, so its type selects the active member.
+    union PreparedShape {
+        BoxFrame box;
+        float radius;
+    };
+
+    void notifyShapeChanged(bool refreshInertia = true);
+    // Save the shape for publication and return its world-axis half extents.
+    virtual Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept = 0;
+    virtual void publishShape(const PreparedShape& shape) noexcept = 0;
     virtual float computeTightExtent() const noexcept = 0;
 
    private:
     void scheduleSync();
+
     bool rotationAffectsGeometry() const noexcept {
         return colliderType != ColliderType::CircleCollider || offset.x() != 0 || offset.y() != 0;
     }
@@ -247,7 +258,26 @@ class Collider : public Component {
         setFlag(HAS_NONSTATIC_RIGIDBODY, hasNonStatic);
     }
 
-    GridCellRange prepareSyncFromCache(float cellSize);
+    struct Bounds {
+        float minX, maxX, minY, maxY;
+    };
+
+    struct PreparedGeometry {
+        Eigen::Vector2f center;
+        PreparedShape shape;
+        Bounds tight;
+        Bounds fat;
+        GridCellRange range;
+        bool replaceFatBounds;
+    };
+
+    bool needsGeometryUpdate() const noexcept {
+        return !getIsRegisteredInGrid() || (dirty & Geometry) || isBroadPhaseSyncNeeded();
+    }
+
+    void syncFromCache(float cellSize);
+    void prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) const;
+    void publishGeometry(const PreparedGeometry& geometry) noexcept;
 };
 
 template <>

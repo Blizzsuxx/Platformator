@@ -8,9 +8,8 @@ import math
 from pathlib import Path
 
 BENCHMARK_BUILD_DIR = Path(__file__).resolve().parents[2] / "build/benchmark"
-SCHEMA_VERSION = 5
-SCOPES = ("complete_step", "physics", "cleanup", "scene_transition", "render", "broad_phase", "narrow_phase",
-          "resolve_collisions", "step_hook", "retirement", "deferred_grid_flush")
+SCHEMA_VERSION = 6
+SCOPES = ("complete_step", "physics", "render", "broad_phase", "narrow_phase", "resolve_collisions")
 COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pending_narrow_phase_pair_count", "active_collision_count",
             "awake_dynamic_body_count", "queued_add_count", "queued_sync_count", "queued_remove_count", "collision_enter_event_count",
             "collision_exit_event_count", "pre_solve_geometry_pairs",
@@ -22,7 +21,7 @@ SCENARIOS = (*DYNAMIC_BROAD_PHASE, "broad_phase", "broad_phase_stress", "narrow_
 RENDER_PROFILES = ("all_visible", "half_visible", "ten_percent_visible", "none_visible",
                    "moving_camera", "moving_sprites", "moving_both")
 BUILD_SETTINGS = ("compiler", "flags", "configuration", "sanitizer", "work_probes",
-                  "debug_logging", "debug_draw", "debug_tools")
+                  "debug_logging", "debug_draw", "debug_tools", "phase_timings")
 SDL_ENV = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
 
 
@@ -61,6 +60,8 @@ def require_schema(report):
 def validate_build(build):
     if not isinstance(build, dict) or not {"commit", "dirty", "source_sha256", *BUILD_SETTINGS} <= build.keys():
         raise ValueError("Incomplete benchmark build provenance")
+    if type(build["phase_timings"]) is not bool:
+        raise ValueError("Invalid phase timing setting")
     fingerprint = build["source_sha256"]
     if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
         raise ValueError("Invalid source fingerprint")
@@ -87,7 +88,7 @@ def load_manifest(path):
     if mode not in ("per-step", "boundary-only") or manifest.get("timing_eligible") is not (mode == "boundary-only"):
         raise ValueError("Missing or contradictory validation instrumentation label")
     validate_build(manifest["build"])
-    if not manifest["machine"] or not manifest["dependencies"] or not set(SCOPES) <= manifest["boundaries"].keys():
+    if not manifest["machine"] or not manifest["dependencies"] or set(SCOPES) != manifest["boundaries"].keys():
         raise ValueError("Incomplete machine/dependency/scope metadata")
     if any(manifest["physical_invariants"].get(key) is not True for key in ("finite", "populations_valid", "supports_valid")):
         raise ValueError("Benchmark physical/population validation did not pass")
@@ -178,4 +179,7 @@ def read_run(csv_path, *, expected=None, collect_steps=False, object_count=None)
         average = totals[name] / count / 1e6 if count else 0
         if not math.isclose(average, metrics[f"scope.{name}.avg"], rel_tol=1e-6, abs_tol=1e-9):
             raise ValueError(f"Summary/raw average mismatch for {name}")
+    metrics["phase_timings"] = manifest["build"]["phase_timings"]
+    if not metrics["phase_timings"] and any(totals[s] for s in SCOPES if s not in ("complete_step", "render")):
+        raise ValueError("Unexpected physics timings in a standard capture")
     return BenchmarkRun(manifest, metrics, step_ns)

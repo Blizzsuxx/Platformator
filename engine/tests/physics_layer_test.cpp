@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "benchmark/workprobe.h"
+#include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
@@ -179,6 +180,7 @@ namespace platformator_detail {
 struct PhysicsRegistrationTest {
     static void preservesPendingFilter();
     static void defersFilterChangesDuringRetirement();
+    static void cancelsDeferredMovementDuringIdleRemoval();
     static void refreshesTriggerResponse();
 };
 
@@ -225,17 +227,47 @@ void PhysicsRegistrationTest::defersFilterChangesDuringRetirement() {
 
     a->setCollisionMask(0);
     physics.removeColliderComponent(retired);
-    physics.commitPhysicsChanges(Grid::ChangeScope::RetirementsOnly);
+    physics.commitPhysicsChanges(CommitPoint::AfterStep);
     require(!retired->getIsRegisteredInGrid() && grid.getCandidatePairCount() == 1 &&
                 grid.containsCandidatePair(a, b),
             "Cleanup must remove the retired collider and preserve the other pair");
-    require(!grid.hasPendingChanges(Grid::ChangeScope::RetirementsOnly) && grid.hasPendingChanges(),
+    require(grid.hasPendingChanges(),
             "The filter change must remain pending without requiring another cleanup pass");
 
-    physics.commitPhysicsChanges(Grid::ChangeScope::All);
+    physics.commitPhysicsChanges(CommitPoint::Immediate);
+    require(grid.hasPendingChanges() && grid.containsCandidatePair(a, b),
+            "An idle commit must leave the deferred filter alone");
+    physics.synchronizeTransformsAndRefreshCollisions();
     require(!grid.hasPendingChanges() && grid.getCandidatePairCount() == 0,
-            "A full commit must apply the remaining filter change");
+            "The next physics pass must apply the remaining filter change");
     physics.addColliderComponent(retired);
+}
+
+void PhysicsRegistrationTest::cancelsDeferredMovementDuringIdleRemoval() {
+    platformator::Runtime runtime(physicsOnly());
+    auto makeBox = [&](float x) {
+        return runtime.createGameObject()
+            ->setPosition({x, 0})
+            ->addComponent<BoxCollider>(2, 2)
+            ->getComponent<BoxCollider>();
+    };
+    auto* removed = makeBox(0);
+    auto* deferred = makeBox(100);
+    auto* immediate = makeBox(200);
+    auto& physics = *RuntimeAccess::physicsManager();
+    removed->setOffset({10, 0});
+    deferred->setOffset({10, 0});
+    physics.commitPhysicsChanges(CommitPoint::AfterStep);
+
+    // Remove the first of two deferred entries while an idle update is at the tail.
+    immediate->setOffset({10, 0});
+    removed->getGameObject()->destroy();
+    require(deferred->getCachedWorldPosition().x() == 100 &&
+                immediate->getCachedWorldPosition().x() == 210,
+            "Swap removal must preserve the publication point of every surviving collider");
+    runtime.simulateFrame(dt);
+    require(deferred->getCachedWorldPosition().x() == 110 && !physics.getGrid().hasPendingChanges(),
+            "The surviving deferred entry must publish exactly once at the next step");
 }
 
 void PhysicsRegistrationTest::refreshesTriggerResponse() {
@@ -287,6 +319,7 @@ int main() {
     test_filter_only_change_skips_surviving_narrowphase();
     platformator_detail::PhysicsRegistrationTest::preservesPendingFilter();
     platformator_detail::PhysicsRegistrationTest::defersFilterChangesDuringRetirement();
+    platformator_detail::PhysicsRegistrationTest::cancelsDeferredMovementDuringIdleRemoval();
     platformator_detail::PhysicsRegistrationTest::refreshesTriggerResponse();
     std::cout << "physics_layer_test passed\n";
     return 0;

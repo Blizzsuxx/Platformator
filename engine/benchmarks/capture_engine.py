@@ -49,7 +49,11 @@ def capture(runner, output, workloads):
             texture_hash = digest(texture)
             if controls.setdefault("render_texture_sha256", texture_hash) != texture_hash:
                 raise ValueError("Render fixture texture changed during capture")
-        scopes = ("render", "complete_step") if scenario == "render_culling" else ("complete_step", "physics")
+        scopes = ["complete_step"]
+        if scenario == "render_culling":
+            scopes.append("render")
+        elif build["phase_timings"]:
+            scopes.append("physics")
         report["workloads"][name] = {
             "scenario": scenario, "count": count, "summary": summary.name,
             "settings": {**json.loads(row["comparison_workload"]), "resolved_parameters": manifest["resolved_parameters"],

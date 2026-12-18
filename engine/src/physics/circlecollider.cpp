@@ -34,14 +34,13 @@ void CircleCollider::setRadius(const float radius) {
     notifyShapeChanged(true);
 }
 
-GridCellRange CircleCollider::updateColliderGeometry(const Eigen::Vector2f& position,
-                                                     float cellSize) {
-    const float nextRadius = getRadius();
-    const GridCellRange nextRange =
-        publishTightBounds(position.x() - nextRadius, position.x() + nextRadius,
-                           position.y() - nextRadius, position.y() + nextRadius, cellSize);
-    publishedRadius = nextRadius;
-    return nextRange;
+Eigen::Vector2f CircleCollider::prepareShape(PreparedShape& shape) const noexcept {
+    shape.radius = getRadius();
+    return Eigen::Vector2f::Constant(shape.radius);
+}
+
+void CircleCollider::publishShape(const PreparedShape& shape) noexcept {
+    publishedRadius = shape.radius;
 }
 
 float CircleCollider::getRadiusWithoutScale() const {

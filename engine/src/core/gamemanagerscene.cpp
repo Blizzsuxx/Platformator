@@ -3,7 +3,6 @@
 #include <exception>
 #include <stdexcept>
 
-#include "benchmark/benchmark.h"
 #include "core/gamemanager.h"
 #include "platformator/audio.h"
 #include "platformator/scene.h"
@@ -106,8 +105,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr& error) {
     drainRetirements(error, clearingObjects);
 }
 
-void GameManager::commitSceneTransition(SceneRequest selected, Grid::ChangeScope scope) {
-    PLATFORMATOR_BENCH_SCOPE(SceneTransition);
+void GameManager::commitSceneTransition(SceneRequest selected, CommitPoint point) {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
 
@@ -129,7 +127,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, Grid::ChangeScope
         // Preparation failed: preserve the current scene, but still drain ordinary
         // mutations/retirements. Any scene request queued by exit callbacks during retirement
         // commits on the following step.
-        drainPendingMutations(error, scope);
+        drainPendingMutations(error, point);
         drainRetirements(error);
         std::rethrow_exception(error);
     }
@@ -155,7 +153,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, Grid::ChangeScope
             }
         }
         currentSceneFilePath = std::move(prepared->path);
-        drainPendingMutations(error, Grid::ChangeScope::All);
+        drainPendingMutations(error, CommitPoint::Immediate);
     }
     if (error) {
         std::rethrow_exception(error);

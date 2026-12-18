@@ -171,7 +171,7 @@ void GameManager::retireComponent(Component* component) {
 
 void GameManager::flushIfIdle() {
     if (isIdle()) {
-        commitLocalMutations(GridFlush::All);
+        commitLocalMutations(Grid::ChangeScope::All);
     }
 }
 
@@ -185,19 +185,19 @@ void GameManager::dispatchCleanupPhysicsEvents(std::exception_ptr& error) {
     }
 }
 
-bool GameManager::hasPendingMutations(GridFlush mode) const {
+bool GameManager::hasPendingMutations(Grid::ChangeScope scope) const {
     return !reconciliations.empty() || !dirtyTransforms.empty() ||
-           physicsManager->hasPendingCommitWork(mode);
+           physicsManager->hasPendingCommitWork(scope);
 }
 
-void GameManager::drainPendingMutations(std::exception_ptr& error, GridFlush mode) {
+void GameManager::drainPendingMutations(std::exception_ptr& error, Grid::ChangeScope scope) {
     // Exit callbacks can queue further edits before retired objects are released.
     do {
         reconcileAllComponents();
         synchronizeTransforms();
-        physicsManager->flushDeferredChanges(mode);
+        physicsManager->commitPhysicsChanges(scope);
         dispatchCleanupPhysicsEvents(error);
-    } while (hasPendingMutations(mode));
+    } while (hasPendingMutations(scope));
 }
 
 template <typename Fn>
@@ -288,11 +288,11 @@ void GameManager::drainRetirements(std::exception_ptr& error,
     deleteRetiredEntities(extraObjects);
 }
 
-void GameManager::commitLocalMutations(GridFlush mode) {
+void GameManager::commitLocalMutations(Grid::ChangeScope scope) {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try {
-        drainPendingMutations(error, mode);
+        drainPendingMutations(error, scope);
     } catch (...) {
         if (error) {
             std::rethrow_exception(error);
@@ -305,14 +305,14 @@ void GameManager::commitLocalMutations(GridFlush mode) {
     }
 }
 
-void GameManager::commitMutationsAndSceneChanges(GridFlush mode) {
+void GameManager::commitMutationsAndSceneChanges(Grid::ChangeScope scope) {
     if (!pendingSceneRequest) {
-        commitLocalMutations(mode);
+        commitLocalMutations(scope);
     }
     // A cleanup callback may have requested a scene change during the local commit.
     if (pendingSceneRequest) {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
-        commitSceneTransition(std::move(selected), mode);
+        commitSceneTransition(std::move(selected), scope);
     }
 }

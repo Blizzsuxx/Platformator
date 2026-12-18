@@ -39,17 +39,8 @@ Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& 
 }
 
 // ============================================================================
-// Broad-Phase & Narrow-Phase Pipeline
+// Narrow-Phase Pipeline
 // ============================================================================
-
-void PhysicsManager::broadPhase() {
-    PLATFORMATOR_BENCH_SCOPE(BroadPhase);
-
-    grid.flushPendingCellUpdates();
-
-    PLATFORMATOR_WORK_ADD(broadPhasePasses, 1);
-    PLATFORMATOR_BENCH_ADD_COUNTER(BroadPhasePassCount, 1);
-}
 
 bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
                                                 bool noPendingBodyChanges) const noexcept {

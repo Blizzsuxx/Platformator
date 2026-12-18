@@ -261,7 +261,7 @@ void GameManager::runSimulationStep(double timeDelta,
 
     try {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        commitMutationsAndSceneChanges(GridFlush::RetirementsOnly);
+        commitMutationsAndSceneChanges(Grid::ChangeScope::RetirementsOnly);
     } catch (...) {
         if (!error) {
             error = std::current_exception();

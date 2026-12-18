@@ -98,5 +98,5 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
     }
 
     // Sleep decisions queue membership changes; drain only after all traversals finish.
-    reconcileChangedBodies();
+    reconcileBodyParticipationChanges();
 }

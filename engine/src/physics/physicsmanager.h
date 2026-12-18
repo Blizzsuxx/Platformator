@@ -165,11 +165,11 @@ class PhysicsManager {
         }
     }
 
-    enum class GridFlush { All, RetirementsOnly };
-    void flushDeferredChanges(GridFlush mode);
-    bool hasPendingCommitWork(GridFlush mode) const noexcept;
+    void commitPhysicsChanges(Grid::ChangeScope scope);
+    void commitGridAndContactChanges(Grid::ChangeScope scope);
+    bool hasPendingCommitWork(Grid::ChangeScope scope) const noexcept;
     void queueColliderResponse(Collider* collider);
-    void flushColliderResponses();
+    void refreshChangedContactResponses();
 
     void clearAll();
 
@@ -256,7 +256,7 @@ class PhysicsManager {
     void updateSolverMembership(ColliderPair* pair, Collision::CollisionType response);
     void refreshSolverPairs(Collider* collider);
     void refreshResponse(Collider* collider);
-    void removePair(ColliderPair* pair);
+    void onCandidatePairRemoved(ColliderPair* pair);
     void reconcilePairSupport(ColliderPair* pair);
     void reconcileEndpointSupport(ColliderPair* pair, uint8_t bit, Rigidbody* currentBody,
                                   bool desired);
@@ -264,13 +264,17 @@ class PhysicsManager {
     std::vector<Rigidbody*>* activeListFor(Rigidbody::ActiveList list) noexcept;
     void queueBodyParticipationChange(Rigidbody* body);
     void reconcileBodyParticipation(Rigidbody* body);
-    void reconcileChangedBodies();
+    void reconcileBodyParticipationChanges();
 
     uint8_t integrateDynamicBody(Rigidbody* body, double timeDelta) const;
-    static uint8_t classifyBodyMovement(Rigidbody* body, uint8_t changes,
-                                        Collider*& outFastCollider);
-    void finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
-                         GameManager& manager, bool& checkSpriteMovement);
+
+    struct MovementResult {
+        uint8_t changes;
+        Collider* colliderToSync;
+    };
+
+    static MovementResult prepareBodyMovement(Rigidbody* body, uint8_t changes);
+    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager);
     static void resetBodyState(Rigidbody& body) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);

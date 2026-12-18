@@ -57,58 +57,60 @@ uint8_t PhysicsManager::integrateDynamicBody(Rigidbody* body, double timeDelta) 
     return body->integrateLocal(timeDelta);
 }
 
-uint8_t PhysicsManager::classifyBodyMovement(Rigidbody* body, uint8_t changes,
-                                             Collider*& outFastCollider) {
-    outFastCollider = nullptr;
+PhysicsManager::MovementResult PhysicsManager::prepareBodyMovement(Rigidbody* body,
+                                                                   uint8_t changes) {
     if (changes == 0) {
-        return 0;
+        return {};
     }
 
     GameObject* object = body->getGameObject();
-    if (object->parent == nullptr && object->children.empty() &&
-        object->transformQueueIndex == SIZE_MAX) {
-        const bool translated = (changes & MOVED_TRANSLATED) != 0;
-        const bool rotated = (changes & MOVED_ROTATED) != 0;
-        bool worldChanged = false;
-        if (translated) {
-            worldChanged = object->worldPosition != object->position;
-            object->worldPosition = object->position;
-            object->worldDirty = false;
-        }
-        const uint8_t flags = static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF);
-        if (worldChanged || rotated) {
-            if (auto* collider = object->getComponent<Collider>();
-                collider && (worldChanged || collider->rotationAffectsGeometry())) {
-                collider->dirty |= Collider::Geometry;
-                if (collider->getIsRegisteredInPhysicsManager()) {
-                    outFastCollider = collider;
-                }
-            }
-        }
-        return flags;
+    if (object->parent != nullptr || !object->children.empty() ||
+        object->transformQueueIndex != SIZE_MAX) {
+        return {changes, nullptr};
     }
-    return changes;
+
+    // Workers can update an isolated object's world pose without touching shared queues.
+    const bool translated = (changes & MOVED_TRANSLATED) != 0;
+    const bool rotated = (changes & MOVED_ROTATED) != 0;
+    bool worldChanged = false;
+    if (translated) {
+        worldChanged = object->worldPosition != object->position;
+        object->worldPosition = object->position;
+        object->worldDirty = false;
+    }
+
+    MovementResult result{static_cast<uint8_t>(changes | MOVED_FAST_ROOT_LEAF), nullptr};
+    if (!worldChanged && !rotated) {
+        return result;
+    }
+
+    auto* collider = object->getComponent<Collider>();
+    if (collider && (worldChanged || collider->rotationAffectsGeometry())) {
+        collider->dirty |= Collider::Geometry;
+        if (collider->getIsRegisteredInPhysicsManager()) {
+            result.colliderToSync = collider;
+        }
+    }
+    return result;
 }
 
-void PhysicsManager::finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
-                                     GameManager& manager, bool& checkSpriteMovement) {
+void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movement,
+                                         GameManager& manager) {
+    const auto [flags, colliderToSync] = movement;
     if (flags == 0) {
         return;
     }
     GameObject* object = body->getGameObject();
-    if (checkSpriteMovement) {
-        manager.invalidateSpriteVisibility(*object);
-        checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
-    }
+    manager.invalidateSpriteVisibility(*object);
     const bool translated = (flags & MOVED_TRANSLATED) != 0;
     const bool rotated = (flags & MOVED_ROTATED) != 0;
     if ((flags & MOVED_FAST_ROOT_LEAF) != 0) {
         if (translated) {
             PLATFORMATOR_WORK_ADD(transformVisits, 1);
         }
-        if (fastCollider != nullptr) {
+        if (colliderToSync != nullptr) {
             PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
-            grid.queueSyncCollider(fastCollider);
+            grid.queueSyncCollider(colliderToSync);
         }
         return;
     }
@@ -128,13 +130,10 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     }
 
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
-    bool checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
         const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
-            Collider* fastCollider = nullptr;
-            const uint8_t flags = classifyBodyMovement(body, changes, fastCollider);
-            finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
+            publishBodyMovement(body, prepareBodyMovement(body, changes), manager);
         };
         for (auto* body : awakeDynamicBodies) {
             commitMovement(body, integrateDynamicBody(body, timeDelta));
@@ -145,6 +144,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
         return;
     }
 
+    // Keep flags contiguous so publication can skip unchanged bodies without loading pointers.
     auto& moveScratch = scratch->move;
     moveScratch.bodyChanges.resize(totalMoving);
     moveScratch.fastColliders.resize(totalMoving);
@@ -155,8 +155,9 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
             auto* body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
             const auto changes =
                 isDynamic ? integrateDynamicBody(body, timeDelta) : body->integrateLocal(timeDelta);
-            moveScratch.bodyChanges[i] =
-                classifyBodyMovement(body, changes, moveScratch.fastColliders[i]);
+            const auto movement = prepareBodyMovement(body, changes);
+            moveScratch.bodyChanges[i] = movement.changes;
+            moveScratch.fastColliders[i] = movement.colliderToSync;
         }
     });
 
@@ -165,8 +166,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
             continue;
         }
         auto* body = i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-        finishMovedBody(body, moveScratch.bodyChanges[i], moveScratch.fastColliders[i], manager,
-                        checkSpriteMovement);
+        publishBodyMovement(body, {moveScratch.bodyChanges[i], moveScratch.fastColliders[i]},
+                            manager);
     }
 }
 
@@ -225,29 +226,43 @@ void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {
     indexedRemove(colliderComponents, colliderComponent, &Collider::physicsManagerIndex);
 }
 
-bool PhysicsManager::hasPendingCommitWork(GridFlush mode) const noexcept {
+bool PhysicsManager::hasPendingCommitWork(Grid::ChangeScope scope) const noexcept {
     return !pendingPhysicsEvents.empty() || !pendingColliderResponses.empty() ||
-           (mode == GridFlush::All ? grid.hasPendingOperations() : grid.hasPendingRetirements());
+           grid.hasPendingChanges(scope);
 }
 
-void PhysicsManager::flushDeferredChanges(GridFlush mode) {
+void PhysicsManager::commitPhysicsChanges(Grid::ChangeScope scope) {
     // Retirement exits follow any step events still queued after a failure.
     advanceEventStage();
-    if (mode == GridFlush::All) {
-        if (grid.hasPendingOperations() || !pendingColliderResponses.empty()) {
-            PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
-            grid.flushPendingCellUpdates();
-            flushColliderResponses();
-        }
-    } else {
-        // Late geometry edits wait for the next solve. No queue may retain a retired collider.
-        if (grid.hasPendingRetirements()) {
-            PLATFORMATOR_BENCH_SCOPE(DeferredGridFlush);
-            grid.flushRetiredColliders();
-        }
-        flushColliderResponses();
+    commitGridAndContactChanges(scope);
+    reconcileBodyParticipationChanges();
+}
+
+void PhysicsManager::commitGridAndContactChanges(Grid::ChangeScope scope) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS
+    // Preserve the existing timing boundary. Only full commits charge responses to the grid.
+    std::optional<platformator_detail::BenchmarkScopeTimer> timer;
+    if (grid.hasPendingChanges(scope) ||
+        (scope == Grid::ChangeScope::All && !pendingColliderResponses.empty())) {
+        timer.emplace(platformator_detail::BenchmarkScopeId::DeferredGridFlush);
     }
-    reconcileChangedBodies();
+#endif
+    grid.applyPendingChanges(scope);
+#if PLATFORMATOR_ENABLE_BENCHMARKS
+    if (scope == Grid::ChangeScope::RetirementsOnly) {
+        timer.reset();
+    }
+#endif
+    refreshChangedContactResponses();
+}
+
+void PhysicsManager::broadPhase() {
+    PLATFORMATOR_BENCH_SCOPE(BroadPhase);
+
+    grid.applyPendingChanges();
+
+    PLATFORMATOR_WORK_ADD(broadPhasePasses, 1);
+    PLATFORMATOR_BENCH_ADD_COUNTER(BroadPhasePassCount, 1);
 }
 
 void PhysicsManager::synchronizeTransformsAndRefreshCollisions(CollisionPhase phase) {
@@ -256,16 +271,16 @@ void PhysicsManager::synchronizeTransformsAndRefreshCollisions(CollisionPhase ph
 }
 
 void PhysicsManager::refreshCollisions(CollisionPhase phase) {
-    if (grid.hasPendingOperations()) {
+    if (grid.hasPendingChanges()) {
         broadPhase();
     }
-    flushColliderResponses();
+    refreshChangedContactResponses();
 
     // Setup can leave pairs pending even when there is no new grid work.
     if (!grid.getPendingNarrowPhasePairs().empty()) {
         narrowPhase(phase);
     }
-    reconcileChangedBodies();
+    reconcileBodyParticipationChanges();
 }
 
 void PhysicsManager::step(double timeDelta) {
@@ -280,7 +295,7 @@ void PhysicsManager::step(double timeDelta) {
         advanceEventStage();
     } else {
         // A velocity-only change can still affect participation.
-        reconcileChangedBodies();
+        reconcileBodyParticipationChanges();
     }
 
     solveDynamics(timeDelta);

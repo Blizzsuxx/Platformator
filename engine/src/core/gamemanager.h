@@ -47,8 +47,6 @@ class GameManager {
     friend class PhysicsManager;
     friend class platformator_editor_detail::EditorPreviewAccess;
 
-    using GridFlush = PhysicsManager::GridFlush;
-
    public:
     enum class Phase {
         Idle,
@@ -75,7 +73,7 @@ class GameManager {
         }
     }
 
-    void commitMutationsAndSceneChanges(GridFlush mode = GridFlush::All);
+    void commitMutationsAndSceneChanges(Grid::ChangeScope scope = Grid::ChangeScope::All);
     void flushIfIdle();
     void shutdown();
     void clearObjects();
@@ -205,15 +203,15 @@ class GameManager {
     void retireGameObjectNode(GameObject* node);
     void clearAllSceneObjects(std::exception_ptr& error);
     void retireSceneComponent(Component* component);
-    void commitLocalMutations(GridFlush mode);
-    void commitSceneTransition(SceneRequest selected, GridFlush mode);
-    void drainPendingMutations(std::exception_ptr& error, GridFlush mode);
+    void commitLocalMutations(Grid::ChangeScope scope);
+    void commitSceneTransition(SceneRequest selected, Grid::ChangeScope scope);
+    void drainPendingMutations(std::exception_ptr& error, Grid::ChangeScope scope);
     void reconcilePhysicsComponents();
     void reconcileAllComponents();
     template <typename Select>
     void reconcileMatchingComponents(Select select);
     void dispatchCleanupPhysicsEvents(std::exception_ptr& error);
-    bool hasPendingMutations(GridFlush mode) const;
+    bool hasPendingMutations(Grid::ChangeScope scope) const;
     void drainRetirements(std::exception_ptr& error,
                           std::span<GameObject* const> extraObjects = {});
     void deliverRetirementDestructionCallbacks(std::exception_ptr& error,

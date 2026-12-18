@@ -178,6 +178,7 @@ void test_filter_only_change_skips_surviving_narrowphase() {
 namespace platformator_detail {
 struct PhysicsRegistrationTest {
     static void preservesPendingFilter();
+    static void defersFilterChangesDuringRetirement();
     static void refreshesTriggerResponse();
 };
 
@@ -207,6 +208,36 @@ void PhysicsRegistrationTest::preservesPendingFilter() {
             "The pending filter change must remove stale pairs after re-registration");
 }
 
+void PhysicsRegistrationTest::defersFilterChangesDuringRetirement() {
+    platformator::Runtime runtime(physicsOnly());
+    auto makeBox = [&] {
+        return runtime.createGameObject()
+            ->addComponent<BoxCollider>(2.0f, 2.0f)
+            ->getComponent<BoxCollider>();
+    };
+    auto* a = makeBox();
+    auto* b = makeBox();
+    auto* retired = makeBox();
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    physics.synchronizeTransformsAndRefreshCollisions();
+    const auto& grid = physics.getGrid();
+    require(grid.getCandidatePairCount() == 3, "All three colliders must overlap initially");
+
+    a->setCollisionMask(0);
+    physics.removeColliderComponent(retired);
+    physics.commitPhysicsChanges(Grid::ChangeScope::RetirementsOnly);
+    require(!retired->getIsRegisteredInGrid() && grid.getCandidatePairCount() == 1 &&
+                grid.containsCandidatePair(a, b),
+            "Cleanup must remove the retired collider and preserve the other pair");
+    require(!grid.hasPendingChanges(Grid::ChangeScope::RetirementsOnly) && grid.hasPendingChanges(),
+            "The filter change must remain pending without requiring another cleanup pass");
+
+    physics.commitPhysicsChanges(Grid::ChangeScope::All);
+    require(!grid.hasPendingChanges() && grid.getCandidatePairCount() == 0,
+            "A full commit must apply the remaining filter change");
+    physics.addColliderComponent(retired);
+}
+
 void PhysicsRegistrationTest::refreshesTriggerResponse() {
     platformator::Runtime runtime(physicsOnly());
     auto* object = runtime.createGameObject()
@@ -232,13 +263,13 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
     collider->setIsTrigger(true);
     physics.addColliderComponent(collider);
     // Exercise the narrow-phase fast path before a queued response refresh can fix the pair.
-    physics.grid.flushPendingCellUpdates();
+    physics.grid.applyPendingChanges();
     physics.narrowPhase(PhysicsManager::CollisionPhase::PreSolve);
     require(physics.getActiveContactCount() == 1 && !pair->isInSolver() &&
                 pair->getCollision()->getResolutionType() == Collision::TRIGGER,
             "A re-registered trigger must keep its contact and leave the solid solver");
 
-    physics.flushColliderResponses();
+    physics.refreshChangedContactResponses();
     physics.removeColliderComponent(collider);
     collider->setIsTrigger(false);
     physics.addColliderComponent(collider);
@@ -255,6 +286,7 @@ int main() {
     test_trigger_filtering();
     test_filter_only_change_skips_surviving_narrowphase();
     platformator_detail::PhysicsRegistrationTest::preservesPendingFilter();
+    platformator_detail::PhysicsRegistrationTest::defersFilterChangesDuringRetirement();
     platformator_detail::PhysicsRegistrationTest::refreshesTriggerResponse();
     std::cout << "physics_layer_test passed\n";
     return 0;

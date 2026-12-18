@@ -305,20 +305,20 @@ void addColliderToLocalAabb(Grid& grid, AABB& aabb, Collider* collider) {
     require(collider != nullptr, "Local AABB regression received a null collider.");
     collider->prepareSync();
     aabb.add(collider);
-    grid.flushDeferredPairDeltas();
+    grid.mergePairWitnessDeltas();
 }
 
 void syncColliderInLocalAabb(Grid& grid, AABB& aabb, Collider* collider) {
     require(collider != nullptr, "Local AABB regression received a null collider for repair.");
     collider->prepareSync();
     aabb.repair(collider);
-    grid.flushDeferredPairDeltas();
+    grid.mergePairWitnessDeltas();
 }
 
 void removeColliderFromLocalAabb(Grid& grid, AABB& aabb, Collider* collider) {
     require(collider != nullptr, "Local AABB regression received a null collider for removal.");
     aabb.remove(collider);
-    grid.flushDeferredPairDeltas();
+    grid.mergePairWitnessDeltas();
 }
 
 void testCircleCollisionStability() {
@@ -770,7 +770,7 @@ void testSegmentedIntervalListEndpointTieOrdering() {
         for (Collider* collider : colliders) {
             aabb.remove(collider);
         }
-        grid.flushDeferredPairDeltas();
+        grid.mergePairWitnessDeltas();
     }
 }
 
@@ -815,7 +815,7 @@ void testSegmentedIntervalListAgainstBruteForce() {
             edit(target);
             aabb.repair(target);
         }
-        grid.flushDeferredPairDeltas();
+        grid.mergePairWitnessDeltas();
         const auto check = [step](bool ok, const char* message) {
             if (!ok) {
                 throw std::runtime_error(std::string(message) + " at edit " + std::to_string(step));

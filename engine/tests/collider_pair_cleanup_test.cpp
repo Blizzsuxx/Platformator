@@ -238,17 +238,17 @@ void runDirectAabbDeltaFlush() {
     repeated.insert(repeated.end(), colliders.begin(), colliders.end());
     aabb.add(colliders.front());
     aabb.addBatch(repeated);
-    require(grid.hasPendingOperations(), "Direct AABB additions must schedule a Grid flush.");
-    grid.flushPendingCellUpdates();
+    require(grid.hasPendingChanges(), "Direct AABB additions must schedule a Grid flush.");
+    grid.applyPendingChanges();
     require(grid.getCandidatePairCount() == pairCount,
             "Duplicate additions must create each pair once.");
 
     for (Collider* collider : colliders) {
         aabb.remove(collider);
     }
-    require(grid.hasPendingOperations(), "Direct AABB removals must schedule a Grid flush.");
-    grid.flushPendingCellUpdates();
-    require(!grid.hasPendingOperations() && aabb.getIsEmpty() && grid.getCandidatePairCount() == 0,
+    require(grid.hasPendingChanges(), "Direct AABB removals must schedule a Grid flush.");
+    grid.applyPendingChanges();
+    require(!grid.hasPendingChanges() && aabb.getIsEmpty() && grid.getCandidatePairCount() == 0,
             "Direct removals must clear all pairs on the next Grid flush.");
 }
 

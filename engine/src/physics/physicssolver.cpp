@@ -99,7 +99,7 @@ void PhysicsManager::solveDynamics(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     splitDirtyIslands();
     wakeIslandEndpoints();
-    reconcileChangedBodies();
+    reconcileBodyParticipationChanges();
 
     PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());
     if (scratch->graph.contactCount == 0) {

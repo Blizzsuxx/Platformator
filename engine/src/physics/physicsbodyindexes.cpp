@@ -23,12 +23,13 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
     const bool live = body->getIsRegisteredInPhysicsManager();
 
     const bool dynamic = live && body->getBodyType() == DYNAMIC;
-    const bool awake = dynamic && !body->getIsSleeping();
-    const bool movingKinematic = live && body->isMovingKinematic();
-    const Rigidbody::ActiveList desiredList =
-        awake ? Rigidbody::ActiveList::AWAKE_DYNAMIC
-              : (movingKinematic ? Rigidbody::ActiveList::MOVING_KINEMATIC
-                                 : Rigidbody::ActiveList::NONE);
+    auto desiredList = Rigidbody::ActiveList::NONE;
+    if (dynamic && !body->getIsSleeping()) {
+        desiredList = Rigidbody::ActiveList::AWAKE_DYNAMIC;
+    } else if (live && body->isMovingKinematic()) {
+        desiredList = Rigidbody::ActiveList::MOVING_KINEMATIC;
+    }
+
     const bool activeListChanged = body->activeBodyList != desiredList;
     if (activeListChanged) {
         if (auto* oldList = activeListFor(body->activeBodyList)) {
@@ -50,7 +51,7 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
     }
 }
 
-void PhysicsManager::reconcileChangedBodies() {
+void PhysicsManager::reconcileBodyParticipationChanges() {
     // No integration or callback occurs here; participation and affected solver neighbors catch up.
     for (auto* body : pendingBodyChanges) {
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;

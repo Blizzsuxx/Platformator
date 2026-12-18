@@ -134,7 +134,7 @@ void PhysicsManager::queueColliderResponse(Collider* collider) {
     }
 }
 
-void PhysicsManager::flushColliderResponses() {
+void PhysicsManager::refreshChangedContactResponses() {
     for (auto* collider : pendingColliderResponses) {
         if (collider->getIsRegisteredInPhysicsManager()) {
             refreshResponse(collider);
@@ -144,7 +144,7 @@ void PhysicsManager::flushColliderResponses() {
     pendingColliderResponses.clear();
 }
 
-void PhysicsManager::removePair(ColliderPair* pair) {
+void PhysicsManager::onCandidatePairRemoved(ColliderPair* pair) {
     // This is the explicit end boundary for contacts lost with their final cell witness.
     if (pair->getCollision()) {
         recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);

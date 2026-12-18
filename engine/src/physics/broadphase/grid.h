@@ -92,15 +92,15 @@ class Grid {
         return pendingNarrowPhasePairs;
     }
 
-    void flushDeferredPairDeltas();
-    void flushPendingCellUpdates();
-    void flushRetiredColliders();
+    enum class ChangeScope { All, RetirementsOnly };
 
-    bool hasPendingRetirements() const noexcept {
-        return !pendingRetiredColliders.empty();
-    }
+    void mergePairWitnessDeltas();
+    void applyPendingChanges(ChangeScope scope = ChangeScope::All);
 
-    bool hasPendingOperations() const noexcept {
+    bool hasPendingChanges(ChangeScope scope = ChangeScope::All) const noexcept {
+        if (scope == ChangeScope::RetirementsOnly) {
+            return !pendingRetiredColliders.empty();
+        }
         return !pendingColliderOperations.empty() || !pendingRetiredColliders.empty() ||
                !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() || pairDeltasPending;
     }
@@ -141,25 +141,26 @@ class Grid {
         }
     };
 
-    // Deferred flush pipeline stages
-    void flushPendingWork();
-    void flushCellUpdates(size_t operationWeight);
-    size_t drainRetiredColliders();
-    size_t prepareColliderGeometry(bool hasWorkers);
+    // Grid update stages
+    void commitCellChanges(size_t operationWeight);
+    size_t stageColliderRemovals();
+    size_t prepareColliderGeometry();
     void preparePendingRange(size_t start, size_t end, float activeCellSize,
                              std::vector<StructuralWorkItem>& structuralOut) const;
-    void applyStructuralColliderOps(size_t prepChunkCount);
+    void applyStructuralChanges(size_t prepChunkCount);
     void reclaimEmptyCells();
+    void queuePairsForNarrowPhase();
     void queueNarrowPhasePairsSerial();
     void collectNarrowPhasePairs(size_t chunkCount);
     void publishNarrowPhasePairs(size_t chunkCount);
-    void flushDirtyCells(size_t operationWeight);
+    void updateDirtyCells(size_t operationWeight);
 
     // Cell sizing & bounds
     static float initialCellSize(const std::vector<Collider*>& colliders);
     static bool rangeFitsCellCache(const GridCellRange& range) noexcept;
     void expandActiveCellBounds(const GridCellRange& range) noexcept;
     void recomputeActiveCellBounds() noexcept;
+    bool isBoundaryCell(const GridCellKey& key) const noexcept;
 
     // Collider cell membership
     template <typename Fn>
@@ -177,21 +178,24 @@ class Grid {
         });
     }
 
-    void queueColliderCellAdd(Collider* collider, const GridCellKey& key, GridCell** cached,
-                              uint8_t& cachedCount, bool canCache);
+    struct CellCache;
+    void queueColliderCellAdd(Collider* collider, const GridCellKey& key, CellCache& cache);
     static void resetColliderState(Collider* collider) noexcept;
-    void addColliderInternal(Collider* collider, const GridCellRange& range);
-    void syncColliderInternal(Collider* collider, const GridCellRange& newRange);
-    void removeColliderInternal(Collider* collider);
+    void addColliderToCells(Collider* collider, const GridCellRange& range);
+    void syncCollider(Collider* collider, const GridCellRange& newRange);
+    void updateColliderInCurrentCells(Collider* collider);
+    void rebuildColliderMembership(Collider* collider, const GridCellRange& newRange);
+    void migrateColliderBetweenCells(Collider* collider, const GridCellRange& newRange);
+    void removeColliderFromCells(Collider* collider);
     GridCellPendingOps& ensureCellPendingOps(GridCell& cell);
     void publishColliderRange(Collider* collider, const GridCellRange& range,
-                              GridCell* const* cached, uint8_t cachedCount) noexcept;
+                              const CellCache& cache) noexcept;
 
     // Pair tracking & narrow-phase queueing
+    static void recordGeometryChanges(ColliderPair* pair, uint8_t changedEndpoints) noexcept;
     template <typename Overlaps>
-    static bool prepareNarrowPhasePair(ColliderPair* pair, const Collider* changed,
-                                       bool bothChanged, Overlaps&& overlaps) noexcept;
-    void queuePairIfNeeded(ColliderPair* pair, const Collider* changed);
+    static bool shouldQueueForNarrowPhase(const ColliderPair* pair, Overlaps&& overlaps) noexcept;
+    void queuePairIfNeeded(ColliderPair* pair);
     std::span<ColliderPair* const> adjacentPairs(const Collider* collider) const noexcept;
     void recordPairDelta(Collider* colliderA, Collider* colliderB, int delta);
     void applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int delta);

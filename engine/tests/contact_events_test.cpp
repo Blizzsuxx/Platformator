@@ -113,8 +113,8 @@ std::vector<std::string> transitions(size_t workers, int recipients) {
     for (int i = 0; i < 128; ++i) {
         targets[i]->setPosition({float(i) * 20 + 2, 2});
     }
-    platformator_detail::RuntimeAccess::gameManager().commitMutations();
-    physics->checkForCollisions();
+    platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
+    physics->synchronizeTransformsAndRefreshCollisions();
     auto enters = collect(physics);
     require(enters.size() == (recipients > 0 ? 128 : 0),
             "Every observed absent-to-present contact generates Enter; unobserved pairs skip event "
@@ -129,15 +129,15 @@ std::vector<std::string> transitions(size_t workers, int recipients) {
     for (int i = 0; i < 128; ++i) {
         targets[i]->setPosition({float(i) * 20 + 1, 2});
     }
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(physics->getPendingPhysicsEvents().empty() && physics->getActiveContactCount() == 128,
             "Recomputed trigger overlaps retain contact membership without transition events");
     // Movement leaves AABB candidates overlapping but separates circle geometry.
     for (int i = 0; i < 128; ++i) {
         targets[i]->setPosition({float(i) * 20 + 3, 3});
     }
-    platformator_detail::RuntimeAccess::gameManager().commitMutations();
-    physics->checkForCollisions();
+    platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
+    physics->synchronizeTransformsAndRefreshCollisions();
     auto exits = collect(physics);
     require(exits.size() == (recipients > 0 ? 128 : 0),
             "Every observed geometric ending generates exactly one Exit");
@@ -172,9 +172,9 @@ void mixedTransitionOrder() {
     oldListenerB->exitAction = [&] { trace.push_back("exit:oldB"); };
     newB->setPosition({52, 2});
     oldB->setPosition({3, 3});
-    platformator_detail::RuntimeAccess::gameManager().commitMutations();
+    platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(physics->getPendingPhysicsEvents().size() == 2,
             "Mixed batch contains one ending and one beginning");
     physics->handlePendingPhysicsEvents(dt);
@@ -229,7 +229,7 @@ void eventsRecordedDuringDispatch() {
     for (int i = 0; i < count; ++i) {
         record(i);
     }
-    platformator_detail::RuntimeAccess::gameManager().commitMutations();
+    platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
 
     require(trace.size() == count + 1 && physics->getPendingPhysicsEvents().empty(),
             "The same commit must deliver the new event after the original batch");
@@ -251,17 +251,17 @@ void movingBodyKeepsIslandAwakeAcrossSleeper() {
     auto* sleeping = makeBody(3);
     auto* moving = makeBody(6);
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     sleeping->setIsSleeping(true);
     moving->setVelocity({2 * LINEAR_SLEEP_THRESHOLD, 0})->setSleepTimer(dt);
     quiet->setSleepTimer(SLEEP_DELAY - dt / 2);
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
 
     size_t solverPairs = 0;
     physics->forEachContactPair(
         [&](const ColliderPair* pair) { solverPairs += pair->isInSolver(); });
     require(solverPairs == 2, "The sleeping middle body must connect both solver contacts");
-    physics->finishStep(dt);
+    physics->updateSleepingStates(dt);
     require(!quiet->getIsSleeping() && quiet->getSleepTimer() == 0.0 && sleeping->getIsSleeping(),
             "Motion resets the whole island's quiet time across an already sleeping body");
     require(!moving->getIsSleeping() && moving->getSleepTimer() == 0.0,
@@ -277,7 +277,7 @@ void quiet() {
     runtime.simulateFrame(dt);
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
     for (int i = 0; i < 100; ++i) {
-        physics->checkForCollisions();
+        physics->synchronizeTransformsAndRefreshCollisions();
         require(physics->getPendingPhysicsEvents().empty(),
                 "Persistent contacts generate no recurring event");
         physics->handlePendingPhysicsEvents(dt);
@@ -619,6 +619,24 @@ void sceneClearAfterRemovingSleepingIslandBody() {
             "cleanly");
 }
 
+void bothKinematicEndpointsMove() {
+    platformator::Runtime runtime(physicsOnly());
+    const auto box = [&](float x) {
+        return runtime.createGameObject()
+            ->setPosition({x, 0})
+            ->addComponent<BoxCollider>(10, 10)
+            ->addComponent<Rigidbody>(KINEMATIC, false);
+    };
+    auto* left = box(0);
+    auto* right = box(8);
+    runtime.simulateFrame(dt);
+
+    const float correction = (2.0f - COLLISION_ALLOWED_PENETRATION) / 2.0f;
+    require(std::abs(left->getX() + correction) < 1e-5f &&
+                std::abs(right->getX() - (8.0f + correction)) < 1e-5f,
+            "Both kinematic endpoints must receive their half of the position correction");
+}
+
 enum class CorrectionResult { Separation, NewContact, TransientTrigger };
 
 void kinematicCorrection(CorrectionResult result) {
@@ -801,6 +819,7 @@ int main(int argc, char** argv) {
         if (argc < 2 || std::string(argv[1]) != "--transitions-only") {
             for (auto workers : {size_t(1), size_t(6)}) {
                 tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+                bothKinematicEndpointsMove();
                 kinematicCorrection(CorrectionResult::Separation);
                 kinematicCorrection(CorrectionResult::NewContact);
                 kinematicCorrection(CorrectionResult::TransientTrigger);

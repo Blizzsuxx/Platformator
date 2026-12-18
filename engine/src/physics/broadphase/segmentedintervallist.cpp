@@ -9,8 +9,8 @@ using platformator_detail::ProjectionAxisBinding;
 using platformator_detail::ProjectionEndpoint;
 using platformator_detail::ProjectionProxy;
 
-SegmentedIntervalList::SegmentedIntervalList(AABB* owner, bool isPrimary)
-    : chunks(), owner(owner), isPrimary(isPrimary) {
+SegmentedIntervalList::SegmentedIntervalList(AABB* owner, AxisRole role)
+    : chunks(), owner(owner), role(role) {
     chunks.push_back(std::make_unique<LocalSortArray>());
     chunks.front()->chunkListIndex = 0;
 }
@@ -19,7 +19,7 @@ void SegmentedIntervalList::add(ProjectionAxisBinding& binding, float min, float
     add({&binding.minProxy, min, false});
     add({&binding.maxProxy, max, true});
 
-    if (!isPrimary) {
+    if (role == AxisRole::Secondary) {
         return;
     }
 
@@ -61,7 +61,7 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<BulkEndpoint>& sorted
         }
     }
 
-    if (!isPrimary) {
+    if (role == AxisRole::Secondary) {
         return;
     }
 
@@ -98,7 +98,7 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<BulkEndpoint>& sorted
 }
 
 void SegmentedIntervalList::remove(ProjectionAxisBinding& binding) {
-    if (!isPrimary) {
+    if (role == AxisRole::Secondary) {
         removeEndpoint(binding.minProxy);
         removeEndpoint(binding.maxProxy);
         return;
@@ -155,23 +155,20 @@ void SegmentedIntervalList::repair(ProjectionAxisBinding& binding, float newMin,
     const float oldMax = maxChunk->getEndpoint(binding.maxProxy.getChunkIndex()).position;
 
     if (newMax > oldMax) {
-        repairProjection(binding.maxProxy, newMax, true);
-        if (newMin != oldMin) {
-            repairProjection(binding.minProxy, newMin, newMin > oldMin);
-        }
-    } else {
-        if (newMin != oldMin) {
-            repairProjection(binding.minProxy, newMin, newMin > oldMin);
-        }
-        if (newMax != oldMax) {
-            repairProjection(binding.maxProxy, newMax, false);
-        }
+        repairProjection(binding.maxProxy, newMax);
+    }
+    if (newMin != oldMin) {
+        repairProjection(binding.minProxy, newMin);
+    }
+    if (newMax < oldMax) {
+        repairProjection(binding.maxProxy, newMax);
     }
 }
 
-void SegmentedIntervalList::repairProjection(ProjectionProxy& proxy, float pos, bool moveRight) {
+void SegmentedIntervalList::repairProjection(ProjectionProxy& proxy, float pos) {
     LocalSortArray* chunk = proxy.getChunk();
     size_t index = proxy.getChunkIndex();
+    const bool moveRight = pos > chunk->getEndpoint(index).position;
     const ProjectionEndpoint moved{&proxy, pos, chunk->getEndpoint(index).maximum};
     chunk->setPosition(index, pos);
 
@@ -234,7 +231,7 @@ void SegmentedIntervalList::add(ProjectionEndpoint endpoint) {
     size_t chunkIndex = binarySearch(endpoint);
     if (chunks[chunkIndex]->add(endpoint) == SIZE_MAX) {
         auto newChunk = std::make_unique<LocalSortArray>();
-        newChunk->initFromSplit(chunks[chunkIndex].get(), isPrimary);
+        newChunk->initFromSplit(chunks[chunkIndex].get(), role);
         chunks.insert(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex + 1),
                       std::move(newChunk));
         for (size_t i = chunkIndex + 1; i < chunks.size(); ++i) {
@@ -271,12 +268,12 @@ void SegmentedIntervalList::removeAt(LocalSortArray* chunk, size_t index) {
         return;
     }
 
-    if (chunkIndex > 0 && chunks[chunkIndex - 1]->tryMergeWith(*chunk, isPrimary)) {
+    if (chunkIndex > 0 && chunks[chunkIndex - 1]->tryMergeWith(*chunk, role)) {
         eraseChunkAt(chunkIndex);
         --chunkIndex;
         chunk = chunks[chunkIndex].get();
     }
-    if (chunkIndex + 1 < chunks.size() && chunk->tryMergeWith(*chunks[chunkIndex + 1], isPrimary)) {
+    if (chunkIndex + 1 < chunks.size() && chunk->tryMergeWith(*chunks[chunkIndex + 1], role)) {
         eraseChunkAt(chunkIndex + 1);
     }
 }
@@ -288,7 +285,7 @@ void SegmentedIntervalList::swap(LocalSortArray* leftChunk, size_t leftIndex,
     leftChunk->swapSlots(leftIndex, left, *rightChunk, rightIndex, right);
 
     const bool changesOverlap = left.maximum != right.maximum;
-    const bool updateCheckpoints = leftChunk != rightChunk && isPrimary;
+    const bool updateCheckpoints = leftChunk != rightChunk && role == AxisRole::Primary;
     const bool needsColliders = changesOverlap || updateCheckpoints;
     Collider* colliderA = needsColliders ? left.proxy->getCollider() : nullptr;
     Collider* colliderB = needsColliders ? right.proxy->getCollider() : nullptr;

@@ -223,7 +223,6 @@ void GameManager::assignFileId(BaseObject& object) {
 
 void GameManager::runPhysicsStep(double timeDelta) {
     PLATFORMATOR_BENCH_SCOPE(Physics);
-    reconcileComponents(/*physicsOnly=*/true);
     physicsManager->step(timeDelta);
 }
 
@@ -247,19 +246,14 @@ void GameManager::runSimulationStep(double timeDelta,
             customCallback(timeDelta);
         }
 
-        for (auto* script : fixedUpdateScripts) {
-            script->fixedUpdate(timeDelta);
-        }
+        runFixedUpdate(timeDelta);
+        reconcilePhysicsComponents();
         runPhysicsStep(timeDelta);
         physicsManager->handlePendingPhysicsEvents(timeDelta);
 
-        for (auto* script : updateScripts) {
-            script->update(timeDelta);
-        }
+        runUpdate(timeDelta);
         updateAnimatorComponents(timeDelta);
-        for (auto* script : lateUpdateScripts) {
-            script->lateUpdate(timeDelta);
-        }
+        runLateUpdate(timeDelta);
         audioManager->update(window->isSimulationPaused());
     } catch (...) {
         error = std::current_exception();
@@ -267,7 +261,7 @@ void GameManager::runSimulationStep(double timeDelta,
 
     try {
         PLATFORMATOR_BENCH_SCOPE(Cleanup);
-        commitMutations(GridFlush::RetirementsOnly);
+        commitMutationsAndSceneChanges(GridFlush::RetirementsOnly);
     } catch (...) {
         if (!error) {
             error = std::current_exception();
@@ -303,8 +297,7 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
             break;
         }
         const AdvanceRequestGuard clearAdvance{*window};
-        const bool paused = window->isSimulationPaused();
-        const auto steps = clock.advance(elapsed, paused, paused && window->shouldSimulateFrame());
+        const auto steps = clock.advance(elapsed, window->getSimulationMode());
         for (unsigned i = 0; i < steps && window->isRunning(); ++i) {
             runSimulationStep(FIXED_TIME_STEP);
             if (afterSimulationStep) {
@@ -314,7 +307,10 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
         if (!window->isRunning()) {
             break;
         }
-        finishRenderedFrame(steps != 0);
+        if (steps == 0) {
+            updateWithoutSimulation();
+        }
+        renderFrame();
         if (!window->isVSyncEnabled()) {
             std::this_thread::sleep_until(
                 now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -344,26 +340,24 @@ bool GameManager::simulateAndRenderFrame(double timeDelta,
 
     const AdvanceRequestGuard clearAdvance{*window};
 
-    const bool shouldSimulate = window->shouldSimulateFrame();
-    if (shouldSimulate) {
+    if (window->getSimulationMode() != platformator_detail::SimulationMode::Paused) {
         assertValidTimeDelta(timeDelta);
         runSimulationStep(timeDelta, customCallback);
+    } else {
+        updateWithoutSimulation();
     }
-    finishRenderedFrame(shouldSimulate);
+    renderFrame();
     return window->isRunning();
 }
 
-void GameManager::finishRenderedFrame(bool ranSimulationStep) {
-    // Simulation steps synchronize transforms and update audio themselves.
-    // Frames without a step still publish queued transform edits and update audio.
-    if (!ranSimulationStep) {
-        synchronizeTransforms();
-        audioManager->update(window->isSimulationPaused());
-    }
-    {
-        PhaseGuard renderPhase(*this, Phase::Rendering);
-        window->render();
-    }
+void GameManager::updateWithoutSimulation() {
+    synchronizeTransforms();
+    audioManager->update(window->isSimulationPaused());
+}
+
+void GameManager::renderFrame() {
+    PhaseGuard renderPhase(*this, Phase::Rendering);
+    window->render();
 }
 
 // ============================================================================
@@ -392,69 +386,77 @@ void GameManager::prepareComponentAttachment(GameObject& object, Component& comp
     queueReconciliation(&component);
 }
 
-void GameManager::applyRegistration(Component* component, bool registered) {
+void GameManager::registerComponent(Component* component) {
     switch (component->getType()) {
         case ComponentType::COLLIDER:
-            if (registered) {
-                physicsManager->addColliderComponent(static_cast<Collider*>(component));
-            } else {
-                physicsManager->removeColliderComponent(static_cast<Collider*>(component));
-            }
+            physicsManager->addColliderComponent(static_cast<Collider*>(component));
             break;
         case ComponentType::RIGID_BODY:
-            if (registered) {
-                physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
-            } else {
-                // Removal reconciles participation immediately against the new state.
-                component->systemsRegistered = false;
-                physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
-            }
+            physicsManager->addRigidBodyComponent(static_cast<Rigidbody*>(component));
             break;
         case ComponentType::ANIMATOR:
-            indexedSet(animatorComponents, static_cast<Animator*>(component),
-                       &Animator::gameManagerIndex, registered);
+            indexedAdd(animatorComponents, static_cast<Animator*>(component),
+                       &Animator::gameManagerIndex);
             break;
         case ComponentType::SCRIPT: {
             auto* script = static_cast<ScriptComponent*>(component);
-            if (registered) {
-                setScriptUpdateLists(script, script->activeUpdateMask);
-                queueScriptStart(script);
-            } else {
-                setScriptUpdateLists(script, 0);
-            }
+            setScriptUpdateLists(script, script->activeUpdateMask);
+            queueScriptStart(script);
             break;
         }
         case ComponentType::AUDIO: {
             auto* audio = static_cast<Audio*>(component);
-            if (registered) {
-                audio->ensureTrack();
-                if (audio->getAutoPlay()) {
-                    audio->play();
-                }
-            } else {
-                audio->stop();
+            audio->ensureTrack();
+            if (audio->getAutoPlay()) {
+                audio->play();
             }
             break;
         }
         case ComponentType::SPRITE:
-            if (registered) {
-                window->addSpriteComponent(static_cast<Sprite*>(component));
-            } else {
-                window->removeSpriteComponent(static_cast<Sprite*>(component));
-            }
+            window->addSpriteComponent(static_cast<Sprite*>(component));
             break;
-        case ComponentType::CAMERA: {
-            auto* camera = static_cast<Camera*>(component);
-            if (registered) {
-                window->setMainCamera(camera);
-            } else if (window->getMainCamera() == camera) {
-                window->setMainCamera(nullptr);
-            }
+        case ComponentType::CAMERA:
+            window->setMainCamera(static_cast<Camera*>(component));
             break;
-        }
         default:
             break;
     }
+    // Publish only after registration succeeds. A failed registration stays queued.
+    component->systemsRegistered = true;
+}
+
+void GameManager::unregisterComponent(Component* component) {
+    switch (component->getType()) {
+        case ComponentType::COLLIDER:
+            physicsManager->removeColliderComponent(static_cast<Collider*>(component));
+            break;
+        case ComponentType::RIGID_BODY:
+            // Removal immediately reconciles body participation against the new state.
+            component->systemsRegistered = false;
+            physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
+            return;
+        case ComponentType::ANIMATOR:
+            indexedRemove(animatorComponents, static_cast<Animator*>(component),
+                          &Animator::gameManagerIndex);
+            break;
+        case ComponentType::SCRIPT:
+            setScriptUpdateLists(static_cast<ScriptComponent*>(component), 0);
+            break;
+        case ComponentType::AUDIO:
+            static_cast<Audio*>(component)->stop();
+            break;
+        case ComponentType::SPRITE:
+            window->removeSpriteComponent(static_cast<Sprite*>(component));
+            break;
+        case ComponentType::CAMERA:
+            if (window->getMainCamera() == component) {
+                window->setMainCamera(nullptr);
+            }
+            break;
+        default:
+            break;
+    }
+    component->systemsRegistered = false;
 }
 
 void GameManager::setScriptUpdateLists(ScriptComponent* script, uint8_t mask) {
@@ -464,6 +466,24 @@ void GameManager::setScriptUpdateLists(ScriptComponent* script, uint8_t mask) {
                (mask & BEHAVIOR_UPDATE_FRAME) != 0);
     indexedSet(lateUpdateScripts, script, &ScriptComponent::lateUpdateListIndex,
                (mask & BEHAVIOR_UPDATE_LATE) != 0);
+}
+
+void GameManager::runFixedUpdate(double timeDelta) {
+    for (auto* script : fixedUpdateScripts) {
+        script->fixedUpdate(timeDelta);
+    }
+}
+
+void GameManager::runUpdate(double timeDelta) {
+    for (auto* script : updateScripts) {
+        script->update(timeDelta);
+    }
+}
+
+void GameManager::runLateUpdate(double timeDelta) {
+    for (auto* script : lateUpdateScripts) {
+        script->lateUpdate(timeDelta);
+    }
 }
 
 void GameManager::updateAnimatorComponents(double timeDelta) {
@@ -485,7 +505,7 @@ void GameManager::startPendingScripts() {
     platformator_detail::ActiveReferenceResolver resolver(*this);
     for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
         if (auto* script = pendingStartScripts[i]) {
-            script->resolvePendingReferences(resolver);
+            script->resolveStartupReferences(resolver);
         }
     }
 

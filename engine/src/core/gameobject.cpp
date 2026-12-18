@@ -116,14 +116,15 @@ GameObject* GameObject::setActive(const bool active) {
 GameObject* GameObject::setPosition(const Eigen::Vector2f& position) {
     validateMutation();
     platformator_detail::finite(position, "position");
-    return applyLocalPosition(parent != nullptr ? (position - parent->getPosition()).eval()
-                                                : position);
+    applyLocalPosition(parent != nullptr ? (position - parent->getPosition()).eval() : position);
+    return this;
 }
 
 GameObject* GameObject::setLocalPosition(const Eigen::Vector2f& localPosition) {
     validateMutation();
     platformator_detail::finite(localPosition, "position");
-    return applyLocalPosition(localPosition);
+    applyLocalPosition(localPosition);
+    return this;
 }
 
 void GameObject::markWorldPositionDirty() noexcept {
@@ -137,9 +138,9 @@ void GameObject::markWorldPositionDirty() noexcept {
     }
 }
 
-GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition) {
+bool GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition) {
     if (this->position == localPosition) {
-        return this;
+        return false;
     }
 
     queueTransform();
@@ -149,7 +150,7 @@ GameObject* GameObject::applyLocalPosition(const Eigen::Vector2f& localPosition)
         body->wakeUp();
     }
 
-    return this;
+    return true;
 }
 
 void GameObject::queueTransform() {

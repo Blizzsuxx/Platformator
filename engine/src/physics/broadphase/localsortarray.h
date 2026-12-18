@@ -8,6 +8,9 @@
 
 class SegmentedIntervalList;
 
+// Only the primary axis maintains checkpoints for overlap discovery.
+enum class AxisRole : uint8_t { Primary, Secondary };
+
 class LocalSortArray {
    public:
     static constexpr uint32_t INVALID_CHUNK_LIST_INDEX = UINT32_MAX;
@@ -57,8 +60,8 @@ class LocalSortArray {
         return checkpoints;
     }
 
-    void initFromSplit(LocalSortArray* other, bool isPrimary);
-    bool tryMergeWith(LocalSortArray& right, bool isPrimary);
+    void initFromSplit(LocalSortArray* other, AxisRole role);
+    bool tryMergeWith(LocalSortArray& right, AxisRole role);
 
    private:
     void writeSlot(size_t index, platformator_detail::ProjectionEndpoint endpoint) noexcept {

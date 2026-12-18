@@ -75,7 +75,7 @@ class GameManager {
         }
     }
 
-    void commitMutations(GridFlush mode = GridFlush::All);
+    void commitMutationsAndSceneChanges(GridFlush mode = GridFlush::All);
     void flushIfIdle();
     void shutdown();
     void clearObjects();
@@ -181,7 +181,7 @@ class GameManager {
     std::vector<ScriptComponent*> lateUpdateScripts;
     platformator_detail::FlatIdMap idToObjectMap;
 
-    // Deferred mutation queues (drained by commitMutations)
+    // Deferred mutation queues (drained by commitMutationsAndSceneChanges)
     std::vector<Component*> reconciliations;
     std::vector<Component*> retiredComponents;
     std::vector<GameObject*> gameObjectsToDelete;
@@ -207,8 +207,13 @@ class GameManager {
     void retireSceneComponent(Component* component);
     void commitLocalMutations(GridFlush mode);
     void commitSceneTransition(SceneRequest selected, GridFlush mode);
-    void reconcilePending(std::exception_ptr& error, GridFlush mode);
-    void reconcileComponents(bool physicsOnly);
+    void drainPendingMutations(std::exception_ptr& error, GridFlush mode);
+    void reconcilePhysicsComponents();
+    void reconcileAllComponents();
+    template <typename Select>
+    void reconcileMatchingComponents(Select select);
+    void dispatchCleanupPhysicsEvents(std::exception_ptr& error);
+    bool hasPendingMutations(GridFlush mode) const;
     void drainRetirements(std::exception_ptr& error,
                           std::span<GameObject* const> extraObjects = {});
     void deliverRetirementDestructionCallbacks(std::exception_ptr& error,
@@ -224,7 +229,8 @@ class GameManager {
     void queueReconciliation(Component* component);
     void retireComponent(Component* component);
     void setScriptUpdateLists(ScriptComponent* script, uint8_t mask);
-    void applyRegistration(Component* component, bool registered);
+    void registerComponent(Component* component);
+    void unregisterComponent(Component* component);
 
     // Transform synchronization
     void queueTransform(GameObject* object);
@@ -238,8 +244,12 @@ class GameManager {
     static void assertValidTimeDelta(double timeDelta);
     void runSimulationStep(double timeDelta,
                            const std::function<void(double)>& customCallback = {});
+    void runFixedUpdate(double timeDelta);
     void runPhysicsStep(double timeDelta);
-    void finishRenderedFrame(bool ranSimulationStep);
+    void runUpdate(double timeDelta);
+    void runLateUpdate(double timeDelta);
+    void updateWithoutSimulation();
+    void renderFrame();
     PhysicsManager* getPhysicsManager() const;
     void updateAnimatorComponents(double timeDelta);
     void startPendingScripts();

@@ -3,6 +3,7 @@
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
+#include "physics/physicssolvertypes.h"
 #include "physics/solvercontactmath.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -40,6 +41,31 @@ void baselineControls(size_t workers) {
     require(object->getPosition().isZero(), "A zero-velocity gravity-free body stays at rest");
     require(physics->getGrid().getPendingNarrowPhasePairs().empty(),
             "A body without shape has no contact work");
+}
+
+void solverPreparationAcrossResets() {
+    using platformator_detail::SolverPreparation;
+    platformator::Runtime runtime(physicsOnly());
+    auto* dynamic = runtime.createGameObject()
+                        ->addComponent<Rigidbody>(DYNAMIC, false)
+                        ->getComponent<Rigidbody>();
+    auto* kinematic = runtime.createGameObject()
+                          ->addComponent<Rigidbody>(KINEMATIC, false)
+                          ->getComponent<Rigidbody>();
+
+    platformator_detail::SolverBodyBuffers buffers;
+    for (auto mode : {SolverPreparation::WithCache, SolverPreparation::WithoutCache,
+                      SolverPreparation::WithCache}) {
+        buffers.reset(2, mode);
+        const auto first = buffers.appendDynamic(dynamic, Eigen::Vector2f::Zero());
+        const auto second = buffers.appendKinematic(kinematic);
+        require(first == 1 && second == 2 && buffers.states.size() == 3 &&
+                    buffers.forces.size() == 3,
+                "Every solve reserves slot zero and maps both moving body types");
+        const size_t expected = mode == SolverPreparation::WithCache ? 3 : 0;
+        require(buffers.prep.size() == expected,
+                "The preparation cache must follow this solve's mode after each reset");
+    }
 }
 
 void bodyTypeMassProperties() {
@@ -90,13 +116,13 @@ void queueLifecycle(size_t workers) {
             ->addComponent<BoxCollider>(4, 4);
         a->getComponent<BoxCollider>()->setIsTrigger(true);
     }
-    manager.commitMutations();
+    manager.commitMutationsAndSceneChanges();
     require(pending().size() == 131, "The fixture has one independent queued pair per group");
     verifyQueue();
     auto* first = pending().front()->getObjectA()->getGameObject();
     for (int i = 0; i < 3; ++i) {
         first->setPosition({float(i % 2), 0});
-        manager.commitMutations();
+        manager.commitMutationsAndSceneChanges();
         require(pending().size() == 131, "Repeated sync does not duplicate pending pairs");
         verifyQueue();
     }
@@ -104,12 +130,12 @@ void queueLifecycle(size_t workers) {
         const auto before = pending().size();
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pending()[index]->getObjectB()->setCollisionMask(0);
-        manager.commitMutations();
+        manager.commitMutationsAndSceneChanges();
         require(pending().size() == before - 1, "Excluded pre-evaluation pair is cancelled once");
         verifyQueue();
     }
     require(pending().size() == 128, "Parallel-path fixture retains 128 actual changed pairs");
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(pending().empty() && physics->getActiveContactCount() == 128 &&
                 physics->getPendingPhysicsEvents().empty(),
             "Cancellation removes unconfirmed work and unobserved surviving pairs skip event "
@@ -124,13 +150,13 @@ void queueLifecycle(size_t workers) {
     for (auto* endpoint : endpoints) {
         endpoint->setPosition(endpoint->getPosition() + Eigen::Vector2f(0.25f, 0));
     }
-    manager.commitMutations();
+    manager.commitMutationsAndSceneChanges();
     require(pending().size() == 128, "A consumed surviving pair can be queued again");
     verifyQueue();
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(pending().empty() && physics->getPendingPhysicsEvents().empty(),
             "Reevaluation of confirmed overlaps produces no duplicate Enter");
-    physics->checkForCollisions();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(pending().empty(), "Empty evaluation batch is valid");
 }
 
@@ -148,8 +174,8 @@ void contactMembershipRemoval(size_t workers) {
             ->setPosition({float(i * 40 + 1), 0})
             ->addComponent<BoxCollider>(4, 4);
     }
-    manager.commitMutations();
-    physics->checkForCollisions();
+    manager.commitMutationsAndSceneChanges();
+    physics->synchronizeTransformsAndRefreshCollisions();
     require(physics->getActiveContactCount() == 5, "Fixture starts with five independent contacts");
     for (int removal = 0; removal < 3; ++removal) {
         std::vector<ColliderPair*> pairs;
@@ -157,8 +183,8 @@ void contactMembershipRemoval(size_t workers) {
         const size_t before = pairs.size();
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pairs[index]->getObjectA()->setCollisionMask(0);
-        manager.commitMutations();
-        physics->checkForCollisions();
+        manager.commitMutationsAndSceneChanges();
+        physics->synchronizeTransformsAndRefreshCollisions();
         require(physics->getActiveContactCount() == before - 1,
                 "Removing first, middle and last contacts preserves all other memberships");
     }
@@ -456,7 +482,7 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
     }
 
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
     require(
         physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
         "The cap connects all four-body columns and the platform contributes only when touching");
@@ -733,7 +759,7 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
         for (auto* body : bodies) {
             body->setVelocity({0, body->getGameObject()->getY() == 0 ? 15.f : 0.f});
         }
-        physics.checkForCollisions();
+        physics.synchronizeTransformsAndRefreshCollisions();
         require(physics.getActiveContactCount() == 256,
                 "Expected islands with 1, 128, and 127 constraints");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -785,7 +811,7 @@ SolverResult solveIslandsWithTailOutlier(size_t workers) {
     }
 
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
     require(physics.getActiveContactCount() == 257,
             "Fixture must contain the one-contact island, seven small islands and the outlier");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -818,7 +844,7 @@ void checkColorReuseAcrossIslandChanges() {
     }
     const auto check = [&](float x, size_t contacts, size_t overflow) {
         rails[1]->getGameObject()->setPosition({x, 0});
-        physics.checkForCollisions();
+        physics.synchronizeTransformsAndRefreshCollisions();
         require(physics.getActiveContactCount() == contacts,
                 "Rail contact count changed unexpectedly");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -855,7 +881,7 @@ SolverResult staticFloorBecomesDynamic(size_t workers) {
             addSolverBox(runtime, i * 20.f, 0.f, 10.f, DYNAMIC)->setVelocity({float(i % 5), 15.f}));
     }
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
     require(physics.getActiveContactCount() == count,
             "Fixture establishes independent contacts on the static floor");
     runtime.simulateFrame(dt);
@@ -1119,6 +1145,7 @@ void referenceFaceChangeClearsWarmStart() {
 int main() {
     headlessEnvironment();
     try {
+        solverPreparationAcrossResets();
         bodyTypeMassProperties();
         const auto material = platformator_detail::mixContactMaterial(0.25f, 1.0f, 0.25f, 0.5f);
         require(std::abs(material.friction - 0.5f) < 1e-6f && material.restitution == 0.5f,

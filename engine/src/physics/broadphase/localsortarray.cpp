@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
-void LocalSortArray::initFromSplit(LocalSortArray* other, bool isPrimary) {
+void LocalSortArray::initFromSplit(LocalSortArray* other, AxisRole role) {
     const uint8_t oldSize = other->size;
     const uint8_t movedCount = static_cast<uint8_t>(oldSize / 2);
     const uint8_t splitIndex = static_cast<uint8_t>(oldSize - movedCount);
@@ -12,7 +12,7 @@ void LocalSortArray::initFromSplit(LocalSortArray* other, bool isPrimary) {
     copyEndpointsFrom(*other, splitIndex, movedCount, 0);
     other->size = splitIndex;
 
-    if (!isPrimary) {
+    if (role == AxisRole::Secondary) {
         return;
     }
 
@@ -82,14 +82,14 @@ void LocalSortArray::copyEndpointsFrom(const LocalSortArray& source, size_t sour
     }
 }
 
-bool LocalSortArray::tryMergeWith(LocalSortArray& right, bool isPrimary) {
+bool LocalSortArray::tryMergeWith(LocalSortArray& right, AxisRole role) {
     if (static_cast<size_t>(size) + static_cast<size_t>(right.size) > CHUNK_MERGE_THRESHOLD) {
         return false;
     }
 
     copyEndpointsFrom(right, 0, right.size, size);
     size = static_cast<uint8_t>(size + right.size);
-    if (isPrimary) {
+    if (role == AxisRole::Primary) {
         checkpoints = std::move(right.checkpoints);
     }
     return true;

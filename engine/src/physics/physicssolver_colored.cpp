@@ -10,14 +10,14 @@
 #include "physics/physicstaskcontext.h"
 
 void PhysicsManager::prepareSolverBatch(SolverBatch& batch, const SoftStepParams& params,
-                                        bool useWide) {
+                                        BatchMode mode) {
     const auto& buf = scratch->solverBodies;
     const auto scalar = [&](const SolverPreStepJob& job) {
         batch.restitution |= prepareSolverConstraint(job, buf.states.data(), buf.forces.data(),
                                                      params, batch.scalar.emplace_back());
     };
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
-    if (useWide && batch.jobs.size() >= 4) {
+    if (mode == BatchMode::AllowWide && batch.jobs.size() >= 4) {
         using namespace platformator_solver_simd;
         // Keep one- and two-point contacts together to avoid extra work on the second point.
         std::array<SolverPreStepJob, 8> lanes[2];
@@ -55,7 +55,7 @@ void PhysicsManager::prepareSolverBatch(SolverBatch& batch, const SoftStepParams
         return;
     }
 #else
-    (void)useWide;
+    (void)mode;
 #endif
     batch.scalar.reserve(batch.jobs.size());
     for (const auto& job : batch.jobs) {
@@ -70,8 +70,11 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     auto& batches = scratch->batches;
     auto& buf = scratch->solverBodies;
     const bool allowParallel = graph.contactCount >= 256 && hasParallelPhysicsWorkers();
-    const bool useWide = graph.contactCount >= 4 && cpuSupportsAVX2();
-    buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), useWide);
+    using platformator_detail::SolverPreparation;
+    const auto preparation = graph.contactCount >= 4 && cpuSupportsAVX2()
+                                 ? SolverPreparation::WithCache
+                                 : SolverPreparation::WithoutCache;
+    buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), preparation);
     PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
 
     // Map only endpoints with a usable contact. Other awake bodies keep the free integration path.
@@ -89,8 +92,8 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             SolverContactPair contact;
             if (extractSolverContactPair(pair, contact)) {
                 batch.jobs.push_back({contact.collision, contact.refBody, contact.incBody,
-                                      mapSolverBody(contact.refBody, useWide),
-                                      mapSolverBody(contact.incBody, useWide)});
+                                      mapSolverBody(contact.refBody),
+                                      mapSolverBody(contact.incBody)});
             }
         }
         if (!batch.jobs.empty()) {
@@ -110,7 +113,10 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
         });
     };
     forEachBatch([&](SolverBatch& batch, size_t color) {
-        prepareSolverBatch(batch, params, useWide && color != ConstraintGraph::OVERFLOW_COLOR);
+        const auto mode = buf.hasPrepCache() && color != ConstraintGraph::OVERFLOW_COLOR
+                              ? BatchMode::AllowWide
+                              : BatchMode::Scalar;
+        prepareSolverBatch(batch, params, mode);
     });
     bool restitution = false;
     for (size_t i = 0; i < count; ++i) {
@@ -125,11 +131,12 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 
     auto* states = buf.states.data();
     // Each color must finish before the next reads the updated velocities. Overflow is serial.
-    const auto pass = [&](auto&& scalar, auto&& wide, bool restitutionOnly = false) {
+    enum class PassScope { All, RestitutionOnly };
+    const auto pass = [&](auto&& scalar, auto&& wide, PassScope scope = PassScope::All) {
         for (size_t i = 0; i < count; ++i) {
             const size_t color = colors[i];
             auto& batch = batches[color];
-            if (restitutionOnly && !batch.restitution) {
+            if (scope == PassScope::RestitutionOnly && !batch.restitution) {
                 continue;
             }
             if (!batch.wide.empty()) {
@@ -198,7 +205,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                                                 states, params);
 #endif
              },
-             true);
+             PassScope::RestitutionOnly);
     }
     forEachBatch([](SolverBatch& batch, size_t) {
         for (size_t i = 0; i < batch.wide.size(); ++i) {

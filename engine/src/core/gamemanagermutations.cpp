@@ -120,7 +120,8 @@ void GameManager::queueReconciliation(Component* component) {
     }
 }
 
-void GameManager::reconcileComponents(bool physicsOnly) {
+template <typename Select>
+void GameManager::reconcileMatchingComponents(Select select) {
     // Before physics retain the other components in enqueue order. An indexed walk
     // also tolerates new work appended while registering a component.
     size_t keep = 0;
@@ -129,16 +130,17 @@ void GameManager::reconcileComponents(bool physicsOnly) {
         for (; current < reconciliations.size(); ++current) {
             Component* component = reconciliations[current];
             const auto type = component->getType();
-            if (physicsOnly && type != COLLIDER && type != RIGID_BODY) {
+            if (!select(type)) {
                 reconciliations[keep++] = component;
                 continue;
             }
             PLATFORMATOR_WORK_ADD(reconciliations, 1);
             const bool desired = wantsSystemRegistration(*component);
             // A script can gain behaviors or finish startup during a disable/enable pair.
-            if (desired != component->systemsRegistered || (desired && type == SCRIPT)) {
-                applyRegistration(component, desired);
-                component->systemsRegistered = desired;
+            if (desired && (!component->systemsRegistered || type == SCRIPT)) {
+                registerComponent(component);
+            } else if (!desired && component->systemsRegistered) {
+                unregisterComponent(component);
             }
             component->reconcileQueued = false;
         }
@@ -148,6 +150,15 @@ void GameManager::reconcileComponents(bool physicsOnly) {
         throw;
     }
     reconciliations.resize(keep);
+}
+
+void GameManager::reconcilePhysicsComponents() {
+    reconcileMatchingComponents(
+        [](ComponentType type) { return type == COLLIDER || type == RIGID_BODY; });
+}
+
+void GameManager::reconcileAllComponents() {
+    reconcileMatchingComponents([](ComponentType) { return true; });
 }
 
 void GameManager::retireComponent(Component* component) {
@@ -164,21 +175,29 @@ void GameManager::flushIfIdle() {
     }
 }
 
-void GameManager::reconcilePending(std::exception_ptr& error, GridFlush mode) {
+void GameManager::dispatchCleanupPhysicsEvents(std::exception_ptr& error) {
+    try {
+        physicsManager->handlePendingPhysicsEvents(0.0);
+    } catch (...) {
+        if (!error) {
+            error = std::current_exception();
+        }
+    }
+}
+
+bool GameManager::hasPendingMutations(GridFlush mode) const {
+    return !reconciliations.empty() || !dirtyTransforms.empty() ||
+           physicsManager->hasPendingCommitWork(mode);
+}
+
+void GameManager::drainPendingMutations(std::exception_ptr& error, GridFlush mode) {
+    // Exit callbacks can queue further edits before retired objects are released.
     do {
-        reconcileComponents(/*physicsOnly=*/false);
+        reconcileAllComponents();
         synchronizeTransforms();
         physicsManager->flushDeferredChanges(mode);
-
-        try {
-            physicsManager->handlePendingPhysicsEvents(0.0);
-        } catch (...) {
-            if (!error) {
-                error = std::current_exception();
-            }
-        }
-    } while (!reconciliations.empty() || !dirtyTransforms.empty() ||
-             physicsManager->hasPendingCommitWork(mode));
+        dispatchCleanupPhysicsEvents(error);
+    } while (hasPendingMutations(mode));
 }
 
 template <typename Fn>
@@ -273,7 +292,7 @@ void GameManager::commitLocalMutations(GridFlush mode) {
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try {
-        reconcilePending(error, mode);
+        drainPendingMutations(error, mode);
     } catch (...) {
         if (error) {
             std::rethrow_exception(error);
@@ -286,10 +305,11 @@ void GameManager::commitLocalMutations(GridFlush mode) {
     }
 }
 
-void GameManager::commitMutations(GridFlush mode) {
+void GameManager::commitMutationsAndSceneChanges(GridFlush mode) {
     if (!pendingSceneRequest) {
         commitLocalMutations(mode);
     }
+    // A cleanup callback may have requested a scene change during the local commit.
     if (pendingSceneRequest) {
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();

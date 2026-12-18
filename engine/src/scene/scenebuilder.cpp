@@ -145,7 +145,7 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
         }
         for (auto* object : objects) {
             if (auto* script = object->getComponent<ScriptComponent>()) {
-                script->resolvePendingReferences(*this, /*starting=*/false);
+                script->resolveBuildReferences(*this);
             }
         }
         bool camera = false;

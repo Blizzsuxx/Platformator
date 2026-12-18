@@ -111,6 +111,8 @@ inline BodyPrepCache makeBodyPrepCache(const Rigidbody* rb) noexcept {
     return BodyPrepCache{pos.x(), pos.y(), rb->getFriction(), rb->getRestitution()};
 }
 
+enum class SolverPreparation { WithCache, WithoutCache };
+
 // Active list indices map to compact solver slots only for participating bodies.
 struct SolverBodyBuffers {
     std::vector<SolverBodyState> states;
@@ -126,16 +128,19 @@ struct SolverBodyBuffers {
         return slot == UNMAPPED_SOLVER_BODY ? nullptr : &states[slot];
     }
 
-    void reset(size_t bodyCount, bool withPrep) {
+    // The static slot exists in every enabled buffer, even before the first moving body.
+    bool hasPrepCache() const noexcept {
+        return !prep.empty();
+    }
+
+    void reset(size_t bodyCount, SolverPreparation mode) {
         states.clear();
         forces.clear();
-        if (withPrep) {
-            prep.clear();
-        }
+        prep.clear();
 
         states.reserve(bodyCount + 1);
         forces.reserve(bodyCount + 1);
-        if (withPrep) {
+        if (mode == SolverPreparation::WithCache) {
             prep.reserve(bodyCount + 1);
         }
 
@@ -143,28 +148,28 @@ struct SolverBodyBuffers {
         // endpoints.
         states.push_back(SolverBodyState{});
         forces.push_back(SolverBodyForce{});
-        if (withPrep) {
+        if (mode == SolverPreparation::WithCache) {
             prep.push_back(BodyPrepCache{});
         }
 
         localIndices.assign(bodyCount, UNMAPPED_SOLVER_BODY);
     }
 
-    uint32_t appendDynamic(Rigidbody* body, const Eigen::Vector2f& gravityVector, bool withPrep) {
+    uint32_t appendDynamic(Rigidbody* body, const Eigen::Vector2f& gravityVector) {
         const auto index = static_cast<uint32_t>(states.size());
         states.push_back(makeDynamicBodyState(body));
         forces.push_back(makeSolverBodyForce(body, gravityVector));
-        if (withPrep) {
+        if (hasPrepCache()) {
             prep.push_back(makeBodyPrepCache(body));
         }
         return index;
     }
 
-    uint32_t appendKinematic(Rigidbody* rb, bool withPrep) {
+    uint32_t appendKinematic(Rigidbody* rb) {
         const uint32_t localIdx = static_cast<uint32_t>(states.size());
         states.push_back(makeKinematicBodyState(rb));
         forces.push_back(SolverBodyForce{});
-        if (withPrep) {
+        if (hasPrepCache()) {
             prep.push_back(makeBodyPrepCache(rb));
         }
         return localIdx;

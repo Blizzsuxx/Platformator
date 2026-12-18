@@ -6,6 +6,8 @@
 #include <stdexcept>
 
 namespace platformator_detail {
+enum class SimulationMode { Running, Paused, SingleStep };
+
 class SimulationClock {
    public:
     SimulationClock(double step, unsigned maximumSteps) : step(step), maximumSteps(maximumSteps) {
@@ -14,14 +16,14 @@ class SimulationClock {
         }
     }
 
-    unsigned advance(double elapsed, bool paused, bool manual) {
+    unsigned advance(double elapsed, SimulationMode mode) {
         if (!std::isfinite(elapsed) || elapsed < 0) {
             throw std::invalid_argument("Clock elapsed time must be finite and nonnegative");
         }
-        if (paused) {
+        if (mode != SimulationMode::Running) {
             accumulator = 0;
             wasPaused = true;
-            return manual ? 1 : 0;
+            return mode == SimulationMode::SingleStep ? 1 : 0;
         }
         if (wasPaused) {
             wasPaused = false;

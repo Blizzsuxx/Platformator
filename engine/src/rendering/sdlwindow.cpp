@@ -326,8 +326,12 @@ bool SDLWindow::isSimulationPaused() const {
     return pauseControlsEnabled() && paused;
 }
 
-bool SDLWindow::shouldSimulateFrame() const {
-    return !isSimulationPaused() || advanceFrameRequested;
+platformator_detail::SimulationMode SDLWindow::getSimulationMode() const {
+    using platformator_detail::SimulationMode;
+    if (!isSimulationPaused()) {
+        return SimulationMode::Running;
+    }
+    return advanceFrameRequested ? SimulationMode::SingleStep : SimulationMode::Paused;
 }
 
 void SDLWindow::clearAdvanceFrameRequest() {

@@ -707,14 +707,14 @@ void testLocalSortArrayFullChunkPolarity() {
     check(left, 0, MAX_CHUNK_SIZE);
 
     LocalSortArray right;
-    right.initFromSplit(&left, false);
+    right.initFromSplit(&left, AxisRole::Secondary);
     check(left, 0, MAX_CHUNK_SIZE / 2);
     check(right, MAX_CHUNK_SIZE / 2, MAX_CHUNK_SIZE);
     constexpr size_t removals = MAX_CHUNK_SIZE - CHUNK_MERGE_THRESHOLD;
     for (size_t i = 0; i < removals; ++i) {
         left.remove(0);
     }
-    require(left.tryMergeWith(right, false), "Underfull endpoint chunks must merge");
+    require(left.tryMergeWith(right, AxisRole::Secondary), "Underfull endpoint chunks must merge");
     check(left, removals, MAX_CHUNK_SIZE);
 }
 

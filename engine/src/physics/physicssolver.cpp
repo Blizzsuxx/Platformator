@@ -6,8 +6,6 @@
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
-#include "core/gamemanager.h"
-#include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 
@@ -40,7 +38,7 @@ PhysicsManager::SoftStepParams PhysicsManager::makeSoftStepParams(double timeDel
     return params;
 }
 
-uint32_t PhysicsManager::mapSolverBody(Rigidbody* body, bool withPrep) {
+uint32_t PhysicsManager::mapSolverBody(Rigidbody* body) {
     const bool dynamic = body->isAwakeDynamic();
     if (!dynamic && !body->isMovingKinematic()) {
         return STATIC_SOLVER_BODY_SLOT;
@@ -51,8 +49,7 @@ uint32_t PhysicsManager::mapSolverBody(Rigidbody* body, bool withPrep) {
     assert(index < buf.localIndices.size());
     uint32_t& slot = buf.localIndices[index];
     if (slot == UNMAPPED_SOLVER_BODY) {
-        slot = dynamic ? buf.appendDynamic(body, gravityVector, withPrep)
-                       : buf.appendKinematic(body, withPrep);
+        slot = dynamic ? buf.appendDynamic(body, gravityVector) : buf.appendKinematic(body);
     }
     return slot;
 }
@@ -117,23 +114,28 @@ void PhysicsManager::solveDynamics(double timeDelta) {
 // Kinematic Collision Resolution
 // ============================================================================
 
-bool PhysicsManager::resolveKinematicPairs() {
+PhysicsManager::KinematicResolution PhysicsManager::resolveKinematicPairs() {
+    auto result = KinematicResolution::NoPositionChange;
     if (kinematicSolverPairs.empty()) {
-        return false;
+        return result;
     }
     PLATFORMATOR_BENCH_SCOPE(ResolveCollisions);
     for (ColliderPair* pair : kinematicSolverPairs) {
         SolverContactPair contact;
-        if (extractSolverContactPair(pair, contact)) {
+        if (!extractSolverContactPair(pair, contact)) {
+            continue;
+        }
+        const auto correction =
             resolveKinematicCollision(contact.collision, contact.refBody, contact.incBody);
+        if (correction == KinematicResolution::PositionChanged) {
+            result = correction;
         }
     }
-    // Pre-solve synchronization drained this queue. applyLocalPosition queues only real moves.
-    return !platformator_detail::RuntimeAccess::gameManager().dirtyTransforms.empty();
+    return result;
 }
 
-void PhysicsManager::resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
-                                               Rigidbody* incBody) {
+PhysicsManager::KinematicResolution PhysicsManager::resolveKinematicCollision(
+    const Collision* collision, Rigidbody* refBody, Rigidbody* incBody) {
     const bool referenceIsKinematic = refBody->getBodyType() == BodyType::KINEMATIC;
     const bool incidentIsKinematic = incBody->getBodyType() == BodyType::KINEMATIC;
 
@@ -162,15 +164,19 @@ void PhysicsManager::resolveKinematicCollision(const Collision* collision, Rigid
 
     const float perBodyCorrection =
         share * std::max(0.0f, maxPenetrationDepth - COLLISION_ALLOWED_PENETRATION);
-    if (perBodyCorrection > 0.0f) {
-        const Eigen::Vector2f offset = perBodyCorrection * normal;
-        if (referenceIsKinematic) {
-            refBody->getGameObject()->applyLocalPosition(refBody->getGameObject()->position -
-                                                         offset);
-        }
-        if (incidentIsKinematic) {
-            incBody->getGameObject()->applyLocalPosition(incBody->getGameObject()->position +
-                                                         offset);
-        }
+    if (perBodyCorrection <= 0.0f) {
+        return KinematicResolution::NoPositionChange;
     }
+    // A nonzero correction can still round to the original position.
+    const Eigen::Vector2f offset = perBodyCorrection * normal;
+    bool moved = false;
+    if (referenceIsKinematic) {
+        auto* object = refBody->getGameObject();
+        moved = object->applyLocalPosition(object->position - offset);
+    }
+    if (incidentIsKinematic) {
+        auto* object = incBody->getGameObject();
+        moved |= object->applyLocalPosition(object->position + offset);
+    }
+    return moved ? KinematicResolution::PositionChanged : KinematicResolution::NoPositionChange;
 }

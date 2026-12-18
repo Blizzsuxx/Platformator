@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 
+#include "core/simulationclock.h"
 #include "platformator/camera.h"
 #include "platformator/debugsettings.h"
 #include "platformator/windowsettings.h"
@@ -120,7 +121,7 @@ class SDLWindow {
 
     void clearSceneComponents() noexcept;
 
-    bool shouldSimulateFrame() const;
+    platformator_detail::SimulationMode getSimulationMode() const;
     bool isSimulationPaused() const;
     void clearAdvanceFrameRequest();
     bool enableEditorSessionControls() noexcept;

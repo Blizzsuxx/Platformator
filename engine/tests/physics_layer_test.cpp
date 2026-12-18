@@ -191,7 +191,7 @@ void PhysicsRegistrationTest::preservesPendingFilter() {
                   ->addComponent<BoxCollider>(2.0f, 2.0f)
                   ->getComponent<BoxCollider>();
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
     require(physics.getGrid().containsCandidatePair(a, b) && physics.getActiveContactCount() == 1,
             "Fixture must establish an overlapping candidate and contact");
 
@@ -200,7 +200,7 @@ void PhysicsRegistrationTest::preservesPendingFilter() {
     require(a->getIsRegisteredInGrid() && !a->getIsRegisteredInPhysicsManager(),
             "Collider must still be in the grid while pending removal");
     physics.addColliderComponent(a);
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
 
     require(a->getIsRegisteredInGrid() && !physics.getGrid().containsCandidatePair(a, b) &&
                 physics.getActiveContactCount() == 0,
@@ -218,7 +218,7 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
         ->addComponent<Rigidbody>(STATIC, false)
         ->addComponent<BoxCollider>(2.0f, 2.0f);
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.checkForCollisions();
+    physics.synchronizeTransformsAndRefreshCollisions();
 
     const ColliderPair* pair = nullptr;
     physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
@@ -242,7 +242,7 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
     physics.removeColliderComponent(collider);
     collider->setIsTrigger(false);
     physics.addColliderComponent(collider);
-    physics.checkForCollisions(PhysicsManager::CollisionPhase::PreSolve);
+    physics.synchronizeTransformsAndRefreshCollisions(PhysicsManager::CollisionPhase::PreSolve);
     require(physics.getActiveContactCount() == 1 && pair->isInSolver(),
             "Becoming solid again must restore solver membership before the next solve");
 }

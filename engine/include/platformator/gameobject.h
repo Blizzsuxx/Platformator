@@ -190,7 +190,7 @@ class GameObject : public BaseObject {
     void validateMutation() const;
     const Eigen::Vector2f& resolveWorldPosition() const noexcept;
     void markWorldPositionDirty() noexcept;
-    GameObject* applyLocalPosition(const Eigen::Vector2f& localPosition);
+    bool applyLocalPosition(const Eigen::Vector2f& localPosition);
     void detachFromParent();
     void updateCollider();
     void updateColliderForRotation();

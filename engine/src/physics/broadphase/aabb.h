@@ -109,8 +109,9 @@ class AABB {
    private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
+    enum class Axis { X, Y };
+    void sortAndLoadAxis(Axis axis, BatchScratch& work);
     // Grid queues only existing bindings for removal, at most once per collider.
-    static void sortAndLoadAxis(SegmentedIntervalList& list, bool isX, BatchScratch& work);
     void removeBatch(const std::vector<Collider*>& colliders);
     void recordDelta(Collider* colliderA, Collider* colliderB, int delta);
     void axisOverlapBegin(Collider* colliderA, Collider* colliderB);

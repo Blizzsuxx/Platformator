@@ -191,7 +191,7 @@ void TemplateResource::loadFromJsonDocument(const nlohmann::json& document, Game
     for (const auto& object : objects) {
         if (auto* script = object->getComponent<ScriptComponent>()) {
             hasScripts = true;
-            script->resolvePendingReferences(builder, /*starting=*/false);
+            script->resolveBuildReferences(builder);
         }
     }
 }
@@ -311,7 +311,7 @@ GameObject* TemplateResource::instantiateImpl(std::optional<Eigen::Vector2f> wor
     }
 
     for (ScriptComponent* script : context.clonedScripts) {
-        script->resolvePendingReferences(cloneResolver, /*starting=*/false);
+        script->resolveBuildReferences(cloneResolver);
     }
 
     manager.flushIfIdle();

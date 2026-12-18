@@ -11,8 +11,8 @@
 AABB::AABB(Grid* owner)
     : bindingPool(),
       bindingMap(),
-      intervalListX(this, true),
-      intervalListY(this, false),
+      intervalListX(this, AxisRole::Primary),
+      intervalListY(this, AxisRole::Secondary),
       pairsWithBothAxisOverlapping(),
       owner(owner) {}
 
@@ -54,11 +54,13 @@ void AABB::addBatch(const std::vector<Collider*>& colliders, BatchScratch* scrat
     }
     assert(!added.empty());
 
-    sortAndLoadAxis(intervalListX, true, work);
-    sortAndLoadAxis(intervalListY, false, work);
+    sortAndLoadAxis(Axis::X, work);
+    sortAndLoadAxis(Axis::Y, work);
 }
 
-void AABB::sortAndLoadAxis(SegmentedIntervalList& list, bool isX, BatchScratch& work) {
+void AABB::sortAndLoadAxis(Axis coordinate, BatchScratch& work) {
+    const bool isX = coordinate == Axis::X;
+    auto& list = isX ? intervalListX : intervalListY;
     auto& batchEndpoints = work.batchEndpoints;
     batchEndpoints.clear();
     batchEndpoints.reserve(work.added.size() * 2);

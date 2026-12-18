@@ -30,7 +30,7 @@ class SegmentedIntervalList {
         }
     };
 
-    SegmentedIntervalList(AABB* owner, bool isPrimary);
+    SegmentedIntervalList(AABB* owner, AxisRole role);
     SegmentedIntervalList(const SegmentedIntervalList&) = delete;
     SegmentedIntervalList& operator=(const SegmentedIntervalList&) = delete;
 
@@ -53,7 +53,7 @@ class SegmentedIntervalList {
     // caller must check for exact AABB overlap.
     template <typename Visitor>
     void forEachOverlappingInterval(float minCoord, float maxCoord, Visitor&& visitor) const {
-        assert(isPrimary);
+        assert(role == AxisRole::Primary);
         if (getIsEmpty()) {
             return;
         }
@@ -113,7 +113,7 @@ class SegmentedIntervalList {
     void removeEndpoint(platformator_detail::ProjectionProxy& proxy);
     void removeAt(LocalSortArray* chunk, size_t index);
 
-    void repairProjection(platformator_detail::ProjectionProxy& proxy, float pos, bool moveRight);
+    void repairProjection(platformator_detail::ProjectionProxy& proxy, float pos);
     static Collider** findOpenMinimum(Collider** begin, size_t count, Collider* other) noexcept;
     void swap(LocalSortArray* leftChunk, size_t leftIndex, LocalSortArray* rightChunk,
               size_t rightIndex);
@@ -125,5 +125,5 @@ class SegmentedIntervalList {
 
     // Only the primary axis maintains checkpoints and emits overlap transitions
     // on add/remove.
-    bool isPrimary;
+    AxisRole role;
 };

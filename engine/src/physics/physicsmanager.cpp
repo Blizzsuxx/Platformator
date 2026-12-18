@@ -49,20 +49,17 @@ PhysicsManager::~PhysicsManager() = default;
 // Body Movement Commit & Transform Publication
 // ============================================================================
 
-uint8_t PhysicsManager::integrateAndClassifyBody(Rigidbody* body, bool isDynamic, double timeDelta,
-                                                 Collider*& outFastCollider) const {
-    outFastCollider = nullptr;
-    uint8_t changes = 0;
-    if (isDynamic) {
-        if (const auto* state = scratch->solverBodies.stateFor(body->activeBodyIndex)) {
-            changes = body->integrateDelta(state->dpX, state->dpY, state->dAngle);
-        } else {
-            body->integrateForces(timeDelta, gravityVector);
-            changes = body->integrateLocal(timeDelta);
-        }
-    } else {
-        changes = body->integrateLocal(timeDelta);
+uint8_t PhysicsManager::integrateDynamicBody(Rigidbody* body, double timeDelta) const {
+    if (const auto* state = scratch->solverBodies.stateFor(body->activeBodyIndex)) {
+        return body->integrateDelta(state->dpX, state->dpY, state->dAngle);
     }
+    body->integrateForces(timeDelta, gravityVector);
+    return body->integrateLocal(timeDelta);
+}
+
+uint8_t PhysicsManager::classifyBodyMovement(Rigidbody* body, uint8_t changes,
+                                             Collider*& outFastCollider) {
+    outFastCollider = nullptr;
     if (changes == 0) {
         return 0;
     }
@@ -134,17 +131,16 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     bool checkSpriteMovement = !manager.getWindow()->isSpriteVisibilityDirty();
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
-        const auto moveBody = [&](Rigidbody* body, bool isDynamic) {
+        const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
             Collider* fastCollider = nullptr;
-            const uint8_t flags =
-                integrateAndClassifyBody(body, isDynamic, timeDelta, fastCollider);
+            const uint8_t flags = classifyBodyMovement(body, changes, fastCollider);
             finishMovedBody(body, flags, fastCollider, manager, checkSpriteMovement);
         };
         for (auto* body : awakeDynamicBodies) {
-            moveBody(body, true);
+            commitMovement(body, integrateDynamicBody(body, timeDelta));
         }
         for (auto* body : movingKinematicBodies) {
-            moveBody(body, false);
+            commitMovement(body, body->integrateLocal(timeDelta));
         }
         return;
     }
@@ -157,8 +153,10 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
         for (size_t i = range.begin(); i != range.end(); ++i) {
             const bool isDynamic = i < awakeCount;
             auto* body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+            const auto changes =
+                isDynamic ? integrateDynamicBody(body, timeDelta) : body->integrateLocal(timeDelta);
             moveScratch.bodyChanges[i] =
-                integrateAndClassifyBody(body, isDynamic, timeDelta, moveScratch.fastColliders[i]);
+                classifyBodyMovement(body, changes, moveScratch.fastColliders[i]);
         }
     });
 
@@ -252,8 +250,12 @@ void PhysicsManager::flushDeferredChanges(GridFlush mode) {
     reconcileChangedBodies();
 }
 
-void PhysicsManager::checkForCollisions(CollisionPhase phase) {
+void PhysicsManager::synchronizeTransformsAndRefreshCollisions(CollisionPhase phase) {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
+    refreshCollisions(phase);
+}
+
+void PhysicsManager::refreshCollisions(CollisionPhase phase) {
     if (grid.hasPendingOperations()) {
         broadPhase();
     }
@@ -268,13 +270,13 @@ void PhysicsManager::checkForCollisions(CollisionPhase phase) {
 
 void PhysicsManager::step(double timeDelta) {
     // Pick up changes since the previous step, including user edits to transforms.
-    checkForCollisions(CollisionPhase::PreSolve);
+    synchronizeTransformsAndRefreshCollisions(CollisionPhase::PreSolve);
     advanceEventStage();
 
-    if (resolveKinematicPairs()) {
+    if (resolveKinematicPairs() == KinematicResolution::PositionChanged) {
         // Corrections can create or separate contacts. Refresh after traversal because
         // this may change kinematicSolverPairs itself.
-        checkForCollisions(CollisionPhase::KinematicCorrection);
+        synchronizeTransformsAndRefreshCollisions(CollisionPhase::KinematicCorrection);
         advanceEventStage();
     } else {
         // A velocity-only change can still affect participation.
@@ -284,11 +286,8 @@ void PhysicsManager::step(double timeDelta) {
     solveDynamics(timeDelta);
     commitMovedBodies(timeDelta);
     // Events and sleeping decisions need contacts at the committed positions.
-    checkForCollisions(CollisionPhase::PostSolve);
-    finishStep(timeDelta);
-}
+    synchronizeTransformsAndRefreshCollisions(CollisionPhase::PostSolve);
 
-void PhysicsManager::finishStep(double timeDelta) {
     // End-of-physics snapshots must also be recorded on steps with empty queues.
     PLATFORMATOR_BENCH_SET_COUNTER(OccupiedCellCount, grid.getCells().size());
     PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());

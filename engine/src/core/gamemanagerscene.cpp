@@ -16,7 +16,7 @@
 void GameManager::loadScene(const Scene& scene) {
     requestScene(scene.filePath);
     if (isIdle()) {
-        commitMutations();
+        commitMutationsAndSceneChanges();
     }
 }
 
@@ -47,7 +47,7 @@ std::filesystem::path GameManager::saveScene(const Scene& scene,
 void GameManager::clearObjects() {
     requestScene(std::nullopt);
     if (isIdle()) {
-        commitMutations();
+        commitMutationsAndSceneChanges();
     }
 }
 
@@ -129,7 +129,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, GridFlush mode) {
         // Preparation failed: preserve the current scene, but still drain ordinary
         // mutations/retirements. Any scene request queued by exit callbacks during retirement
         // commits on the following step.
-        reconcilePending(error, mode);
+        drainPendingMutations(error, mode);
         drainRetirements(error);
         std::rethrow_exception(error);
     }
@@ -155,7 +155,7 @@ void GameManager::commitSceneTransition(SceneRequest selected, GridFlush mode) {
             }
         }
         currentSceneFilePath = std::move(prepared->path);
-        reconcilePending(error, GridFlush::All);
+        drainPendingMutations(error, GridFlush::All);
     }
     if (error) {
         std::rethrow_exception(error);

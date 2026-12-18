@@ -54,7 +54,9 @@ class ScriptComponent : public Component {
 
     bool canDispatch() const;
 
-    void resolvePendingReferences(platformator::ReferenceResolver& resolver, bool starting = true);
+    void resolveBuildReferences(platformator::ReferenceResolver& resolver);
+    void resolveStartupReferences(platformator::ReferenceResolver& resolver);
+    void resolveNextBehavior(platformator::ReferenceResolver& resolver);
     void startPendingBehaviors(platformator::ReferenceResolver& resolver);
     void publishStartedBehaviors();
     void dispatchDestroy(std::exception_ptr& error);

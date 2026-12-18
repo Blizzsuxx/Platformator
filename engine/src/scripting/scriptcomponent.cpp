@@ -60,20 +60,29 @@ Behavior* ScriptComponent::addBehavior(Behavior* behavior) {
     return behavior;
 }
 
-void ScriptComponent::resolvePendingReferences(platformator::ReferenceResolver& resolver,
-                                               bool starting) {
-    // Scene builds and template clones resolve inactive scripts too. Startup can be
-    // interrupted by a callback and resumes at the first unresolved behavior.
-    while (resolvedPendingCount < pendingBehaviors.size() && (!starting || canDispatch())) {
-        pendingBehaviors[resolvedPendingCount]->resolveReferences(resolver);
-        ++resolvedPendingCount;
+void ScriptComponent::resolveNextBehavior(platformator::ReferenceResolver& resolver) {
+    pendingBehaviors[resolvedPendingCount]->resolveReferences(resolver);
+    ++resolvedPendingCount;
+}
+
+void ScriptComponent::resolveBuildReferences(platformator::ReferenceResolver& resolver) {
+    // Scene builds and template clones include inactive scripts.
+    while (resolvedPendingCount < pendingBehaviors.size()) {
+        resolveNextBehavior(resolver);
+    }
+}
+
+void ScriptComponent::resolveStartupReferences(platformator::ReferenceResolver& resolver) {
+    // A callback can interrupt startup. Resume at the first unresolved behavior.
+    while (resolvedPendingCount < pendingBehaviors.size() && canDispatch()) {
+        resolveNextBehavior(resolver);
     }
 }
 
 void ScriptComponent::startPendingBehaviors(platformator::ReferenceResolver& resolver) {
     while (!pendingBehaviors.empty() && canDispatch()) {
         // A previous start callback may have appended more behaviors to this script.
-        resolvePendingReferences(resolver);
+        resolveStartupReferences(resolver);
         // On failure, resume at the throwing behavior without replaying successful starts.
         while (startedPendingCount < resolvedPendingCount && canDispatch()) {
             pendingBehaviors[startedPendingCount]->start();

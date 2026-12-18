@@ -66,10 +66,11 @@ class PhysicsManager {
     ~PhysicsManager();
 
     void step(double timeDelta);
-    void finishStep(double timeDelta);
+    void updateSleepingStates(double timeDelta);
 
     enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
-    void checkForCollisions(CollisionPhase phase = CollisionPhase::PostSolve);
+    void synchronizeTransformsAndRefreshCollisions(
+        CollisionPhase phase = CollisionPhase::PostSolve);
     void solveDynamics(double timeDelta);
     const Grid& getGrid() const;
 
@@ -230,6 +231,7 @@ class PhysicsManager {
         MOVED_FAST_ROOT_LEAF = 1u << 2,
     };
 
+    void refreshCollisions(CollisionPhase phase);
     void broadPhase();
     void narrowPhase(CollisionPhase phase);
     void processNarrowPhaseRange(
@@ -264,15 +266,15 @@ class PhysicsManager {
     void reconcileBodyParticipation(Rigidbody* body);
     void reconcileChangedBodies();
 
-    uint8_t integrateAndClassifyBody(Rigidbody* body, bool isDynamic, double timeDelta,
-                                     Collider*& outFastCollider) const;
+    uint8_t integrateDynamicBody(Rigidbody* body, double timeDelta) const;
+    static uint8_t classifyBodyMovement(Rigidbody* body, uint8_t changes,
+                                        Collider*& outFastCollider);
     void finishMovedBody(Rigidbody* body, uint8_t flags, Collider* fastCollider,
                          GameManager& manager, bool& checkSpriteMovement);
     static void resetBodyState(Rigidbody& body) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);
     void commitMovedBodies(double timeDelta);
-    void updateSleepingStates(double timeDelta);
 
     // ------------------------------------------------------------------------
     // Contact Island & Color-Graph Management
@@ -313,8 +315,9 @@ class PhysicsManager {
                                           size_t begin, size_t end, float h) noexcept;
     static void integrateSolverPositions(SolverBodyState* states, size_t begin, size_t end,
                                          float h) noexcept;
-    uint32_t mapSolverBody(Rigidbody* body, bool withPrep);
-    void prepareSolverBatch(SolverBatch& batch, const SoftStepParams& params, bool useWide);
+    uint32_t mapSolverBody(Rigidbody* body);
+    enum class BatchMode { Scalar, AllowWide };
+    void prepareSolverBatch(SolverBatch& batch, const SoftStepParams& params, BatchMode mode);
     void solveConstraintIterations(const SoftStepParams& params);
 
     static void packWideContactPoint(platformator_solver_simd::WideConstraint8& wide, size_t lane,
@@ -340,9 +343,10 @@ class PhysicsManager {
     static void applyRestitutionSoft(const SolverConstraint& constraint, SolverBodyState& bodyA,
                                      SolverBodyState& bodyB, const SoftStepParams& params) noexcept;
     static void storeConstraintImpulses(const SolverConstraint& constraint) noexcept;
-    bool resolveKinematicPairs();
-    void resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
-                                   Rigidbody* incBody);
+    enum class KinematicResolution { NoPositionChange, PositionChanged };
+    KinematicResolution resolveKinematicPairs();
+    KinematicResolution resolveKinematicCollision(const Collision* collision, Rigidbody* refBody,
+                                                  Rigidbody* incBody);
 
     // ------------------------------------------------------------------------
     // Registered Entities & Persistent World State

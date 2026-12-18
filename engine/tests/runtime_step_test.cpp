@@ -62,7 +62,7 @@ size_t partition(int pieces) {
     platformator_detail::SimulationClock clock(dt, 8);
     size_t steps = 0;
     for (int i = 0; i < pieces; ++i) {
-        steps += clock.advance(4 * dt / pieces, false, false);
+        steps += clock.advance(4 * dt / pieces, platformator_detail::SimulationMode::Running);
     }
     require(clock.droppedSteps() == 0, "Equivalent partitions cannot drop time below the cap");
     return steps;
@@ -315,19 +315,23 @@ int main() {
         require(partition(1) == 4 && partition(4) == 4 && partition(40) == 4,
                 "Elapsed-time partitioning must preserve fixed steps");
         platformator_detail::SimulationClock clock(dt, 8);
-        require(clock.advance(20.5 * dt, false, false) == 8 && clock.droppedSteps() == 12 &&
-                    std::abs(clock.remainder() - 0.5 * dt) < 1e-12,
+        require(clock.advance(20.5 * dt, platformator_detail::SimulationMode::Running) == 8 &&
+                    clock.droppedSteps() == 12 && std::abs(clock.remainder() - 0.5 * dt) < 1e-12,
                 "Catch-up cap drops whole surplus steps and retains the fraction");
-        require(clock.advance(100, true, false) == 0 && clock.remainder() == 0,
+        require(clock.advance(100, platformator_detail::SimulationMode::Paused) == 0 &&
+                    clock.remainder() == 0,
                 "Pause discards elapsed wall time");
-        require(clock.advance(100, true, true) == 1 && clock.remainder() == 0,
+        require(clock.advance(100, platformator_detail::SimulationMode::SingleStep) == 1 &&
+                    clock.remainder() == 0,
                 "Manual advance performs one fixed step");
-        require(clock.advance(0, false, false) == 0, "Unpause cannot replay paused wall time");
+        require(clock.advance(0, platformator_detail::SimulationMode::Running) == 0,
+                "Unpause cannot replay paused wall time");
         {
             platformator_detail::SimulationClock invalidClock(dt, 4);
             bool nonFiniteRejected = false;
             try {
-                (void)invalidClock.advance(std::numeric_limits<double>::infinity(), false, false);
+                (void)invalidClock.advance(std::numeric_limits<double>::infinity(),
+                                           platformator_detail::SimulationMode::Running);
             } catch (const std::invalid_argument&) {
                 nonFiniteRejected = true;
             }

@@ -20,7 +20,7 @@ void calculateBoxContactPoints(Collision* collision, const BoxCollider* referenc
                                const BoxCollider* incidentBox, int refAxis, bool refPositive,
                                int incAxis, bool incPositive);
 
-void circleCircleCollision(ColliderPair& pair, const Eigen::Vector2f& gravityDirection) {
+void circleCircleCollision(ColliderPair& pair) {
     const auto* a = static_cast<const CircleCollider*>(pair.getObjectA());
     const auto* b = static_cast<const CircleCollider*>(pair.getObjectB());
     const float radiusA = a->getPublishedRadius();
@@ -43,10 +43,9 @@ void circleCircleCollision(ColliderPair& pair, const Eigen::Vector2f& gravityDir
                                                      0.5f,
                                                  ContactFeature(FEATURE_CIRCLE_CIRCLE),
                                                  distance - radius);
-    collision->updateSupportState(gravityDirection);
 }
 
-void circleBoxCollision(ColliderPair& pair, const Eigen::Vector2f& gravityDirection) {
+void circleBoxCollision(ColliderPair& pair) {
     const bool boxIsA = pair.getObjectA()->getColliderType() == ColliderType::BoxCollider;
     const auto* box =
         static_cast<const BoxCollider*>(boxIsA ? pair.getObjectA() : pair.getObjectB());
@@ -92,11 +91,9 @@ void circleBoxCollision(ColliderPair& pair, const Eigen::Vector2f& gravityDirect
     collision->setNormal(normal);
     collision->getContactPoints().setSinglePoint(circle->getCachedWorldPosition() - normal * radius,
                                                  ContactFeature(feature), separation);
-    collision->updateSupportState(gravityDirection);
 }
 
-void boxBoxCollision(ColliderPair& pair, const BoxCollider* boxA, const BoxCollider* boxB,
-                     const Eigen::Vector2f& gravityDirection) {
+void boxBoxCollision(ColliderPair& pair, const BoxCollider* boxA, const BoxCollider* boxB) {
     // Analytical 2D OBB SAT: avoids virtual calls and 4-vertex projection loops.
     const auto& axesA = boxA->getAxes();
     const auto& axesB = boxB->getAxes();
@@ -217,16 +214,15 @@ void boxBoxCollision(ColliderPair& pair, const BoxCollider* boxA, const BoxColli
     calculateBoxContactPoints(collision, referenceBox, incidentBox, refAxis, refPositive, incAxis,
                               incPositive);
     // Float SAT can round a sub-ulp separating gap to overlap. Clipping must
-    // produce an actual manifold before this pair contributes events or support.
+    // produce an actual manifold before this pair contributes events.
     if (!collision->getContactPoints().count) {
         pair.clearCollisionNoEvent();
         return;
     }
-    collision->updateSupportState(gravityDirection);
 }
 }  // namespace
 
-void updateContactGeometry(ColliderPair& pair, const Eigen::Vector2f& gravityDirection) {
+void updateContactGeometry(ColliderPair& pair) {
     const Collider* colliderA = pair.getObjectA();
     const Collider* colliderB = pair.getObjectB();
 
@@ -239,11 +235,11 @@ void updateContactGeometry(ColliderPair& pair, const Eigen::Vector2f& gravityDir
     const ColliderType typeB = colliderB->getColliderType();
     if (typeA == ColliderType::BoxCollider && typeB == ColliderType::BoxCollider) {
         boxBoxCollision(pair, static_cast<const BoxCollider*>(colliderA),
-                        static_cast<const BoxCollider*>(colliderB), gravityDirection);
+                        static_cast<const BoxCollider*>(colliderB));
     } else if (typeA == ColliderType::CircleCollider && typeB == ColliderType::CircleCollider) {
-        circleCircleCollision(pair, gravityDirection);
+        circleCircleCollision(pair);
     } else {
-        circleBoxCollision(pair, gravityDirection);
+        circleBoxCollision(pair);
     }
 }
 

@@ -223,10 +223,6 @@ void Collider::invalidateResponse() {
 }
 
 void Collider::updateAttachedRigidbody(Rigidbody* rb) {
-    if (attachedRigidbody != rb && attachedRigidbody && !adjacentPairs.empty()) {
-        platformator_detail::RuntimeAccess::physicsManager()->detachColliderSupport(
-            this, attachedRigidbody);
-    }
     const bool wasNonStatic = hasNonStaticRigidbody();
     const bool nextNonStatic = rb != nullptr && rb->getBodyType() != BodyType::STATIC;
     attachedRigidbody = rb;

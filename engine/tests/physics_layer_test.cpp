@@ -4,6 +4,7 @@
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <iostream>
@@ -12,6 +13,7 @@
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicssolvertypes.h"
 #include "test_support.h"
 
 using namespace test_support;
@@ -182,6 +184,8 @@ struct PhysicsRegistrationTest {
     static void defersFilterChangesDuringRetirement();
     static void cancelsDeferredMovementDuringIdleRemoval();
     static void refreshesTriggerResponse();
+    static void reconcilesResponseChangesAtStepBoundaries();
+    static void reconcilesNonActiveListBodyTypeChanges();
 };
 
 void PhysicsRegistrationTest::preservesPendingFilter() {
@@ -194,7 +198,7 @@ void PhysicsRegistrationTest::preservesPendingFilter() {
                   ->addComponent<BoxCollider>(2.0f, 2.0f)
                   ->getComponent<BoxCollider>();
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     require(physics.getGrid().containsCandidatePair(a, b) && physics.getActiveContactCount() == 1,
             "Fixture must establish an overlapping candidate and contact");
 
@@ -203,7 +207,7 @@ void PhysicsRegistrationTest::preservesPendingFilter() {
     require(a->getIsRegisteredInGrid() && !a->getIsRegisteredInPhysicsManager(),
             "Collider must still be in the grid while pending removal");
     physics.addColliderComponent(a);
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
 
     require(a->getIsRegisteredInGrid() && !physics.getGrid().containsCandidatePair(a, b) &&
                 physics.getActiveContactCount() == 0,
@@ -221,7 +225,7 @@ void PhysicsRegistrationTest::defersFilterChangesDuringRetirement() {
     auto* b = makeBox();
     auto* retired = makeBox();
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     const auto& grid = physics.getGrid();
     require(grid.getCandidatePairCount() == 3, "All three colliders must overlap initially");
 
@@ -237,7 +241,7 @@ void PhysicsRegistrationTest::defersFilterChangesDuringRetirement() {
     physics.commitPhysicsChanges(CommitPoint::Immediate);
     require(grid.hasPendingChanges() && grid.containsCandidatePair(a, b),
             "An idle commit must leave the deferred filter alone");
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     require(!grid.hasPendingChanges() && grid.getCandidatePairCount() == 0,
             "The next physics pass must apply the remaining filter change");
     physics.addColliderComponent(retired);
@@ -281,7 +285,7 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
         ->addComponent<Rigidbody>(STATIC, false)
         ->addComponent<BoxCollider>(2.0f, 2.0f);
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
 
     const ColliderPair* pair = nullptr;
     physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
@@ -294,20 +298,177 @@ void PhysicsRegistrationTest::refreshesTriggerResponse() {
             "The trigger change must occur while the collider is only in the grid");
     collider->setIsTrigger(true);
     physics.addColliderComponent(collider);
-    // Exercise the narrow-phase fast path before a queued response refresh can fix the pair.
-    physics.grid.applyPendingChanges();
-    physics.narrowPhase(PhysicsManager::CollisionPhase::PreSolve);
+    require(!physics.pendingColliderResponses.empty(),
+            "Re-registering a grid-resident collider must queue a response refresh");
+    // Pre-solve synchronization must reconcile pending response changes before narrow phase.
+    physics.preparePhysicsStep();
+    require(physics.pendingColliderResponses.empty(),
+            "Pre-solve synchronization must consume response changes");
     require(physics.getActiveContactCount() == 1 && !pair->isInSolver() &&
                 pair->getCollision()->getResolutionType() == Collision::TRIGGER,
             "A re-registered trigger must keep its contact and leave the solid solver");
 
-    physics.refreshChangedContactResponses();
     physics.removeColliderComponent(collider);
     collider->setIsTrigger(false);
     physics.addColliderComponent(collider);
-    physics.synchronizeTransformsAndRefreshCollisions(PhysicsManager::CollisionPhase::PreSolve);
+    require(!physics.pendingColliderResponses.empty(),
+            "Re-registering after becoming solid must queue a response refresh");
+    physics.commitPhysicsChanges(CommitPoint::Immediate);
+    require(physics.pendingColliderResponses.empty() && physics.getActiveContactCount() == 1 &&
+                pair->isInSolver(),
+            "Commit must consume response changes and restore solver membership");
+    physics.narrowPhase(PhysicsManager::CollisionPhase::PreSolve);
     require(physics.getActiveContactCount() == 1 && pair->isInSolver(),
-            "Becoming solid again must restore solver membership before the next solve");
+            "Narrow phase after commit must preserve the restored solid solver membership");
+}
+
+void PhysicsRegistrationTest::reconcilesResponseChangesAtStepBoundaries() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* bodyObj = runtime.createGameObject()
+                        ->addComponent<Rigidbody>(DYNAMIC, false)
+                        ->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto* wallObj = runtime.createGameObject()
+                        ->setPosition({1.5f, 0.0f})
+                        ->addComponent<Rigidbody>(STATIC, false)
+                        ->addComponent<BoxCollider>(2.0f, 2.0f);
+    auto* wallCollider = wallObj->getComponent<BoxCollider>();
+    wallCollider->setIsTrigger(true);
+
+    struct PhaseToggleBehavior : test_support::Behavior {
+        BoxCollider* target = nullptr;
+        bool makeSolidInFixedUpdate = false;
+        bool makeTriggerInLateUpdate = false;
+        bool makeSolidInCollisionEnter = false;
+
+        void fixedUpdate(double) override {
+            if (makeSolidInFixedUpdate) {
+                target->setIsTrigger(false);
+                makeSolidInFixedUpdate = false;
+            }
+        }
+
+        void onCollisionEnter(const Collision*, Collider*, double) override {
+            if (makeSolidInCollisionEnter) {
+                target->setIsTrigger(false);
+                makeSolidInCollisionEnter = false;
+            }
+        }
+
+        void lateUpdate(double) override {
+            if (makeTriggerInLateUpdate) {
+                target->setIsTrigger(true);
+                makeTriggerInLateUpdate = false;
+            }
+        }
+    };
+
+    auto* behavior = new PhaseToggleBehavior();
+    behavior->target = wallCollider;
+    bodyObj->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+        behavior);
+
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    runtime.simulateFrame(dt);
+    const ColliderPair* pair = nullptr;
+    physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
+    require(pair != nullptr && !pair->isInSolver() && bodyObj->getX() == 0.0f,
+            "Initial trigger overlap must stay out of the solver and not push the body");
+
+    // 1. Trigger -> solid in fixedUpdate must reconcile before solving in the same step.
+    behavior->makeSolidInFixedUpdate = true;
+    runtime.simulateFrame(dt);
+    require(physics.pendingColliderResponses.empty() && pair->isInSolver() && bodyObj->getX() < 0.0f,
+            "A trigger made solid during fixedUpdate must enter the solver and push in that step");
+
+    // 2. Solid -> trigger in lateUpdate must reconcile at the end-of-step commit.
+    behavior->makeTriggerInLateUpdate = true;
+    runtime.simulateFrame(dt);
+    require(physics.pendingColliderResponses.empty() && !pair->isInSolver() &&
+                pair->getCollision()->getResolutionType() == Collision::TRIGGER,
+            "A solid made trigger during lateUpdate must settle at end-of-step commit");
+
+    // 3. Trigger -> solid during onCollisionEnter must also settle at end-of-step commit.
+    bodyObj->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+    bodyObj->setPosition({-5.0f, 0.0f});
+    runtime.simulateFrame(dt);
+    require(physics.getActiveContactCount() == 0, "Separated fixture must clear previous contact");
+
+    behavior->makeSolidInCollisionEnter = true;
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { bodyObj->setPosition({0.0f, 0.0f}); });
+    pair = nullptr;
+    physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
+    require(physics.pendingColliderResponses.empty() && pair != nullptr && pair->isInSolver(),
+            "A trigger made solid during onCollisionEnter must settle at end-of-step commit");
+}
+
+void PhysicsRegistrationTest::reconcilesNonActiveListBodyTypeChanges() {
+    // 1. STATIC -> stationary KINEMATIC (NONE -> NONE) must enter kinematic solver pairs.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* moverObj = runtime.createGameObject()
+                             ->setPosition({0.0f, 0.0f})
+                             ->addComponent<Rigidbody>(STATIC, false)
+                             ->addComponent<BoxCollider>(10.0f, 10.0f);
+        runtime.createGameObject()
+            ->setPosition({8.0f, 0.0f})
+            ->addComponent<Rigidbody>(STATIC, false)
+            ->addComponent<BoxCollider>(10.0f, 10.0f);
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        runtime.simulateFrame(dt);
+        const ColliderPair* pair = nullptr;
+        physics.forEachContactPair([&](const ColliderPair* contact) { pair = contact; });
+        require(pair != nullptr && !pair->isInSolver() && moverObj->getX() == 0.0f,
+                "Two overlapping static bodies must not enter the solver");
+
+        moverObj->getComponent<Rigidbody>()->setBodyType(KINEMATIC);
+        runtime.simulateFrame(dt);
+        require(physics.pendingColliderResponses.empty() && pair->isInSolver() &&
+                    moverObj->getX() < 0.0f,
+                "Converting STATIC to stationary KINEMATIC must enter kinematic solver and resolve");
+    }
+
+    // 2. Sleeping DYNAMIC in a multi-body active island -> STATIC (NONE -> NONE) must detach.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* awake1 = runtime.createGameObject()
+                           ->setPosition({-9.0f, 0.0f})
+                           ->addComponent<Rigidbody>(DYNAMIC, false)
+                           ->addComponent<BoxCollider>(10.0f, 10.0f)
+                           ->getComponent<Rigidbody>();
+        auto* awake2 = runtime.createGameObject()
+                           ->setPosition({0.0f, 0.0f})
+                           ->addComponent<Rigidbody>(DYNAMIC, false)
+                           ->addComponent<BoxCollider>(10.0f, 10.0f)
+                           ->getComponent<Rigidbody>();
+        auto* sleeper = runtime.createGameObject()
+                            ->setPosition({9.0f, 0.0f})
+                            ->addComponent<Rigidbody>(DYNAMIC, false)
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->getComponent<Rigidbody>();
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        physics.preparePhysicsStep();
+        sleeper->setIsSleeping(true);
+        physics.preparePhysicsStep();
+        const auto inActiveIsland = [&](const Rigidbody* target) {
+            for (int32_t id : physics.activeIslandIds) {
+                const auto& bodies = physics.scratch->islands[static_cast<size_t>(id)].bodies;
+                if (std::find(bodies.begin(), bodies.end(), target) != bodies.end()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        require(sleeper->getIsSleeping() && inActiveIsland(awake1) && inActiveIsland(awake2) &&
+                    inActiveIsland(sleeper),
+                "Fixture must place the sleeping body inside the multi-body active island");
+
+        sleeper->setBodyType(STATIC);
+        runtime.simulateFrame(dt);
+        require(physics.pendingColliderResponses.empty() && !inActiveIsland(sleeper) &&
+                    awake2->getGameObject()->getX() < 0.0f &&
+                    sleeper->getGameObject()->getX() == 9.0f,
+                "Converting a sleeping island body to STATIC must detach it and keep solving");
+    }
 }
 }  // namespace platformator_detail
 
@@ -321,6 +482,8 @@ int main() {
     platformator_detail::PhysicsRegistrationTest::defersFilterChangesDuringRetirement();
     platformator_detail::PhysicsRegistrationTest::cancelsDeferredMovementDuringIdleRemoval();
     platformator_detail::PhysicsRegistrationTest::refreshesTriggerResponse();
+    platformator_detail::PhysicsRegistrationTest::reconcilesResponseChangesAtStepBoundaries();
+    platformator_detail::PhysicsRegistrationTest::reconcilesNonActiveListBodyTypeChanges();
     std::cout << "physics_layer_test passed\n";
     return 0;
 }

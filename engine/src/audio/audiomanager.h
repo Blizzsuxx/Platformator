@@ -36,6 +36,8 @@ class AudioManager {
     };
 
     void close();
+    void releaseFinishedPlaybacks();
+    void processPendingReplays(bool simulationPaused);
     void releaseTransientAudioPlayback(size_t index);
 
     MIX_Mixer* mixer = nullptr;

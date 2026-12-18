@@ -69,9 +69,7 @@ class PhysicsManager {
     void step(double timeDelta);
     void updateSleepingStates(double timeDelta);
 
-    enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
-    void synchronizeTransformsAndRefreshCollisions(
-        CollisionPhase phase = CollisionPhase::PostSolve);
+    void preparePhysicsStep();
     void solveDynamics(double timeDelta);
     const Grid& getGrid() const;
 
@@ -173,7 +171,7 @@ class PhysicsManager {
     }
 
     void queueColliderResponse(Collider* collider);
-    void refreshChangedContactResponses();
+    void reconcileContactResponses();
 
     void clearAll();
 
@@ -186,21 +184,6 @@ class PhysicsManager {
         }
         return {pair->getObjectA()->getAttachedRigidbody(),
                 pair->getObjectB()->getAttachedRigidbody()};
-    }
-
-    static uint8_t pairSupportMask(const ColliderPair* pair, const Collision* collision) noexcept {
-        if (collision == nullptr) {
-            return 0;
-        }
-        const bool referenceIsA = collision->getReferenceObject() == pair->getObjectA();
-        const bool supportsA =
-            (collision->supportState &
-             (referenceIsA ? Collision::SUPPORTS_REFERENCE : Collision::SUPPORTS_INCIDENT)) != 0;
-        const bool supportsB =
-            (collision->supportState &
-             (referenceIsA ? Collision::SUPPORTS_INCIDENT : Collision::SUPPORTS_REFERENCE)) != 0;
-        return (supportsA ? ColliderPair::ENDPOINT_BIT_A : 0u) |
-               (supportsB ? ColliderPair::ENDPOINT_BIT_B : 0u);
     }
 
     // Reference/incident-ordered contact endpoints (collision->getNormal() points refBody ->
@@ -227,7 +210,7 @@ class PhysicsManager {
     }
 
     // ------------------------------------------------------------------------
-    // Narrow-Phase, Support & Body Participation
+    // Narrow Phase & Body Participation
     // ------------------------------------------------------------------------
     enum MovedBodyFlags : uint8_t {
         MOVED_TRANSLATED = Rigidbody::INTEGRATE_TRANSLATED,
@@ -235,15 +218,15 @@ class PhysicsManager {
         MOVED_FAST_ROOT_LEAF = 1u << 2,
     };
 
-    void refreshCollisions(CollisionPhase phase);
+    enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
+
     void broadPhase();
+    void synchronizeTransformsAndBroadPhase();
+    void refreshCollisions(CollisionPhase phase);
     void narrowPhase(CollisionPhase phase);
     void processNarrowPhaseRange(
         const std::vector<ColliderPair*>& pendingPairs, size_t start, size_t end,
-        bool noPendingBodyChanges,
         std::vector<platformator_detail::NarrowPhaseTransition>& transitions);
-    bool needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
-                                    bool noPendingBodyChanges) const noexcept;
     static Rigidbody* sleeperAgainstStationaryCollider(const ColliderPair& pair,
                                                        uint8_t changedEndpoints);
     void applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact, Rigidbody* sleeper);
@@ -261,12 +244,9 @@ class PhysicsManager {
     void refreshSolverPairs(Collider* collider);
     void refreshResponse(Collider* collider);
     void onCandidatePairRemoved(ColliderPair* pair);
-    void reconcilePairSupport(ColliderPair* pair);
-    void reconcileEndpointSupport(ColliderPair* pair, uint8_t bit, Rigidbody* currentBody,
-                                  bool desired);
-    void detachColliderSupport(Collider* collider, Rigidbody* departingBody);
     std::vector<Rigidbody*>* activeListFor(Rigidbody::ActiveList list) noexcept;
     void queueBodyParticipationChange(Rigidbody* body);
+    void setActiveList(Rigidbody* body, Rigidbody::ActiveList list);
     void reconcileBodyParticipation(Rigidbody* body);
     void reconcileBodyParticipationChanges();
 

@@ -401,7 +401,7 @@ void Grid::stageColliderRemovals() {
 // ============================================================================
 
 void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize) {
-    const auto changes = immediateChanges();
+    const auto changes = colliderChanges.immediate();
     for (size_t i = start; i < end; ++i) {
         const Collider* collider = changes[i];
         assert(collider->getIsRegisteredInPhysicsManager());
@@ -414,7 +414,7 @@ void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize) 
 void Grid::publishGeometryRange(size_t start, size_t end,
                                 std::vector<StructuralWorkItem>& structuralOut) {
     structuralOut.clear();
-    const auto changes = immediateChanges();
+    const auto changes = colliderChanges.immediate();
     for (size_t i = start; i < end; ++i) {
         Collider* collider = changes[i];
         const bool registered = collider->getIsRegisteredInGrid();
@@ -431,7 +431,7 @@ void Grid::publishGeometryRange(size_t start, size_t end,
 }
 
 size_t Grid::updateColliderGeometry() {
-    const auto changes = immediateChanges();
+    const auto changes = colliderChanges.immediate();
     const size_t opCount = changes.size();
     if (opCount == 0) {
         return 0;
@@ -521,7 +521,7 @@ void Grid::reclaimEmptyCells() {
 }
 
 void Grid::queueNarrowPhasePairsSerial() {
-    for (Collider* collider : immediateChanges()) {
+    for (Collider* collider : colliderChanges.immediate()) {
         assert(collider->getIsRegisteredInPhysicsManager());
         if ((collider->dirty & Collider::Geometry) != 0) {
             for (ColliderPair* pair : adjacentPairs(collider)) {
@@ -529,8 +529,7 @@ void Grid::queueNarrowPhasePairsSerial() {
                 queuePairIfNeeded(pair);
             }
         }
-        collider->gridQueueIndex = Collider::INVALID_INDEX;
-        collider->dirty = 0;
+        ColliderChangeQueue::markConsumed(collider);
     }
 }
 
@@ -539,7 +538,7 @@ void Grid::collectNarrowPhasePairs(size_t chunkCount) {
         scratch.pairQueueChunks.resize(chunkCount);
     }
 
-    const auto changes = immediateChanges();
+    const auto changes = colliderChanges.immediate();
     // The earliest eligible queued endpoint owns each pair.
     tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
         auto& local = scratch.pairQueueChunks[chunkIdx];
@@ -562,9 +561,8 @@ void Grid::collectNarrowPhasePairs(size_t chunkCount) {
                 ColliderPair* pair = adj[j];
                 const Collider* other =
                     pair->getObjectA() == collider ? pair->getObjectB() : pair->getObjectA();
-                const bool otherChanged = (other->dirty & Collider::Geometry) != 0 &&
-                                          other->gridQueueIndex != Collider::INVALID_INDEX &&
-                                          other->gridQueueIndex >= deferredCount;
+                const bool otherChanged =
+                    (other->dirty & Collider::Geometry) != 0 && colliderChanges.isImmediate(other);
                 if (otherChanged && other->gridQueueIndex < collider->gridQueueIndex) {
                     continue;
                 }
@@ -584,7 +582,7 @@ void Grid::collectNarrowPhasePairs(size_t chunkCount) {
 }
 
 void Grid::publishNarrowPhasePairs(size_t chunkCount) {
-    const auto changes = immediateChanges();
+    const auto changes = colliderChanges.immediate();
     // Prefix offsets publish the collected ranges in exact serial order.
     scratch.pairQueueOffsets.resize(chunkCount);
     size_t writeOffset = pendingNarrowPhasePairs.size();
@@ -615,8 +613,7 @@ void Grid::publishNarrowPhasePairs(size_t chunkCount) {
             platformator_detail::balancedChunkRange(chunkIdx, changes.size(), chunkCount);
         for (size_t idx = start; idx < end; ++idx) {
             Collider* collider = changes[idx];
-            collider->gridQueueIndex = Collider::INVALID_INDEX;
-            collider->dirty = 0;
+            ColliderChangeQueue::markConsumed(collider);
         }
     });
 }
@@ -630,7 +627,7 @@ void Grid::commitCellChanges(size_t operationWeight) {
 }
 
 void Grid::queuePairsForNarrowPhase() {
-    const size_t opCount = immediateChanges().size();
+    const size_t opCount = colliderChanges.immediate().size();
     if (opCount == 0) {
         return;
     }
@@ -648,12 +645,13 @@ void Grid::queuePairsForNarrowPhase() {
 }
 
 void Grid::applyPendingChanges() {
-    deferredCount = 0;
+    colliderChanges.releaseDeferred();
     applyImmediateChanges();
 }
 
 void Grid::applyImmediateChanges() {
-    const size_t operationWeight = immediateChanges().size() + pendingRetiredColliders.size();
+    const size_t operationWeight =
+        colliderChanges.immediate().size() + pendingRetiredColliders.size();
     if (operationWeight == 0 && cellsWithOperations.empty() && potentiallyEmptyCells.empty() &&
         !pairDeltasPending) {
         return;
@@ -664,7 +662,7 @@ void Grid::applyImmediateChanges() {
     applyStructuralChanges(prepChunkCount);
     commitCellChanges(operationWeight);
     queuePairsForNarrowPhase();
-    pendingColliderOperations.resize(deferredCount);
+    colliderChanges.finishImmediate();
 }
 
 void Grid::resetColliderState(Collider* collider) noexcept {
@@ -676,10 +674,7 @@ void Grid::resetColliderState(Collider* collider) noexcept {
 }
 
 void Grid::clearAll() {
-    for (Collider* collider : pendingColliderOperations) {
-        resetColliderState(collider);
-        collider->gridQueueIndex = Collider::INVALID_INDEX;
-    }
+    colliderChanges.clear();
     for (Collider* collider : pendingRetiredColliders) {
         resetColliderState(collider);
     }
@@ -701,8 +696,6 @@ void Grid::clearAll() {
     pendingNarrowPhasePairs.clear();
     potentiallyEmptyCells.clear();
     cellsWithOperations.clear();
-    pendingColliderOperations.clear();
-    deferredCount = 0;
     pendingRetiredColliders.clear();
     scratch.clear();
     for (auto& local : activePairDeltaCollector.localPairDeltas) {
@@ -714,25 +707,38 @@ void Grid::clearAll() {
 }
 
 void Grid::queueAddCollider(Collider* collider) {
-    indexedAdd(pendingColliderOperations, collider, &Collider::gridQueueIndex);
+    colliderChanges.enqueue(collider);
     collider->dirty |= Collider::Geometry;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
 
-void Grid::cancelColliderChange(Collider* collider) {
+bool Grid::ColliderChangeQueue::enqueue(Collider* collider) {
+    return indexedAdd(entries, collider, &Collider::gridQueueIndex);
+}
+
+void Grid::ColliderChangeQueue::clear() {
+    for (auto* collider : entries) {
+        Grid::resetColliderState(collider);
+        collider->gridQueueIndex = Collider::INVALID_INDEX;
+    }
+    entries.clear();
+    deferredCount = 0;
+}
+
+void Grid::ColliderChangeQueue::cancel(Collider* collider) {
     // Move a deferred entry to the boundary before swap-removal. The last entry
     // may be an idle addition and must stay in the immediate part of the queue.
     const auto index = collider->gridQueueIndex;
     if (index < deferredCount) {
-        auto* lastDeferred = pendingColliderOperations[--deferredCount];
-        std::swap(pendingColliderOperations[index], pendingColliderOperations[deferredCount]);
+        auto* lastDeferred = entries[--deferredCount];
+        std::swap(entries[index], entries[deferredCount]);
         std::swap(collider->gridQueueIndex, lastDeferred->gridQueueIndex);
     }
-    indexedRemove(pendingColliderOperations, collider, &Collider::gridQueueIndex);
+    indexedRemove(entries, collider, &Collider::gridQueueIndex);
 }
 
 void Grid::queueRemoveCollider(Collider* collider) {
-    cancelColliderChange(collider);
+    colliderChanges.cancel(collider);
     if (collider->getIsRegisteredInGrid()) {
         collider->dirty &= Collider::Filter;
         pendingRetiredColliders.push_back(collider);
@@ -743,7 +749,7 @@ void Grid::queueRemoveCollider(Collider* collider) {
 }
 
 void Grid::queueSyncCollider(Collider* collider) {
-    if (indexedAdd(pendingColliderOperations, collider, &Collider::gridQueueIndex)) {
+    if (colliderChanges.enqueue(collider)) {
         PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, 1);
     }
 }

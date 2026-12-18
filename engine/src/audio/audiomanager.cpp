@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "buildconfig.h"
+#include "core/membership.h"
 #include "platformator/audio.h"
 #include "platformator/gameobject.h"
 
@@ -53,7 +54,9 @@ AudioManager::~AudioManager() {
 
 void AudioManager::close() {
     clearTransientAudio();
-    pendingAudioReplays.clear();
+    while (!pendingAudioReplays.empty()) {
+        cancelReplay(pendingAudioReplays.back());
+    }
 
     if (mixer != nullptr) {
         MIX_DestroyMixer(mixer);
@@ -135,6 +138,11 @@ bool AudioManager::playAndForget(const AudioClip& audio, float gain, int loopCou
 }
 
 void AudioManager::update(bool simulationPaused) {
+    releaseFinishedPlaybacks();
+    processPendingReplays(simulationPaused);
+}
+
+void AudioManager::releaseFinishedPlaybacks() {
     size_t index = 0;
     while (index < transientAudioPlaybacks.size()) {
         MIX_Track* track = transientAudioPlaybacks[index].track.get();
@@ -144,35 +152,33 @@ void AudioManager::update(bool simulationPaused) {
         }
         ++index;
     }
+}
 
-    index = 0;
+void AudioManager::processPendingReplays(bool simulationPaused) {
+    size_t index = 0;
     while (index < pendingAudioReplays.size()) {
         Audio* audio = pendingAudioReplays[index];
         auto* owner = audio->getGameObject();
         if (audio->isRetired() || (owner && (owner->isRetired() || !owner->getActive()))) {
-            audio->cancelPendingReplay();
+            cancelReplay(audio);
             continue;
         }
         if (simulationPaused || audio->isPlaying() || audio->isPaused()) {
             ++index;
             continue;
         }
-        pendingAudioReplays[index] = pendingAudioReplays.back();
-        pendingAudioReplays.pop_back();
+        indexedRemove(pendingAudioReplays, audio, &Audio::replayIndex);
         audio->finishPendingReplay();
     }
 }
 
 void AudioManager::scheduleReplay(Audio* audio) {
-    pendingAudioReplays.push_back(audio);
+    indexedAdd(pendingAudioReplays, audio, &Audio::replayIndex);
 }
 
 void AudioManager::cancelReplay(Audio* audio) {
-    auto found = std::find(pendingAudioReplays.begin(), pendingAudioReplays.end(), audio);
-    if (found != pendingAudioReplays.end()) {
-        *found = pendingAudioReplays.back();
-        pendingAudioReplays.pop_back();
-    }
+    indexedRemove(pendingAudioReplays, audio, &Audio::replayIndex);
+    audio->pendingReplay.clear();
 }
 
 void AudioManager::clearTransientAudio() {

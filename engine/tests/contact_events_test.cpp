@@ -114,7 +114,7 @@ std::vector<std::string> transitions(size_t workers, int recipients) {
         targets[i]->setPosition({float(i) * 20 + 2, 2});
     }
     platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     auto enters = collect(physics);
     require(enters.size() == (recipients > 0 ? 128 : 0),
             "Every observed absent-to-present contact generates Enter; unobserved pairs skip event "
@@ -129,7 +129,7 @@ std::vector<std::string> transitions(size_t workers, int recipients) {
     for (int i = 0; i < 128; ++i) {
         targets[i]->setPosition({float(i) * 20 + 1, 2});
     }
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(physics->getPendingPhysicsEvents().empty() && physics->getActiveContactCount() == 128,
             "Recomputed trigger overlaps retain contact membership without transition events");
     // Movement leaves AABB candidates overlapping but separates circle geometry.
@@ -137,7 +137,7 @@ std::vector<std::string> transitions(size_t workers, int recipients) {
         targets[i]->setPosition({float(i) * 20 + 3, 3});
     }
     platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     auto exits = collect(physics);
     require(exits.size() == (recipients > 0 ? 128 : 0),
             "Every observed geometric ending generates exactly one Exit");
@@ -174,7 +174,7 @@ void mixedTransitionOrder() {
     oldB->setPosition({3, 3});
     platformator_detail::RuntimeAccess::gameManager().commitMutationsAndSceneChanges();
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(physics->getPendingPhysicsEvents().size() == 2,
             "Mixed batch contains one ending and one beginning");
     physics->handlePendingPhysicsEvents(dt);
@@ -251,11 +251,11 @@ void movingBodyKeepsIslandAwakeAcrossSleeper() {
     auto* sleeping = makeBody(3);
     auto* moving = makeBody(6);
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     sleeping->setIsSleeping(true);
     moving->setVelocity({2 * LINEAR_SLEEP_THRESHOLD, 0})->setSleepTimer(dt);
     quiet->setSleepTimer(SLEEP_DELAY - dt / 2);
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
 
     size_t solverPairs = 0;
     physics->forEachContactPair(
@@ -277,7 +277,7 @@ void quiet() {
     runtime.simulateFrame(dt);
     auto* physics = platformator_detail::RuntimeAccess::physicsManager();
     for (int i = 0; i < 100; ++i) {
-        physics->synchronizeTransformsAndRefreshCollisions();
+        physics->preparePhysicsStep();
         require(physics->getPendingPhysicsEvents().empty(),
                 "Persistent contacts generate no recurring event");
         physics->handlePendingPhysicsEvents(dt);

@@ -118,7 +118,6 @@ bool Audio::replay(AudioClip audio, Sint64 fadeOutFrames) {
     if (track && fadeOutFrames > 0 && MIX_TrackPlaying(track.get())) {
         auto* audioManager = platformator_detail::RuntimeAccess::audioManager();
         audioManager->scheduleReplay(this);
-        pendingStopClear = !audio;
         pendingReplay = std::move(audio);
         if (!MIX_StopTrack(track.get(), fadeOutFrames)) {
             cancelPendingReplay();
@@ -173,23 +172,18 @@ void Audio::setAudio(AudioClip audio) {
 }
 
 void Audio::cancelPendingReplay() {
-    if (!pendingReplay && !pendingStopClear) {
-        return;
+    if (replayIndex != SIZE_MAX) {
+        platformator_detail::RuntimeAccess::audioManager()->cancelReplay(this);
     }
-
-    platformator_detail::RuntimeAccess::audioManager()->cancelReplay(this);
-    pendingReplay.clear();
-    pendingStopClear = false;
 }
 
 void Audio::finishPendingReplay() {
+    // A queued empty clip means clear the current audio once its fade finishes.
     auto pending = std::move(pendingReplay);
-    const bool clearAfterStop = pendingStopClear;
-    pendingStopClear = false;
     if (pending) {
         play(std::move(pending));
-    } else if (clearAfterStop) {
-        setAudio(std::move(pending));
+    } else {
+        setAudio({});
     }
 }
 

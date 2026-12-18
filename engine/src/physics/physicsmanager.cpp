@@ -11,6 +11,7 @@
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
+#include "core/callbackerror.h"
 #include "core/constants.h"
 #include "core/gamemanager.h"
 #include "core/membership.h"
@@ -185,7 +186,11 @@ const std::vector<Collider*>& PhysicsManager::getColliders() const {
 
 void PhysicsManager::addRigidBodyComponent(Rigidbody* rigidBodyComponent) {
     assert(rigidBodyComponent != nullptr && rigidBodyComponent->getGameObject() != nullptr);
-    queueBodyParticipationChange(rigidBodyComponent);
+    assert(rigidBodyComponent->activeBodyList == Rigidbody::ActiveList::NONE &&
+           rigidBodyComponent->islandId == ColliderPair::INVALID_ISLAND_ID);
+    if (rigidBodyComponent->isAwakeDynamic() || rigidBodyComponent->isMovingKinematic()) {
+        queueBodyParticipationChange(rigidBodyComponent);
+    }
     if (auto* collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
         collider != nullptr && collider->getIsRegisteredInPhysicsManager()) {
         collider->invalidateResponse();
@@ -207,17 +212,18 @@ void PhysicsManager::queueColliderSync(Collider* colliderComponent) {
 
 void PhysicsManager::removeRigidBodyComponent(Rigidbody* rigidBodyComponent) {
     assert(rigidBodyComponent != nullptr && rigidBodyComponent->getGameObject() != nullptr);
-    if (auto* collider = rigidBodyComponent->getGameObject()->getComponent<Collider>();
-        collider != nullptr && collider->getAttachedRigidbody() == rigidBodyComponent) {
-        // Clear the pair's support bits. The departing body's counters are reset below.
-        detachColliderSupport(collider, nullptr);
-        if (collider->getIsRegisteredInPhysicsManager()) {
+    indexedRemove(pendingBodyChanges, rigidBodyComponent, &Rigidbody::participationQueueIndex);
+    setActiveList(rigidBodyComponent, Rigidbody::ActiveList::NONE);
+
+    if (auto* collider = rigidBodyComponent->getGameObject()->getComponent<Collider>()) {
+        if (collider->getAttachedRigidbody() == rigidBodyComponent) {
             collider->invalidateResponse();
         }
+        // Release solver reservations while the old body is still alive. The collider
+        // may already point to its replacement.
+        refreshSolverPairs(collider);
     }
-    rigidBodyComponent->supportContactCount = 0;
-    indexedRemove(pendingBodyChanges, rigidBodyComponent, &Rigidbody::participationQueueIndex);
-    reconcileBodyParticipation(rigidBodyComponent);
+    detachBodyFromIsland(rigidBodyComponent);
 }
 
 void PhysicsManager::removeColliderComponent(Collider* colliderComponent) {
@@ -233,7 +239,7 @@ void PhysicsManager::commitPhysicsChanges(CommitPoint point) {
         grid.deferChangesUntilNextStep();
     }
     grid.applyImmediateChanges();
-    refreshChangedContactResponses();
+    reconcileContactResponses();
     reconcileBodyParticipationChanges();
 }
 
@@ -246,44 +252,43 @@ void PhysicsManager::broadPhase() {
     PLATFORMATOR_BENCH_ADD_COUNTER(BroadPhasePassCount, 1);
 }
 
-void PhysicsManager::synchronizeTransformsAndRefreshCollisions(CollisionPhase phase) {
+void PhysicsManager::synchronizeTransformsAndBroadPhase() {
     platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
-    refreshCollisions(phase);
-}
-
-void PhysicsManager::refreshCollisions(CollisionPhase phase) {
     if (grid.hasPendingChanges()) {
         broadPhase();
     }
-    refreshChangedContactResponses();
+}
 
-    // Setup can leave pairs pending even when there is no new grid work.
-    if (!grid.getPendingNarrowPhasePairs().empty()) {
-        narrowPhase(phase);
-    }
+void PhysicsManager::refreshCollisions(CollisionPhase phase) {
+    synchronizeTransformsAndBroadPhase();
+    narrowPhase(phase);
+    reconcileBodyParticipationChanges();
+}
+
+void PhysicsManager::preparePhysicsStep() {
+    synchronizeTransformsAndBroadPhase();
+    reconcileContactResponses();
+    narrowPhase(CollisionPhase::PreSolve);
     reconcileBodyParticipationChanges();
 }
 
 void PhysicsManager::step(double timeDelta) {
     PLATFORMATOR_BENCH_PHASE(Physics);
-    // Pick up changes since the previous step, including user edits to transforms.
-    synchronizeTransformsAndRefreshCollisions(CollisionPhase::PreSolve);
+    // Pick up changes since the previous step, including response and transform edits.
+    preparePhysicsStep();
     advanceEventStage();
 
     if (resolveKinematicPairs() == KinematicResolution::PositionChanged) {
         // Corrections can create or separate contacts. Refresh after traversal because
         // this may change kinematicSolverPairs itself.
-        synchronizeTransformsAndRefreshCollisions(CollisionPhase::KinematicCorrection);
+        refreshCollisions(CollisionPhase::KinematicCorrection);
         advanceEventStage();
-    } else {
-        // A velocity-only change can still affect participation.
-        reconcileBodyParticipationChanges();
     }
 
     solveDynamics(timeDelta);
     commitMovedBodies(timeDelta);
     // Events and sleeping decisions need contacts at the committed positions.
-    synchronizeTransformsAndRefreshCollisions(CollisionPhase::PostSolve);
+    refreshCollisions(CollisionPhase::PostSolve);
 
     // End-of-physics snapshots must also be recorded on steps with empty queues.
     PLATFORMATOR_BENCH_SET_COUNTER(OccupiedCellCount, grid.getCells().size());
@@ -299,7 +304,6 @@ void PhysicsManager::resetBodyState(Rigidbody& body) noexcept {
     body.activeBodyIndex = Rigidbody::INVALID_INDEX;
     body.activeBodyList = Rigidbody::ActiveList::NONE;
     body.participationQueueIndex = Rigidbody::INVALID_INDEX;
-    body.supportContactCount = 0;
     body.islandId = ColliderPair::INVALID_ISLAND_ID;
     body.islandBodyIndex = Rigidbody::INVALID_INDEX;
     body.solverColorMask = 0;
@@ -381,18 +385,14 @@ void PhysicsManager::deliverPhysicsEvent(const PhysicsEvent& event, Collider* re
     if (!script) {
         return;
     }
-    try {
+    platformator_detail::captureFirstException(error, [&] {
         if (event.type == PhysicsEvent::COLLISION_ENTER) {
             script->dispatchCollisionEnter(event.collision ? &*event.collision : nullptr, other,
                                            timeDelta);
         } else {
             script->dispatchCollisionExit(other, timeDelta);
         }
-    } catch (...) {
-        if (!error) {
-            error = std::current_exception();
-        }
-    }
+    });
 }
 
 void PhysicsManager::handlePendingPhysicsEvents(double timeDelta) {

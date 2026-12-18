@@ -48,7 +48,8 @@ class SceneBuildContext final : public platformator_detail::SubtreeBuilder {
     std::vector<GameObject*> objects;
     platformator_detail::FlatIdMap ids;
     int64_t nextFileId = 0;
-    size_t componentCount = 0;
+    size_t physicsComponentCount = 0;
+    size_t otherComponentCount = 0;
     size_t animatorCount = 0;
     float gridCellSize = 0.0f;
 };

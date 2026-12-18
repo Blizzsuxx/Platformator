@@ -59,7 +59,7 @@ class Audio : public Component {
     float gain;
     int loopCount;
     bool autoPlay;
-    bool pendingStopClear = false;
+    size_t replayIndex = SIZE_MAX;
 
     void ensureTrack() const;
     void cancelPendingReplay();

@@ -135,7 +135,7 @@ void queueLifecycle(size_t workers) {
         verifyQueue();
     }
     require(pending().size() == 128, "Parallel-path fixture retains 128 actual changed pairs");
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(pending().empty() && physics->getActiveContactCount() == 128 &&
                 physics->getPendingPhysicsEvents().empty(),
             "Cancellation removes unconfirmed work and unobserved surviving pairs skip event "
@@ -153,10 +153,10 @@ void queueLifecycle(size_t workers) {
     manager.commitMutationsAndSceneChanges();
     require(pending().size() == 128, "A consumed surviving pair can be queued again");
     verifyQueue();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(pending().empty() && physics->getPendingPhysicsEvents().empty(),
             "Reevaluation of confirmed overlaps produces no duplicate Enter");
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(pending().empty(), "Empty evaluation batch is valid");
 }
 
@@ -175,7 +175,7 @@ void contactMembershipRemoval(size_t workers) {
             ->addComponent<BoxCollider>(4, 4);
     }
     manager.commitMutationsAndSceneChanges();
-    physics->synchronizeTransformsAndRefreshCollisions();
+    physics->preparePhysicsStep();
     require(physics->getActiveContactCount() == 5, "Fixture starts with five independent contacts");
     for (int removal = 0; removal < 3; ++removal) {
         std::vector<ColliderPair*> pairs;
@@ -184,7 +184,7 @@ void contactMembershipRemoval(size_t workers) {
         const size_t index = removal == 0 ? 0 : removal == 1 ? before / 2 : before - 1;
         pairs[index]->getObjectA()->setCollisionMask(0);
         manager.commitMutationsAndSceneChanges();
-        physics->synchronizeTransformsAndRefreshCollisions();
+        physics->preparePhysicsStep();
         require(physics->getActiveContactCount() == before - 1,
                 "Removing first, middle and last contacts preserves all other memberships");
     }
@@ -482,7 +482,7 @@ std::vector<SolverResult> solveConnectedColumns(size_t workers, bool sparse = fa
     }
 
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     require(
         physics.getActiveContactCount() == columns * 5 + (platform == ColumnPlatform::Touching),
         "The cap connects all four-body columns and the platform contributes only when touching");
@@ -759,7 +759,7 @@ std::vector<SolverResult> solveUnbalancedIslands(size_t workers) {
         for (auto* body : bodies) {
             body->setVelocity({0, body->getGameObject()->getY() == 0 ? 15.f : 0.f});
         }
-        physics.synchronizeTransformsAndRefreshCollisions();
+        physics.preparePhysicsStep();
         require(physics.getActiveContactCount() == 256,
                 "Expected islands with 1, 128, and 127 constraints");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -811,7 +811,7 @@ SolverResult solveIslandsWithTailOutlier(size_t workers) {
     }
 
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     require(physics.getActiveContactCount() == 257,
             "Fixture must contain the one-contact island, seven small islands and the outlier");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -844,7 +844,7 @@ void checkColorReuseAcrossIslandChanges() {
     }
     const auto check = [&](float x, size_t contacts, size_t overflow) {
         rails[1]->getGameObject()->setPosition({x, 0});
-        physics.synchronizeTransformsAndRefreshCollisions();
+        physics.preparePhysicsStep();
         require(physics.getActiveContactCount() == contacts,
                 "Rail contact count changed unexpectedly");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -881,7 +881,7 @@ SolverResult staticFloorBecomesDynamic(size_t workers) {
             addSolverBox(runtime, i * 20.f, 0.f, 10.f, DYNAMIC)->setVelocity({float(i % 5), 15.f}));
     }
     auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
-    physics.synchronizeTransformsAndRefreshCollisions();
+    physics.preparePhysicsStep();
     require(physics.getActiveContactCount() == count,
             "Fixture establishes independent contacts on the static floor");
     runtime.simulateFrame(dt);

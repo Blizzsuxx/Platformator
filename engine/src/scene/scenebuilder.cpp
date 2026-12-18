@@ -109,7 +109,11 @@ void SceneBuildContext::addIdentity(BaseObject& object, Kind kind) {
     manager.registry.add(object, kind, false);
     ids.insertOrAssign(object.getId(), &object);
     if (kind != Kind::GameObject) {
-        ++componentCount;
+        if (GameManager::isPhysicsComponent(static_cast<Component&>(object).getType())) {
+            ++physicsComponentCount;
+        } else {
+            ++otherComponentCount;
+        }
         if (kind == Kind::Animator) {
             ++animatorCount;
         }

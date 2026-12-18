@@ -296,7 +296,7 @@ nlohmann::json BenchmarkRecorder::manifest() const {
          "destructors/"
          "transient cleanup; excludes event pumping, render and recorder storage"},
         {"physics",
-         "transform synchronization, broad/narrow phase, support reduction, forces, solve, "
+         "transform synchronization, broad/narrow phase, forces, solve, "
          "movement and "
          "cache publication; nested in complete_step"},
         {"render", "independent render calls after cleanup; not nested in complete_step"},

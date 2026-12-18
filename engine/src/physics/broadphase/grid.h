@@ -12,6 +12,8 @@
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/gridmaps.h"
 
+class PhysicsManager;
+
 struct PairDelta {
     uint64_t sortKey;
     Collider* colliderA;
@@ -96,7 +98,7 @@ class Grid {
     void applyPendingChanges();
 
     bool hasPendingChanges() const noexcept {
-        return !pendingColliderOperations.empty() || !pendingRetiredColliders.empty() ||
+        return !colliderChanges.empty() || !pendingRetiredColliders.empty() ||
                !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() || pairDeltasPending;
     }
 
@@ -138,18 +140,54 @@ class Grid {
         }
     };
 
-    // Post-step edits occupy the front of the queue until the next physics pass.
-    // Idle registration can publish the suffix without exposing that earlier work.
-    void deferChangesUntilNextStep() noexcept {
-        deferredCount = pendingColliderOperations.size();
-    }
+    // Late edits stay in the prefix until physics runs. Idle registration may publish
+    // the suffix without advancing those edits.
+    class ColliderChangeQueue {
+       public:
+        bool enqueue(Collider* collider);
+        void cancel(Collider* collider);
+        void clear();
 
-    std::span<Collider* const> immediateChanges() const noexcept {
-        return std::span<Collider* const>(pendingColliderOperations).subspan(deferredCount);
+        bool empty() const noexcept {
+            return entries.empty();
+        }
+
+        void deferAll() noexcept {
+            deferredCount = entries.size();
+        }
+
+        void releaseDeferred() noexcept {
+            deferredCount = 0;
+        }
+
+        std::span<Collider* const> immediate() const noexcept {
+            return std::span<Collider* const>(entries).subspan(deferredCount);
+        }
+
+        bool isImmediate(const Collider* collider) const noexcept {
+            const auto index = collider->gridQueueIndex;
+            return index != Collider::INVALID_INDEX && index >= deferredCount;
+        }
+
+        static void markConsumed(Collider* collider) noexcept {
+            collider->gridQueueIndex = Collider::INVALID_INDEX;
+            collider->dirty = 0;
+        }
+
+        void finishImmediate() {
+            entries.resize(deferredCount);
+        }
+
+       private:
+        std::vector<Collider*> entries;
+        size_t deferredCount = 0;
+    };
+
+    void deferChangesUntilNextStep() noexcept {
+        colliderChanges.deferAll();
     }
 
     void applyImmediateChanges();
-    void cancelColliderChange(Collider* collider);
 
     // Grid update stages
     void commitCellChanges(size_t operationWeight);
@@ -226,8 +264,7 @@ class Grid {
     std::vector<ColliderPair*> pendingNarrowPhasePairs;
     std::vector<GridCell*> potentiallyEmptyCells;
     std::vector<GridCell*> cellsWithOperations;
-    std::vector<Collider*> pendingColliderOperations;
-    size_t deferredCount = 0;
+    ColliderChangeQueue colliderChanges;
     std::vector<Collider*> pendingRetiredColliders;
     FlushScratch scratch;
     PairDeltaCollector activePairDeltaCollector;

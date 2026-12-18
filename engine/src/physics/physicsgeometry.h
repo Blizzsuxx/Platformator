@@ -85,5 +85,5 @@ inline constexpr EdgeNumber getEndVertexAdjacentEdge(EdgeNumber edgeNumber) noex
 
 // Updates only the pair-owned contact and geometry stamps; shared physics state is reduced after
 // workers join.
-void updateContactGeometry(ColliderPair& pair, const Eigen::Vector2f& gravityDirection);
+void updateContactGeometry(ColliderPair& pair);
 }  // namespace physics_geometry

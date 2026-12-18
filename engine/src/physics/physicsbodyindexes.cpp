@@ -18,29 +18,28 @@ std::vector<Rigidbody*>* PhysicsManager::activeListFor(Rigidbody::ActiveList lis
     return nullptr;
 }
 
-void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
-    // Derive memberships from current physical state after queued changes coalesce.
-    const bool live = body->getIsRegisteredInPhysicsManager();
+void PhysicsManager::setActiveList(Rigidbody* body, Rigidbody::ActiveList list) {
+    if (auto* previous = activeListFor(body->activeBodyList)) {
+        indexedRemove(*previous, body, &Rigidbody::activeBodyIndex);
+    }
+    body->activeBodyList = list;
+    if (auto* next = activeListFor(list)) {
+        indexedAdd(*next, body, &Rigidbody::activeBodyIndex);
+    }
+}
 
-    const bool dynamic = live && body->getBodyType() == DYNAMIC;
+void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
+    assert(body->getIsRegisteredInPhysicsManager());
+    const bool dynamic = body->getBodyType() == DYNAMIC;
     auto desiredList = Rigidbody::ActiveList::NONE;
     if (dynamic && !body->getIsSleeping()) {
         desiredList = Rigidbody::ActiveList::AWAKE_DYNAMIC;
-    } else if (live && body->isMovingKinematic()) {
+    } else if (body->isMovingKinematic()) {
         desiredList = Rigidbody::ActiveList::MOVING_KINEMATIC;
     }
 
-    const bool activeListChanged = body->activeBodyList != desiredList;
-    if (activeListChanged) {
-        if (auto* oldList = activeListFor(body->activeBodyList)) {
-            indexedRemove(*oldList, body, &Rigidbody::activeBodyIndex);
-        }
-        body->activeBodyList = desiredList;
-        if (auto* newList = activeListFor(desiredList)) {
-            indexedAdd(*newList, body, &Rigidbody::activeBodyIndex);
-        }
-    }
-    if (activeListChanged || !dynamic) {
+    if (body->activeBodyList != desiredList) {
+        setActiveList(body, desiredList);
         if (auto* collider = body->getGameObject()->getComponent<Collider>()) {
             refreshSolverPairs(collider);
         }
@@ -52,6 +51,9 @@ void PhysicsManager::reconcileBodyParticipation(Rigidbody* body) {
 }
 
 void PhysicsManager::reconcileBodyParticipationChanges() {
+    if (pendingBodyChanges.empty()) {
+        return;
+    }
     // No integration or callback occurs here; participation and affected solver neighbors catch up.
     for (auto* body : pendingBodyChanges) {
         body->participationQueueIndex = Rigidbody::INVALID_INDEX;

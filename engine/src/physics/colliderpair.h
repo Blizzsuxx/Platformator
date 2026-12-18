@@ -116,12 +116,11 @@ class ColliderPair {
     bool hasDynamicResponse = false;
     uint8_t geometryChangedMask = 0;
 
-    // Cache Line 1+ (80 B collision + cold broadphase/support bookkeeping).
+    // Cache Line 1+ (collision + cold broadphase bookkeeping).
     Collision collisionStorage;
     uint32_t adjacencyIndexA = INVALID_INDEX;
     uint32_t adjacencyIndexB = INVALID_INDEX;
     int32_t witnessCount = 0;
     uint32_t solverColorSlot = INVALID_INDEX;
     uint8_t solverColoredMask = 0;
-    uint8_t contributedSupportMask = 0;
 };

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <stdexcept>
 
+#include "core/callbackerror.h"
 #include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "platformator/runtime.h"
@@ -150,13 +151,7 @@ void ScriptComponent::dispatchDestroy(std::exception_ptr& error) {
     }
     destructionDelivered = true;
     forEachOwnedBehavior([&](Behavior* behavior) {
-        try {
-            behavior->onDestroy();
-        } catch (...) {
-            if (!error) {
-                error = std::current_exception();
-            }
-        }
+        platformator_detail::captureFirstException(error, [&] { behavior->onDestroy(); });
     });
 }
 

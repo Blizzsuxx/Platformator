@@ -182,10 +182,13 @@ class GameManager {
     platformator_detail::FlatIdMap idToObjectMap;
 
     // Deferred mutation queues (drained by commitMutationsAndSceneChanges)
-    std::vector<Component*> reconciliations;
+    std::vector<Component*> pendingPhysicsComponents;
+    std::vector<Component*> pendingOtherComponents;
+    bool hasRetiringScripts = false;
     std::vector<Component*> retiredComponents;
     std::vector<GameObject*> gameObjectsToDelete;
     std::vector<ScriptComponent*> pendingStartScripts;
+    size_t cancelledStarts = 0;
     std::vector<GameObject*> dirtyTransforms;
     uint64_t transformStamp = 0;
     std::vector<GameObject*> transformStack;
@@ -208,17 +211,18 @@ class GameManager {
     void commitLocalMutations(CommitPoint point);
     void commitSceneTransition(SceneRequest selected, CommitPoint point);
     void drainPendingMutations(std::exception_ptr& error, CommitPoint point);
-    void reconcilePhysicsComponents();
-    void reconcileAllComponents();
-    template <typename Select>
-    void reconcileMatchingComponents(Select select);
-    void dispatchCleanupPhysicsEvents(std::exception_ptr& error);
+
+    static bool isPhysicsComponent(ComponentType type) noexcept {
+        return type == COLLIDER || type == RIGID_BODY;
+    }
+
+    void reconcileComponents(std::vector<Component*>& queue);
     void drainRetirements(std::exception_ptr& error,
                           std::span<GameObject* const> extraObjects = {});
     void deliverRetirementDestructionCallbacks(std::exception_ptr& error,
                                                std::span<GameObject* const> extraObjects = {});
     void deleteRetiredEntities(std::span<GameObject* const> extraObjects = {});
-    void detachAndEraseComponent(Component* component);
+    void retireComponentIdentity(Component* component);
     template <typename Fn>
     void forEachRetiredObject(std::span<GameObject* const> extraObjects, Fn&& fn) const;
 

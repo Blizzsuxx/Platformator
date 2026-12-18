@@ -94,13 +94,9 @@ class Rigidbody : public Component {
     Rigidbody* setIsSleeping(bool sleeping);
     Rigidbody* wakeUp();
 
-    bool hasSupportContact() const {
-        return supportContactCount > 0;
-    }
-
-    size_t getSupportContactCount() const {
-        return supportContactCount;
-    }
+    // Inspect touching neighbors on demand. The boolean query stops at the first support.
+    bool hasSupportContact() const;
+    size_t getSupportContactCount() const;
 
     double getSleepTimer() const {
         return sleepTimer;
@@ -141,7 +137,6 @@ class Rigidbody : public Component {
     bool sleeping;
     Eigen::Vector2f force;
     float torque;
-    uint32_t supportContactCount;
 
     // Cold mass, participation queue index, and sleep timer.
     float mass;
@@ -160,6 +155,7 @@ class Rigidbody : public Component {
         return bodyType == BodyType::KINEMATIC && (!velocity.isZero(0) || angularVelocity != 0.0f);
     }
 
+    auto supportContacts() const;
     void refreshMomentOfInertiaCache();
     void refreshMassProperties();
     bool wakeOrIgnore(const Eigen::Vector2f& linear);

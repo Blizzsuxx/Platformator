@@ -9,15 +9,13 @@ Collision::Collision()
     : referenceObject(nullptr),
       incidentObject(nullptr),
       normal(Eigen::Vector2f::Zero()),
-      contactPoints(),
-      supportState(SupportState::NONE_SUPPORT) {}
+      contactPoints() {}
 
 Collision::Collision(Collider* colliderA, Collider* colliderB)
     : referenceObject(colliderA),
       incidentObject(colliderB),
       normal(Eigen::Vector2f::Zero()),
-      contactPoints(),
-      supportState(SupportState::NONE_SUPPORT) {}
+      contactPoints() {}
 
 Collision::CollisionType Collision::getResolutionType() const {
     if (referenceObject == nullptr || incidentObject == nullptr) {
@@ -42,33 +40,6 @@ Collision::CollisionType Collision::getResolutionType() const {
     }
 
     return CollisionType::NONE_COLLISIONS;
-}
-
-void Collision::updateSupportState(const Eigen::Vector2f& gravityVectorNormalized) {
-    supportState = NONE_SUPPORT;
-    if (referenceObject == nullptr || incidentObject == nullptr) {
-        return;
-    }
-    if (referenceObject->getIsTrigger() || incidentObject->getIsTrigger()) {
-        return;
-    }
-    const bool refNonStatic = referenceObject->hasNonStaticRigidbody();
-    const bool incNonStatic = incidentObject->hasNonStaticRigidbody();
-    if (!refNonStatic && !incNonStatic) {
-        return;
-    }
-    // Both endpoints must have a Rigidbody (checked lazily only if the other is static).
-    if ((!refNonStatic && referenceObject->getAttachedRigidbody() == nullptr) ||
-        (!incNonStatic && incidentObject->getAttachedRigidbody() == nullptr)) {
-        return;
-    }
-    const float proj = normal.dot(gravityVectorNormalized);
-    if (refNonStatic && proj >= SUPPORT_NORMAL_THRESHOLD) {
-        supportState |= SUPPORTS_REFERENCE;
-    }
-    if (incNonStatic && -proj >= SUPPORT_NORMAL_THRESHOLD) {
-        supportState |= SUPPORTS_INCIDENT;
-    }
 }
 
 bool Collision::isVerticalCollision() const {

@@ -59,7 +59,7 @@ void GameManager::requestScene(std::optional<std::string> path) {
 }
 
 void GameManager::retireSceneComponent(Component* component) {
-    registry.retire(*component);
+    retireComponentIdentity(component);
     component->reconcileQueued = false;
     component->systemsRegistered = false;
     if (component->getType() == ComponentType::RIGID_BODY) {
@@ -92,13 +92,15 @@ void GameManager::clearAllSceneObjects(std::exception_ptr& error) {
     }
     idToObjectMap.clear();
     dirtyTransforms.clear();
-    reconciliations.clear();
+    pendingPhysicsComponents.clear();
+    pendingOtherComponents.clear();
     fixedUpdateScripts.clear();
     updateScripts.clear();
     lateUpdateScripts.clear();
     animatorComponents.clear();
     // Every queued script belongs to this batch and will be deleted.
     pendingStartScripts.clear();
+    cancelledStarts = 0;
 
     physicsManager->clearAll();
     window->clearSceneComponents();
@@ -115,7 +117,8 @@ void GameManager::commitSceneTransition(SceneRequest selected, CommitPoint point
         try {
             auto candidate = std::make_unique<SceneBuildContext>(*this);
             candidate->prepare(*selected.path);
-            reconciliations.reserve(candidate->componentCount);
+            pendingPhysicsComponents.reserve(candidate->physicsComponentCount);
+            pendingOtherComponents.reserve(candidate->otherComponentCount);
             animatorComponents.reserve(candidate->animatorCount);
             prepared = std::move(candidate);
         } catch (...) {

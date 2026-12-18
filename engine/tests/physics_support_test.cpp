@@ -108,6 +108,29 @@ void referenceSwaps() {
     }
 }
 
+void supportDirectionChangesDuringContact() {
+    platformator::Runtime runtime(physicsOnly());
+    auto* actor = runtime.createGameObject()
+                      ->addComponent<BoxCollider>(20, 20)
+                      ->addComponent<Rigidbody>(KINEMATIC, false)
+                      ->addComponent<ScriptComponent>();
+    auto* events = actor->getComponent<ScriptComponent>()->addBehavior(new Events);
+    auto* body = actor->getComponent<Rigidbody>();
+    auto* obstacle = runtime.createGameObject()
+                         ->setPosition({0, 19.5f})
+                         ->addComponent<BoxCollider>(20, 20)
+                         ->addComponent<Rigidbody>(STATIC, false);
+    runtime.simulateFrame(dt);
+    require(body->hasSupportContact() && body->getSupportContactCount() == 1,
+            "The floor supports the actor");
+    obstacle->setPosition(actor->getPosition() + Eigen::Vector2f(19.5f, 0));
+    runtime.simulateFrame(dt);
+    require(!body->hasSupportContact() && body->getSupportContactCount() == 0,
+            "A contact that turned into a wall no longer supports the actor");
+    require(events->enter == 1 && events->exit == 0,
+            "Changing the normal must preserve the original contact");
+}
+
 void stationary() {
     platformator::Runtime runtime(physicsOnly());
     auto* a = runtime.createGameObject()
@@ -509,6 +532,7 @@ int main() {
                     "Canonical event order must not depend on worker completion");
         }
         stationary();
+        supportDirectionChangesDuringContact();
         scriptsPreserveSleepingSupport();
         prePhysicsDeactivationRemovesSupport();
         referenceSwaps();

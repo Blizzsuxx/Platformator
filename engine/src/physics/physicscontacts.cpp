@@ -15,42 +15,6 @@ PhysicsManager::ContactResponse PhysicsManager::classifyContact(const ColliderPa
     return {true, collision->getResolutionType()};
 }
 
-void PhysicsManager::reconcilePairSupport(ColliderPair* pair) {
-    auto* a = pair->getObjectA()->getAttachedRigidbody();
-    auto* b = pair->getObjectB()->getAttachedRigidbody();
-    const bool bothActive = isActiveSolverBody(a) && isActiveSolverBody(b);
-    const uint8_t supportMask = bothActive ? pairSupportMask(pair, pair->getCollision()) : 0u;
-    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_A, a,
-                             (supportMask & ColliderPair::ENDPOINT_BIT_A) != 0);
-    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_B, b,
-                             (supportMask & ColliderPair::ENDPOINT_BIT_B) != 0);
-}
-
-void PhysicsManager::reconcileEndpointSupport(ColliderPair* pair, uint8_t bit,
-                                              Rigidbody* currentBody, bool desired) {
-    const bool hadSupport = (pair->contributedSupportMask & bit) != 0;
-    if (hadSupport == desired) {
-        return;
-    }
-    if (desired) {
-        assert(currentBody != nullptr);
-        pair->contributedSupportMask |= bit;
-        ++currentBody->supportContactCount;
-    } else {
-        pair->contributedSupportMask &= static_cast<uint8_t>(~bit);
-        if (currentBody != nullptr && currentBody->getIsRegisteredInPhysicsManager()) {
-            assert(currentBody->supportContactCount > 0);
-            --currentBody->supportContactCount;
-        }
-    }
-}
-
-void PhysicsManager::detachColliderSupport(Collider* collider, Rigidbody* departingBody) {
-    for (ColliderPair* pair : grid.adjacentPairs(collider)) {
-        reconcileEndpointSupport(pair, pair->endpointBit(collider), departingBody, false);
-    }
-}
-
 void PhysicsManager::refreshContactParticipation(ColliderPair* pair, ContactResponse response) {
     const bool live = response.live;
     if (pair->isActiveContact != live) {
@@ -109,9 +73,6 @@ void PhysicsManager::refreshSolverPairs(Collider* collider) {
 
 void PhysicsManager::refreshResponse(Collider* collider) {
     for (ColliderPair* pair : grid.adjacentPairs(collider)) {
-        if (auto* collision = pair->getCollision()) {
-            collision->updateSupportState(gravityVectorNormalized);
-        }
         const auto response = classifyContact(pair);
         if (response.type == Collision::DYNAMIC) {
             // Either endpoint can own the trigger that just became solid.
@@ -122,7 +83,6 @@ void PhysicsManager::refreshResponse(Collider* collider) {
                 }
             }
         }
-        reconcilePairSupport(pair);
         refreshContactParticipation(pair, response);
     }
 }
@@ -134,7 +94,10 @@ void PhysicsManager::queueColliderResponse(Collider* collider) {
     }
 }
 
-void PhysicsManager::refreshChangedContactResponses() {
+void PhysicsManager::reconcileContactResponses() {
+    if (pendingColliderResponses.empty()) {
+        return;
+    }
     for (auto* collider : pendingColliderResponses) {
         if (collider->getIsRegisteredInPhysicsManager()) {
             refreshResponse(collider);
@@ -149,10 +112,6 @@ void PhysicsManager::onCandidatePairRemoved(ColliderPair* pair) {
     if (pair->getCollision()) {
         recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);
     }
-    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_A,
-                             pair->getObjectA()->getAttachedRigidbody(), false);
-    reconcileEndpointSupport(pair, ColliderPair::ENDPOINT_BIT_B,
-                             pair->getObjectB()->getAttachedRigidbody(), false);
     refreshContactParticipation(pair, {});
 }
 

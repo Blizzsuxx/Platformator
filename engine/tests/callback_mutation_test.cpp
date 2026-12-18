@@ -264,6 +264,28 @@ struct StartOrder : test_support::Behavior {
     int id;
 };
 
+void idleStartupCancellations() {
+    std::vector<int> trace;
+    platformator::Runtime runtime;
+    const auto queueScript = [&](int id) {
+        auto* owner = runtime.createGameObject()->addComponent<ScriptComponent>();
+        owner->getComponent<ScriptComponent>()->addBehavior(new StartOrder(trace, id));
+        return owner;
+    };
+    queueScript(1);
+    auto* middle = queueScript(2);
+    auto* last = queueScript(3);
+    for (int i = 0; i < 100; ++i) {
+        middle->setActive(false)->setActive(true);
+    }
+    last->setActive(false);
+    runtime.simulateFrame(dt);
+    require(trace == std::vector<int>{1, 2}, "Cancellation preserves the surviving startup order");
+    last->setActive(true);
+    runtime.simulateFrame(dt);
+    require(trace == std::vector<int>{1, 2, 3}, "Reactivation starts only the cancelled script");
+}
+
 void scriptStartupQueue() {
     std::vector<int> trace;
     Counts deferred, interrupted;
@@ -542,6 +564,7 @@ int main() {
         retryAfterStartFailure();
         startupResolvesBeforeStarting();
         scriptStartupQueue();
+        idleStartupCancellations();
         reactivationDuringStartupRestoresUpdateLists();
         additionsWithinActiveScripts();
         animationMutation();

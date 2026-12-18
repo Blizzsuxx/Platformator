@@ -97,6 +97,9 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState* states, size_t be
 
 void PhysicsManager::solveDynamics(double timeDelta) {
     PLATFORMATOR_BENCH_PHASE(ResolveCollisions);
+    // Kinematic resolution can change velocity without moving either endpoint.
+    // Settle those memberships before inspecting islands, then include newly woken bodies.
+    reconcileBodyParticipationChanges();
     splitDirtyIslands();
     wakeIslandEndpoints();
     reconcileBodyParticipationChanges();

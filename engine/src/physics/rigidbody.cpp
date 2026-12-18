@@ -1,6 +1,9 @@
 #include "platformator/rigidbody.h"
 
+#include <cassert>
 #include <numbers>
+#include <ranges>
+#include <span>
 
 #include "core/constants.h"
 #include "core/inputvalidation.h"
@@ -26,13 +29,15 @@ Rigidbody::Rigidbody(GameObject* gameObject, BodyType bodyType, bool gravity)
       sleeping(false),
       force(0.0f, 0.0f),
       torque(0.0f),
-      supportContactCount(0),
       mass(1.0f),
       sleepTimer(0.0) {
     refreshMassProperties();
 }
 
-Rigidbody::~Rigidbody() = default;
+Rigidbody::~Rigidbody() {
+    assert(activeBodyIndex == INVALID_INDEX && participationQueueIndex == INVALID_INDEX);
+    assert(islandId == ColliderPair::INVALID_ISLAND_ID && islandBodyIndex == INVALID_INDEX);
+}
 
 static_assert(sizeof(Rigidbody) <= 152, "Rigidbody layout regressed past compact CL1/CL2 packing");
 
@@ -334,6 +339,43 @@ Rigidbody* Rigidbody::setSleepTimer(double sleepTimer) {
     platformator_detail::nonnegative(sleepTimer, "body.sleepTimer");
     this->sleepTimer = sleepTimer;
     return this;
+}
+
+auto Rigidbody::supportContacts() const {
+    std::span<ColliderPair* const> candidates;
+    if (bodyType != STATIC && PhysicsManager::isActiveSolverBody(this)) {
+        const auto* collider = getGameObject()->getComponent<Collider>();
+        if (collider && collider->getAttachedRigidbody() == this &&
+            collider->getIsRegisteredInPhysicsManager()) {
+            candidates = collider->adjacentPairs;
+        }
+    }
+
+    const auto supportsBody = [this](const ColliderPair* pair) {
+        const auto* contact = pair->getCollision();
+        if (!contact || pair->getObjectA()->isRetired() || pair->getObjectB()->isRetired()) {
+            return false;
+        }
+        const auto response = contact->getResolutionType();
+        if (response != Collision::DYNAMIC && response != Collision::KINEMATIC) {
+            return false;
+        }
+        // The normal points from the reference collider toward the incident collider.
+        const bool reference = contact->getReferenceObject()->getAttachedRigidbody() == this;
+        const auto& normal = contact->getNormal();
+        const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        return qualifiesAsSupportContact(reference ? -normal : normal,
+                                         physics->getGravityVectorNormalized());
+    };
+    return candidates | std::views::filter(supportsBody);
+}
+
+bool Rigidbody::hasSupportContact() const {
+    return !supportContacts().empty();
+}
+
+size_t Rigidbody::getSupportContactCount() const {
+    return static_cast<size_t>(std::ranges::distance(supportContacts()));
 }
 
 bool Rigidbody::qualifiesAsSupportContact(const Eigen::Vector2f& contactDirectionNormal,

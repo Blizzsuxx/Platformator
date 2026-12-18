@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -42,36 +41,6 @@ Rigidbody* PhysicsManager::sleeperAgainstStationaryCollider(const ColliderPair& 
 // Narrow-Phase Pipeline
 // ============================================================================
 
-bool PhysicsManager::needsNarrowPhaseTransition(const ColliderPair* pair, bool hadContact,
-                                                bool noPendingBodyChanges) const noexcept {
-    const auto* collision = pair->getCollision();
-    const bool hasContact = collision != nullptr;
-    if (hadContact != hasContact) {
-        return true;
-    }
-    if (!hasContact && !pair->isInSolver() && pair->contributedSupportMask == 0 &&
-        !pair->isActiveContact) {
-        return false;
-    }
-    if (hasContact && pair->isActiveContact) {
-        const Collider* a = pair->getObjectA();
-        const Collider* b = pair->getObjectB();
-        const bool isTrigger = a->getIsTrigger() || b->getIsTrigger();
-        if (!pair->isInSolver() && pair->contributedSupportMask == 0) {
-            if (isTrigger || (noPendingBodyChanges && !a->hasNonStaticRigidbody() &&
-                              !b->hasNonStaticRigidbody())) {
-                return false;
-            }
-        }
-        if (noPendingBodyChanges && pair->isInSolver() && !isTrigger) {
-            if (pair->contributedSupportMask == pairSupportMask(pair, collision)) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadContact,
                                                 Rigidbody* sleeper) {
     auto* collision = pair->getCollision();
@@ -80,7 +49,6 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadCont
         const auto type = hasContact ? PhysicsEvent::COLLISION_ENTER : PhysicsEvent::COLLISION_EXIT;
         recordContactTransition(type, pair, collision);
     }
-    reconcilePairSupport(pair);
     if (sleeper != nullptr) {
         sleeper->wakeUp();
     }
@@ -111,7 +79,6 @@ void PhysicsManager::emitNarrowPhaseDebugDraw() const {
 
 void PhysicsManager::processNarrowPhaseRange(
     const std::vector<ColliderPair*>& pendingPairs, size_t start, size_t end,
-    bool noPendingBodyChanges,
     std::vector<platformator_detail::NarrowPhaseTransition>& transitions) {
     for (size_t i = start; i < end; ++i) {
         ColliderPair* pair = pendingPairs[i];
@@ -119,28 +86,32 @@ void PhysicsManager::processNarrowPhaseRange(
         pair->setNarrowPhaseQueueIndex(SIZE_MAX);
         const bool hadContact = pair->getCollision() != nullptr;
         const uint8_t changedEndpoints = std::exchange(pair->geometryChangedMask, 0);
-        physics_geometry::updateContactGeometry(*pair, gravityVectorNormalized);
+        physics_geometry::updateContactGeometry(*pair);
+        const bool hasContact = pair->getCollision() != nullptr;
         const uint8_t incomingEndpoints =
             hadContact ? changedEndpoints
                        : ColliderPair::ENDPOINT_BIT_A | ColliderPair::ENDPOINT_BIT_B;
-        Rigidbody* sleeper = incomingEndpoints != 0 && pair->getCollision() != nullptr
+        Rigidbody* sleeper = incomingEndpoints != 0 && hasContact
                                  ? sleeperAgainstStationaryCollider(*pair, incomingEndpoints)
                                  : nullptr;
-        if (sleeper != nullptr ||
-            needsNarrowPhaseTransition(pair, hadContact, noPendingBodyChanges)) {
+        // Persistent contacts keep their membership. Response edits and body state
+        // changes have their own queues, even when no geometry changed.
+        if (sleeper || hadContact != hasContact) {
             transitions.push_back({pair, sleeper, hadContact});
         }
     }
 }
 
 void PhysicsManager::narrowPhase(CollisionPhase phase) {
-    PLATFORMATOR_BENCH_PHASE(NarrowPhase);
+    assert(pendingColliderResponses.empty());
 
     const auto& pendingPairs = grid.getPendingNarrowPhasePairs();
     const size_t pairCount = pendingPairs.size();
-    const bool noPendingBodyChanges = pendingBodyChanges.empty();
+    if (pairCount == 0) {
+        return;
+    }
 
-    assert(pairCount != 0);
+    PLATFORMATOR_BENCH_PHASE(NarrowPhase);
     switch (phase) {
         case CollisionPhase::PreSolve:
             PLATFORMATOR_WORK_ADD(preSolveGeometryPairs, pairCount);
@@ -168,7 +139,7 @@ void PhysicsManager::narrowPhase(CollisionPhase phase) {
         transitions.clear();
         const auto [start, end] =
             platformator_detail::balancedChunkRange(chunkIdx, pairCount, chunkCount);
-        processNarrowPhaseRange(pendingPairs, start, end, noPendingBodyChanges, transitions);
+        processNarrowPhaseRange(pendingPairs, start, end, transitions);
     };
     // Collect geometry changes before any transition wakes a body, at every worker count.
     if (runParallel) {

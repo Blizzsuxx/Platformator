@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "benchmark/benchmark.h"
+#include "core/callbackerror.h"
 #include "core/constants.h"
 #include "core/membership.h"
 #include "core/simulationclock.h"
@@ -86,7 +87,8 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject::Owned> subtree
     // No callbacks run during registration. The new identities and queues form a suffix
     // that can be discarded without retiring or calling onDestroy on partial clones.
     const auto firstObject = gameObjects.size();
-    const auto firstComponent = reconciliations.size();
+    const auto firstPhysics = pendingPhysicsComponents.size();
+    const auto firstOther = pendingOtherComponents.size();
     const auto firstId = nextFileId;
     try {
         for (const auto& object : subtree) {
@@ -115,7 +117,8 @@ void GameManager::registerGameObjectSubtree(std::span<GameObject::Owned> subtree
             }
             discard(*object);
         }
-        reconciliations.resize(firstComponent);
+        pendingPhysicsComponents.resize(firstPhysics);
+        pendingOtherComponents.resize(firstOther);
         nextFileId = firstId;
         throw;
     }
@@ -134,7 +137,7 @@ void GameManager::retireGameObjectNode(GameObject* node) {
         if (!component) {
             continue;
         }
-        registry.retire(*component);
+        retireComponentIdentity(component);
         idToObjectMap.erase(component->getId());
         queueReconciliation(component);
     }
@@ -239,7 +242,7 @@ void GameManager::runSimulationStep(double timeDelta,
         }
 
         runFixedUpdate(timeDelta);
-        reconcilePhysicsComponents();
+        reconcileComponents(pendingPhysicsComponents);
         physicsManager->step(timeDelta);
         physicsManager->handlePendingPhysicsEvents(timeDelta);
 
@@ -251,13 +254,8 @@ void GameManager::runSimulationStep(double timeDelta,
         error = std::current_exception();
     }
 
-    try {
-        commitMutationsAndSceneChanges(CommitPoint::AfterStep);
-    } catch (...) {
-        if (!error) {
-            error = std::current_exception();
-        }
-    }
+    platformator_detail::captureFirstException(
+        error, [&] { commitMutationsAndSceneChanges(CommitPoint::AfterStep); });
 
     if (!error) {
         simulationStepNumber++;
@@ -422,10 +420,8 @@ void GameManager::unregisterComponent(Component* component) {
             physicsManager->removeColliderComponent(static_cast<Collider*>(component));
             break;
         case ComponentType::RIGID_BODY:
-            // Removal immediately reconciles body participation against the new state.
-            component->systemsRegistered = false;
             physicsManager->removeRigidBodyComponent(static_cast<Rigidbody*>(component));
-            return;
+            break;
         case ComponentType::ANIMATOR:
             indexedRemove(animatorComponents, static_cast<Animator*>(component),
                           &Animator::gameManagerIndex);
@@ -512,6 +508,7 @@ void GameManager::startPendingScripts() {
         cancelScriptStart(script);
     }
     pendingStartScripts.clear();
+    cancelledStarts = 0;
 }
 
 void GameManager::queueScriptStart(ScriptComponent* script) {
@@ -531,4 +528,15 @@ void GameManager::cancelScriptStart(ScriptComponent* script) {
     }
     pendingStartScripts[index] = nullptr;
     script->pendingStartIndex = ScriptComponent::INVALID_LIST_INDEX;
+    ++cancelledStarts;
+
+    // Paused runtimes may see many activation changes before the next startup pass.
+    // Compact only outside traversal and preserve the surviving scripts' order.
+    if (isIdle() && cancelledStarts * 2 >= pendingStartScripts.size()) {
+        std::erase(pendingStartScripts, nullptr);
+        for (size_t i = 0; i < pendingStartScripts.size(); ++i) {
+            pendingStartScripts[i]->pendingStartIndex = static_cast<uint32_t>(i);
+        }
+        cancelledStarts = 0;
+    }
 }

@@ -305,8 +305,7 @@ nlohmann::json validatePhysicalState(const platformator::Runtime& runtime,
                 throw std::runtime_error("Contact survived a rejecting filter");
             }
             if (bodyA && bodyB && !a->getIsTrigger() && !b->getIsTrigger()) {
-                // Independent reduction from normal/configuration, not the pair's cached support
-                // flags.
+                // Check body-local queries against a separate traversal of all contacts.
                 if (bodyA->qualifiesAsSupportContact(-normal,
                                                      physics->getGravityVectorNormalized())) {
                     ++expectedSupports.at(bodyA);

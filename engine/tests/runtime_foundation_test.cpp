@@ -577,6 +577,32 @@ void audioReplayWhilePaused() {
     checkAudioReplayCompletion(true);
 }
 
+void multiplePendingReplays() {
+    Runtime runtime;
+    auto clip = runtime.loadAudio(audioPath);
+    auto next = runtime.loadAudio(otherAudioPath);
+    const auto addTrack = [&] {
+        return runtime.createGameObject()
+            ->addComponent<Audio>(clip, 1.0f, true, -1.0f)
+            ->getComponent<Audio>();
+    };
+    auto* cancelled = addTrack();
+    auto* clearing = addTrack();
+    auto* replaced = addTrack();
+    require(cancelled->replay(next, 480000) && clearing->replay({}, 800) &&
+                replaced->replay(next, 480000),
+            "Three independent fades must be queued");
+    require(cancelled->stop() && replaced->replay(next, 800),
+            "The last replay can be replaced after cancelling the first");
+    require(waitForAudio([&] {
+                runtime.simulateFrame(dt);
+                return !clearing->getAudioClip() && replaced->getAudioClip() == next &&
+                       replaced->isPlaying();
+            }),
+            "An empty replay clears the track while the replacement starts");
+    require(!cancelled->isPlaying(), "The cancelled track stays stopped");
+}
+
 void audioReplayCancellation() {
     Runtime runtime;
     AudioClip original(runtime.loadAudio(audioPath));
@@ -766,6 +792,7 @@ int main(int argc, char** argv) {
         {"audio_replay_completion", audioReplayCompletion},
         {"audio_replay_paused", audioReplayWhilePaused},
         {"audio_replay_cancellation", audioReplayCancellation},
+        {"multiple_pending_replays", multiplePendingReplays},
         {"runtime_startup_scene", runtimeStartupSceneLoading},
         {"debug_settings_and_behavior_query", debugSettingsAndBehaviorQuery},
         {"wave2_edge_case_regressions", wave2EdgeCaseRegressions}};

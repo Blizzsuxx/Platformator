@@ -8,11 +8,36 @@
 
 #include "benchmark/broadphaseworkload.h"
 #include "core/runtimeaccess.h"
+#include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
 
 namespace {
 using namespace test_support;
+
+void checkCellFlushThresholds() {
+    std::vector<GridCellPendingOps> cells(16);
+    for (auto& cell : cells) {
+        cell.collidersToAdd.resize(1);
+    }
+    require(!GridCellPendingOps::hasParallelWork(cells),
+            "Sixteen lightly updated cells should still run serially");
+
+    cells.resize(4);
+    cells[0].collidersToAdd.resize(20);
+    cells[1].collidersToRemove.resize(20);
+    cells[2].collidersToSync.resize(20);
+    require(!GridCellPendingOps::hasParallelWork(cells),
+            "Four cells with 63 queued operations should run serially");
+    cells[3].collidersToSync.resize(1);
+    require(GridCellPendingOps::hasParallelWork(cells),
+            "Four cells with 64 additions, removals and syncs qualify for parallel dispatch");
+
+    cells.resize(3);
+    cells[0].collidersToAdd.resize(64);
+    require(!GridCellPendingOps::hasParallelWork(cells),
+            "Three cells are insufficient regardless of operation count");
+}
 
 void checkGridPairs(std::string_view scene) {
     // A partial cluster, two replacements per step and a full pass through all slots.
@@ -75,6 +100,7 @@ void checkGridPairs(std::string_view scene) {
 int main() {
     headlessEnvironment();
     try {
+        checkCellFlushThresholds();
         for (auto scene : {broad_workload::lanes, broad_workload::clusters, broad_workload::sizes,
                            broad_workload::churn}) {
             checkGridPairs(scene);

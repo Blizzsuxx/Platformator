@@ -190,7 +190,7 @@ class Grid {
     void applyImmediateChanges();
 
     // Grid update stages
-    void commitCellChanges(size_t operationWeight);
+    void commitCellChanges();
     void stageColliderRemovals();
     size_t updateColliderGeometry();
     void prepareGeometryRange(size_t start, size_t end, float activeCellSize);
@@ -202,7 +202,7 @@ class Grid {
     void queueNarrowPhasePairsSerial();
     void collectNarrowPhasePairs(size_t chunkCount);
     void publishNarrowPhasePairs(size_t chunkCount);
-    void updateDirtyCells(size_t operationWeight);
+    void updateDirtyCells();
 
     // Cell sizing & bounds
     static float initialCellSize(std::span<Collider* const> colliders);

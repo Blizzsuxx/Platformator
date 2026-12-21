@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "physics/broadphase/aabb.h"
@@ -13,6 +14,8 @@ struct GridCellPendingOps {
     std::vector<Collider*> collidersToAdd;
     std::vector<Collider*> collidersToRemove;
     std::vector<Collider*> collidersToSync;
+
+    static bool hasParallelWork(std::span<const GridCellPendingOps> cells) noexcept;
 
     void clear() noexcept {
         collidersToAdd.clear();

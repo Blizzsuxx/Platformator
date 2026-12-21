@@ -1141,7 +1141,7 @@ void testUpdateRaycastObservesPostStepPhysicsMovement() {
 void testLargeWorldInitialCellSizeSelection() {
     platformator::Runtime runtime(physicsOnly());
     // Coordinate 1e12 overflows int32 cell indices at the default 200.0f cell size,
-    // but fits cleanly once initial adaptive sizing selects 800.0f before range computation.
+    // but fits cleanly once initial adaptive sizing selects 710.0f before range computation.
     constexpr float baseX = 1.0e12f;
     GameObject* target = nullptr;
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
@@ -1156,11 +1156,11 @@ void testLargeWorldInitialCellSizeSelection() {
     });
 
     const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    require(physics->getGridCellSize() == 800.0f,
-            "Initial adaptive sizing must select 800.0f cell size before computing cell ranges");
+    require(physics->getGridCellSize() == 710.0f,
+            "Initial adaptive sizing must select 710.0f cell size before computing cell ranges");
     const auto hit = runtime.raycast({baseX + 200.0f, 0.0f}, {-1.0f, 0.0f}, 300.0f);
     require(hit && hit->gameObject == target,
-            "Large-coordinate world must be queryable after initial 800.0f cell-size selection");
+            "Large-coordinate world must be queryable after initial cell-size selection");
 }
 }  // namespace
 

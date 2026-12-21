@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
+#include "core/inputvalidation.h"
 #include "core/membership.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicstaskcontext.h"
@@ -43,14 +45,8 @@ float Grid::initialCellSize(std::span<Collider* const> colliders) {
     if (colliders.size() < 32) {
         return GRID_CELL_SIZE;
     }
-    constexpr std::array<float, 7> allowedCellSizes{12.5f,  25.0f,  50.0f, 100.0f,
-                                                    200.0f, 400.0f, 800.0f};
     constexpr size_t maxSamples = 512;
-
-    std::array<float, maxSamples> dynamicExtents;
-    std::array<float, maxSamples> allExtents;
-    size_t dynamicCount = 0;
-    size_t allCount = 0;
+    std::array<float, maxSamples> extents;
     const size_t sampleCount = std::min(colliders.size(), maxSamples);
     const size_t intervals = sampleCount - 1;
     const size_t stride = (colliders.size() - 1) / intervals;
@@ -63,33 +59,18 @@ float Grid::initialCellSize(std::span<Collider* const> colliders) {
         const Collider* c = colliders[i];
         assert(c->getIsRegisteredInPhysicsManager() ||
                c->getLifecycle() == ObjectLifecycle::Staged);
-        const float extent = c->computeTightExtent();
-        allExtents[allCount++] = extent;
-        if (c->hasNonStaticRigidbody()) {
-            dynamicExtents[dynamicCount++] = extent;
-        }
+        extents[sample] = c->computeTightExtent();
+        platformator_detail::finite(extents[sample], "collider extent");
     }
 
-    float* sampleData = dynamicCount >= 16 ? dynamicExtents.data() : allExtents.data();
-    const size_t count = dynamicCount >= 16 ? dynamicCount : allCount;
-    if (count < 16) {
-        return GRID_CELL_SIZE;
-    }
-
-    const size_t mid = count / 2;
-    std::nth_element(sampleData, sampleData + mid, sampleData + count);
-    const float target = sampleData[mid] * 7.1f;
-
-    constexpr float halfOctave = 1.41421356f;
-    for (size_t i = 0; i + 1 < allowedCellSizes.size(); ++i) {
-        if (target < allowedCellSizes[i] * halfOctave) {
-            return allowedCellSizes[i];
-        }
-    }
-    return allowedCellSizes.back();
+    const auto median = extents.begin() + sampleCount / 2;
+    std::nth_element(extents.begin(), median, extents.begin() + sampleCount);
+    const float target = *median * 7.1f;
+    platformator_detail::finite(target, "grid cell size");
+    return std::max(13.0f, std::ceil(target));
 }
 
-void Grid::updateDirtyCells(size_t operationWeight) {
+void Grid::updateDirtyCells() {
     if (cellsWithOperations.empty()) {
         return;
     }
@@ -103,20 +84,18 @@ void Grid::updateDirtyCells(size_t operationWeight) {
     } clearDirtyCells{cellsWithOperations};
 
     pairDeltasPending = true;
-    const bool runCellsParallel =
-        PhysicsManager::hasParallelPhysicsWorkers() &&
-        (cellsWithOperations.size() >= GRID_CELL_FLUSH_PARALLEL_THRESHOLD ||
-         (cellsWithOperations.size() >= GRID_CELL_FLUSH_DENSE_MIN_CELLS &&
-          operationWeight >= GRID_UPDATE_PARALLEL_THRESHOLD));
-    if (runCellsParallel) {
+    // Scratch storage may retain slots from a larger batch.
+    auto pending = std::span{scratch.cellPendingOps}.first(cellsWithOperations.size());
+    if (PhysicsManager::hasParallelPhysicsWorkers() &&
+        GridCellPendingOps::hasParallelWork(pending)) {
         tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
-            cellsWithOperations[i]->flushPendingOperations(scratch.cellPendingOps[i],
+            cellsWithOperations[i]->flushPendingOperations(pending[i],
                                                            scratch.batchAddScratch.local());
         });
     } else {
         auto& batchScratch = scratch.batchAddScratch.local();
         for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
-            cellsWithOperations[i]->flushPendingOperations(scratch.cellPendingOps[i], batchScratch);
+            cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch);
         }
     }
 }
@@ -618,8 +597,8 @@ void Grid::publishNarrowPhasePairs(size_t chunkCount) {
     });
 }
 
-void Grid::commitCellChanges(size_t operationWeight) {
-    updateDirtyCells(operationWeight);
+void Grid::commitCellChanges() {
+    updateDirtyCells();
     if (pairDeltasPending) {
         mergePairWitnessDeltas();
     }
@@ -650,17 +629,15 @@ void Grid::applyPendingChanges() {
 }
 
 void Grid::applyImmediateChanges() {
-    const size_t operationWeight =
-        colliderChanges.immediate().size() + pendingRetiredColliders.size();
-    if (operationWeight == 0 && cellsWithOperations.empty() && potentiallyEmptyCells.empty() &&
-        !pairDeltasPending) {
+    if (colliderChanges.immediate().empty() && pendingRetiredColliders.empty() &&
+        cellsWithOperations.empty() && potentiallyEmptyCells.empty() && !pairDeltasPending) {
         return;
     }
 
     const size_t prepChunkCount = updateColliderGeometry();
     stageColliderRemovals();
     applyStructuralChanges(prepChunkCount);
-    commitCellChanges(operationWeight);
+    commitCellChanges();
     queuePairsForNarrowPhase();
     colliderChanges.finishImmediate();
 }

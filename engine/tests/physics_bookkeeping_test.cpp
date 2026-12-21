@@ -679,6 +679,24 @@ void gridSizingSampleBound() {
 #endif
 }
 
+void gridSizingIncludesStaticColliders() {
+    platformator::Runtime runtime(physicsOnly());
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (int i = 0; i < 32; ++i) {
+            auto* object = runtime.createGameObject()->setPosition({i * 200.f, 0.f});
+            if (i < 16) {
+                object->addComponent<BoxCollider>(8.f, 8.f)
+                    ->addComponent<Rigidbody>(KINEMATIC, false);
+            } else {
+                object->addComponent<BoxCollider>(122.f, 8.f);
+            }
+        }
+    });
+    // The upper median of all 32 extents is 122, so 866.2 rounds up to 867.
+    require(platformator_detail::RuntimeAccess::physicsManager()->getGridCellSize() == 867.f,
+            "Grid sizing must include static colliders and round up even above 800 units");
+}
+
 void gridSizingIsFixedPerScene() {
     platformator::Runtime runtime(physicsOnly());
     const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
@@ -693,7 +711,7 @@ void gridSizingIsFixedPerScene() {
             colliders.push_back(collider);
         }
     });
-    require(physics->getGridCellSize() == 50.f, "The first batch determines the scene's cell size");
+    require(physics->getGridCellSize() == 57.f, "The first batch rounds 8 * 7.1 up to 57");
     runtime.simulateFrameWithCustomCallback(dt, [&](double) {
         for (auto* collider : colliders) {
             collider->setWidth(1.f);
@@ -704,7 +722,7 @@ void gridSizingIsFixedPerScene() {
         runtime.simulateFrameWithCustomCallback(
             dt, [&](double) { colliders.front()->setOffset({step % 2 ? 0.25f : 0.5f, 0.f}); });
     }
-    require(physics->getGridCellSize() == 50.f,
+    require(physics->getGridCellSize() == 57.f,
             "Dense geometry changes must keep the initial size");
 
     const auto setActive = [&](bool active) {
@@ -717,7 +735,7 @@ void gridSizingIsFixedPerScene() {
     setActive(false);
     require(physics->getGrid().getCells().empty(), "Deactivating all colliders empties the grid");
     setActive(true);
-    require(physics->getGridCellSize() == 50.f, "Repopulating the same scene must keep its size");
+    require(physics->getGridCellSize() == 57.f, "Repopulating the same scene must keep its size");
 
     const auto path = std::filesystem::absolute("grid-sizing.scene");
     runtime.saveScene(path.string());
@@ -726,7 +744,7 @@ void gridSizingIsFixedPerScene() {
 #endif
     runtime.loadScene(path.string());
     std::filesystem::remove(path);
-    require(physics->getGridCellSize() == 12.5f, "Reloading selects a size for the new geometry");
+    require(physics->getGridCellSize() == 13.f, "Reloading tiny colliders selects the minimum size");
 #if PLATFORMATOR_ENABLE_WORK_PROBES
     require(platformator_test::work.gridSizingSampleVisits == colliders.size(),
             "Scene loading must reuse the size selected during validation");
@@ -1185,6 +1203,7 @@ int main() {
         movingUnsupportedNeighborKeepsIslandAwake();
         checkStationaryKinematicContact();
         gridSizingSampleBound();
+        gridSizingIncludesStaticColliders();
         gridSizingIsFixedPerScene();
         checkColorReuseAcrossIslandChanges();
         require(staticFloorBecomesDynamic(1) == staticFloorBecomesDynamic(6),

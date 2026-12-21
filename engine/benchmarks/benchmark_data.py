@@ -72,7 +72,7 @@ def validate_build(build):
 def load_manifest(path):
     manifest = json.loads(Path(path).with_suffix(".manifest.json").read_text())
     require_schema(manifest)
-    required = {"scenario", "resolved_parameters", "workers", "effective_workers", "seed", "dt",
+    required = {"scenario", "resolved_parameters", "workers", "effective_workers", "dt",
                 "repetitions", "repetition_index", "measured_steps", "requested_measured_steps", "warmup_steps",
                 "rendering", "render_samples", "complete_capture", "physical_invariants", "build", "machine",
                 "dependencies", "boundaries"}
@@ -82,7 +82,7 @@ def load_manifest(path):
         raise ValueError("Benchmark capture is empty, truncated, or stopped before the requested steps")
     if manifest["render_samples"] != (manifest["measured_steps"] if manifest["rendering"] else 0):
         raise ValueError("Benchmark capture has the wrong number of rendered frames")
-    if manifest["workers"] <= 0 or manifest["seed"] < 0 or manifest["repetitions"] <= 0 or not math.isfinite(manifest["dt"]) or manifest["dt"] <= 0:
+    if manifest["workers"] <= 0 or manifest["repetitions"] <= 0 or not math.isfinite(manifest["dt"]) or manifest["dt"] <= 0:
         raise ValueError("Invalid resolved run parameters")
     mode = manifest.get("validation_mode")
     if mode not in ("per-step", "boundary-only") or manifest.get("timing_eligible") is not (mode == "boundary-only"):

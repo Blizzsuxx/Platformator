@@ -475,8 +475,7 @@ void buildBroadPhaseScenario(platformator::Runtime& runtime,
     std::fprintf(stdout, "[Benchmark][Scenario] lane_count=%d\n", laneCount);
 
     for (int laneIndex = 0; laneIndex < laneCount; ++laneIndex) {
-        const size_t patternIndex =
-            (static_cast<size_t>(laneIndex) + options.seed) % startXPattern.size();
+        const size_t patternIndex = static_cast<size_t>(laneIndex) % startXPattern.size();
         createBenchmarkBody(
             runtime, {.name = formatIndexedName("Lane Mover", static_cast<size_t>(laneIndex)),
                       .x = startXPattern[patternIndex],
@@ -494,7 +493,7 @@ void buildBroadPhaseStressScenario(platformator::Runtime& runtime,
                                    BroadPhaseStressScenarioState& state) {
     state.movingBodies.clear();
     state.movingBodies.reserve(state.layout.totalBodyCount);
-    state.phaseIndex = options.seed % 4;
+    state.phaseIndex = 0;
 
     std::fprintf(stdout,
                  "[Benchmark][Scenario] body_count=%d cluster_width=%.1f cluster_height=%.1f "
@@ -591,7 +590,7 @@ void buildNarrowPhaseScenario(platformator::Runtime& runtime, const BenchmarkRun
     }
 
     for (size_t index = 0; index < layout.horizontalBandPositions.size(); ++index) {
-        const float speed = bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()];
+        const float speed = bandSpeedPattern[index % bandSpeedPattern.size()];
         state.horizontalBands.push_back(
             createBenchmarkBody(runtime, {.name = formatIndexedName("Horizontal Band", index),
                                           .y = layout.horizontalBandPositions[index],
@@ -604,7 +603,7 @@ void buildNarrowPhaseScenario(platformator::Runtime& runtime, const BenchmarkRun
     }
 
     for (size_t index = 0; index < layout.verticalBandPositions.size(); ++index) {
-        const float speed = bandSpeedPattern[(index + options.seed) % bandSpeedPattern.size()];
+        const float speed = bandSpeedPattern[index % bandSpeedPattern.size()];
         state.verticalBands.push_back(
             createBenchmarkBody(runtime, {.name = formatIndexedName("Vertical Band", index),
                                           .x = layout.verticalBandPositions[index],
@@ -648,7 +647,7 @@ void buildRigidBodyContainerScenario(platformator::Runtime& runtime,
             .y = position.y(),
             .bodyType = DYNAMIC,
             .gravity = true,
-            .velocity = calculateRigidBodyContainerInitialVelocity(spawnIndex + options.seed),
+            .velocity = calculateRigidBodyContainerInitialVelocity(spawnIndex),
             .friction = settings.friction,
             .restitution = settings.restitution,
             .angularVelocity = calculateRigidBodyContainerAngularVelocity(spawnIndex),
@@ -680,9 +679,8 @@ AddRemoveManagedBody spawnAddRemoveManagedBody(platformator::Runtime& runtime,
         .x = position.x(),
         .y = position.y(),
         .bodyType = settings.bodyType,
-        .velocity = settings.movingBodies
-                        ? calculateAddRemoveInitialVelocity(spawnIndex + state.seed)
-                        : Eigen::Vector2f::Zero(),
+        .velocity = settings.movingBodies ? calculateAddRemoveInitialVelocity(spawnIndex)
+                                          : Eigen::Vector2f::Zero(),
         .isTrigger = settings.isTrigger,
         .friction = settings.friction,
         .restitution = settings.restitution,
@@ -701,7 +699,6 @@ AddRemoveManagedBody spawnAddRemoveManagedBody(platformator::Runtime& runtime,
 
 void buildAddRemoveScenario(platformator::Runtime& runtime, const BenchmarkRunnerOptions& options,
                             AddRemoveScenarioState& state) {
-    state.seed = options.seed;
     state.slotUsesBox = buildAddRemoveSlotShapeMap(state.settings);
     state.activeBodies.clear();
     state.freeSlotIndices.clear();
@@ -827,7 +824,7 @@ void buildIdealWorldScenario(platformator::Runtime& runtime,
                 .y = cy + (static_cast<float>(localIndex / 5) - 1.5f) * bodyStep + jitterY,
                 .bodyType = DYNAMIC,
                 .gravity = true,
-                .velocity = calculateRigidBodyContainerInitialVelocity(spawned + options.seed),
+                .velocity = calculateRigidBodyContainerInitialVelocity(spawned),
                 .friction = friction,
                 .restitution = restitution,
                 .angularVelocity = calculateRigidBodyContainerAngularVelocity(spawned),
@@ -1231,7 +1228,7 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions& options) {
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
             scenario.dynamicBroadPhase.layout = broad_workload::Layout(
-                scenarioName(options.scenario), options.broadPhaseElementCount, options.seed);
+                scenarioName(options.scenario), options.broadPhaseElementCount);
             break;
         case BenchmarkScenario::BroadPhaseStress:
             scenario.broadPhaseStress.settings = makeBroadPhaseStressScenarioSettings(options);
@@ -1275,11 +1272,8 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions& options,
                 {"layout_version", 1}};
     }
 
-    nlohmann::json result = {
-        {"gravity", {GRAVITY_VECTOR_X, GRAVITY_VECTOR_Y}},
-        {"solver_substeps", COLLISION_SOLVER_SUBSTEPS},
-        {"seed_policy",
-         "deterministic velocity/pattern phase; seed zero preserves historical layouts"}};
+    nlohmann::json result = {{"gravity", {GRAVITY_VECTOR_X, GRAVITY_VECTOR_Y}},
+                             {"solver_substeps", COLLISION_SOLVER_SUBSTEPS}};
     if (const auto& layout = scenario.dynamicBroadPhase.layout; layout.count) {
         result.update({{"body_count", layout.count},
                        {"body_type", "dynamic"},
@@ -1287,8 +1281,7 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions& options,
                        {"layout_size", {layout.width, layout.height}},
                        {"columns", layout.columns},
                        {"half_period_steps", layout.halfPeriod},
-                       {"replacements_per_step", layout.replacements},
-                       {"seed_policy", "direction parity and width pattern"}});
+                       {"replacements_per_step", layout.replacements}});
     } else if (options.scenario == BenchmarkScenario::BroadPhase) {
         result.update({{"body_count", options.broadPhaseElementCount},
                        {"lane_width", 48},
@@ -1344,16 +1337,12 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions& options,
              {"layout_size", {layout.width, layout.height}},
              {"moving", settings.movingBodies},
              {"body_type", bodyTypeName(settings.bodyType)}});
-        if (!settings.movingBodies) {
-            result["seed_policy"] = "fixed layout";
-        }
     } else if (options.scenario == BenchmarkScenario::PersistentContacts) {
         result.update({{"contact_pair_count", options.contactPairCount},
                        {"scripted_endpoints", options.scriptedEndpoints},
                        {"box_size", {4, 4}},
                        {"pair_spacing", 80},
-                       {"triggers", true},
-                       {"seed_policy", "fixed layout"}});
+                       {"triggers", true}});
     } else if (options.scenario == BenchmarkScenario::IdealWorld) {
         const size_t chambers = idealWorldChamberCount(options.idealWorldBodyCount);
         result.update({{"dynamic_body_count", options.idealWorldBodyCount},
@@ -1373,8 +1362,7 @@ nlohmann::json resolvedParameters(const BenchmarkRunnerOptions& options,
                        {"gravity", {0.0f, smash ? 0.0f : GRAVITY_VECTOR_Y}},
                        {"sleeping_enabled", smash},
                        {"friction", 0.6f},
-                       {"restitution", 0.0f},
-                       {"seed_policy", "fixed Box2D benchmark layout"}});
+                       {"restitution", 0.0f}});
     }
     return result;
 }

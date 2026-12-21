@@ -26,7 +26,7 @@ python3 engine/benchmarks sweep --scenario broad_phase --counts 100,500,1000 \
 python3 engine/benchmarks plot --input build/lanes/w1.csv --two-panel
 ```
 
-The example uses a short measurement window. Defaults are five independent processes per point, 120 warmup steps, 600 measured steps, seed 0 and a 1/120 s timestep. Use a separate output and `--validate-invariants --repetitions 1` for per-step correctness checks. The plotter rejects those instrumented measurements.
+The example uses a short measurement window. Defaults are five independent processes per point, 120 warmup steps, 600 measured steps and a 1/120 s timestep. Each scenario uses a fixed layout and motion pattern for a given configuration. Use a separate output and `--validate-invariants --repetitions 1` for per-step correctness checks. The plotter rejects those instrumented measurements.
 
 | Scenario | What each count means |
 | --- | --- |

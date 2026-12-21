@@ -82,7 +82,7 @@ def build_result_row(args, count, metrics):
     if any(run.keys() != metrics[0].keys() for run in metrics[1:]):
         raise ValueError("Benchmarks disagree on the recorded scope layout")
     row = {"schema_version": SCHEMA_VERSION, "scenario": args.scenario, "sweep_parameter": sweep_parameter_name(args.scenario),
-           "requested_count": count, "swept_value": count, "workers": args.workers, "seed": args.seed,
+           "requested_count": count, "swept_value": count, "workers": args.workers,
            "repetitions": len(metrics), "steady_count": args.steady_count if is_add_remove_scenario(args.scenario) else 0,
            "add_count": count if is_add_remove_scenario(args.scenario) else 0,
            "remove_count": count if is_add_remove_scenario(args.scenario) else 0}
@@ -117,7 +117,6 @@ def run_sweep(argv, *, limits=None, env=None):
     parser.add_argument("--measure-frames", type=int, default=600)
     parser.add_argument("--dt", type=float, default=1 / 120)
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--cooldown-seconds", type=float, default=0)
     parser.add_argument("--steady-count", type=int, default=1000)
@@ -136,8 +135,8 @@ def run_sweep(argv, *, limits=None, env=None):
     elif args.render_profile:
         parser.error("--render-profile requires --scenario render_culling")
     args.render = args.render or render_scenario
-    if args.warmup_frames < 0 or args.measure_frames <= 0 or args.workers <= 0 or args.seed < 0 or args.repetitions < (1 if args.validate_invariants else 5) or args.steady_count <= 0:
-        raise ValueError("Use nonnegative warmup/seed, positive steps/workers/population, and at least five independent repetitions")
+    if args.warmup_frames < 0 or args.measure_frames <= 0 or args.workers <= 0 or args.repetitions < (1 if args.validate_invariants else 5) or args.steady_count <= 0:
+        raise ValueError("Use nonnegative warmup, positive steps/workers/population, and at least five independent repetitions")
     if not math.isfinite(args.dt) or args.dt <= 0 or not math.isfinite(args.cooldown_seconds) or args.cooldown_seconds < 0:
         raise ValueError("dt/cooldown must be finite, with positive dt and nonnegative cooldown")
     if any(value is not None and value < 0 for value in (args.box_mix, args.circle_mix)) or args.box_mix == args.circle_mix == 0:
@@ -157,12 +156,12 @@ def run_sweep(argv, *, limits=None, env=None):
         limits = CaptureLimits([output, raw])
     limits.check()
     raw.mkdir(parents=True, exist_ok=False)
-    expected = {"scenario": args.scenario, "workers": args.workers, "seed": args.seed, "dt": args.dt,
+    expected = {"scenario": args.scenario, "workers": args.workers, "dt": args.dt,
                 "measured_steps": args.measure_frames, "warmup_steps": args.warmup_frames,
                 "repetitions": args.repetitions, "rendering": args.render,
                 "timing_eligible": not args.validate_invariants}
     base = [str(runner), "--scenario", args.scenario, "--warmup-frames", str(args.warmup_frames), "--measure-frames", str(args.measure_frames),
-            "--dt", str(args.dt), "--workers", str(args.workers), "--seed", str(args.seed), "--repetitions", str(args.repetitions)]
+            "--dt", str(args.dt), "--workers", str(args.workers), "--repetitions", str(args.repetitions)]
     if args.asset_root:
         base += ["--asset-root", str(Path(args.asset_root).resolve())]
     if args.render and not render_scenario:

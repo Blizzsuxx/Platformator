@@ -129,13 +129,6 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char* args[]) {
             renderScenarioOptionSpecified = true;
         } else if (argument == "--workers") {
             workers = parsePositiveInteger(nextValue(), argument);
-        } else if (argument == "--seed") {
-            const auto value = nextValue();
-            const auto parsed =
-                std::from_chars(value.data(), value.data() + value.size(), options.seed);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
-                throw std::runtime_error("--seed must be a nonnegative integer");
-            }
         } else if (argument == "--asset-root") {
             options.runtimeOptions.assetRoot = nextValue();
         } else if (argument == "--scene") {
@@ -531,7 +524,6 @@ void runBenchmark(const BenchmarkRunnerOptions& options) {
     recorder.configure(
         options.measureFrameCount,
         {{"scenario", scenarioName(options.scenario)},
-         {"seed", options.seed},
          {"workers", options.workers},
          {"effective_workers", PhysicsManager::parallelPhysicsWorkerCount()},
          {"dt", options.timeDelta},
@@ -600,7 +592,7 @@ void printUsage(FILE* output) {
         "N] [--steady-count N] "
         "[--add-count N] [--remove-count N] [--churn-count N] [--csv-output|--csv path] "
         "[--repetitions N] "
-        "[--run-index N] [--workers N] [--seed N] [--validate-invariants] [--asset-root path] "
+        "[--run-index N] [--workers N] [--validate-invariants] [--asset-root path] "
         "[--render|--render-uncapped] [--debug-draw <categories>]\n"
         "--render caps visible playback at %d FPS. --render-uncapped runs it at full speed.\n"
         "Render scenario: [--sprite-count N] [--render-profile "

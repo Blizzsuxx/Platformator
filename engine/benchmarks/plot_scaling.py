@@ -137,16 +137,19 @@ def load_rows(csv_path):
     with open(csv_path, newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         columns = set(reader.fieldnames or ())
-        required = {"phase_timings", "schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "seed", "repetitions",
+        required = {"phase_timings", "schema_version", "scenario", "sweep_parameter", "swept_value", "requested_count", "workers", "repetitions",
                     "validation_mode", "timing_eligible", "steady_count", "add_count", "remove_count", "scripted_endpoints",
                     "comparison_workload", "raw_directory"}
         required |= {f"{counter}_{suffix}" for counter in COUNTERS for suffix in ("avg", "min", "max")}
         required |= {f"{scope}_{suffix}" for scope in SCOPES for suffix in
                      ("avg_ms", "p95_ms", "run_median_ms", "run_stdev_ms", "run_min_ms", "run_max_ms")}
-        if required != columns or len(columns) != len(reader.fieldnames or ()):
+        if required != columns - {"seed"} or len(columns) != len(reader.fieldnames or ()):
             raise ValueError(f"Expected benchmark aggregate schema {SCHEMA_VERSION}")
         rows = []
         for row in reader:
+            # Older schema 6 sweeps recorded the offset explicitly. Only zero matches this layout.
+            if row.pop("seed", "0") != "0":
+                raise ValueError("Legacy sweep used a different workload pattern")
             if row["schema_version"] != str(SCHEMA_VERSION) or row["validation_mode"] != "boundary-only" or row["timing_eligible"] != "True":
                 raise ValueError("Unknown schema or instrumented validation data cannot be plotted as performance")
             if row["scenario"] not in SCENARIOS:
@@ -163,8 +166,8 @@ def load_rows(csv_path):
             rows.append(parsed)
         if not rows:
             raise ValueError("Input CSV has no data rows")
-        if len({(row["scenario"], row["workers"], row["seed"], row["sweep_parameter"]) for row in rows}) != 1:
-            raise ValueError("Plot one scenario/worker/seed/sweep combination per input")
+        if len({(row["scenario"], row["workers"], row["sweep_parameter"]) for row in rows}) != 1:
+            raise ValueError("Plot one scenario/worker/sweep combination per input")
         return rows
 
 
@@ -190,7 +193,7 @@ def select_x_axis(rows: List[Dict[str, Union[str, float]]], lang: str = "en") ->
 
 
 def validate_comparison(rows, compare_rows) -> None:
-    for field in ("scenario", "sweep_parameter", "seed", "steady_count", "scripted_endpoints"):
+    for field in ("scenario", "sweep_parameter", "steady_count", "scripted_endpoints"):
         if {row[field] for row in rows} != {row[field] for row in compare_rows}:
             raise ValueError(f"Compare CSV must use the same {field} as --input")
     controls = ("dt", "rendering", "warmup_steps", "measured_steps")

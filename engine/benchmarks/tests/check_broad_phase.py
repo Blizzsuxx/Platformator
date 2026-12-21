@@ -31,6 +31,8 @@ class BroadPhaseTest(unittest.TestCase):
         run = read_run(path, object_count=self.count + int(render))
         self.assertEqual(run.manifest["render_samples"], self.steps if render else 0)
         self.assertFalse(run.manifest["timing_eligible"])
+        self.assertNotIn("seed", run.manifest)
+        self.assertNotIn("seed_policy", run.manifest["resolved_parameters"])
         self.assertEqual(run.metrics["counter.active_collision_count.max"], 0)
         self.assertEqual(run.metrics["counter.awake_dynamic_body_count.min"], self.count)
         with path.with_suffix(".samples.csv").open() as f:

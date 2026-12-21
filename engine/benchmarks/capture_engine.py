@@ -29,7 +29,7 @@ def capture(runner, output, workloads):
                 if hasattr(os, "sched_getaffinity") else None}
     report = {"runner": str(runner), "runner_sha256": runner_hash,
               "controls": controls, "workloads": {}}
-    common = ["--runner", str(runner), "--workers", "1", "--seed", "0", "--warmup-frames", "120",
+    common = ["--runner", str(runner), "--workers", "1", "--warmup-frames", "120",
               "--measure-frames", "360", "--repetitions", "5"]
     for name in workloads:
         count = WORKLOADS[name]
@@ -57,7 +57,7 @@ def capture(runner, output, workloads):
         report["workloads"][name] = {
             "scenario": scenario, "count": count, "summary": summary.name,
             "settings": {**json.loads(row["comparison_workload"]), "resolved_parameters": manifest["resolved_parameters"],
-                         "workers": manifest["workers"], "seed": manifest["seed"], "repetitions": manifest["repetitions"]},
+                         "workers": manifest["workers"], "repetitions": manifest["repetitions"]},
             "median_of_process_means_ms": {scope: float(row[f"{scope}_run_median_ms"]) for scope in scopes},
             "mean_of_process_p95_ms": {scope: float(row[f"{scope}_p95_ms"]) for scope in scopes},
         }

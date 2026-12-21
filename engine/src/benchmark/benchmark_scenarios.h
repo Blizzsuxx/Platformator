@@ -94,7 +94,6 @@ struct BenchmarkRunnerOptions {
     bool uncappedRendering = false;
     std::string csvOutputPath;
     size_t workers = std::max(1u, std::thread::hardware_concurrency());
-    uint64_t seed = 0;
     int repetitions = 1, runIndex = 0;
     bool validateInvariants = false;
     int contactPairCount = 100, scriptedEndpoints = 2;
@@ -218,7 +217,6 @@ struct AddRemoveScenarioState {
     std::vector<size_t> freeSlotIndices;
     size_t spawnedBoxCount = 0;
     size_t spawnedCircleCount = 0;
-    uint64_t seed = 0;
 };
 
 struct RenderScenarioState {

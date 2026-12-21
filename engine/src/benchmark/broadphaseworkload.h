@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <string_view>
 
 // Shared by the native runners and the grid correctness test. Coordinates are Platformator units.
@@ -30,12 +29,10 @@ struct Layout {
     size_t halfPeriod = 0;
     float width = 0, height = 0;
     std::string_view name;
-    uint64_t seed = 0;
 
     Layout() = default;
 
-    Layout(std::string_view scene, size_t n, uint64_t seed = 0)
-        : count(n), name(scene), seed(seed) {
+    Layout(std::string_view scene, size_t n) : count(n), name(scene) {
         const bool grouped = name == clusters;
         const size_t cells = grouped ? (n + 15) / 16 : n;
         const float pitchX = grouped ? 384 : 512;
@@ -52,7 +49,7 @@ struct Layout {
         const size_t tile = grouped ? i / 16 : i;
         const float cx = (tile % columns + 0.5f) * (grouped ? 384 : 512) - width / 2;
         const float cy = (tile / columns + 0.5f) * (grouped ? 160 : 64) - height / 2;
-        const float sign = (tile + seed) % 2 ? -1.f : 1.f;
+        const float sign = tile % 2 ? -1.f : 1.f;
         const bool reverse = (step / halfPeriod) % 2;
         const float phase = (reverse ? -1.f : 1.f) * (float(step % halfPeriod) - halfPeriod / 2.f);
         if (grouped) {
@@ -68,7 +65,7 @@ struct Layout {
                     true};
         }
         constexpr float widths[] = {240, 12, 32, 12, 64, 32, 12, 32};
-        const float w = name == sizes ? widths[(i + seed) % 8] : 32;
+        const float w = name == sizes ? widths[i % 8] : 32;
         return {cx + sign * 5 * phase, cy, w, 32, sign * (reverse ? -5.f : 5.f), false};
     }
 

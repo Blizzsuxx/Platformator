@@ -113,7 +113,6 @@ void generatedEventCounters() {
         platformator::Runtime runtime(physicsOnly());
         auto& recorder = BenchmarkRecorder::getInstance();
         recorder.configure(8, {{"scenario", "event-contract"},
-                               {"seed", 0},
                                {"workers", 1},
                                {"dt", dt},
                                {"warmup_steps", 0},
@@ -167,7 +166,6 @@ int main() {
             platformator::Runtime runtime(physicsOnly());
             auto& recorder = BenchmarkRecorder::getInstance();
             recorder.configure(64, {{"scenario", "contract"},
-                                    {"seed", 7},
                                     {"workers", 1},
                                     {"dt", dt},
                                     {"warmup_steps", 0},
@@ -238,7 +236,6 @@ int main() {
             platformator::Runtime runtime;
             auto& recorder = BenchmarkRecorder::getInstance();
             recorder.configure(2, {{"scenario", "render-contract"},
-                                   {"seed", 0},
                                    {"workers", 1},
                                    {"dt", dt},
                                    {"warmup_steps", 0},
@@ -264,7 +261,6 @@ int main() {
             platformator::Runtime runtime(physicsOnly());
             auto& recorder = BenchmarkRecorder::getInstance();
             recorder.configure(4, {{"scenario", "ring-bound"},
-                                   {"seed", 0},
                                    {"workers", 1},
                                    {"dt", dt},
                                    {"warmup_steps", 0},
@@ -285,7 +281,6 @@ int main() {
             // middle values.
             auto& recorder = BenchmarkRecorder::getInstance();
             recorder.configure(4, {{"scenario", "median-and-nesting"},
-                                   {"seed", 0},
                                    {"workers", 1},
                                    {"dt", dt},
                                    {"warmup_steps", 0},

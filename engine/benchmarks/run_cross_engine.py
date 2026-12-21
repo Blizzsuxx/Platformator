@@ -91,7 +91,7 @@ def command_for(key, engine, cpus, scenario, count, repeat, raw, timing):
             "rigid_body_container": ["--box-count", str(count // 2), "--circle-count", str(count - count // 2)],
             "ideal_world": ["--ideal-count", str(count)],
         }.get(scenario, ["--broad-count", str(count)])
-        flags = [*steps, *population, *workers, "--dt", repr(1 / FPS), "--seed", "0",
+        flags = [*steps, *population, *workers, "--dt", repr(1 / FPS),
                  "--repetitions", str(timing.repetitions), "--run-index", str(repeat), "--csv-output", str(raw)]
     elif key.startswith("box2d"):
         flags = [*settings, *workers, *iterations, "--substeps", "4", "--raw-samples"]
@@ -111,7 +111,7 @@ def motion_settings(scenario, count):
 
 
 def read_platformator(engine, scenario, count, repeat, raw, timing):
-    expected = {"scenario": scenario, "seed": 0, "workers": engine.workers, "effective_workers": engine.workers,
+    expected = {"scenario": scenario, "workers": engine.workers, "effective_workers": engine.workers,
                 "dt": 1 / FPS, "warmup_steps": timing.warmup,
                 "measured_steps": timing.measure, "repetitions": timing.repetitions, "repetition_index": repeat, "rendering": False,
                 "timing_eligible": True}

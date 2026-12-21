@@ -21,7 +21,7 @@ SCOPES = sweep.SCOPES
 COUNTERS = list(sweep.COUNTERS)
 
 
-def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
+def fixture(path, value=1, workers=1, warmup=0, repetition=0):
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["schema_version", "category", "name", "samples", "avg", "median", "p95", "p99", "min", "max", "unit"])
@@ -32,7 +32,7 @@ def fixture(path, value=1, workers=1, seed=0, warmup=0, repetition=0):
                   else 1 for name in COUNTERS]
         for counter, count in zip(COUNTERS, counts):
             writer.writerow([sweep.SCHEMA_VERSION, "counter", counter, 10, count, "", "", "", count, count, "count"])
-    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": sweep.SCHEMA_VERSION, "workers": workers, "effective_workers": workers, "seed": seed,
+    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": sweep.SCHEMA_VERSION, "workers": workers, "effective_workers": workers,
         "dt": 1 / 120, "measured_steps": 10, "requested_measured_steps": 10, "warmup_steps": warmup, "repetitions": 5, "repetition_index": repetition,
         "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
         "resolved_parameters": {}, "validation_mode": "boundary-only", "timing_eligible": True,
@@ -156,7 +156,7 @@ class SweepContract(unittest.TestCase):
             run = data.read_run(source, collect_steps=True)
             self.assertEqual(run.step_ns, [1000000] * 10)
             with self.assertRaisesRegex(ValueError, "standard and diagnostic"):
-                sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0,
+                sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1,
                                                        validate_invariants=False), 10,
                                        [run.metrics, dict(run.metrics, phase_timings=False)])
             path = source.with_suffix(".manifest.json")
@@ -270,9 +270,9 @@ class SweepContract(unittest.TestCase):
             def start_process(command, **kwargs):
                 calls.append(command)
                 self.assertIn("--workers", command)
-                self.assertIn("--seed", command)
+                self.assertNotIn("--seed", command)
                 path = Path(command[command.index("--csv-output") + 1])
-                fixture(path, value=len(calls), workers=6, seed=19,
+                fixture(path, value=len(calls), workers=6,
                     warmup=int(command[command.index("--warmup-frames") + 1]), repetition=int(command[command.index("--run-index") + 1]))
                 process = MagicMock()
                 process.__enter__.return_value = process
@@ -281,7 +281,7 @@ class SweepContract(unittest.TestCase):
                 return process
             with patch.object(subprocess, "Popen", side_effect=start_process):
                 self.assertEqual(sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--step-size", "10", "--ending-step", "20",
-                    "--workers", "6", "--seed", "19", "--repetitions", "5", "--measure-frames", "10", "--output", str(output)]), 0)
+                    "--workers", "6", "--repetitions", "5", "--measure-frames", "10", "--output", str(output)]), 0)
             self.assertEqual(len(calls), 10)
             paths = [Path(command[command.index("--csv-output") + 1]) for command in calls]
             self.assertEqual(len(set(paths)), 10)
@@ -290,6 +290,7 @@ class SweepContract(unittest.TestCase):
             with output.open() as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(len(rows), 2)
+            self.assertNotIn("seed", rows[0])
             self.assertEqual(int(rows[0]["repetitions"]), 5)
             self.assertGreater(float(rows[0]["complete_step_run_stdev_ms"]), 0)
 
@@ -379,7 +380,7 @@ class PlotAndFailureContract(unittest.TestCase):
                 plot.load_rows(path)
             source = Path(directory) / "run.csv"
             fixture(source)
-            row = sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, seed=0, validate_invariants=False), 10,
+            row = sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1, validate_invariants=False), 10,
                                          [data.read_run(source).metrics] * 5)
             row["raw_directory"] = "runs"
             row["comparison_workload"] = json.dumps(sweep.comparison_workload(data.load_manifest(source)))
@@ -389,7 +390,16 @@ class PlotAndFailureContract(unittest.TestCase):
                     writer.writeheader()
                     writer.writerow(row)
             write()
-            self.assertEqual(len(plot.load_rows(path)), 1)
+            current = plot.load_rows(path)
+            self.assertEqual(len(current), 1)
+            row["seed"] = 0
+            write()
+            self.assertEqual(plot.load_rows(path), current)
+            row["seed"] = 1
+            write()
+            with self.assertRaisesRegex(ValueError, "different workload pattern"):
+                plot.load_rows(path)
+            del row["seed"]
             workload = row.pop("comparison_workload")
             write()
             with self.assertRaises(ValueError):
@@ -413,13 +423,13 @@ class PlotAndFailureContract(unittest.TestCase):
                                                  anchor="first", normalized=True)
             self.assertEqual(curve, expected)
 
-        primary = dict(scenario="moving_add_and_remove", sweep_parameter="churn_count", seed=0,
+        primary = dict(scenario="moving_add_and_remove", sweep_parameter="churn_count",
                        steady_count=1000, scripted_endpoints=0, workers=1)
         config = dict(dt=1 / 120, rendering=False, warmup_steps=0, measured_steps=10, box_count=1000, circle_count=0)
         primary["comparison_workload"] = json.dumps(config)
         plot.validate_comparison([primary], [dict(primary, workers=6)])
         for field, value in (("scenario", "add_and_remove"), ("sweep_parameter", "steady_count"),
-                             ("seed", 1), ("steady_count", 2000), ("scripted_endpoints", 2)):
+                             ("steady_count", 2000), ("scripted_endpoints", 2)):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 plot.validate_comparison([primary], [dict(primary, **{field: value})])
         for field, value in (("box_count", 0), ("circle_count", 1000), ("dt", 1 / 60), ("rendering", True), ("warmup_steps", 1), ("measured_steps", 2)):
@@ -439,7 +449,7 @@ class PlotAndFailureContract(unittest.TestCase):
                     src = Path(directory) / f"run_w{workers}_{idx}.csv"
                     fixture(src, value=mult * (count / 50.0), workers=workers)
                     rows.append(sweep.build_result_row(
-                        SimpleNamespace(scenario="broad_phase", workers=workers, seed=0, validate_invariants=False),
+                        SimpleNamespace(scenario="broad_phase", workers=workers, validate_invariants=False),
                         count, [data.read_run(src).metrics] * 5))
                     rows[-1]["raw_directory"] = "runs"
                     rows[-1]["comparison_workload"] = json.dumps(sweep.comparison_workload(data.load_manifest(src)))

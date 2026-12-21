@@ -148,7 +148,6 @@ void BenchmarkRecorder::reset() {
     totalSteps = 0;
     totalRenders = 0;
     metadata = {{"scenario", "host"},
-                {"seed", 0},
                 {"workers",
                  tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism)},
                 {"dt", nullptr},
@@ -159,10 +158,9 @@ void BenchmarkRecorder::reset() {
 }
 
 void BenchmarkRecorder::configure(size_t expectedSamples, nlohmann::json run) {
-    if (!expectedSamples || !run.contains("scenario") || !run.contains("seed") ||
-        !run.contains("workers") || !run.contains("dt") || !run.contains("warmup_steps") ||
-        !run.contains("measured_steps") || !run.contains("repetitions") ||
-        !run.contains("rendering")) {
+    if (!expectedSamples || !run.contains("scenario") || !run.contains("workers") ||
+        !run.contains("dt") || !run.contains("warmup_steps") || !run.contains("measured_steps") ||
+        !run.contains("repetitions") || !run.contains("rendering")) {
         throw std::invalid_argument("Incomplete benchmark run configuration");
     }
     const double dt = run.at("dt").get<double>();

@@ -7,11 +7,10 @@
 namespace platformator_detail {
 class ObjectRegistry;
 }
-enum class ObjectLifecycle : uint8_t { Staged, Live, PendingRetire, DestroyCallbacks };
+enum class ObjectLifecycle : uint8_t { Staged, Live, PendingRetire };
 
 class BaseObject {
     friend class platformator_detail::ObjectRegistry;
-    friend class GameManager;
 
    protected:
     BaseObject() = default;
@@ -30,7 +29,7 @@ class BaseObject {
     }
 
     bool isRetired() const {
-        return lifecycle >= ObjectLifecycle::PendingRetire;
+        return lifecycle == ObjectLifecycle::PendingRetire;
     }
 
     int getId() const {

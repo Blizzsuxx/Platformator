@@ -197,19 +197,6 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
     hasRetiringScripts = false;
 
     PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
-    // Move the whole batch into the callback phase before invoking any script.
-    for (auto* component : retiredComponents) {
-        component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-    }
-    forEachRetiredObject(extraObjects, [](GameObject* object) {
-        object->lifecycle = ObjectLifecycle::DestroyCallbacks;
-        for (auto* component : object->components) {
-            if (component) {
-                component->lifecycle = ObjectLifecycle::DestroyCallbacks;
-            }
-        }
-    });
-
     for (auto* component : retiredComponents) {
         if (component->getType() == ComponentType::SCRIPT) {
             static_cast<ScriptComponent*>(component)->dispatchDestroy(error);

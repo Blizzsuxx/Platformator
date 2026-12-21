@@ -113,9 +113,10 @@ void subtreeOrderAndIsolation() {
     for (auto* object : {root, left, right, leaf}) {
         object->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
             new Teardown([&, id](GameObject* owner) {
+                auto* script = root->getComponent<ScriptComponent>();
                 require(!owner->getParent() && owner->getChildren().empty() &&
-                            leaf->getLifecycle() == ObjectLifecycle::DestroyCallbacks &&
-                            !root->getComponent<ScriptComponent>()->getIsCallbackEligible(),
+                            leaf->getLifecycle() == ObjectLifecycle::PendingRetire &&
+                            script && script->isRetired() && !script->getIsCallbackEligible(),
                         "The entire subtree remains readable and silent during teardown");
                 order.push_back(id);
             }));

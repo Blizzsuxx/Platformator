@@ -258,7 +258,29 @@ class PhysicsManager {
     };
 
     static MovementResult prepareBodyMovement(Rigidbody* body, uint8_t changes);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    struct MoveDiagCounts {
+        uint64_t unchanged = 0;
+        uint64_t isolatedRoots = 0;
+        uint64_t fallbackBodies = 0;
+        uint64_t translationOnly = 0;
+        uint64_t rotationOnly = 0;
+        uint64_t bothTransRot = 0;
+        uint64_t isolatedSyncRequests = 0;
+        uint64_t isolatedSyncEnqueues = 0;
+        uint64_t visAlreadyDirty = 0;
+        uint64_t visSpriteLookups = 0;
+        uint64_t visInvalidations = 0;
+    };
+    static void recordMoveKind(uint8_t flags, MoveDiagCounts& diag) noexcept;
+    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
+                                        MoveDiagCounts& diag);
+    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
+                             MoveDiagCounts& diag);
+#else
+    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync);
     void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager);
+#endif
     static void resetBodyState(Rigidbody& body) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);

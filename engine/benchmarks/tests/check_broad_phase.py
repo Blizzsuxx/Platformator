@@ -20,7 +20,8 @@ def invoke(*command):
 
 
 GRID_DIAG_TIMES = (
-    "move_ns", "move_publish_ns", "prepare_ns", "publish_ns", "structure_ns",
+    "move_ns", "move_parallel_ns", "move_publish_ns", "move_serial_ns",
+    "prepare_ns", "publish_ns", "structure_ns",
     "cells_ns", "reduce_ns", "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
     "reclaim_ns", "pair_queue_ns", "sleep_ns",
 )
@@ -40,6 +41,11 @@ GRID_DIAG_COUNTS = (
     "delta_net_abs_sum", "candidate_pairs_added", "candidate_pairs_removed",
     "candidate_pairs_witness_changed",
     "delta_origin_small", "delta_origin_dense", "delta_origin_promotion",
+    "move_bodies_visited", "move_bodies_unchanged", "move_isolated_roots",
+    "move_fallback_bodies", "move_translation_only", "move_rotation_only",
+    "move_both_trans_rot", "move_parallel_batches", "move_serial_batches",
+    "move_isolated_sync_requests", "move_isolated_sync_enqueues",
+    "move_vis_already_dirty", "move_vis_sprite_lookups", "move_vis_invalidations",
 )
 
 
@@ -94,10 +100,33 @@ class BroadPhaseTest(unittest.TestCase):
                 self.assertLessEqual(diag["delta_net_abs_sum"][i], diag["delta_raw_abs_sum"][i])
                 self.assertEqual(diag["delta_origin_small"][i] + diag["delta_origin_dense"][i]
                                  + diag["delta_origin_promotion"][i], diag["delta_raw_total"][i])
-                self.assertLessEqual(diag["move_publish_ns"][i], diag["move_ns"][i])
+                self.assertLessEqual(diag["move_parallel_ns"][i] + diag["move_publish_ns"][i]
+                                     + diag["move_serial_ns"][i], diag["move_ns"][i])
                 self.assertLessEqual(diag["reduce_gather_ns"][i] + diag["reduce_sort_ns"][i]
                                      + diag["reduce_apply_ns"][i], diag["reduce_ns"][i])
-            diag_counts = [[diag[name][i] for name in GRID_DIAG_COUNTS] for i in range(self.steps)]
+                changed = diag["move_isolated_roots"][i] + diag["move_fallback_bodies"][i]
+                self.assertEqual(diag["move_bodies_unchanged"][i] + changed, diag["move_bodies_visited"][i])
+                self.assertEqual(diag["move_translation_only"][i] + diag["move_rotation_only"][i]
+                                 + diag["move_both_trans_rot"][i], changed)
+                self.assertEqual(diag["move_vis_already_dirty"][i] + diag["move_vis_sprite_lookups"][i], changed)
+                self.assertLessEqual(diag["move_vis_invalidations"][i], diag["move_vis_sprite_lookups"][i])
+                self.assertLessEqual(diag["move_isolated_sync_enqueues"][i],
+                                     diag["move_isolated_sync_requests"][i])
+                self.assertLessEqual(diag["move_isolated_sync_enqueues"][i],
+                                     payload["counters"]["queued_sync_count"][i])
+                if diag["move_parallel_batches"][i] == 0:
+                    self.assertEqual(diag["move_parallel_ns"][i], 0)
+                    self.assertEqual(diag["move_publish_ns"][i], 0)
+                if diag["move_serial_batches"][i] == 0:
+                    self.assertEqual(diag["move_serial_ns"][i], 0)
+            if not render:
+                self.assertEqual(sum(diag["move_vis_sprite_lookups"]), 0)
+                self.assertEqual(sum(diag["move_vis_invalidations"]), 0)
+            shared_diag_keys = [
+                name for name in GRID_DIAG_COUNTS
+                if name not in {"move_vis_already_dirty", "move_vis_sprite_lookups", "move_vis_invalidations"}
+            ]
+            diag_counts = [[diag[name][i] for name in shared_diag_keys] for i in range(self.steps)]
         counters = payload["counters"]
         return ([[counters[name][i] for name in COUNTERS if name != "object_count"]
                  for i in range(self.steps)], diag_counts)

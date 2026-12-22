@@ -52,6 +52,22 @@ void GameManager::synchronizeSubtree(GameObject* object) {
     }
 }
 
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+GameManager::SpriteVisibilityResult GameManager::invalidateSpriteVisibilityTracked(
+    const GameObject& object) noexcept {
+    if (window->isSpriteVisibilityDirty()) {
+        return SpriteVisibilityResult::AlreadyDirty;
+    }
+
+    const auto* sprite = object.getComponent<Sprite>();
+    if (sprite && sprite->getIsRegisteredInWindow()) {
+        window->invalidateSpriteVisibility();
+        return SpriteVisibilityResult::Invalidated;
+    }
+    return SpriteVisibilityResult::NoSprite;
+}
+#endif
+
 void GameManager::invalidateSpriteVisibility(const GameObject& object) noexcept {
     if (window->isSpriteVisibilityDirty()) {
         return;

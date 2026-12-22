@@ -44,9 +44,10 @@ constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "narrow_phase_pass_count"};
 #if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNames = {
-    "move_ns",          "move_publish_ns", "prepare_ns",      "publish_ns",   "structure_ns",
-    "cells_ns",         "reduce_ns",       "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
-    "reclaim_ns",       "pair_queue_ns",   "sleep_ns"};
+    "move_ns",          "move_parallel_ns", "move_publish_ns", "move_serial_ns",
+    "prepare_ns",       "publish_ns",       "structure_ns",    "cells_ns",
+    "reduce_ns",        "reduce_gather_ns", "reduce_sort_ns",  "reduce_apply_ns",
+    "reclaim_ns",       "pair_queue_ns",    "sleep_ns"};
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCountNames = {
     "fat_bound_replacements",
     "additions",
@@ -89,7 +90,21 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCount
     "candidate_pairs_witness_changed",
     "delta_origin_small",
     "delta_origin_dense",
-    "delta_origin_promotion"};
+    "delta_origin_promotion",
+    "move_bodies_visited",
+    "move_bodies_unchanged",
+    "move_isolated_roots",
+    "move_fallback_bodies",
+    "move_translation_only",
+    "move_rotation_only",
+    "move_both_trans_rot",
+    "move_parallel_batches",
+    "move_serial_batches",
+    "move_isolated_sync_requests",
+    "move_isolated_sync_enqueues",
+    "move_vis_already_dirty",
+    "move_vis_sprite_lookups",
+    "move_vis_invalidations"};
 #endif
 
 template <typename T>

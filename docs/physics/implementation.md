@@ -144,4 +144,4 @@ Select one only after reviewing the earlier results. Each is a separate experime
 | P8 | Measure the actual first batch, chosen width and occupancy in Swarm Relay. If warranted, trial one explicit pre-registration width hint or a bulk construction boundary. | Preserve idle query semantics, scene loading and world reset. Compare the same arena and motion. Avoid dynamic resizing in this trial. |
 | P9 | Optional gameplay study. Compare one Swarm Relay steering loop with a Flecs query over movable records. Keep oneTBB physics and the same input, recycling, output and sync boundary. | Include handoff cost and assess how much registration code disappears. Document hierarchy, template, reference and editor migration costs before recommending a dependency. |
 
-For P6–P9, write a focused design for the selected experiment before broad production changes. The roadmap does not authorize an engine rewrite or a new dependency on its own.
+For P6–P9, write a focused design for the selected experiment before broad production changes.

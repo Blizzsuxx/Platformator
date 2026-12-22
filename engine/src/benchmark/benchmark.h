@@ -45,7 +45,9 @@ constexpr size_t BENCHMARK_COUNTER_COUNT = static_cast<size_t>(BenchmarkCounterI
 #if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 enum class BenchmarkGridDiagTimeId : uint8_t {
     MoveNs,
+    MoveParallelNs,
     MovePublishNs,
+    MoveSerialNs,
     PrepareNs,
     PublishNs,
     StructureNs,
@@ -102,6 +104,22 @@ enum class BenchmarkGridDiagCountId : uint8_t {
     DeltaOriginSmall,
     DeltaOriginDense,
     DeltaOriginPromotion,
+    MoveBodiesVisited,
+    MoveBodiesUnchanged,
+    MoveIsolatedRoots,
+    MoveFallbackBodies,
+    MoveTranslationOnly,
+    MoveRotationOnly,
+    MoveBothTransRot,
+    MoveParallelBatches,
+    MoveSerialBatches,
+    // Isolated root-leaf movement publication only; whole-step queued_sync_count also includes
+    // fallback paths (e.g., parented rotation) and external sync requests.
+    MoveIsolatedSyncRequests,
+    MoveIsolatedSyncEnqueues,
+    MoveVisAlreadyDirty,
+    MoveVisSpriteLookups,
+    MoveVisInvalidations,
     COUNT
 };
 constexpr size_t BENCHMARK_GRID_DIAG_TIME_COUNT = static_cast<size_t>(BenchmarkGridDiagTimeId::COUNT);

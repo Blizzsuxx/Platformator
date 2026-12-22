@@ -95,26 +95,85 @@ PhysicsManager::MovementResult PhysicsManager::prepareBodyMovement(Rigidbody* bo
     return result;
 }
 
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+void PhysicsManager::recordMoveKind(uint8_t flags, MoveDiagCounts& diag) noexcept {
+    const bool translated = (flags & MOVED_TRANSLATED) != 0;
+    const bool rotated = (flags & MOVED_ROTATED) != 0;
+    if (translated && rotated) {
+        ++diag.bothTransRot;
+    } else if (translated) {
+        ++diag.translationOnly;
+    } else if (rotated) {
+        ++diag.rotationOnly;
+    }
+}
+
+void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
+                                                    MoveDiagCounts& diag) {
+    ++diag.isolatedRoots;
+    if (translated) {
+        PLATFORMATOR_WORK_ADD(transformVisits, 1);
+    }
+    if (colliderToSync != nullptr) {
+        PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+        ++diag.isolatedSyncRequests;
+        if (grid.queueSyncCollider(colliderToSync)) {
+            ++diag.isolatedSyncEnqueues;
+        }
+    }
+}
+
+void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movement,
+                                         GameManager& manager, MoveDiagCounts& diag) {
+#else
+void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync) {
+    if (translated) {
+        PLATFORMATOR_WORK_ADD(transformVisits, 1);
+    }
+    if (colliderToSync != nullptr) {
+        PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+        grid.queueSyncCollider(colliderToSync);
+    }
+}
+
 void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movement,
                                          GameManager& manager) {
+#endif
     const auto [flags, colliderToSync] = movement;
     if (flags == 0) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        ++diag.unchanged;
+#endif
         return;
     }
     GameObject* object = body->getGameObject();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    const auto visResult = manager.invalidateSpriteVisibilityTracked(*object);
+    if (visResult == GameManager::SpriteVisibilityResult::AlreadyDirty) {
+        ++diag.visAlreadyDirty;
+    } else {
+        ++diag.visSpriteLookups;
+        if (visResult == GameManager::SpriteVisibilityResult::Invalidated) {
+            ++diag.visInvalidations;
+        }
+    }
+    recordMoveKind(flags, diag);
+#else
     manager.invalidateSpriteVisibility(*object);
+#endif
     const bool translated = (flags & MOVED_TRANSLATED) != 0;
     const bool rotated = (flags & MOVED_ROTATED) != 0;
     if ((flags & MOVED_FAST_ROOT_LEAF) != 0) {
-        if (translated) {
-            PLATFORMATOR_WORK_ADD(transformVisits, 1);
-        }
-        if (colliderToSync != nullptr) {
-            PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
-            grid.queueSyncCollider(colliderToSync);
-        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        publishIsolatedRootSideEffects(translated, colliderToSync, diag);
+#else
+        publishIsolatedRootSideEffects(translated, colliderToSync);
+#endif
         return;
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    ++diag.fallbackBodies;
+#endif
     if (translated) {
         object->markWorldPositionDirty();
         manager.queueTransform(object);
@@ -131,17 +190,49 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     }
 
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    MoveDiagCounts diag;
+    const auto flushDiag = [&](bool parallelBatch) {
+        PLATFORMATOR_GRID_DIAG_ADD(MoveBodiesVisited, totalMoving);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveBodiesUnchanged, diag.unchanged);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveIsolatedRoots, diag.isolatedRoots);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveFallbackBodies, diag.fallbackBodies);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveTranslationOnly, diag.translationOnly);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveRotationOnly, diag.rotationOnly);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveBothTransRot, diag.bothTransRot);
+        if (parallelBatch) {
+            PLATFORMATOR_GRID_DIAG_ADD(MoveParallelBatches, 1);
+        } else {
+            PLATFORMATOR_GRID_DIAG_ADD(MoveSerialBatches, 1);
+        }
+        PLATFORMATOR_GRID_DIAG_ADD(MoveIsolatedSyncRequests, diag.isolatedSyncRequests);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveIsolatedSyncEnqueues, diag.isolatedSyncEnqueues);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveVisAlreadyDirty, diag.visAlreadyDirty);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveVisSpriteLookups, diag.visSpriteLookups);
+        PLATFORMATOR_GRID_DIAG_ADD(MoveVisInvalidations, diag.visInvalidations);
+    };
+#endif
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
-        const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
-            publishBodyMovement(body, prepareBodyMovement(body, changes), manager);
-        };
-        for (auto* body : awakeDynamicBodies) {
-            commitMovement(body, integrateDynamicBody(body, timeDelta));
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(MoveSerialNs);
+            const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                publishBodyMovement(body, prepareBodyMovement(body, changes), manager, diag);
+#else
+                publishBodyMovement(body, prepareBodyMovement(body, changes), manager);
+#endif
+            };
+            for (auto* body : awakeDynamicBodies) {
+                commitMovement(body, integrateDynamicBody(body, timeDelta));
+            }
+            for (auto* body : movingKinematicBodies) {
+                commitMovement(body, body->integrateLocal(timeDelta));
+            }
         }
-        for (auto* body : movingKinematicBodies) {
-            commitMovement(body, body->integrateLocal(timeDelta));
-        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        flushDiag(false);
+#endif
         return;
     }
 
@@ -150,30 +241,61 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     moveScratch.bodyChanges.resize(totalMoving);
     moveScratch.fastColliders.resize(totalMoving);
     const size_t awakeCount = awakeDynamicBodies.size();
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
-        for (size_t i = range.begin(); i != range.end(); ++i) {
-            const bool isDynamic = i < awakeCount;
-            auto* body = isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-            const auto changes =
-                isDynamic ? integrateDynamicBody(body, timeDelta) : body->integrateLocal(timeDelta);
-            const auto movement = prepareBodyMovement(body, changes);
-            moveScratch.bodyChanges[i] = movement.changes;
-            moveScratch.fastColliders[i] = movement.colliderToSync;
-        }
-    });
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
+            for (size_t i = range.begin(); i != range.end(); ++i) {
+                const bool isDynamic = i < awakeCount;
+                auto* body =
+                    isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+                const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
+                                               : body->integrateLocal(timeDelta);
+                const auto movement = prepareBodyMovement(body, changes);
+                moveScratch.bodyChanges[i] = movement.changes;
+                moveScratch.fastColliders[i] = movement.colliderToSync;
+            }
+        });
+    }
 
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
+        // SpriteRenderer::nextPass only leaves Scan inside render(), never during publication.
+        // Once dirty, visibility stays dirty for the remainder of this loop.
+        bool visDirty = manager.isSpriteVisibilityDirty();
         for (size_t i = 0; i < totalMoving; ++i) {
-            if (moveScratch.bodyChanges[i] == 0) {
+            const uint8_t flags = moveScratch.bodyChanges[i];
+            if (flags == 0) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                ++diag.unchanged;
+#endif
+                continue;
+            }
+            if (visDirty && (flags & MOVED_FAST_ROOT_LEAF) != 0) {
+                const bool translated = (flags & MOVED_TRANSLATED) != 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                ++diag.visAlreadyDirty;
+                recordMoveKind(flags, diag);
+                publishIsolatedRootSideEffects(translated, moveScratch.fastColliders[i], diag);
+#else
+                publishIsolatedRootSideEffects(translated, moveScratch.fastColliders[i]);
+#endif
                 continue;
             }
             auto* body =
                 i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-            publishBodyMovement(body, {moveScratch.bodyChanges[i], moveScratch.fastColliders[i]},
-                                manager);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            publishBodyMovement(body, {flags, moveScratch.fastColliders[i]}, manager, diag);
+#else
+            publishBodyMovement(body, {flags, moveScratch.fastColliders[i]}, manager);
+#endif
+            if (!visDirty) {
+                visDirty = manager.isSpriteVisibilityDirty();
+            }
         }
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    flushDiag(true);
+#endif
 }
 
 // ============================================================================

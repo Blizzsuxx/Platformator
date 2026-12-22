@@ -110,7 +110,11 @@ class Grid {
     }
 
    private:
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    bool queueSyncCollider(Collider* collider);
+#else
     void queueSyncCollider(Collider* collider);
+#endif
     void queueRemoveCollider(Collider* collider);
     void queueAddCollider(Collider* collider);
 

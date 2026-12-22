@@ -959,8 +959,18 @@ void Grid::queueRemoveCollider(Collider* collider) {
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
 }
 
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+bool Grid::queueSyncCollider(Collider* collider) {
+    if (colliderChanges.enqueue(collider)) {
+        PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, 1);
+        return true;
+    }
+    return false;
+}
+#else
 void Grid::queueSyncCollider(Collider* collider) {
     if (colliderChanges.enqueue(collider)) {
         PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, 1);
     }
 }
+#endif

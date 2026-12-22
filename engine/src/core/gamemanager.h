@@ -241,7 +241,14 @@ class GameManager {
     static bool hasDirtyAncestor(GameObject* object, uint64_t cleanStamp) noexcept;
     void synchronizeSubtree(GameObject* object);
     void synchronizeNode(GameObject* node);
+    bool isSpriteVisibilityDirty() const noexcept {
+        return window->isSpriteVisibilityDirty();
+    }
     void invalidateSpriteVisibility(const GameObject& object) noexcept;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    enum class SpriteVisibilityResult : uint8_t { AlreadyDirty, NoSprite, Invalidated };
+    SpriteVisibilityResult invalidateSpriteVisibilityTracked(const GameObject& object) noexcept;
+#endif
 
     // Simulation step & script dispatch
     static void assertValidTimeDelta(double timeDelta);

@@ -1,10 +1,14 @@
+#include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/task_arena.h>
 #include <platformator/boxcollider.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
+#include <platformator/sprite.h>
 
 #include <iostream>
 
 #include "benchmark/benchmark.h"
+#include "core/constants.h"
 #include "test_support.h"
 
 using namespace test_support;
@@ -181,9 +185,11 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 #else
-    const std::array<const char*, 55> expectedKeys = {
+    const std::array<const char*, 71> expectedKeys = {
         "move_ns",
+        "move_parallel_ns",
         "move_publish_ns",
+        "move_serial_ns",
         "prepare_ns",
         "publish_ns",
         "structure_ns",
@@ -236,7 +242,21 @@ void gridDiagnosticsContract() {
         "candidate_pairs_witness_changed",
         "delta_origin_small",
         "delta_origin_dense",
-        "delta_origin_promotion"};
+        "delta_origin_promotion",
+        "move_bodies_visited",
+        "move_bodies_unchanged",
+        "move_isolated_roots",
+        "move_fallback_bodies",
+        "move_translation_only",
+        "move_rotation_only",
+        "move_both_trans_rot",
+        "move_parallel_batches",
+        "move_serial_batches",
+        "move_isolated_sync_requests",
+        "move_isolated_sync_enqueues",
+        "move_vis_already_dirty",
+        "move_vis_sprite_lookups",
+        "move_vis_invalidations"};
     const auto checkJsonShape = [&](const nlohmann::json& runJson, size_t expectedLen) {
         require(runJson.contains("grid_diagnostics"),
                 "grid_diagnostics must be present when phase timings are enabled");
@@ -287,11 +307,36 @@ void gridDiagnosticsContract() {
                             g("delta_origin_promotion") ==
                         g("delta_raw_total"),
                     "Delta origin totals must equal total raw deltas");
-            require(g("move_publish_ns") <= g("move_ns"),
-                    "move_publish_ns must be a subset of move_ns");
+            require(g("move_parallel_ns") + g("move_publish_ns") + g("move_serial_ns") <=
+                        g("move_ns"),
+                    "Nested move timings must fit within move_ns");
             require(g("reduce_gather_ns") + g("reduce_sort_ns") + g("reduce_apply_ns") <=
                         g("reduce_ns"),
                     "Nested reduce timings must fit within reduce_ns");
+            const uint64_t changed = g("move_isolated_roots") + g("move_fallback_bodies");
+            require(g("move_bodies_unchanged") + changed == g("move_bodies_visited"),
+                    "Movement path categories must sum to visited bodies");
+            require(g("move_translation_only") + g("move_rotation_only") +
+                            g("move_both_trans_rot") ==
+                        changed,
+                    "Movement motion kinds must sum to changed bodies");
+            require(g("move_vis_already_dirty") + g("move_vis_sprite_lookups") == changed,
+                    "Visibility outcomes must sum to changed bodies");
+            require(g("move_vis_invalidations") <= g("move_vis_sprite_lookups"),
+                    "Visibility invalidations cannot exceed sprite lookups");
+            require(g("move_isolated_sync_enqueues") <= g("move_isolated_sync_requests"),
+                    "Isolated sync enqueues cannot exceed isolated sync requests");
+            require(g("move_isolated_sync_enqueues") <=
+                        runJson.at("counters").at("queued_sync_count")[i].get<uint64_t>(),
+                    "Isolated sync enqueues cannot exceed whole-step queued_sync_count");
+            if (g("move_parallel_batches") == 0) {
+                require(g("move_parallel_ns") == 0 && g("move_publish_ns") == 0,
+                        "Serial/empty move path must have zero parallel/publish times");
+            }
+            if (g("move_serial_batches") == 0) {
+                require(g("move_serial_ns") == 0,
+                        "Parallel/empty move path must have zero serial time");
+            }
         }
     };
 
@@ -417,6 +462,568 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 
+    // P4a movement diagnostics: serial mixed categories, rendered sprite invalidation, and
+    // parallel vs 1-worker fallback paths.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        recorder.configure(1, {{"scenario", "move-diag-serial-categories"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 0},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        auto makeBody = [&](float x, float y, float vx, float av, bool withCollider) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, y})
+                            ->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+            obj->getComponent<Rigidbody>()->setVelocity({vx, 0.f})->setAngularVelocity(av);
+            if (withCollider) {
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+            }
+            return obj;
+        };
+        makeBody(0.f, 0.f, 0.f, 0.f, true);       // unchanged
+        makeBody(50.f, 0.f, 120.f, 0.f, true);    // isolated translation-only + collider
+        makeBody(100.f, 0.f, 0.f, 1.f, true);     // isolated rotation-only + collider
+        makeBody(150.f, 0.f, 120.f, 1.f, true);   // isolated both + collider
+        makeBody(200.f, 0.f, 120.f, 0.f, false);  // isolated translation-only, collider-free
+        auto* parent = runtime.createGameObject()->setPosition({300.f, 0.f});
+        auto* child = makeBody(300.f, 0.f, 120.f, 0.f, true);  // parented fallback
+        parent->addChild(child);
+        measureStep(runtime);
+        const auto& sample = recorder.gridDiagnosticSamples().back();
+        const auto g = [&](BenchmarkGridDiagCountId id) {
+            return sample.counts[static_cast<size_t>(id)];
+        };
+        require(g(BenchmarkGridDiagCountId::MoveSerialBatches) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveParallelBatches) == 0 &&
+                    sample.durationsNs[static_cast<size_t>(
+                        BenchmarkGridDiagTimeId::MoveParallelNs)] == 0 &&
+                    sample.durationsNs[static_cast<size_t>(
+                        BenchmarkGridDiagTimeId::MovePublishNs)] == 0 &&
+                    g(BenchmarkGridDiagCountId::MoveBodiesVisited) == 6 &&
+                    g(BenchmarkGridDiagCountId::MoveBodiesUnchanged) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedRoots) == 4 &&
+                    g(BenchmarkGridDiagCountId::MoveFallbackBodies) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveTranslationOnly) == 3 &&
+                    g(BenchmarkGridDiagCountId::MoveRotationOnly) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveBothTransRot) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests) == 3 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == 3 &&
+                    g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == 5 &&
+                    g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == 0 &&
+                    g(BenchmarkGridDiagCountId::MoveVisInvalidations) == 0,
+                "Unexpected P4a serial mixed-category movement counts: visited=" +
+                    std::to_string(g(BenchmarkGridDiagCountId::MoveBodiesVisited)) +
+                    " unchanged=" +
+                    std::to_string(g(BenchmarkGridDiagCountId::MoveBodiesUnchanged)) +
+                    " iso=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedRoots)) +
+                    " fb=" + std::to_string(g(BenchmarkGridDiagCountId::MoveFallbackBodies)) +
+                    " tOnly=" + std::to_string(g(BenchmarkGridDiagCountId::MoveTranslationOnly)) +
+                    " rOnly=" + std::to_string(g(BenchmarkGridDiagCountId::MoveRotationOnly)) +
+                    " both=" + std::to_string(g(BenchmarkGridDiagCountId::MoveBothTransRot)) +
+                    " req=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests)) +
+                    " enq=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues)) +
+                    " dirty=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty)) +
+                    " look=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisSpriteLookups)) +
+                    " inv=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisInvalidations)));
+    }
+
+    // Parented rotating box: fallback path schedules collider sync via whole-step
+    // queued_sync_count without incrementing isolated-root sync counters.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* parent = runtime.createGameObject()->setPosition({100.f, 0.f});
+        auto* child = runtime.createGameObject()
+                          ->setPosition({100.f, 0.f})
+                          ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+                          ->addComponent<BoxCollider>(10.f, 10.f);
+        parent->addChild(child);
+        child->getComponent<Rigidbody>()->setAngularVelocity(1.f);
+        // Settle setup transform/collider synchronization before measuring one step.
+        measureStep(runtime);
+        recorder.configure(1, {{"scenario", "move-diag-parented-rotation"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        measureStep(runtime);
+        const auto& c = recorder.gridDiagnosticSamples().back().counts;
+        const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+        const int64_t queuedSync =
+            recorder.samples().back().counters[static_cast<size_t>(BenchmarkCounterId::QueuedSyncCount)];
+        require(g(BenchmarkGridDiagCountId::MoveFallbackBodies) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedRoots) == 0 &&
+                    g(BenchmarkGridDiagCountId::MoveRotationOnly) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests) == 0 &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == 0 &&
+                    queuedSync == 1,
+                "Parented rotation must record fallback sync in queued_sync_count only: fb=" +
+                    std::to_string(g(BenchmarkGridDiagCountId::MoveFallbackBodies)) +
+                    " rot=" + std::to_string(g(BenchmarkGridDiagCountId::MoveRotationOnly)) +
+                    " isoReq=" +
+                    std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests)) +
+                    " isoEnq=" +
+                    std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues)) +
+                    " queuedSync=" + std::to_string(queuedSync));
+    }
+
+    {
+        platformator::Runtime runtime;
+        runtime.createMainCameraIfNoMainCameraExists();
+        for (int i = 0; i < 2; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({float(i) * 50.f, 0.f})
+                            ->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+            obj->getComponent<Rigidbody>()->setVelocity({120.f, 0.f});
+            obj->addComponent<Sprite>("assets/textures/black_square.png", 8.f, 8.f);
+        }
+        // Clear initial spawn visibility dirtiness via one unmeasured render frame.
+        require(runtime.simulateAndRenderFrame(dt), "Warmup render frame failed");
+        recorder.configure(1, {{"scenario", "move-diag-sprite-vis"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", true}});
+        require(runtime.simulateAndRenderFrame(dt), "Measured render frame failed");
+        const auto& c = recorder.gridDiagnosticSamples().back().counts;
+        const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+        require(g(BenchmarkGridDiagCountId::MoveBodiesVisited) == 2 &&
+                    g(BenchmarkGridDiagCountId::MoveVisInvalidations) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == 1 &&
+                    g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == 1,
+                "First moved sprite must invalidate visibility and second must see already-dirty: "
+                "visited=" + std::to_string(g(BenchmarkGridDiagCountId::MoveBodiesVisited)) +
+                    " dirty=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty)) +
+                    " look=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisSpriteLookups)) +
+                    " inv=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisInvalidations)));
+    }
+
+    const size_t thresholdBodies = BODY_INTEGRATION_PARALLEL_THRESHOLD + 44;
+    for (size_t workers : {size_t(1), size_t(6)}) {
+        if (workers == 6 && tbb::this_task_arena::max_concurrency() < 6) {
+            continue;
+        }
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        recorder.configure(1, {{"scenario", "move-diag-threshold"},
+                               {"workers", workers},
+                               {"dt", dt},
+                               {"warmup_steps", 0},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        for (size_t i = 0; i < thresholdBodies; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({float(i) * 40.f, 0.f})
+                            ->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+            obj->getComponent<Rigidbody>()->setVelocity({120.f, 0.f});
+            obj->addComponent<BoxCollider>(10.f, 10.f);
+        }
+        measureStep(runtime);
+        const auto& sample = recorder.gridDiagnosticSamples().back();
+        const auto g = [&](BenchmarkGridDiagCountId id) {
+            return sample.counts[static_cast<size_t>(id)];
+        };
+        const bool expectParallel = workers > 1;
+        require(g(BenchmarkGridDiagCountId::MoveParallelBatches) == uint64_t(expectParallel) &&
+                    g(BenchmarkGridDiagCountId::MoveSerialBatches) == uint64_t(!expectParallel) &&
+                    g(BenchmarkGridDiagCountId::MoveBodiesVisited) == thresholdBodies &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedRoots) == thresholdBodies &&
+                    g(BenchmarkGridDiagCountId::MoveTranslationOnly) == thresholdBodies &&
+                    g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == thresholdBodies &&
+                    (expectParallel
+                         ? sample.durationsNs[static_cast<size_t>(
+                               BenchmarkGridDiagTimeId::MoveSerialNs)] == 0
+                         : (sample.durationsNs[static_cast<size_t>(
+                                BenchmarkGridDiagTimeId::MoveParallelNs)] == 0 &&
+                            sample.durationsNs[static_cast<size_t>(
+                                BenchmarkGridDiagTimeId::MovePublishNs)] == 0)),
+                "Unexpected P4a parallel/serial dispatch counts");
+    }
+
+    // P4a-1: Verify already-dirty isolated fast path, clean-cache sprite lookups,
+    // zero-sprite clean scans, fallback invalidation refresh, and mixed motion kinds
+    // on both serial (1 worker) and parallel (6 workers) batches.
+    for (size_t workers : {size_t(1), size_t(6)}) {
+        if (workers == 6 && tbb::this_task_arena::max_concurrency() < 6) {
+            continue;
+        }
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        const bool expectParallel = workers > 1;
+        constexpr size_t dynamicCount = 260;
+        constexpr size_t kinematicCount = 40;
+        constexpr size_t bodyCount = dynamicCount + kinematicCount;
+        static_assert(bodyCount > BODY_INTEGRATION_PARALLEL_THRESHOLD,
+                      "P4a-1 movement fixture must exceed parallel integration threshold");
+
+        // Case A: Initially clean visibility with non-sprite movers before first
+        // registered sprite, followed by many isolated movers, plus fallback & kinematic.
+        {
+            platformator::Runtime runtime;
+            runtime.createMainCameraIfNoMainCameraExists();
+            std::vector<Rigidbody*> dynBodies;
+            std::vector<Rigidbody*> kinBodies;
+            dynBodies.reserve(dynamicCount);
+            kinBodies.reserve(kinematicCount);
+            std::vector<GameObject*> staticAnchors;
+
+            // Indices 0..15: isolated dynamic movers WITHOUT sprite.
+            // 0..7 trans+col, 8..9 trans no-col, 10..11 rot+col, 12..13 both+col, 14..15 unchanged.
+            for (size_t i = 0; i < 16; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                if (i != 8 && i != 9) {
+                    obj->addComponent<BoxCollider>(10.f, 10.f);
+                }
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Index 16: first moving registered Sprite (isolated, trans+col).
+            {
+                auto* obj = runtime.createGameObject()->setPosition({16.f * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                obj->addComponent<Sprite>("assets/textures/black_square.png", 8.f, 8.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Indices 17..255: isolated dynamic movers (mix of collider-free, rot, both, unchanged).
+            for (size_t i = 17; i < 256; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                if (i % 10 != 0) {
+                    obj->addComponent<BoxCollider>(10.f, 10.f);
+                }
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Index 256: fallback (parented) dynamic body, trans+col.
+            {
+                auto* anchor = runtime.createGameObject()->setPosition({256.f * 40.f, 100.f});
+                staticAnchors.push_back(anchor);
+                auto* obj = runtime.createGameObject()->setPosition({256.f * 40.f, 100.f});
+                anchor->addChild(obj);
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Index 257: fallback (has child) dynamic body, rot-only+col.
+            {
+                auto* obj = runtime.createGameObject()->setPosition({257.f * 40.f, 100.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                auto* child = runtime.createGameObject()->setPosition({5.f, 0.f});
+                obj->addChild(child);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Indices 258..259: isolated unchanged dynamic bodies.
+            for (size_t i = 258; i < 260; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            // Kinematic bodies (40 total): 0..29 trans+col, 30..34 rot-only no-col, 35..39 trans no-col.
+            for (size_t i = 0; i < 40; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 200.f});
+                if (i < 30) {
+                    obj->addComponent<BoxCollider>(10.f, 10.f);
+                }
+                kinBodies.push_back(obj->addComponent<Rigidbody>(BodyType::KINEMATIC, false)
+                                        ->getComponent<Rigidbody>());
+            }
+            (void)staticAnchors;
+
+            // Two zero-velocity render frames leave visibility clean (nextPass == Reuse).
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case A warmup 1 failed");
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case A warmup 2 failed");
+
+            uint64_t expectedUnchanged = 0;
+            uint64_t expectedIsolated = 0;
+            uint64_t expectedFallback = 0;
+            uint64_t expectedTransOnly = 0;
+            uint64_t expectedRotOnly = 0;
+            uint64_t expectedBoth = 0;
+            uint64_t expectedIsoSync = 0;
+
+            for (size_t i = 0; i < 16; ++i) {
+                if (i < 8) {
+                    dynBodies[i]->setVelocity({120.f, 0.f});
+                    ++expectedIsolated;
+                    ++expectedTransOnly;
+                    ++expectedIsoSync;
+                } else if (i < 10) {
+                    dynBodies[i]->setVelocity({120.f, 0.f});
+                    ++expectedIsolated;
+                    ++expectedTransOnly;
+                } else if (i < 12) {
+                    dynBodies[i]->setAngularVelocity(2.0f);
+                    ++expectedIsolated;
+                    ++expectedRotOnly;
+                    ++expectedIsoSync;
+                } else if (i < 14) {
+                    dynBodies[i]->setVelocity({120.f, 0.f});
+                    dynBodies[i]->setAngularVelocity(2.0f);
+                    ++expectedIsolated;
+                    ++expectedBoth;
+                    ++expectedIsoSync;
+                } else {
+                    ++expectedUnchanged;
+                }
+            }
+            // Index 16: registered sprite (isolated, trans+col)
+            dynBodies[16]->setVelocity({120.f, 0.f});
+            ++expectedIsolated;
+            ++expectedTransOnly;
+            ++expectedIsoSync;
+            // Indices 17..255
+            for (size_t i = 17; i < 256; ++i) {
+                const bool hasCol = (i % 10 != 0);
+                if (i % 17 == 0) {
+                    ++expectedUnchanged;
+                } else if (i % 7 == 0) {
+                    dynBodies[i]->setAngularVelocity(1.5f);
+                    ++expectedIsolated;
+                    ++expectedRotOnly;
+                    if (hasCol) {
+                        ++expectedIsoSync;
+                    }
+                } else if (i % 11 == 0) {
+                    dynBodies[i]->setVelocity({90.f, 0.f});
+                    dynBodies[i]->setAngularVelocity(-1.5f);
+                    ++expectedIsolated;
+                    ++expectedBoth;
+                    if (hasCol) {
+                        ++expectedIsoSync;
+                    }
+                } else {
+                    dynBodies[i]->setVelocity({90.f, 0.f});
+                    ++expectedIsolated;
+                    ++expectedTransOnly;
+                    if (hasCol) {
+                        ++expectedIsoSync;
+                    }
+                }
+            }
+            // 256: fallback trans+col
+            dynBodies[256]->setVelocity({120.f, 0.f});
+            ++expectedFallback;
+            ++expectedTransOnly;
+            // 257: fallback rot-only+col
+            dynBodies[257]->setAngularVelocity(2.0f);
+            ++expectedFallback;
+            ++expectedRotOnly;
+            // 258..259: unchanged
+            expectedUnchanged += 2;
+            // Kinematics (all 40 move, so all 40 enter movingKinematicBodies).
+            for (size_t i = 0; i < 40; ++i) {
+                if (i < 30) {
+                    kinBodies[i]->setVelocity({60.f, 0.f});
+                    ++expectedIsolated;
+                    ++expectedTransOnly;
+                    ++expectedIsoSync;
+                } else if (i < 35) {
+                    kinBodies[i]->setAngularVelocity(1.5f);
+                    ++expectedIsolated;
+                    ++expectedRotOnly;
+                } else {
+                    kinBodies[i]->setVelocity({60.f, 0.f});
+                    ++expectedIsolated;
+                    ++expectedTransOnly;
+                }
+            }
+
+            // 14 changed before sprite (indices 0..13) + index 16 itself = 15 lookups.
+            const uint64_t expectedLookups = 15;
+            const uint64_t expectedInvalidations = 1;
+            const uint64_t expectedAlreadyDirty =
+                (expectedIsolated + expectedFallback) - expectedLookups;
+
+            recorder.configure(1, {{"scenario", "p4a1-mixed-clean"},
+                                   {"workers", workers},
+                                   {"dt", dt},
+                                   {"warmup_steps", 2},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", true}});
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case A measured frame failed");
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+            require(g(BenchmarkGridDiagCountId::MoveParallelBatches) == uint64_t(expectParallel) &&
+                        g(BenchmarkGridDiagCountId::MoveSerialBatches) ==
+                            uint64_t(!expectParallel) &&
+                        g(BenchmarkGridDiagCountId::MoveBodiesVisited) == bodyCount &&
+                        g(BenchmarkGridDiagCountId::MoveBodiesUnchanged) == expectedUnchanged &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedRoots) == expectedIsolated &&
+                        g(BenchmarkGridDiagCountId::MoveFallbackBodies) == expectedFallback &&
+                        g(BenchmarkGridDiagCountId::MoveTranslationOnly) == expectedTransOnly &&
+                        g(BenchmarkGridDiagCountId::MoveRotationOnly) == expectedRotOnly &&
+                        g(BenchmarkGridDiagCountId::MoveBothTransRot) == expectedBoth &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests) == expectedIsoSync &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == expectedIsoSync &&
+                        g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == expectedLookups &&
+                        g(BenchmarkGridDiagCountId::MoveVisInvalidations) ==
+                            expectedInvalidations &&
+                        g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == expectedAlreadyDirty,
+                    "P4a-1 Case A mismatch (workers=" + std::to_string(workers) +
+                        "): par=" + std::to_string(g(BenchmarkGridDiagCountId::MoveParallelBatches)) +
+                        " ser=" + std::to_string(g(BenchmarkGridDiagCountId::MoveSerialBatches)) +
+                        " vis=" + std::to_string(g(BenchmarkGridDiagCountId::MoveBodiesVisited)) +
+                        "/" + std::to_string(bodyCount) +
+                        " unch=" + std::to_string(g(BenchmarkGridDiagCountId::MoveBodiesUnchanged)) +
+                        "/" + std::to_string(expectedUnchanged) +
+                        " iso=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedRoots)) +
+                        "/" + std::to_string(expectedIsolated) +
+                        " fb=" + std::to_string(g(BenchmarkGridDiagCountId::MoveFallbackBodies)) +
+                        "/" + std::to_string(expectedFallback) +
+                        " tr=" + std::to_string(g(BenchmarkGridDiagCountId::MoveTranslationOnly)) +
+                        "/" + std::to_string(expectedTransOnly) +
+                        " rot=" + std::to_string(g(BenchmarkGridDiagCountId::MoveRotationOnly)) +
+                        "/" + std::to_string(expectedRotOnly) +
+                        " both=" + std::to_string(g(BenchmarkGridDiagCountId::MoveBothTransRot)) +
+                        "/" + std::to_string(expectedBoth) +
+                        " req=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests)) +
+                        "/" + std::to_string(expectedIsoSync) +
+                        " enq=" + std::to_string(g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues)) +
+                        "/" + std::to_string(expectedIsoSync) +
+                        " lookups=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisSpriteLookups)) +
+                        "/" + std::to_string(expectedLookups) +
+                        " inv=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisInvalidations)) +
+                        " dirty=" + std::to_string(g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty)) +
+                        "/" + std::to_string(expectedAlreadyDirty));
+        }
+
+        // Case B: Initially clean visibility with ZERO moving registered sprites.
+        {
+            platformator::Runtime runtime;
+            runtime.createMainCameraIfNoMainCameraExists();
+            runtime.createGameObject()
+                ->setPosition({10.f, 10.f})
+                ->addComponent<Sprite>("assets/textures/black_square.png", 8.f, 8.f);
+            std::vector<Rigidbody*> dynBodies;
+            dynBodies.reserve(bodyCount);
+            for (size_t i = 0; i < bodyCount; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case B warmup 1 failed");
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case B warmup 2 failed");
+            for (auto* rb : dynBodies) {
+                rb->setVelocity({90.f, 0.f});
+            }
+            recorder.configure(1, {{"scenario", "p4a1-zero-sprite-clean"},
+                                   {"workers", workers},
+                                   {"dt", dt},
+                                   {"warmup_steps", 2},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", true}});
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case B measured frame failed");
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+            require(g(BenchmarkGridDiagCountId::MoveParallelBatches) == uint64_t(expectParallel) &&
+                        g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == bodyCount &&
+                        g(BenchmarkGridDiagCountId::MoveVisInvalidations) == 0 &&
+                        g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == 0 &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == bodyCount,
+                    "P4a-1 Case B zero-sprite clean mismatch");
+        }
+
+        // Case C: Fallback (parented) sprite invalidates visibility mid-loop; remaining
+        // isolated movers must transition to the already-dirty fast path.
+        {
+            platformator::Runtime runtime;
+            runtime.createMainCameraIfNoMainCameraExists();
+            std::vector<Rigidbody*> dynBodies;
+            dynBodies.reserve(bodyCount);
+            for (size_t i = 0; i < 10; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            {
+                auto* anchor = runtime.createGameObject()->setPosition({400.f, 0.f});
+                auto* obj = runtime.createGameObject()->setPosition({400.f, 100.f});
+                anchor->addChild(obj);
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                obj->addComponent<Sprite>("assets/textures/black_square.png", 8.f, 8.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            for (size_t i = 11; i < bodyCount; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                dynBodies.push_back(
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>());
+            }
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case C warmup 1 failed");
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case C warmup 2 failed");
+            for (auto* rb : dynBodies) {
+                rb->setVelocity({90.f, 0.f});
+            }
+            recorder.configure(1, {{"scenario", "p4a1-fallback-invalidation"},
+                                   {"workers", workers},
+                                   {"dt", dt},
+                                   {"warmup_steps", 2},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", true}});
+            require(runtime.simulateAndRenderFrame(dt), "P4a-1 Case C measured frame failed");
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+            require(g(BenchmarkGridDiagCountId::MoveParallelBatches) == uint64_t(expectParallel) &&
+                        g(BenchmarkGridDiagCountId::MoveFallbackBodies) == 1 &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedRoots) == bodyCount - 1 &&
+                        g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == 11 &&
+                        g(BenchmarkGridDiagCountId::MoveVisInvalidations) == 1 &&
+                        g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == bodyCount - 11 &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == bodyCount - 1,
+                    "P4a-1 Case C fallback invalidation mismatch");
+        }
+
+        // Case D: Headless already-dirty visibility across dynamic + kinematic parallel batch.
+        {
+            platformator::Runtime runtime(physicsOnly());
+            for (size_t i = 0; i < dynamicCount; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                auto* rb =
+                    obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>();
+                rb->setVelocity({120.f, 0.f});
+            }
+            for (size_t i = 0; i < kinematicCount; ++i) {
+                auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 200.f});
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+                auto* rb = obj->addComponent<Rigidbody>(BodyType::KINEMATIC, false)
+                               ->getComponent<Rigidbody>();
+                rb->setVelocity({60.f, 0.f});
+            }
+            recorder.configure(1, {{"scenario", "p4a1-already-dirty"},
+                                   {"workers", workers},
+                                   {"dt", dt},
+                                   {"warmup_steps", 0},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime);
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto g = [&](BenchmarkGridDiagCountId id) { return c[static_cast<size_t>(id)]; };
+            require(g(BenchmarkGridDiagCountId::MoveParallelBatches) == uint64_t(expectParallel) &&
+                        g(BenchmarkGridDiagCountId::MoveBodiesVisited) == bodyCount &&
+                        g(BenchmarkGridDiagCountId::MoveVisAlreadyDirty) == bodyCount &&
+                        g(BenchmarkGridDiagCountId::MoveVisSpriteLookups) == 0 &&
+                        g(BenchmarkGridDiagCountId::MoveVisInvalidations) == 0 &&
+                        g(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues) == bodyCount,
+                    "P4a-1 Case D already-dirty mismatch");
+        }
+    }
+
     // Ring wraparound must preserve chronological order for grid_diagnostics.
     {
         recorder.configure(4, {{"scenario", "grid-diag-wrap"},
@@ -432,7 +1039,9 @@ void gridDiagnosticsContract() {
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::DirtyCells, i + 10);
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::TouchedCellsOcc1To4, i + 10);
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::TouchedCellsSmall, i + 10);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::MoveParallelBatches, 1);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveNs, 1000 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveParallelNs, 500 + i);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MovePublishNs, 100 + i);
             recorder.endFrame();
         }

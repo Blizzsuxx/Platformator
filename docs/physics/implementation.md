@@ -1,19 +1,17 @@
 # Implementation handoff for Gemini Helium or Neon
 
-## First assignment
+## Current assignment
 
-Copy this prompt into a fresh implementation session.
+**P4a is next.** P3e was accepted after P3f-1 and P3f-2. P3g is deferred. Preserve the reviewed source, test, plotting and documentation changes. The public `Collider::prepareSync()` was removed during P3b.
 
-> Work in Platformator on the existing experiment branch. Read AGENTS.md, the shared rules and P0 in docs/physics/implementation.md, and the relevant sections of docs/physics/testing.md. Implement and test **P0 only**. Use the bounded diagnostic capture if its prerequisites are available. Return the review packet at the end of testing.md, including failure evidence if applicable. Leave your diff for review. Do not start an optimization, add an ECS, commit, push or change the thesis.
-
-For later sessions replace P0 with the chosen task ID and include any decision from the previous review. Read just that task, its prerequisites and the common rules. [Findings and priorities](README.md) are available for context. The implementation is still pending. The instructions below describe experiments, not a mandate to land every change.
+> Work on the existing Platformator experiment branch. Read AGENTS.md, the shared rules and P4a below, and P4a validation in docs/physics/testing.md. Implement and test movement diagnostics only. Return the review packet with one recommended experiment and leave the diff uncommitted. Stop before optimizing.
 
 ## Shared rules
 
 - Check `git status --short --branch` and `git rev-parse HEAD`. The research baseline is `a7ded760` on `branch-for-testing-new-approach`. Use the actual reviewed starting state for comparisons. Preserve other work.
 - Follow the [experimental branch guidance](../../AGENTS.md) for SDK changes and error handling. Keep serialization, editor behavior, object identities, callback order, oneTBB and physics math stable unless the selected task explicitly explores a change. Keep changes local to the task.
 - For an optimization, prepare the baseline **before editing**. Follow [testing.md](testing.md) for commands, correctness and capture limits. No performance run is needed for test-only or interface-only work. Stop after the assigned task and report.
-- P0 tells us where to investigate. P1 protects later grid behavior. P2 and P3 are independent candidates. If P2 wins, measure P3 against the reviewed baseline that includes P2. Distinguish the incremental effect from the combined effect.
+- Use P0 and P3d for attribution and P1 for correctness. Compare each new change with its reviewed predecessor. See the [roadmap](README.md#roadmap) for decisions.
 - Stop the benchmark on its first failure or budget breach, retain partial evidence and diagnose. No retries or expanded campaigns. A failed correctness check rules out a performance claim.
 
 ### Contracts to preserve
@@ -98,13 +96,47 @@ For a small cell flush, use this sequence.
 
 Use P0 data if available to compare dense allocations, promotions, touched-cell occupancy and timing. Check the full-step result with diagnostics off. The goal is lower refresh cost without a material loss in clustered scenes. If evidence is mixed, report the tradeoff. Do not automatically tune thresholds or add demotion logic.
 
+### P3d — Dense-cell diagnostics (reviewed)
+
+The [roadmap](README.md#roadmap) records the cancellation model. If the local script and saved P3d JSON are available, run `python3 -B build/p3d_witness_review.py` from the repository root. It reconstructs the original clustered workload offline. Its assertions describe the **baseline**. Use its 91,492 local witness changes per run as a prediction for P3e. The script and reports live under ignored `build/` and may be absent in a fresh checkout.
+
+### P3e — Suppress temporary endings during dense repair
+
+**Question.** Can we avoid erasing a surviving cell pair and emitting a cancelling −1/+1 while preserving every real exit? The test concerns final published geometry. It must work for any legal displacement and collider size. The performance benefit depends on how often temporary separations occur.
+
+1. **Establish the invariant first.** Trace [Grid geometry publication and cell commit](../../engine/src/physics/broadphase/grid.cpp), [dense cell flush order](../../engine/src/physics/broadphase/gridcell.cpp) and [AABB repair](../../engine/src/physics/broadphase/aabb.cpp). Confirm that removals precede retained-member repairs and additions follow them. At an eligible crossing both endpoints must remain in this cell and have valid published bounds for this commit. A deferred edit can leave a collider's live settings ahead of the grid. Check standalone AABB callers as well. Document a counterexample if the invariant fails.
+2. **Keep the decision local.** In [SegmentedIntervalList::swap](../../engine/src/physics/broadphase/segmentedintervallist.cpp), examine the end branch for opposite endpoint types on different colliders. After the slot and checkpoint updates, suppress only the repair-generated end when both final fat boxes still overlap inclusively and both directional filters allow the pair. Keep the existing begin path. The subsequent begin will find an existing pair. If the predicate or publication guarantee fails, use the existing end path. Preserve existing behavior for deferred filters. A narrow internal helper is fine.
+3. **Keep actual exits unconditional.** Explicit removal also calls `AABB::axisOverlapEnd`. Never apply this shortcut there. Departure from a cell, retirement and filter rebuilds must remove witnesses even when geometry overlaps. Keep promotion, small cells, endpoint ordering, chunk checkpoints, worker-local sinks, global sorting and cross-cell reduction unchanged. Avoid new storage, speed thresholds and padding changes.
+4. **Verify the mechanism.** Force dense storage. Move two overlapping boxes together far enough that the first repaired interval misses the other's old interval while their final bounds overlap. Observe raw deltas before global reduction in a focused test or diagnostic. A surviving candidate alone would also pass before the change. Check exact per-cell pair membership, witness counts, identity and callback counts through the batch.
+5. **Exercise the boundaries.** Cover both repair orders and directions, X, Y, diagonal motion, unequal sizes, large displacements, touching endpoints, real separation and entry, mixed repair/removal, chunk boundaries, and departure from just one shared cell. Include deferred filter disable, enable and cancellation, motion during pending edits and promotion. Reuse existing fixtures for already covered cases. Run the P1 oracle with one and six workers where available.
+6. **Decide on evidence.** Follow [P3e validation](testing.md#p3e-validation). Any behavioral difference blocks acceptance. Report lower raw work separately from measured speed. A reproducible cluster gain with stable lanes justifies a P3f check. If adding the predicate costs as much as it saves, report the tradeoff and stop. If no safe local predicate exists, report the smallest failing case before changing strategies.
+
+### P3f — Check sensitivity to size and speed (completed)
+
+P3f-1 used a longer paired lane control. P3f-2 added [mixed clusters](../../engine/src/benchmark/broadphaseworkload.h) with opposing row directions, mixed diameters and staggered refreshes. The [reviewed results](README.md#why-keep-p3e) support retaining the repair change. Keep the original four scenarios available for historical comparisons.
+
+### P3g — Optional deferred pair reconciliation
+
+Revisit this if repair-time suppression is unsafe or significant same-cell churn remains. A cell worker could collect canonical pairs affected by endpoint crossings, deduplicate them, then compare previous pair membership with final eligible overlap once per affected pair after the batch. Emit only actual changes to the existing worker-local sink. Preserve structural exits, deferred filters, survivor identity and cross-cell reduction. Summing raw X and Y crossings cannot establish two-axis overlap. Compare the cost of temporary storage, key insertion and the extra pass against the reviewed approach. Consolidating already-emitted deltas alone still pays for the cell's temporary hash erases and insertions.
+
+## P4a — Locate movement and publication costs
+
+**Decision.** Determine how much movement time is spent in the parallel batch and the following serial loop, and which side effects the serial loop actually performs. Select one next experiment. Leave movement, queueing, component storage and rendering behavior unchanged.
+
+1. Trace [commitMovedBodies](../../engine/src/physics/physicsmanager.cpp) through integration, `prepareBodyMovement` and `publishBodyMovement`. Trace [sprite visibility invalidation](../../engine/src/core/gamemanagermutations.cpp), [collider queue insertion](../../engine/src/physics/broadphase/grid.cpp) and [indexedAdd](../../engine/src/core/membership.h). Identify worker-owned writes, main-thread side effects, the immediate/deferred queue boundary and publication order. Distinguish the fused serial path from the parallel path. Check the cost of benchmark-only counter calls when interpreting timings.
+2. Extend the existing optional `grid_diagnostics` under both P0 compile guards. Keep `move_ns` inclusive and `move_publish_ns` scoped to the post-join loop. Add calling-thread wall time around the existing `parallel_for` including its wait, and around the interleaved serial path. Compute the unassigned remainder offline. Preserve the existing loop order, scheduler, math, thresholds, scratch layout and timer-off output. Avoid per-body clocks, worker writes to the recorder and summing worker durations.
+3. Count bodies visited, unchanged bodies, changed isolated roots and changed fallback bodies. For changed bodies, distinguish translation only, rotation only and both. Count isolated-root results with a collider to sync. Use existing results and serial local totals with one reduction per batch. Avoid another object traversal. Distinguish requests from successful insertions. The existing `queued_sync_count` covers the entire step and can include other sources.
+4. Determine how often publication encounters an already-dirty visibility cache versus a sprite lookup, and how often it actually invalidates visibility. Scope counts to movement. Prefer a local tally of the existing branch outcomes. Avoid repeated component lookups or a recorder call for each body. If these outcomes cannot be collected without materially changing the path, use a focused test probe and document the limit.
+5. Preserve published transforms, parent/child propagation, translation and rotation flags, existing dirty flags, duplicate suppression, callback order, sprite invalidation and worker safety. Exercise empty, serial and parallel paths. Test unchanged, rotating, translated, parented and collider-free objects as applicable. Use targeted fixtures for rendering and fallback paths that headless lanes cannot cover.
+6. Follow [P4a validation](testing.md#p4a-validation). Report nested times, path counts and measurement limitations. Counts establish frequency only. If costs within a fused loop remain ambiguous, propose a single controlled experiment that can distinguish the leading explanations. Avoid claims about individual instructions, cache misses or speedups from aggregate times.
+
 ## Later assignments
 
 Select one only after reviewing the earlier results. Each is a separate experiment.
 
 | ID | Implementation boundary | Checks and decision |
 |---|---|---|
-| P4 | Trial [type-specific stable blocks](../../engine/src/core/slotpool.h). First inventory allocation, clone, user-owned attachment, failed attachment, deletion and retirement routes. Pair allocation and destruction by provenance. Keep external components and typed deletes safe. Preserve iteration order and math. | Run lifecycle, scene, reference and template tests plus P1. Compare lanes and churn. Pool storage must outlive every object. Abandon if pointer stability or teardown cannot be preserved. |
+| P4b | Optional trial of [type-specific stable blocks](../../engine/src/core/slotpool.h) if the P4a review points to locality. First inventory allocation, clone, user-owned attachment, failed attachment, deletion and retirement routes. Pair allocation and destruction by provenance. Keep external components and typed deletes safe. Preserve iteration order and math. | Run lifecycle, scene, reference and template tests plus P1. Compare lanes and churn. Pool storage must outlive every object. Abandon if pointer stability or teardown cannot be preserved. |
 | P5a | Preserve the translation distinction from [prepareBodyMovement](../../engine/src/physics/physicsmanager.cpp) through geometry staging. Cache orientation-dependent extents and rotated offset only after success. Full invalidation wins over translation when edits coalesce. Rebuild vertices from the new center and cached frame without cumulative drift. | Cover rotation plus translation, scale, offset, dimensions, reparenting, direct sync, mixed shape slot reuse and invalid ranges. Preserve [getVertices and getFaceEdge](../../engine/include/platformator/boxcollider.h) and concurrent read safety. |
 | P5b | Separately test avoiding adjacency reads when the candidate pool is empty **after** structural work. Consume every immediate entry once. Leave deferred entries and existing pending events intact. | Empty→nonempty during the batch, pending removals, filter changes, failed preparation and callback mutations. Drop if the residual flag pass dominates. |
 | P6 | Pick one measured pass. Start with persistent dense proxies for published bounds or active movement data. Use stable handles at boundaries, owner-maintained dense indices internally, and repair moved indices on swap removal. Keep one authority per field and publish changed poses only. | Prove spawn, retire, sleep/wake, body type changes, nested translation, teleport and raycast visibility. Include handoff and scatter costs in full-step time. Avoid copying the entire world every tick. |

@@ -59,6 +59,8 @@ struct WorkCounters {
     size_t gridCellPromotions = 0;
     size_t gridDenseCellAllocations = 0;
     size_t gridIntervalChunkAllocations = 0;
+    size_t gridPairDeltaEmissions = 0;
+    size_t gridRepairEndSuppressions = 0;
 };
 
 inline WorkCounters work;

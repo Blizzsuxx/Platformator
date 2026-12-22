@@ -44,12 +44,52 @@ constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "narrow_phase_pass_count"};
 #if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNames = {
-    "move_ns",    "move_publish_ns", "prepare_ns", "publish_ns",    "structure_ns",
-    "cells_ns",   "reduce_ns",       "reclaim_ns", "pair_queue_ns", "sleep_ns"};
+    "move_ns",          "move_publish_ns", "prepare_ns",      "publish_ns",   "structure_ns",
+    "cells_ns",         "reduce_ns",       "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
+    "reclaim_ns",       "pair_queue_ns",   "sleep_ns"};
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCountNames = {
-    "fat_bound_replacements", "additions",           "dirty_cells",          "cell_sync_ops",
-    "cell_remove_ops",        "cell_add_ops",        "touched_cells_occ_0",  "touched_cells_occ_1_4",
-    "touched_cells_occ_5_8",  "touched_cells_occ_9_plus"};
+    "fat_bound_replacements",
+    "additions",
+    "dirty_cells",
+    "cell_sync_ops",
+    "cell_remove_ops",
+    "cell_add_ops",
+    "touched_cells_occ_0",
+    "touched_cells_occ_1_4",
+    "touched_cells_occ_5_8",
+    "touched_cells_occ_9_plus",
+    "touched_cells_small",
+    "touched_cells_already_dense",
+    "touched_cells_promoted",
+    "touched_cells_dense_le_4",
+    "touched_cells_occ_9_12",
+    "touched_cells_occ_13_16",
+    "touched_cells_occ_17_24",
+    "touched_cells_occ_25_32",
+    "touched_cells_occ_33_plus",
+    "touched_ops_occ_0",
+    "touched_ops_occ_1_4",
+    "touched_ops_occ_5_8",
+    "touched_ops_occ_9_12",
+    "touched_ops_occ_13_16",
+    "touched_ops_occ_17_24",
+    "touched_ops_occ_25_32",
+    "touched_ops_occ_33_plus",
+    "delta_raw_pos",
+    "delta_raw_neg",
+    "delta_raw_total",
+    "delta_raw_abs_sum",
+    "delta_unique_pairs",
+    "delta_groups_zero",
+    "delta_groups_pos",
+    "delta_groups_neg",
+    "delta_net_abs_sum",
+    "candidate_pairs_added",
+    "candidate_pairs_removed",
+    "candidate_pairs_witness_changed",
+    "delta_origin_small",
+    "delta_origin_dense",
+    "delta_origin_promotion"};
 #endif
 
 template <typename T>

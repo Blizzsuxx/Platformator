@@ -181,13 +181,62 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 #else
-    const std::array<const char*, 20> expectedKeys = {
-        "move_ns",    "move_publish_ns", "prepare_ns", "publish_ns",    "structure_ns",
-        "cells_ns",   "reduce_ns",       "reclaim_ns", "pair_queue_ns", "sleep_ns",
-        "fat_bound_replacements", "additions",           "dirty_cells",
-        "cell_sync_ops",          "cell_remove_ops",     "cell_add_ops",
-        "touched_cells_occ_0",    "touched_cells_occ_1_4", "touched_cells_occ_5_8",
-        "touched_cells_occ_9_plus"};
+    const std::array<const char*, 55> expectedKeys = {
+        "move_ns",
+        "move_publish_ns",
+        "prepare_ns",
+        "publish_ns",
+        "structure_ns",
+        "cells_ns",
+        "reduce_ns",
+        "reduce_gather_ns",
+        "reduce_sort_ns",
+        "reduce_apply_ns",
+        "reclaim_ns",
+        "pair_queue_ns",
+        "sleep_ns",
+        "fat_bound_replacements",
+        "additions",
+        "dirty_cells",
+        "cell_sync_ops",
+        "cell_remove_ops",
+        "cell_add_ops",
+        "touched_cells_occ_0",
+        "touched_cells_occ_1_4",
+        "touched_cells_occ_5_8",
+        "touched_cells_occ_9_plus",
+        "touched_cells_small",
+        "touched_cells_already_dense",
+        "touched_cells_promoted",
+        "touched_cells_dense_le_4",
+        "touched_cells_occ_9_12",
+        "touched_cells_occ_13_16",
+        "touched_cells_occ_17_24",
+        "touched_cells_occ_25_32",
+        "touched_cells_occ_33_plus",
+        "touched_ops_occ_0",
+        "touched_ops_occ_1_4",
+        "touched_ops_occ_5_8",
+        "touched_ops_occ_9_12",
+        "touched_ops_occ_13_16",
+        "touched_ops_occ_17_24",
+        "touched_ops_occ_25_32",
+        "touched_ops_occ_33_plus",
+        "delta_raw_pos",
+        "delta_raw_neg",
+        "delta_raw_total",
+        "delta_raw_abs_sum",
+        "delta_unique_pairs",
+        "delta_groups_zero",
+        "delta_groups_pos",
+        "delta_groups_neg",
+        "delta_net_abs_sum",
+        "candidate_pairs_added",
+        "candidate_pairs_removed",
+        "candidate_pairs_witness_changed",
+        "delta_origin_small",
+        "delta_origin_dense",
+        "delta_origin_promotion"};
     const auto checkJsonShape = [&](const nlohmann::json& runJson, size_t expectedLen) {
         require(runJson.contains("grid_diagnostics"),
                 "grid_diagnostics must be present when phase timings are enabled");
@@ -204,16 +253,45 @@ void gridDiagnosticsContract() {
             }
         }
         for (size_t i = 0; i < expectedLen; ++i) {
-            const uint64_t dirty = diag.at("dirty_cells")[i].get<uint64_t>();
-            const uint64_t occSum = diag.at("touched_cells_occ_0")[i].get<uint64_t>() +
-                                    diag.at("touched_cells_occ_1_4")[i].get<uint64_t>() +
-                                    diag.at("touched_cells_occ_5_8")[i].get<uint64_t>() +
-                                    diag.at("touched_cells_occ_9_plus")[i].get<uint64_t>();
-            require(occSum == dirty,
+            const auto g = [&](const char* k) { return diag.at(k)[i].get<uint64_t>(); };
+            const uint64_t dirty = g("dirty_cells");
+            const uint64_t occ9Plus = g("touched_cells_occ_9_plus");
+            require(g("touched_cells_occ_0") + g("touched_cells_occ_1_4") +
+                            g("touched_cells_occ_5_8") + occ9Plus ==
+                        dirty,
                     "Touched-cell occupancy buckets must sum to dirty_cells per step");
-            require(diag.at("move_publish_ns")[i].get<uint64_t>() <=
-                        diag.at("move_ns")[i].get<uint64_t>(),
+            require(g("touched_cells_occ_9_12") + g("touched_cells_occ_13_16") +
+                            g("touched_cells_occ_17_24") + g("touched_cells_occ_25_32") +
+                            g("touched_cells_occ_33_plus") ==
+                        occ9Plus,
+                    "Fine touched-cell occupancy buckets must sum to occ_9_plus");
+            require(g("touched_cells_small") + g("touched_cells_already_dense") +
+                            g("touched_cells_promoted") ==
+                        dirty,
+                    "Touched-cell representation counts must sum to dirty_cells");
+            const uint64_t totalOps =
+                g("cell_sync_ops") + g("cell_remove_ops") + g("cell_add_ops");
+            const uint64_t opsSum = g("touched_ops_occ_0") + g("touched_ops_occ_1_4") +
+                                    g("touched_ops_occ_5_8") + g("touched_ops_occ_9_12") +
+                                    g("touched_ops_occ_13_16") + g("touched_ops_occ_17_24") +
+                                    g("touched_ops_occ_25_32") + g("touched_ops_occ_33_plus");
+            require(opsSum == totalOps, "Occupancy-attributed pending ops must equal total ops");
+            require(g("delta_raw_pos") + g("delta_raw_neg") == g("delta_raw_total"),
+                    "Positive + negative raw deltas must equal total raw deltas");
+            require(g("delta_groups_zero") + g("delta_groups_pos") + g("delta_groups_neg") ==
+                        g("delta_unique_pairs"),
+                    "Zero + positive + negative groups must equal unique pairs");
+            require(g("delta_net_abs_sum") <= g("delta_raw_abs_sum"),
+                    "Absolute net delta sum must not exceed absolute raw delta sum");
+            require(g("delta_origin_small") + g("delta_origin_dense") +
+                            g("delta_origin_promotion") ==
+                        g("delta_raw_total"),
+                    "Delta origin totals must equal total raw deltas");
+            require(g("move_publish_ns") <= g("move_ns"),
                     "move_publish_ns must be a subset of move_ns");
+            require(g("reduce_gather_ns") + g("reduce_sort_ns") + g("reduce_apply_ns") <=
+                        g("reduce_ns"),
+                    "Nested reduce timings must fit within reduce_ns");
         }
     };
 
@@ -353,6 +431,7 @@ void gridDiagnosticsContract() {
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::Additions, i + 1);
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::DirtyCells, i + 10);
             recorder.addGridDiagCount(BenchmarkGridDiagCountId::TouchedCellsOcc1To4, i + 10);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::TouchedCellsSmall, i + 10);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveNs, 1000 + i);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MovePublishNs, 100 + i);
             recorder.endFrame();

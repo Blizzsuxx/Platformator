@@ -784,9 +784,8 @@ void testSegmentedIntervalListAgainstBruteForce() {
         explicit IntervalBox(GameObject* object) : BoxCollider(object, 4, 6) {}
         void setIntervalBounds() {
             const auto center = getGameObject()->getPosition();
-            const auto scale = getGameObject()->getScale();
-            const float halfW = getWidth() * scale.x() * 0.5f;
-            const float halfH = getHeight() * scale.y() * 0.5f;
+            const float halfW = getWidth() * 0.5f;
+            const float halfH = getHeight() * 0.5f;
             fatMinX = center.x() - halfW;
             fatMaxX = center.x() + halfW;
             fatMinY = center.y() - halfH;

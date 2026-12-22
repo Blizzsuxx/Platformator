@@ -19,8 +19,8 @@ from benchmark_data import DYNAMIC_BROAD_PHASE, require_schema
 
 INK, GREY = "#162C42", "#526373"
 NATIVE_COLORS = ["#006F75", "#BC4A16"]
-RATIO_COLORS = ["#006F75", "#BC4A16", "#5B4B9E", "#C0397A"]
-RATIO_MARKERS = ["o", "s", "^", "D"]
+RATIO_COLORS = ["#006F75", "#BC4A16", "#5B4B9E", "#C0397A", "#2B8A3E"]
+RATIO_MARKERS = ["o", "s", "^", "D", "v"]
 ZOOM_MAX_BODIES = 8192
 
 SERIES_STYLE = {
@@ -38,6 +38,7 @@ SERIES_STYLE = {
 SHORT_NAMES = {
     "broad_phase_dynamic": ("Dynamic lanes", "Dinamičke trake"),
     "broad_phase_clusters": ("Clustered circles", "Klasteri krugova"),
+    "broad_phase_clusters_mixed": ("Mixed-size clusters", "Mešoviti klasteri"),
     "broad_phase_sizes": ("Mixed box widths", "Mešovite širine pravougaonika"),
     "broad_phase_churn": ("Body replacement", "Ciklična zamena tela"),
 }
@@ -48,6 +49,7 @@ TEXT = {
             "broad_phase": ("Broad Phase (Coherent Moving Lanes)", "Moving boxes (N)"),
             "broad_phase_dynamic": ("Broad Phase (Dynamic Lanes)", "Dynamic bodies (N)"),
             "broad_phase_clusters": ("Broad Phase (Clustered Circles)", "Dynamic bodies (N)"),
+            "broad_phase_clusters_mixed": ("Broad Phase (Mixed-Size Clusters)", "Dynamic bodies (N)"),
             "broad_phase_sizes": ("Broad Phase (Mixed Box Widths)", "Dynamic bodies (N)"),
             "broad_phase_churn": ("Broad Phase (Body Replacement)", "Dynamic bodies (N)"),
             "rigid_body_container": ("Rigid Body Container (Dense Single Island)", "Dynamic bodies (N)"),
@@ -63,6 +65,7 @@ TEXT = {
             "broad_phase": ("Široka faza (koherentno kretanje)", "Broj pokretnih tela (N)"),
             "broad_phase_dynamic": ("Široka faza (Dinamičke trake)", "Broj dinamičnih tela (N)"),
             "broad_phase_clusters": ("Široka faza (Klasteri krugova)", "Broj dinamičnih tela (N)"),
+            "broad_phase_clusters_mixed": ("Široka faza (Mešoviti klasteri krugova)", "Broj dinamičnih tela (N)"),
             "broad_phase_sizes": ("Široka faza (Mešovite širine pravougaonika)", "Broj dinamičnih tela (N)"),
             "broad_phase_churn": ("Široka faza (Ciklična zamena tela)", "Broj dinamičnih tela (N)"),
             "rigid_body_container": ("Dinamična tela u posudi (jedno ostrvo)", "Broj dinamičnih tela (N)"),
@@ -155,14 +158,28 @@ def _sorted_rows(data, scene):
     return sorted(data["sweeps"][scene], key=lambda row: row["n"])
 
 
+def _broad_phase_grid(scene_count):
+    if scene_count <= 2:
+        return 1, scene_count, (13.4, 5.2), {"left": 0.074, "right": 0.974, "top": 0.775, "bottom": 0.132,
+                                             "wspace": 0.22, "hspace": 0.45}
+    if scene_count <= 4:
+        return 2, 2, (13.4, 8.6), {"left": 0.074, "right": 0.974, "top": 0.775, "bottom": 0.132,
+                                   "wspace": 0.22, "hspace": 0.45}
+    ncols = 3
+    nrows = (scene_count + ncols - 1) // ncols
+    return nrows, ncols, (15.6, 4.1 * nrows + 0.8 if nrows > 2 else 8.6), {
+        "left": 0.065, "right": 0.978, "top": 0.775, "bottom": 0.132, "wspace": 0.25, "hspace": 0.45
+    }
+
+
 def plot_thesis_cost(data, lang):
     sr = lang == "sr"
     scenes = [s for s in DYNAMIC_BROAD_PHASE if s in data["sweeps"]]
     workers = _workers_in(data)
     w_tag = f"w = {workers[0]}" if len(workers) == 1 else "w = " + ", ".join(map(str, workers))
-    nrows, ncols = (2, 2) if len(scenes) > 2 else (1, len(scenes))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(13.4, 8.6 if nrows == 2 else 5.2), squeeze=False)
-    fig.subplots_adjust(left=0.074, right=0.974, top=0.775, bottom=0.132, wspace=0.22, hspace=0.45)
+    nrows, ncols, figsize, margins = _broad_phase_grid(len(scenes))
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
+    fig.subplots_adjust(**margins)
     header(
         fig,
         f"Scenariji široke faze ({w_tag})  /  Vreme koraka po telu" if sr
@@ -175,7 +192,7 @@ def plot_thesis_cost(data, lang):
         (SERIES_STYLE[k]["color"], SERIES_STYLE[k]["marker"], SERIES_STYLE[k]["ls"], data["engines"][k]["label"])
         for k in keys
     ])
-    for ax, scene in zip(axes.flat, scenes):
+    for ax, scene in zip(list(axes.flat)[:len(scenes)], scenes, strict=True):
         rows = _sorted_rows(data, scene)
         counts = np.array([r["n"] for r in rows])
         style_axis(ax, sr)
@@ -208,9 +225,9 @@ def plot_thesis_zoom(data, lang, worker):
         return None
     upper = fmt_num(max(zoom[s][-1]["n"] for s in scenes), ",d", sr)
     pk, bk = f"platformator_w{worker}", f"box2d_v3_w{worker}"
-    nrows, ncols = (2, 2) if len(scenes) > 2 else (1, len(scenes))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(13.4, 8.6 if nrows == 2 else 5.2), squeeze=False)
-    fig.subplots_adjust(left=0.074, right=0.974, top=0.775, bottom=0.132, wspace=0.22, hspace=0.45)
+    nrows, ncols, figsize, margins = _broad_phase_grid(len(scenes))
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
+    fig.subplots_adjust(**margins)
     header(
         fig,
         f"Uvećani presek široke faze (w = {worker})  /  do {upper} tela" if sr
@@ -222,7 +239,7 @@ def plot_thesis_zoom(data, lang, worker):
         (NATIVE_COLORS[0], "o", "-", data["engines"][pk]["label"]),
         (NATIVE_COLORS[1], "s", "-", data["engines"][bk]["label"]),
     ])
-    for ax, scene in zip(axes.flat, scenes):
+    for ax, scene in zip(list(axes.flat)[:len(scenes)], scenes, strict=True):
         rows = zoom[scene]
         counts = np.array([r["n"] for r in rows])
         style_axis(ax, sr)
@@ -273,13 +290,16 @@ def plot_thesis_ratio(data, lang):
             else "Below 1.0× Platformator is faster; above 1.0× Box2D 3.2.0 is faster.",
         )
 
+    if len(scenes) > min(len(RATIO_COLORS), len(RATIO_MARKERS)):
+        raise ValueError(f"Not enough ratio styles for {len(scenes)} scenarios")
     sweeps = {s: _sorted_rows(data, s) for s in scenes}
     ticks = sorted({row["n"] for rows in sweeps.values() for row in rows})
     ymax, ymin = 1.1, 0.9
     for ax, w in axes:
         pk, bk = f"platformator_w{w}", f"box2d_v3_w{w}"
         style_axis(ax, sr)
-        for scene, color, marker in zip(scenes, RATIO_COLORS, RATIO_MARKERS):
+        for idx, scene in enumerate(scenes):
+            color, marker = RATIO_COLORS[idx], RATIO_MARKERS[idx]
             rows = sweeps[scene]
             counts = np.array([r["n"] for r in rows])
             ratio = np.array([r[pk]["mean_ms"] / r[bk]["mean_ms"] for r in rows])
@@ -306,7 +326,7 @@ def plot_thesis_ratio(data, lang):
                 color="#5B2C6F", fontsize=8.8, weight="bold")
     axes[0][0].set_ylabel("Platformator / Box2D 3.2.0")
     fig.legend(*axes[0][0].get_legend_handles_labels(), loc="upper center", bbox_to_anchor=(0.52, 0.86),
-               ncol=min(4, len(scenes)), frameon=False, fontsize=9.5, handlelength=2.4)
+               ncol=min(5, len(scenes)), frameon=False, fontsize=9.5, handlelength=2.4)
     fig.text(0.07 if len(workers) > 1 else 0.09, 0.04, _footer(data, workers, sr), color=GREY, fontsize=9.1)
     return fig
 

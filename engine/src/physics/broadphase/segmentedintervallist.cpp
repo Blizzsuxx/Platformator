@@ -318,6 +318,8 @@ void SegmentedIntervalList::swap(LocalSortArray* leftChunk, size_t leftIndex,
     if (changesOverlap && colliderA != colliderB) {
         if (left.maximum) {
             owner->axisOverlapBegin(colliderA, colliderB);
+        } else if (AABB::pairEligible(colliderA, colliderB)) {
+            PLATFORMATOR_WORK_ADD(gridRepairEndSuppressions, 1);
         } else {
             owner->axisOverlapEnd(colliderA, colliderB);
         }

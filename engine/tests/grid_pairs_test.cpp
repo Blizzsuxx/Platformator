@@ -1449,21 +1449,32 @@ void runPromotionDeferredGeometryTests(size_t workers) {
 
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
         runtime.simulateFrame(dt);
+        const GridCell* cell0 = grid.getCells().find({0, 0});
+        const GridCell* cell1 = grid.getCells().find({1, 0});
+        require(cell0 != nullptr && cell1 != nullptr, ctx + " missing cells (0,0) or (1,0)");
+        const auto checkMultiCellState = [&](const ColliderPair* pair, bool expectedPresent,
+                                             const char* stage) {
+            require((pair != nullptr) == expectedPresent &&
+                        (pair ? pair->getWitnessCount() : 0) == (expectedPresent ? 2 : 0) &&
+                        cell0->containsOverlappingPair(a, b) == expectedPresent &&
+                        cell1->containsOverlappingPair(a, b) == expectedPresent,
+                    ctx + " " + stage + " multi-cell candidate/witness/cell mismatch");
+        };
+
         const auto* before = grid.getCandidatePairPool().find(a, b);
-        require(grid.hasPendingChanges() && (before != nullptr) == !enable &&
-                    grid.containsCellPair(a, b) == !enable,
+        require(!cell0->isDense() && cell1->isDense() == (count > 4) && grid.hasPendingChanges(),
                 ctx + " bad initial fixture state");
+        checkMultiCellState(before, !enable, "before idle add");
 
         // Idle addition inside cell (1,0), promoting ONLY cell (1,0) when count==4.
         spawn(380.0f);
-        const GridCell* cell1 = grid.getCells().find({1, 0});
         const auto* idle = grid.getCandidatePairPool().find(a, b);
-        require(cell1 != nullptr && cell1->isDense() == (count >= 4),
+        require(!cell0->isDense() && cell1->isDense() == (count >= 4),
                 ctx + " unexpected storage mode after idle add");
-        require(idle == before && grid.hasPendingChanges() &&
-                    grid.containsCellPair(a, b) == !enable && listener->exits == 0 &&
+        require(idle == before && grid.hasPendingChanges() && listener->exits == 0 &&
                     listener->enters == int(!enable),
                 ctx + " idle promotion must not publish deferred multi-cell geometry");
+        checkMultiCellState(idle, !enable, "after idle add");
 
         if (cancel) {
             a->getGameObject()->setPosition(startPos);
@@ -1471,11 +1482,7 @@ void runPromotionDeferredGeometryTests(size_t workers) {
         runtime.simulateFrame(dt);
         const bool expectedPresent = cancel ? !enable : enable;
         const auto* after = grid.getCandidatePairPool().find(a, b);
-        require((after ? after->getWitnessCount() : 0) == (expectedPresent ? 2 : 0),
-                ctx + " post-step multi-cell witness mismatch");
-        require((after != nullptr) == expectedPresent &&
-                    grid.containsCellPair(a, b) == expectedPresent,
-                ctx + " post-step candidate/cell mismatch");
+        checkMultiCellState(after, expectedPresent, "after next step");
         if (!enable && cancel) {
             require(after == before, ctx + " cancelled multi-cell move must preserve identity");
         }
@@ -1493,6 +1500,296 @@ void runPromotionDeferredGeometryTests(size_t workers) {
         verifyMultiCell(count, true, false);
         verifyMultiCell(count, false, true);
         verifyMultiCell(count, true, true);
+    }
+}
+
+void runDenseRepairEndSuppressionTests(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "repair-end-suppression w=" + std::to_string(workers) + " ";
+
+    auto makeTrigger = [&](platformator::Runtime& runtime, float x, float y, float w, float h,
+                           uint64_t group = 1, uint64_t mask = 1) {
+        auto* object = runtime.createGameObject()
+                           ->setPosition({x, y})
+                           ->addComponent<BoxCollider>(w, h);
+        auto* collider = object->getComponent<BoxCollider>();
+        collider->setIsTrigger(true);
+        collider->setCollisionGroup(group);
+        collider->setCollisionMask(mask);
+        return collider;
+    };
+
+    auto resetProbes = [] {
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        platformator_test::work.gridPairDeltaEmissions = 0;
+        platformator_test::work.gridRepairEndSuppressions = 0;
+#endif
+    };
+
+    auto requireRawDeltas = [&](size_t expectedDeltas, bool requireSuppressed,
+                                const std::string& ctx) {
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+        require(platformator_test::work.gridPairDeltaEmissions == expectedDeltas,
+                ctx + " expected raw deltas=" + std::to_string(expectedDeltas) + " got=" +
+                    std::to_string(platformator_test::work.gridPairDeltaEmissions));
+        if (requireSuppressed) {
+            require(platformator_test::work.gridRepairEndSuppressions > 0,
+                    ctx + " expected at least one suppressed repair-end event");
+        }
+#else
+        (void)expectedDeltas;
+        (void)requireSuppressed;
+        (void)ctx;
+#endif
+    };
+
+    struct LeapfrogCase {
+        const char* name;
+        float ax, ay, aw, ah;
+        float bx, by, bw, bh;
+        float dx, dy;
+        bool reverseOrder;
+    };
+    const LeapfrogCase cases[] = {
+        {"+X", 30.0f, 50.0f, 10.0f, 10.0f, 34.0f, 50.0f, 10.0f, 10.0f, 40.0f, 0.0f, false},
+        {"+X rev", 30.0f, 50.0f, 10.0f, 10.0f, 34.0f, 50.0f, 10.0f, 10.0f, 40.0f, 0.0f, true},
+        {"-X", 100.0f, 50.0f, 10.0f, 10.0f, 104.0f, 50.0f, 10.0f, 10.0f, -40.0f, 0.0f, false},
+        {"-X rev", 100.0f, 50.0f, 10.0f, 10.0f, 104.0f, 50.0f, 10.0f, 10.0f, -40.0f, 0.0f, true},
+        {"+Y", 50.0f, 30.0f, 10.0f, 10.0f, 50.0f, 34.0f, 10.0f, 10.0f, 0.0f, 40.0f, false},
+        {"-Y", 50.0f, 100.0f, 10.0f, 10.0f, 50.0f, 104.0f, 10.0f, 10.0f, 0.0f, -40.0f, true},
+        {"diag +X+Y", 30.0f, 30.0f, 10.0f, 10.0f, 34.0f, 34.0f, 10.0f, 10.0f, 45.0f, 45.0f, false},
+        {"diag -X-Y", 120.0f, 120.0f, 10.0f, 10.0f, 124.0f, 124.0f, 10.0f, 10.0f, -45.0f, -45.0f,
+         true},
+        {"unequal", 40.0f, 50.0f, 40.0f, 40.0f, 45.0f, 50.0f, 6.0f, 6.0f, 60.0f, 0.0f, false},
+        {"touching +X", 30.0f, 50.0f, 10.0f, 10.0f, 40.0f, 50.0f, 10.0f, 10.0f, 50.0f, 0.0f, false},
+        {"large +X", 20.0f, 50.0f, 10.0f, 10.0f, 25.0f, 50.0f, 10.0f, 10.0f, 110.0f, 0.0f, false},
+    };
+    for (const auto& c : cases) {
+        const std::string ctx = tag + c.name;
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        // Four isolated fillers force dense storage in cell (0,0).
+        for (int i = 0; i < 4; ++i) {
+            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        }
+        auto* a = makeTrigger(runtime, c.ax, c.ay, c.aw, c.ah);
+        auto* b = makeTrigger(runtime, c.bx, c.by, c.bw, c.bh);
+        EventCounts counts{};
+        attachEventListener(a->getGameObject(), counts);
+        runtime.simulateFrame(dt);
+
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && cell->isDense() && cell->containsOverlappingPair(a, b),
+                ctx + " expected dense cell containing (a,b)");
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(before != nullptr && before->getWitnessCount() == 1 && counts.enters == 1 &&
+                    counts.exits == 0,
+                ctx + " unexpected initial pair state");
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            if (c.reverseOrder) {
+                b->getGameObject()->setPosition({c.bx + c.dx, c.by + c.dy});
+                a->getGameObject()->setPosition({c.ax + c.dx, c.ay + c.dy});
+            } else {
+                a->getGameObject()->setPosition({c.ax + c.dx, c.ay + c.dy});
+                b->getGameObject()->setPosition({c.bx + c.dx, c.by + c.dy});
+            }
+        });
+        requireRawDeltas(0, true, ctx);
+        const auto* after = grid.getCandidatePairPool().find(a, b);
+        require(after == before && after->getWitnessCount() == 1 &&
+                    cell->containsOverlappingPair(a, b) && counts.enters == 1 && counts.exits == 0,
+                ctx + " suppressed leapfrog must preserve identity, witness and callbacks");
+    }
+
+    // Real separation (including touching -> separated) and re-entry still emit exact deltas.
+    {
+        const std::string ctx = tag + "real-separate-enter";
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        for (int i = 0; i < 4; ++i) {
+            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        }
+        auto* a = makeTrigger(runtime, 30.0f, 50.0f, 10.0f, 10.0f);
+        auto* b = makeTrigger(runtime, 40.0f, 50.0f, 10.0f, 10.0f);
+        EventCounts counts{};
+        attachEventListener(a->getGameObject(), counts);
+        runtime.simulateFrame(dt);
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            b->getGameObject()->setPosition({40.5f, 50.0f});
+        });
+        requireRawDeltas(1, false, ctx + " separate");
+        require(grid.getCandidatePairPool().find(a, b) == nullptr &&
+                    !grid.getCells().find({0, 0})->containsOverlappingPair(a, b) && counts.exits == 1,
+                ctx + " separation failed");
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            b->getGameObject()->setPosition({40.0f, 50.0f});
+        });
+        requireRawDeltas(1, false, ctx + " re-enter");
+        require(grid.getCandidatePairPool().find(a, b) != nullptr &&
+                    grid.getCells().find({0, 0})->containsOverlappingPair(a, b) && counts.enters == 2,
+                ctx + " re-entry failed");
+    }
+
+    // Mixed explicit removal + leapfrog repair in one batch: removed pairs emit -1 unconditionally.
+    {
+        const std::string ctx = tag + "mixed-remove-repair";
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        for (int i = 0; i < 4; ++i) {
+            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        }
+        auto* a = makeTrigger(runtime, 30.0f, 50.0f, 10.0f, 10.0f);
+        auto* b = makeTrigger(runtime, 34.0f, 50.0f, 10.0f, 10.0f);
+        auto* c = makeTrigger(runtime, 32.0f, 50.0f, 10.0f, 10.0f);
+        EventCounts counts{};
+        attachEventListener(a->getGameObject(), counts);
+        runtime.simulateFrame(dt);
+        const auto* abBefore = grid.getCandidatePairPool().find(a, b);
+        require(abBefore != nullptr && grid.getCandidatePairCount() == 3,
+                ctx + " expected 3 initial pairs");
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            runtime.destroyGameObject(c->getGameObject());
+            a->getGameObject()->setPosition({80.0f, 50.0f});
+            b->getGameObject()->setPosition({84.0f, 50.0f});
+        });
+        // Two unconditional removals (a,c) and (b,c); zero deltas for surviving leapfrogging (a,b).
+        requireRawDeltas(2, true, ctx);
+        require(grid.getCandidatePairPool().find(a, b) == abBefore &&
+                    grid.getCandidatePairCount() == 1 && counts.enters == 2 && counts.exits == 1,
+                ctx + " mixed removal + leapfrog failed");
+    }
+
+    // Chunk boundary crossing (40 colliders -> multiple LocalSortArray chunks).
+    {
+        const std::string ctx = tag + "chunk-boundary";
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> fixtures;
+        for (int i = 0; i < 38; ++i) {
+            auto* f = makeTrigger(runtime, 10.0f + float(i) * 4.5f, 180.0f, 2.0f, 2.0f);
+            fixtures.push_back({i, f});
+        }
+        auto* a = makeTrigger(runtime, 70.0f, 50.0f, 10.0f, 10.0f);
+        auto* b = makeTrigger(runtime, 74.0f, 50.0f, 10.0f, 10.0f);
+        fixtures.push_back({38, a});
+        fixtures.push_back({39, b});
+        EventCounts counts{};
+        attachEventListener(a->getGameObject(), counts);
+        runtime.simulateFrame(dt);
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(before != nullptr && grid.getCells().find({0, 0})->isDense(),
+                ctx + " expected dense multi-chunk cell");
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            a->getGameObject()->setPosition({120.0f, 50.0f});
+            b->getGameObject()->setPosition({124.0f, 50.0f});
+        });
+        requireRawDeltas(0, true, ctx);
+        require(grid.getCandidatePairPool().find(a, b) == before &&
+                    before->getWitnessCount() == 1 && counts.enters == 1 && counts.exits == 0,
+                ctx + " chunk-boundary leapfrog failed");
+        verifyDynamicOracle(grid, fixtures, ctx);
+    }
+
+    // Depart one shared dense cell while leapfrogging inside the remaining shared dense cell.
+    {
+        const std::string ctx = tag + "multi-cell-depart";
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        for (int i = 0; i < 4; ++i) {
+            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+            makeTrigger(runtime, 215.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        }
+        auto* a = makeTrigger(runtime, 198.0f, 50.0f, 12.0f, 12.0f);
+        auto* b = makeTrigger(runtime, 200.0f, 50.0f, 12.0f, 12.0f);
+        EventCounts counts{};
+        attachEventListener(a->getGameObject(), counts);
+        runtime.simulateFrame(dt);
+
+        const GridCell* cell0 = grid.getCells().find({0, 0});
+        const GridCell* cell1 = grid.getCells().find({1, 0});
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(cell0 && cell1 && cell0->isDense() && cell1->isDense() &&
+                    cell0->containsOverlappingPair(a, b) && cell1->containsOverlappingPair(a, b) &&
+                    before != nullptr && before->getWitnessCount() == 2,
+                ctx + " expected pair in two dense cells");
+
+        resetProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            a->getGameObject()->setPosition({260.0f, 50.0f});
+            b->getGameObject()->setPosition({264.0f, 50.0f});
+        });
+        // Two explicit removals from (0,0) for a and b produce 1 pair witness delta (-1); (1,0)
+        // suppresses the temporary repair end and emits 0 deltas.
+        requireRawDeltas(1, true, ctx);
+        const auto* after = grid.getCandidatePairPool().find(a, b);
+        require(after == before && after->getWitnessCount() == 1 &&
+                    !cell0->containsOverlappingPair(a, b) && cell1->containsOverlappingPair(a, b) &&
+                    counts.enters == 1 && counts.exits == 0,
+                ctx + " multi-cell departure with leapfrog failed");
+    }
+
+    // Deferred filter disable, enable and cancellation alongside leapfrog motion in a dense cell.
+    for (bool enable : {false, true}) {
+        for (bool cancel : {false, true}) {
+            const std::string ctx = tag + (enable ? "filter-enable" : "filter-disable") +
+                                    (cancel ? "-cancel" : "-commit");
+            platformator::Runtime runtime(physicsOnly());
+            const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+            for (int i = 0; i < 4; ++i) {
+                makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+            }
+            const uint64_t initialMask = enable ? 0ULL : 1ULL;
+            const uint64_t nextMask = enable ? 1ULL : 0ULL;
+            auto* a = makeTrigger(runtime, 30.0f, 50.0f, 10.0f, 10.0f, 1ULL, initialMask);
+            auto* b = makeTrigger(runtime, 34.0f, 50.0f, 10.0f, 10.0f, 1ULL, 1ULL);
+            EventCounts counts{};
+            attachEventListener(a->getGameObject(), counts);
+            runtime.simulateFrame(dt);
+
+            const auto* before = grid.getCandidatePairPool().find(a, b);
+            require((before != nullptr) == !enable && grid.getCells().find({0, 0})->isDense(),
+                    ctx + " unexpected initial state");
+
+            runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+                a->setCollisionMask(nextMask);
+                if (cancel) {
+                    a->setCollisionMask(initialMask);
+                }
+                a->getGameObject()->setPosition({90.0f, 50.0f});
+                b->getGameObject()->setPosition({94.0f, 50.0f});
+            });
+            const bool expectedPresent = cancel ? !enable : enable;
+            const auto* after = grid.getCandidatePairPool().find(a, b);
+            require((after != nullptr) == expectedPresent &&
+                        grid.getCells().find({0, 0})->containsOverlappingPair(a, b) == expectedPresent,
+                    ctx + " unexpected post-step pair state");
+            if (!enable && cancel) {
+                require(after == before && counts.enters == 1 && counts.exits == 0,
+                        ctx + " cancelled filter disable with leapfrog must preserve identity");
+            }
+            if (!enable && !cancel) {
+                require(counts.enters == 1 && counts.exits == 1,
+                        ctx + " committed filter disable must exit");
+            }
+            if (enable && !cancel) {
+                require(counts.enters == 1 && counts.exits == 0,
+                        ctx + " committed filter enable must enter");
+            }
+            if (enable && cancel) {
+                require(counts.enters == 0 && counts.exits == 0,
+                        ctx + " cancelled filter enable must stay silent");
+            }
+        }
     }
 }
 
@@ -1573,8 +1870,74 @@ void checkGridPairs(std::string_view scene) {
         sawPairs |= expected != 0;
         sawEmpty |= expected == 0;
     }
-    require(sawEmpty && sawPairs == (scene == broad_workload::clusters),
-            "Only the clustered layout should alternate between overlaps and empty frames");
+    require(sawEmpty && sawPairs == (scene == broad_workload::clusters ||
+                                     scene == broad_workload::clustersMixed),
+            "Only the clustered layouts should alternate between overlaps and empty frames");
+}
+
+void checkMixedClusterDynamicOracle(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const broad_workload::Layout layout(broad_workload::clustersMixed, 64);
+    require(layout.halfPeriod == 24 && layout.count == 64 && layout.replacements == 0,
+            "Unexpected broad_phase_clusters_mixed layout metadata");
+
+    constexpr float expectedDiameters[] = {24.f, 30.f, 28.f, 26.f};
+    constexpr float expectedSpeeds[] = {0.25f, -0.75f, 0.25f, -0.50f};
+    for (size_t i = 0; i < layout.count; ++i) {
+        const size_t tile = i / 16;
+        const size_t row = (i / 4) % 4;
+        const float expectedD = expectedDiameters[(i + tile + row) % 4];
+        const float expectedSpeed = (tile % 2 ? -1.f : 1.f) * expectedSpeeds[row];
+        const auto b0 = layout.body(i, 0);
+        const auto bRev = layout.body(i, layout.halfPeriod);
+        require(b0.circle && b0.width == expectedD && b0.height == expectedD &&
+                    b0.dx == expectedSpeed && bRev.dx == -expectedSpeed,
+                "broad_phase_clusters_mixed diameter/speed/reversal mismatch at body " +
+                    std::to_string(i));
+    }
+
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    std::vector<TrackedFixture> fixtures;
+    std::vector<float> radii;
+    fixtures.reserve(layout.count);
+    radii.reserve(layout.count);
+    for (size_t i = 0; i < layout.count; ++i) {
+        const auto b = layout.body(i, 0);
+        auto* obj = runtime.createGameObject()->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+        obj->setPosition({b.x, b.y});
+        obj->getComponent<Rigidbody>()->setVelocity({b.dx / float(dt), 0.f});
+        obj->addComponent<CircleCollider>(b.width * 0.5f);
+        fixtures.push_back({static_cast<int>(i), obj->getComponent<CircleCollider>()});
+        radii.push_back(b.width * 0.5f);
+    }
+    runtime.simulateFrame(dt);
+    bool sawPairs = false;
+    for (size_t step = 0; step < 64; ++step) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto b = layout.body(i, step + 1);
+                fixtures[i].collider->getGameObject()->getComponent<Rigidbody>()->setVelocity(
+                    {b.dx / float(dt), 0.f});
+            }
+        });
+        const std::string ctx = "clusters-mixed w=" + std::to_string(workers) +
+                                " step=" + std::to_string(step);
+        grid.getCandidatePairPool().forEach([&](const ColliderPair& pair) {
+            require(pair.getCollision() == nullptr, ctx + " unexpected physical contact");
+        });
+        for (size_t i = 0; i < layout.count; ++i) {
+            const auto pi = fixtures[i].collider->getGameObject()->getPosition();
+            for (size_t j = 0; j < i; ++j) {
+                const auto pj = fixtures[j].collider->getGameObject()->getPosition();
+                const float dist = (pi - pj).norm();
+                require(dist > radii[i] + radii[j], ctx + " circles touched or penetrated");
+            }
+        }
+        verifyDynamicOracle(grid, fixtures, ctx);
+        sawPairs |= grid.getCandidatePairCount() > 0;
+    }
+    require(sawPairs, "broad_phase_clusters_mixed dynamic oracle never saw candidate pairs");
 }
 }  // namespace
 
@@ -1582,7 +1945,8 @@ int main() {
     headlessEnvironment();
     try {
         checkCellFlushThresholds();
-        for (auto scene : {broad_workload::lanes, broad_workload::clusters, broad_workload::sizes,
+        for (auto scene : {broad_workload::lanes, broad_workload::clusters,
+                           broad_workload::clustersMixed, broad_workload::sizes,
                            broad_workload::churn}) {
             checkGridPairs(scene);
         }
@@ -1628,11 +1992,15 @@ int main() {
         runSmallCellTests(1);
         runPromotionDeferredFilterTests(1);
         runPromotionDeferredGeometryTests(1);
+        runDenseRepairEndSuppressionTests(1);
+        checkMixedClusterDynamicOracle(1);
         if (hasSixWorkers) {
             runGeometryAndSyncEdgeCases(6);
             runSmallCellTests(6);
             runPromotionDeferredFilterTests(6);
             runPromotionDeferredGeometryTests(6);
+            runDenseRepairEndSuppressionTests(6);
+            checkMixedClusterDynamicOracle(6);
         }
         std::cout << "[PASS] dynamic grid oracle tests (effective workers="
                   << (hasSixWorkers ? "1,6" : "1") << ")\n";

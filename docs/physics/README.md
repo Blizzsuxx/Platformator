@@ -1,10 +1,10 @@
 # Physics performance findings and roadmap
 
-22 December 2026 · Reviewed at `a7ded760` on `branch-for-testing-new-approach`
+22 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · Updated through P3f-2
 
-**Keep the GameObject and component model and the grid algorithm. Measure the cost of refreshing padded bounds first.** The first substantial design experiment is a compact representation for cells with up to four members, provided the profile points to cell maintenance. A separate experiment should address the cost of moving bodies between refreshes. Defer an engine-wide ECS migration.
+**Keep the four-member inline cells and the dense repair change. Next, measure the work done when publishing body movement.** Retain the GameObject and component model while investigating this cost.
 
-This is a research record and a proposed sequence of experiments. None of the proposed speedups has been measured. To work on a single task, start with the [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The findings below stand on their own if local build artifacts are unavailable.
+Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change.
 
 ## What the measurements say
 
@@ -52,9 +52,9 @@ The PMU series used separate user-space event groups, three paired estimates and
 
 An earlier single-worker grid investigation at `7175561c` attributed 56.9% of the **increase in grid time** from 4,096 to 16,384 to geometry preparation. That work predates the current geometry staging and covers a different interval from the complete-step comparison. It motivates measuring both preparation and publication again. Earlier fused prototypes could expose partially updated geometry after an invalid projection. Keep the validation barrier.
 
-## Where the current design spends memory and work
+## Where the original design spent memory and work
 
-### 1. Small spatial cells carry the full interval infrastructure
+### 1. Small spatial cells carried the full interval infrastructure
 
 [GridCell](../../engine/src/physics/broadphase/gridcell.h) embeds [AABB](../../engine/src/physics/broadphase/aabb.h). Each [segmented list](../../engine/src/physics/broadphase/segmentedintervallist.cpp) immediately allocates one [LocalSortArray](../../engine/src/physics/broadphase/localsortarray.h). On the reviewed x86-64 GCC 16.2.1 build, a cell and its first two chunks occupy `232 + 2 × 576 = 1,384` bytes. A binding is 72 bytes. A pending-operations record is another 72 bytes in reusable scratch.
 
@@ -101,20 +101,61 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 
 ## Roadmap
 
-The order below is a proposed priority. Only the diagnostic and correctness work is needed to decide which optimization to try first.
+**Resume at P4a.** The reviewed state includes the P3b test corrections, P3d diagnostics, P3e optimization and P3f-2 mixed workload and plotting support. Preserve those changes if they are still uncommitted. Review each experiment separately.
 
 | Task | Deliverable | Decision after review |
 |---|---|---|
-| P0 | Measure actual refreshes and stage times on this branch | Select the expensive stage in each step group. |
-| P1 | Dynamic padded-bound pair and witness oracle | Establish baseline correctness before changing grid internals. |
-| P2 | Changed-axis repair on retained memberships | Keep only if reduced work improves full steps without a material regression. |
-| P3 | Compact cells with dense promotion, split into three review units | Confirm fewer dense allocations and faster refreshes. Check dense and mixed worlds. |
-| P4 | Type-specific block allocation trial | Isolate allocation locality while preserving identity and order. |
+| P0–P1 | Stage diagnostics and a dynamic pair and witness oracle | Retained. Use both to assess subsequent changes. |
+| P2 | Skip unchanged interval axes | Rejected. Exclude this trial from later baselines. |
+| P3a–P3c | Inline cells for up to four members, dense promotion | Accepted. Preserve deferred geometry and filter visibility during promotion. |
+| P3d | Measure dense-cell work and witness cancellation | Diagnostics accepted. The reconstruction below motivates a repair-only experiment. |
+| P3e | Suppress temporary overlap endings during dense interval repair | Accepted. Keep unconditional removal on structural exits. |
+| P3f-1, P3f-2 | Longer lane control and mixed-size, opposing-motion clusters | Completed. Keep P3e within the tested scope. |
+| P3g | Per-cell reconciliation of affected pairs after the batch | Deferred. Reopen if a workload shows expensive residual same-cell churn. |
+| **P4a** | Profile movement preparation and serial publication | Select one measured target before changing data layout or queues. |
+| P4b | Optional type-specific block allocation trial | Investigate if locality evidence warrants it. Preserve identity and order. |
 | P5 | Translation-specific geometry and separately measured queue cleanup | Target ordinary steps without compromising publication. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
 | P8 | World sizing experiment | Confirm fallback grid behavior in a real game first. |
 | P9 | Optional gameplay ECS trial | Decide on gameplay ergonomics, compatibility and measured end-to-end cost. |
+
+### Why keep P3e?
+
+P3c compared the corrected small cells against P3a at 16,384 bodies on six workers. Across three timer-off pairs, the median change in mean complete-step time was −52.19% in lanes and −5.50% in clusters. The cluster effect was small relative to variation. Keep the four-member threshold. P3d found only 5.57% of clustered pending cell operations in cells ending with 5–8 members.
+
+During dense repair, one collider's interval can move before its neighbor's. A pair that overlaps both before and after the batch can briefly separate in the lists. Erasing and reinserting it sends two changes through the global sort. P3e skips that repair-generated ending when the published fat bounds still overlap and both filters permit the pair.
+
+| P3d clustered workload, one 96-step run | Witness units | Share of raw volume |
+|---|---:|---:|
+| Inferred temporary changes within a cell | 221,280 | 70.75% |
+| Inferred changes cancelling across cells | 14,960 | 4.78% |
+| Measured absolute net changes | 76,532 | 24.47% |
+| Measured raw changes | 312,772 | 100% |
+
+The offline model reconstructed the set of (cell, pair) witnesses before and after each refresh. Their symmetric difference totaled 91,492. Subtracting that from raw volume estimates same-cell churn. Subtracting absolute net changes from 91,492 estimates cross-cell cancellation. Predicting temporary separations using the first body's new X interval and the second body's old one reproduced the raw counts and unique pair groups on all 16 refreshes. Candidate membership changed on four of them (zero-based steps 23, 24, 71 and 72). The original P3d report undercounted those steps.
+
+P3e produced exactly 91,492 raw changes in the original clusters, preserving absolute net changes and candidate transitions. Mixed clusters exercised the opposite case. Both implementations produced 96,836 raw changes with zero cancellation and 134,020 dense sync operations per 96 measured steps.
+
+| Timer-off P3d → P3e comparison, 16,384 bodies, six workers | Pairs × measured steps per process | Median change in mean step | Median change in p95 |
+|---|---:|---:|---:|
+| P3e clustered circles | 3 × 96 | −11.53% | −22.43% |
+| P3f-1 lanes | 6 × 960 | −0.61% | −1.52% |
+| P3f-2 mixed clusters | 6 × 960 | −1.71% | −1.12% |
+
+The short lane comparison's +6.44% median slowdown did not recur. The mixed result is inconclusive for small effects. Its ratio of process means rose 2.71%, with one candidate process 27.07% slower than its baseline. Full refreshes alone were 1.95% slower at the median and comprised 20 of 960 steps per process. Retain all pairs. These contact-free workloads do not establish performance in arbitrary gameplay.
+
+### Why investigate publication next?
+
+The following diagnostic shares use the accepted P3e implementation. Each share divides pooled stage time by pooled complete-step time. Publication is included in movement.
+
+| Workload | Diagnostic source under `build/physics-reports/` | Movement | Serial movement publication |
+|---|---|---:|---:|
+| Lanes | P3e-diag, three runs | 32.22% | 16.62% |
+| Clusters | P3e-diag, three runs | 27.42% | 12.88% |
+| Mixed clusters | P3f-2-diag, B only | 27.98% | 11.99% |
+
+All three recorded 16,384 successful collider sync enqueues per measured step. The existing timer covers the whole serial loop. It cannot identify the individual cost of sprite visibility checks, body lookups or enqueueing. P4a will measure path frequency and separate the parallel batch from serial work before selecting an optimization.
 
 ## Evidence and limits
 

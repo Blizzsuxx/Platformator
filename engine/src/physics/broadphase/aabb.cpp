@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
+#include "benchmark/workprobe.h"
 #include "physics/broadphase/grid.h"
 #ifndef NDEBUG
 #include <unordered_set>
@@ -82,6 +83,7 @@ void AABB::beginDeltaBatch() {
 }
 
 void AABB::recordDelta(Collider* colliderA, Collider* colliderB, int delta) {
+    PLATFORMATOR_WORK_ADD(gridPairDeltaEmissions, 1);
     if (activeDeltaSink != nullptr) {
         PairDeltaCollector::recordTo(*activeDeltaSink, colliderA, colliderB, delta);
     } else if (owner != nullptr) {
@@ -143,11 +145,7 @@ AABB::ColliderBinding* AABB::getBinding(Collider* element) {
 }
 
 void AABB::axisOverlapBegin(Collider* colliderA, Collider* colliderB) {
-    if (!colliderA->overlapsFatBounds(*colliderB)) {
-        return;
-    }
-    if ((colliderA->getCollisionGroup() & colliderB->getCollisionMask()) == 0 ||
-        (colliderB->getCollisionGroup() & colliderA->getCollisionMask()) == 0) {
+    if (!pairEligible(colliderA, colliderB)) {
         return;
     }
 

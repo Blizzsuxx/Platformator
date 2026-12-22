@@ -87,15 +87,25 @@ void Grid::updateDirtyCells() {
     // Scratch storage may retain slots from a larger batch.
     auto pending = std::span{scratch.cellPendingOps}.first(cellsWithOperations.size());
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    const size_t dirtyCount = cellsWithOperations.size();
+    if (scratch.cellDiagSnapshots.size() < dirtyCount) {
+        scratch.cellDiagSnapshots.resize(dirtyCount);
+    }
     uint64_t syncOps = 0;
     uint64_t removeOps = 0;
     uint64_t addOps = 0;
-    for (const auto& ops : pending) {
-        syncOps += ops.collidersToSync.size();
-        removeOps += ops.collidersToRemove.size();
-        addOps += ops.collidersToAdd.size();
+    for (size_t i = 0; i < dirtyCount; ++i) {
+        const auto& ops = pending[i];
+        const uint64_t cellSync = ops.collidersToSync.size();
+        const uint64_t cellRem = ops.collidersToRemove.size();
+        const uint64_t cellAdd = ops.collidersToAdd.size();
+        syncOps += cellSync;
+        removeOps += cellRem;
+        addOps += cellAdd;
+        scratch.cellDiagSnapshots[i] = {cellSync + cellRem + cellAdd, 0,
+                                        cellsWithOperations[i]->isDense()};
     }
-    PLATFORMATOR_GRID_DIAG_ADD(DirtyCells, cellsWithOperations.size());
+    PLATFORMATOR_GRID_DIAG_ADD(DirtyCells, dirtyCount);
     PLATFORMATOR_GRID_DIAG_ADD(CellSyncOps, syncOps);
     PLATFORMATOR_GRID_DIAG_ADD(CellRemoveOps, removeOps);
     PLATFORMATOR_GRID_DIAG_ADD(CellAddOps, addOps);
@@ -105,39 +115,112 @@ void Grid::updateDirtyCells() {
         if (PhysicsManager::hasParallelPhysicsWorkers() &&
             GridCellPendingOps::hasParallelWork(pending)) {
             tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
+                auto& deltaSink = getLocalPairDeltaSink();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                const size_t deltasBefore = deltaSink.size();
+#endif
                 cellsWithOperations[i]->flushPendingOperations(
-                    pending[i], scratch.batchAddScratch.local(), getLocalPairDeltaSink());
+                    pending[i], scratch.batchAddScratch.local(), deltaSink);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                scratch.cellDiagSnapshots[i].emittedDeltas =
+                    static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+#endif
             });
         } else {
             auto& batchScratch = scratch.batchAddScratch.local();
             auto& deltaSink = getLocalPairDeltaSink();
             for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                const size_t deltasBefore = deltaSink.size();
+#endif
                 cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch, deltaSink);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                scratch.cellDiagSnapshots[i].emittedDeltas =
+                    static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+#endif
             }
         }
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-    // Touched-cell final occupancy before empty-cell reclamation.
-    uint64_t occ0 = 0;
-    uint64_t occ1To4 = 0;
-    uint64_t occ5To8 = 0;
-    uint64_t occ9Plus = 0;
-    for (const GridCell* cell : cellsWithOperations) {
+    // Touched-cell representation, final occupancy, pending-op attribution, and delta origins
+    // before empty-cell reclamation.
+    uint64_t occ0 = 0, occ1To4 = 0, occ5To8 = 0, occ9Plus = 0;
+    uint64_t occ9To12 = 0, occ13To16 = 0, occ17To24 = 0, occ25To32 = 0, occ33Plus = 0;
+    uint64_t ops0 = 0, ops1To4 = 0, ops5To8 = 0, ops9To12 = 0, ops13To16 = 0, ops17To24 = 0,
+             ops25To32 = 0, ops33Plus = 0;
+    uint64_t cellsSmall = 0, cellsAlreadyDense = 0, cellsPromoted = 0, cellsDenseLe4 = 0;
+    uint64_t deltasSmall = 0, deltasDense = 0, deltasPromo = 0;
+    for (size_t i = 0; i < dirtyCount; ++i) {
+        const GridCell* cell = cellsWithOperations[i];
+        const auto& snap = scratch.cellDiagSnapshots[i];
         const size_t occupancy = cell->getColliderCount();
+        const bool isDenseNow = cell->isDense();
+        if (!isDenseNow) {
+            ++cellsSmall;
+            deltasSmall += snap.emittedDeltas;
+        } else if (snap.wasDense) {
+            ++cellsAlreadyDense;
+            deltasDense += snap.emittedDeltas;
+        } else {
+            ++cellsPromoted;
+            deltasPromo += snap.emittedDeltas;
+        }
+        if (isDenseNow && occupancy <= 4) {
+            ++cellsDenseLe4;
+        }
         if (occupancy == 0) {
             ++occ0;
+            ops0 += snap.pendingOps;
         } else if (occupancy <= 4) {
             ++occ1To4;
+            ops1To4 += snap.pendingOps;
         } else if (occupancy <= 8) {
             ++occ5To8;
+            ops5To8 += snap.pendingOps;
         } else {
             ++occ9Plus;
+            if (occupancy <= 12) {
+                ++occ9To12;
+                ops9To12 += snap.pendingOps;
+            } else if (occupancy <= 16) {
+                ++occ13To16;
+                ops13To16 += snap.pendingOps;
+            } else if (occupancy <= 24) {
+                ++occ17To24;
+                ops17To24 += snap.pendingOps;
+            } else if (occupancy <= 32) {
+                ++occ25To32;
+                ops25To32 += snap.pendingOps;
+            } else {
+                ++occ33Plus;
+                ops33Plus += snap.pendingOps;
+            }
         }
     }
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc0, occ0);
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc1To4, occ1To4);
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc5To8, occ5To8);
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc9Plus, occ9Plus);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsSmall, cellsSmall);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsAlreadyDense, cellsAlreadyDense);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsPromoted, cellsPromoted);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsDenseLe4, cellsDenseLe4);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc9To12, occ9To12);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc13To16, occ13To16);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc17To24, occ17To24);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc25To32, occ25To32);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc33Plus, occ33Plus);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc0, ops0);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc1To4, ops1To4);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc5To8, ops5To8);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc9To12, ops9To12);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc13To16, ops13To16);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc17To24, ops17To24);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc25To32, ops25To32);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedOpsOcc33Plus, ops33Plus);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaOriginSmall, deltasSmall);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaOriginDense, deltasDense);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaOriginPromotion, deltasPromo);
 #endif
 }
 
@@ -276,7 +359,10 @@ void Grid::applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int d
         const bool firstWitness = pair->getWitnessCount() == 0;
         pair->addToWitnessCount(delta);
         if (firstWitness) {
+            PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsAdded, 1);
             registerCandidatePair(pair);
+        } else {
+            PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsWitnessChanged, 1);
         }
         return;
     }
@@ -284,8 +370,11 @@ void Grid::applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int d
     if (ColliderPair* pair = candidateCollisions.find(colliderA, colliderB)) {
         pair->addToWitnessCount(delta);
         if (pair->getWitnessCount() <= 0) {
+            PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsRemoved, 1);
             unregisterCandidatePair(pair);
             candidateCollisions.erase(colliderA, colliderB);
+        } else {
+            PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsWitnessChanged, 1);
         }
     }
 }
@@ -324,22 +413,68 @@ void Grid::unregisterCandidatePair(ColliderPair* pair) {
 void Grid::mergePairWitnessDeltas() {
     auto& deltas = scratch.pairDeltas;
     deltas.clear();
-    for (auto& local : activePairDeltaCollector.localPairDeltas) {
-        deltas.insert(deltas.end(), local.begin(), local.end());
-        local.clear();
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceGatherNs);
+        for (auto& local : activePairDeltaCollector.localPairDeltas) {
+            deltas.insert(deltas.end(), local.begin(), local.end());
+            local.clear();
+        }
     }
 
     // Combine all cell changes first so a pair moving between cells survives the transfer.
-    std::sort(deltas.begin(), deltas.end());
-    for (size_t i = 0; i < deltas.size();) {
-        const auto& first = deltas[i];
-        int sum = 0;
-        do {
-            sum += deltas[i++].delta;
-        } while (i < deltas.size() && deltas[i].colliderA == first.colliderA &&
-                 deltas[i].colliderB == first.colliderB);
-        applyPairWitnessDelta(first.colliderA, first.colliderB, sum);
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceSortNs);
+        std::sort(deltas.begin(), deltas.end());
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t rawPos = 0, rawNeg = 0, rawAbsSum = 0;
+    uint64_t uniquePairs = 0, groupsZero = 0, groupsPos = 0, groupsNeg = 0, netAbsSum = 0;
+#endif
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceApplyNs);
+        for (size_t i = 0; i < deltas.size();) {
+            const auto& first = deltas[i];
+            int sum = 0;
+            do {
+                const int d = deltas[i++].delta;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                if (d > 0) {
+                    ++rawPos;
+                    rawAbsSum += static_cast<uint64_t>(d);
+                } else if (d < 0) {
+                    ++rawNeg;
+                    rawAbsSum += static_cast<uint64_t>(-d);
+                }
+#endif
+                sum += d;
+            } while (i < deltas.size() && deltas[i].colliderA == first.colliderA &&
+                     deltas[i].colliderB == first.colliderB);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            ++uniquePairs;
+            if (sum == 0) {
+                ++groupsZero;
+            } else if (sum > 0) {
+                ++groupsPos;
+                netAbsSum += static_cast<uint64_t>(sum);
+            } else {
+                ++groupsNeg;
+                netAbsSum += static_cast<uint64_t>(-sum);
+            }
+#endif
+            applyPairWitnessDelta(first.colliderA, first.colliderB, sum);
+        }
+    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaRawPos, rawPos);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaRawNeg, rawNeg);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaRawTotal, rawPos + rawNeg);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaRawAbsSum, rawAbsSum);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaUniquePairs, uniquePairs);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsZero, groupsZero);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsPos, groupsPos);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsNeg, groupsNeg);
+    PLATFORMATOR_GRID_DIAG_ADD(DeltaNetAbsSum, netAbsSum);
+#endif
     pairDeltasPending = false;
 }
 

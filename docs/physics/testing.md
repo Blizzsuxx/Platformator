@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Use the section for the [assigned task](implementation.md). The first assignment is P0. Commands below describe future testing. The historical results in [the roadmap](README.md) are separate from your baseline.
+Run from the Platformator root on Linux. Use the section for the [assigned task](implementation.md). For the current experiment start with [P4a validation](#p4a-validation). The historical results in [the roadmap](README.md) are separate from your baseline.
 
 ## Boundaries
 
@@ -34,7 +34,8 @@ These are the 13 tests carrying the physics label at the reviewed revision. If a
 |---|---|
 | P0 instrumentation | Benchmark contracts in both Release modes below. Check the new field and unchanged ordinary JSON. Use Debug grid and raycast tests if touching grid control flow. |
 | P1, P2, P3 | Physics tests above, including new dynamic oracle. Check publication failure, filter edits, cross-cell witnesses, ray ties and recycling. |
-| P4 or P6 lifetime changes | Also build the full Debug test preset and select `ctest --test-dir build/physics-test -L '^(reference|lifecycle|template|scene)$' --no-tests=error --output-on-failure`. Include failed attachment, teardown and scene replacement. |
+| P4a movement diagnostics | Debug physics suite and both Release modes. Check movement, transform hierarchy, queue bookkeeping and sprite visibility. |
+| P4b or P6 lifetime changes | Also build the full Debug test preset and select `ctest --test-dir build/physics-test -L '^(reference|lifecycle|template|scene)$' --no-tests=error --output-on-failure`. Include failed attachment, teardown and scene replacement. |
 | P5 or P7 | Physics tests plus explicit vertex, contact persistence, warm-start and sleep checks as relevant. |
 | P8 or P9 | Check the affected example and its gameplay outcomes. [Swarm Relay](../../examples/swarm_relay/README.md) has a hidden-window smoke mode. Keep demo measurements separate from synthetic lanes. |
 
@@ -61,6 +62,21 @@ prepare_physics_runner() {
 - **P0** after adding the diagnostic code, run `prepare_physics_runner build/physics-diag ON` and `prepare_physics_runner build/physics-standard OFF`. Confirm absence of the optional section and zero disabled phase arrays in standard output. Capture only the diagnostic build for attribution.
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
+
+## P4a validation
+
+1. Run the [Debug physics suite](#correctness). Check one and six worker limits and demonstrate which movement path executed. Use enough bodies to exceed `BODY_INTEGRATION_PARALLEL_THRESHOLD` in the parallel fixture. Verify that disabled diagnostics add no arrays or instrumentation to normal builds.
+2. Extend the [recorder contract](../../engine/tests/benchmark_contract_test.cpp) and [broad-phase checks](../../engine/benchmarks/tests/check_broad_phase.py). Verify aligned arrays, reset and wraparound, empty batches, mutually exclusive movement categories, and nested times within `move_ns`. Assert known counts for small fixtures. Timers can read zero. The serial path has no separate post-join publication. Use the [Release helper](#release-builds) with fresh `build/physics-p4a-diag ON` and `build/physics-p4a-standard OFF` trees. Keep prior runners intact.
+3. After correctness passes, run **one diagnostic capture** in `build/physics-reports/P4a`. Use the [focused capture](#focused-capture) example with `MODE=diagnostic`, `trees = {"D": "p4a-diag"}`, the original lanes and clusters, 16,384 bodies, six workers, 48 warmup and 96 measured steps at 120 Hz, three processes per workload. Reuse the prior physical cores `0,2,4,6,8,10` if available. Apply the shared budget to all six processes together. No paired timing capture for P4a.
+4. Check ordinary counters and existing diagnostic **counts** against the corresponding retained `P3e-diag` workload when available. The warmup and motion phase must match. Report process ranges and pooled wall times for ordinary and refresh steps, including the fraction of complete-step time and of movement spent publishing. Separate timer overhead and unmeasured work where possible. Explain any counter differences before interpreting the profile. Stop with the [review packet](#review-packet).
+
+## P3e validation
+
+1. **Before editing**, verify the preserved timer-off baseline `build/physics-p3d-standard/platformator_benchmark_runner` against its manifest and Release settings. The reviewed P3d source SHA-256 is `8e7627b0523ef806fd78a5618c9c614fd117efec05fab8be07e2167a8163e75a`. Leave this build untouched. If unavailable, prepare a separate baseline from the reviewed P3d state before editing and record its identity. Avoid accidentally measuring the older P2 or P3b trees.
+2. **After implementation**, run the [Debug physics suite](#correctness), then use the [Release helper](#release-builds) for `build/physics-p3e-diag ON` and `build/physics-p3e-after OFF`. Check the new tests, both sets of contracts and `git diff --check` before measuring.
+3. **Check the mechanism first.** Use the focused capture below once with `MODE=diagnostic`, `REPORT=build/physics-reports/P3e-diag` and `trees = {"D": "p3e-diag"}`. Compare against retained P3d JSON when available. Check ordinary counters, refresh schedule, per-step absolute net witness changes, positive and negative net group counts, candidate additions, removals and surviving witness changes. Explain any mismatch. Raw deltas, unique groups and zero-net groups may fall. Report totals per 96-step run, origins, cell and nested reduction times. If the mechanism fails, stop for review.
+4. **Check performance separately.** If correctness passes and transient work falls, run one focused comparison with `MODE=paired`, `REPORT=build/physics-reports/P3e` and `trees = {"A": "p3d-standard", "B": "p3e-after"}`. Substitute the verified baseline if prepared separately. Override the example tree mapping in the invocation only. Verify A's output fingerprint. Use the same workloads and affinity in both captures. Prefer the prior six physical cores `0,2,4,6,8,10` if still available. Follow the limits above for each capture.
+5. Report three paired mean and p95 changes, their medians and process ranges for lanes and clusters. Only infer timer-off refresh indices when diagnostic schedules and workload counters agree. Report the predicted 91,492 versus measured raw clustered deltas separately from full-step speed. End with KEEP, REJECT or INCONCLUSIVE and stop for review.
 
 ## Focused capture
 

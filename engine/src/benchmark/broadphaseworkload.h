@@ -10,11 +10,13 @@
 namespace broad_workload {
 inline constexpr std::string_view lanes = "broad_phase_dynamic";
 inline constexpr std::string_view clusters = "broad_phase_clusters";
+inline constexpr std::string_view clustersMixed = "broad_phase_clusters_mixed";
 inline constexpr std::string_view sizes = "broad_phase_sizes";
 inline constexpr std::string_view churn = "broad_phase_churn";
 
 inline bool matches(std::string_view name) {
-    return name == lanes || name == clusters || name == sizes || name == churn;
+    return name == lanes || name == clusters || name == clustersMixed || name == sizes ||
+           name == churn;
 }
 
 struct Body {
@@ -33,7 +35,7 @@ struct Layout {
     Layout() = default;
 
     Layout(std::string_view scene, size_t n) : count(n), name(scene) {
-        const bool grouped = name == clusters;
+        const bool grouped = name == clusters || name == clustersMixed;
         const size_t cells = grouped ? (n + 15) / 16 : n;
         const float pitchX = grouped ? 384 : 512;
         const float pitchY = grouped ? 160 : 64;
@@ -45,7 +47,7 @@ struct Layout {
     }
 
     Body body(size_t i, size_t step) const {
-        const bool grouped = name == clusters;
+        const bool grouped = name == clusters || name == clustersMixed;
         const size_t tile = grouped ? i / 16 : i;
         const float cx = (tile % columns + 0.5f) * (grouped ? 384 : 512) - width / 2;
         const float cy = (tile / columns + 0.5f) * (grouped ? 160 : 64) - height / 2;
@@ -54,8 +56,20 @@ struct Layout {
         const float phase = (reverse ? -1.f : 1.f) * (float(step % halfPeriod) - halfPeriod / 2.f);
         if (grouped) {
             // Stagger adjacent rows by 32 +/- 12. At closest approach the centers
-            // are sqrt(20^2 + 25^2) apart, but their 30-unit AABBs can overlap.
+            // are sqrt(20^2 + 25^2) apart, greater than the maximum 30-unit diameter.
             const size_t row = (i / 4) % 4;
+            if (name == clustersMixed) {
+                constexpr float diameters[] = {24.f, 30.f, 28.f, 26.f};
+                constexpr float rowSpeeds[] = {0.25f, -0.75f, 0.25f, -0.50f};
+                const float diameter = diameters[(i + tile + row) % 4];
+                const float speed = sign * rowSpeeds[row];
+                return {cx + 64 * (i % 4) + 32 * (row % 2) - 112 + speed * phase,
+                        cy + row * 25 - 37.5f,
+                        diameter,
+                        diameter,
+                        reverse ? -speed : speed,
+                        true};
+            }
             const float speed = sign * (row % 2 ? 4.5f : 3.5f);
             return {cx + 64 * (i % 4) + 32 * (row % 2) - 112 + speed * phase,
                     cy + row * 25 - 37.5f,

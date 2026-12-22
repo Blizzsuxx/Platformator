@@ -21,12 +21,25 @@ def invoke(*command):
 
 GRID_DIAG_TIMES = (
     "move_ns", "move_publish_ns", "prepare_ns", "publish_ns", "structure_ns",
-    "cells_ns", "reduce_ns", "reclaim_ns", "pair_queue_ns", "sleep_ns",
+    "cells_ns", "reduce_ns", "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
+    "reclaim_ns", "pair_queue_ns", "sleep_ns",
 )
 GRID_DIAG_COUNTS = (
     "fat_bound_replacements", "additions", "dirty_cells", "cell_sync_ops",
     "cell_remove_ops", "cell_add_ops", "touched_cells_occ_0", "touched_cells_occ_1_4",
     "touched_cells_occ_5_8", "touched_cells_occ_9_plus",
+    "touched_cells_small", "touched_cells_already_dense", "touched_cells_promoted",
+    "touched_cells_dense_le_4",
+    "touched_cells_occ_9_12", "touched_cells_occ_13_16", "touched_cells_occ_17_24",
+    "touched_cells_occ_25_32", "touched_cells_occ_33_plus",
+    "touched_ops_occ_0", "touched_ops_occ_1_4", "touched_ops_occ_5_8",
+    "touched_ops_occ_9_12", "touched_ops_occ_13_16", "touched_ops_occ_17_24",
+    "touched_ops_occ_25_32", "touched_ops_occ_33_plus",
+    "delta_raw_pos", "delta_raw_neg", "delta_raw_total", "delta_raw_abs_sum",
+    "delta_unique_pairs", "delta_groups_zero", "delta_groups_pos", "delta_groups_neg",
+    "delta_net_abs_sum", "candidate_pairs_added", "candidate_pairs_removed",
+    "candidate_pairs_witness_changed",
+    "delta_origin_small", "delta_origin_dense", "delta_origin_promotion",
 )
 
 
@@ -57,10 +70,33 @@ class BroadPhaseTest(unittest.TestCase):
                 self.assertEqual(len(values), self.steps, key)
                 self.assertTrue(all(type(v) is int and v >= 0 for v in values), key)
             for i in range(self.steps):
-                occ_sum = (diag["touched_cells_occ_0"][i] + diag["touched_cells_occ_1_4"][i]
-                           + diag["touched_cells_occ_5_8"][i] + diag["touched_cells_occ_9_plus"][i])
-                self.assertEqual(occ_sum, diag["dirty_cells"][i])
+                dirty = diag["dirty_cells"][i]
+                occ9 = diag["touched_cells_occ_9_plus"][i]
+                self.assertEqual(diag["touched_cells_occ_0"][i] + diag["touched_cells_occ_1_4"][i]
+                                 + diag["touched_cells_occ_5_8"][i] + occ9, dirty)
+                self.assertEqual(diag["touched_cells_occ_9_12"][i] + diag["touched_cells_occ_13_16"][i]
+                                 + diag["touched_cells_occ_17_24"][i] + diag["touched_cells_occ_25_32"][i]
+                                 + diag["touched_cells_occ_33_plus"][i], occ9)
+                self.assertEqual(diag["touched_cells_small"][i] + diag["touched_cells_already_dense"][i]
+                                 + diag["touched_cells_promoted"][i], dirty)
+                ops_total = (diag["cell_sync_ops"][i] + diag["cell_remove_ops"][i]
+                             + diag["cell_add_ops"][i])
+                ops_sum = sum(diag[k][i] for k in (
+                    "touched_ops_occ_0", "touched_ops_occ_1_4", "touched_ops_occ_5_8",
+                    "touched_ops_occ_9_12", "touched_ops_occ_13_16", "touched_ops_occ_17_24",
+                    "touched_ops_occ_25_32", "touched_ops_occ_33_plus",
+                ))
+                self.assertEqual(ops_sum, ops_total)
+                self.assertEqual(diag["delta_raw_pos"][i] + diag["delta_raw_neg"][i],
+                                 diag["delta_raw_total"][i])
+                self.assertEqual(diag["delta_groups_zero"][i] + diag["delta_groups_pos"][i]
+                                 + diag["delta_groups_neg"][i], diag["delta_unique_pairs"][i])
+                self.assertLessEqual(diag["delta_net_abs_sum"][i], diag["delta_raw_abs_sum"][i])
+                self.assertEqual(diag["delta_origin_small"][i] + diag["delta_origin_dense"][i]
+                                 + diag["delta_origin_promotion"][i], diag["delta_raw_total"][i])
                 self.assertLessEqual(diag["move_publish_ns"][i], diag["move_ns"][i])
+                self.assertLessEqual(diag["reduce_gather_ns"][i] + diag["reduce_sort_ns"][i]
+                                     + diag["reduce_apply_ns"][i], diag["reduce_ns"][i])
             diag_counts = [[diag[name][i] for name in GRID_DIAG_COUNTS] for i in range(self.steps)]
         counters = payload["counters"]
         return ([[counters[name][i] for name in COUNTERS if name != "object_count"]

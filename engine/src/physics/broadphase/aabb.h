@@ -128,6 +128,11 @@ class AABB {
                           const std::vector<Collider*>& additions, BatchScratch& batchScratch,
                           std::vector<PairDelta>& deltaSink);
     void recordDelta(Collider* colliderA, Collider* colliderB, int delta);
+    static bool pairEligible(const Collider* colliderA, const Collider* colliderB) noexcept {
+        return colliderA->overlapsFatBounds(*colliderB) &&
+               (colliderA->getCollisionGroup() & colliderB->getCollisionMask()) != 0 &&
+               (colliderB->getCollisionGroup() & colliderA->getCollisionMask()) != 0;
+    }
     void axisOverlapBegin(Collider* colliderA, Collider* colliderB);
     void axisOverlapEnd(Collider* colliderA, Collider* colliderB);
 

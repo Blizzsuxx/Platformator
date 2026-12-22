@@ -39,6 +39,7 @@ enum class BenchmarkScenario {
     BroadPhaseStress,
     BroadPhaseDynamic,
     BroadPhaseClusters,
+    BroadPhaseClustersMixed,
     BroadPhaseSizes,
     BroadPhaseChurn,
 

@@ -34,7 +34,7 @@ The example uses a short measurement window. Defaults are five independent proce
 | Scenario | What each count means |
 | --- | --- |
 | `broad_phase` | Kinematic boxes in separate lanes |
-| `broad_phase_dynamic`, `broad_phase_clusters`, `broad_phase_sizes`, `broad_phase_churn` | Moving dynamic bodies in the [broad-phase experiments](#broad-phase-experiments) |
+| `broad_phase_dynamic`, `broad_phase_clusters`, `broad_phase_clusters_mixed`, `broad_phase_sizes`, `broad_phase_churn` | Moving dynamic bodies in the [broad-phase experiments](#broad-phase-experiments) |
 | `broad_phase_stress` | Boxes moved between dense regions |
 | `narrow_phase` | Groups of four overlapping colliders |
 | `rigid_body_container` | Dynamic boxes and circles combined |
@@ -104,16 +104,17 @@ Platformator measures `complete_step`. Box2D 2.4.2 and 3.2.0 measure their world
 
 ### Broad-phase experiments
 
-The four dynamic scenes share [one layout and motion generator](../src/benchmark/broadphaseworkload.h) between Platformator and Box2D 3.2.0. They run without gravity. All bodies stay awake, change position every step and reverse periodically. The runners reject physical contacts during measurement. The original `broad_phase` remains a kinematic control for comparisons including Godot and Unity. Box2D skips kinematic–kinematic pair generation, so use the dynamic scenes for pair-search experiments.
+The five dynamic scenes share [one layout and motion generator](../src/benchmark/broadphaseworkload.h) between Platformator and Box2D 3.2.0. They run without gravity. All bodies stay awake, change position every step and reverse periodically. The runners reject physical contacts during measurement. The original `broad_phase` remains a kinematic control for comparisons including Godot and Unity. Box2D skips kinematic–kinematic pair generation, so use the dynamic scenes for pair-search experiments.
 
 | Scenario | What moves | What it tests |
 |---|---|---|
 | `broad_phase_dynamic` | 32 × 32 boxes move in separate lanes and reverse every 48 steps. | Baseline cost of updating moving dynamic objects when no pairs overlap. |
 | `broad_phase_clusters` | Groups of up to 16 circles move in staggered rows at two speeds. | Bounding boxes overlap and separate. At closest approach the centers are √(20² + 25²) units apart, greater than their 30-unit diameter. This creates candidate pairs without collision impulses. |
+| `broad_phase_clusters_mixed` | Groups of up to 16 circles with mixed diameters (24, 26, 28, 30) move in staggered rows with opposing row velocities (`0.25, -0.75, 0.25, -0.50` units/step times alternating tile sign), reversing every 24 steps. | Dense-cell workload with partial envelope refreshes and genuine candidate churn without physical contacts (minimum adjacent-row center distance √(20² + 25²) > 30), producing very little temporary witness cancellation. |
 | `broad_phase_sizes` | The same lane paths carry 32-unit-high boxes of widths 12, 32, 64 and 240. | Sensitivity to object width and objects spanning multiple grid cells. |
 | `broad_phase_churn` | Each step replaces `max(1, floor(N / 100))` boxes in cyclic order while preserving their paths. | The extra cost of retirement and insertion at a fixed population. Successive replacement sweeps alternate sprite opacity in the demo. |
 
-**Show a scene.** Run the Platformator runner with any of the four names. Use a few hundred bodies for a legible demonstration. The camera covers the entire path. Motion is specified in units per step and velocities scale with the timestep.
+**Show a scene.** Run the Platformator runner with any of the five names. Use a few hundred bodies for a legible demonstration. The camera covers the entire path. Motion is specified in units per step and velocities scale with the timestep.
 
 ```sh
 cmake --preset benchmark
@@ -138,7 +139,7 @@ Use `--workers-only 1` or `--workers-only 6` to restrict the capture to one work
 - Platformator reports candidate pairs and geometry checks. Diagnostic builds also report broad-phase time within physics.
 - Box2D reports `b2World_GetProfile().pairs` (pair discovery and contact creation) and `refit` (tree refitting). Other tree work can overlap the step. Box2D's allocated contacts and Platformator's candidates use different retention rules. Avoid deriving a grid-versus-tree speedup by adding or dividing these timers.
 
-**Check correctness.** The benchmark test verifies both engines’ trajectories and compares Platformator’s rendered and headless physics counters using SDL’s dummy driver. The regular physics test checks the grid’s exact candidate pairs against brute force for the same four paths, using tight trigger boxes. It runs independently of Box2D and collects no timings.
+**Check correctness.** The benchmark test verifies both engines’ trajectories and compares Platformator’s rendered and headless physics counters using SDL’s dummy driver. The regular physics test checks the grid’s exact candidate pairs against brute force for the same five paths, using tight trigger boxes. It runs independently of Box2D and collects no timings.
 
 ```sh
 ctest --test-dir build/benchmark -R platformator_benchmark_broad_phase --output-on-failure

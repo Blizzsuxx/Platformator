@@ -144,11 +144,12 @@ bool isAddRemoveScenario(const BenchmarkScenario scenario) {
 }
 
 namespace {
-constexpr std::array<std::pair<BenchmarkScenario, const char*>, 16> kScenarioNames{{
+constexpr std::array<std::pair<BenchmarkScenario, const char*>, 17> kScenarioNames{{
     {BenchmarkScenario::BroadPhase, "broad_phase"},
     {BenchmarkScenario::BroadPhaseStress, "broad_phase_stress"},
     {BenchmarkScenario::BroadPhaseDynamic, broad_workload::lanes.data()},
     {BenchmarkScenario::BroadPhaseClusters, broad_workload::clusters.data()},
+    {BenchmarkScenario::BroadPhaseClustersMixed, broad_workload::clustersMixed.data()},
     {BenchmarkScenario::BroadPhaseSizes, broad_workload::sizes.data()},
     {BenchmarkScenario::BroadPhaseChurn, broad_workload::churn.data()},
 
@@ -1010,6 +1011,7 @@ void buildScenario(platformator::Runtime& runtime, const BenchmarkRunnerOptions&
     switch (options.scenario) {
         case BenchmarkScenario::BroadPhaseDynamic:
         case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn: {
             auto& state = scenario.dynamicBroadPhase;
@@ -1105,6 +1107,7 @@ void configureScenarioCamera(platformator::Runtime& runtime, const BenchmarkRunn
     switch (options.scenario) {
         case BenchmarkScenario::BroadPhaseDynamic:
         case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
             applyCentered(scenario.dynamicBroadPhase.layout.width + 64,
@@ -1187,6 +1190,7 @@ size_t expectedPopulation(const BenchmarkRunnerOptions& options) {
     switch (options.scenario) {
         case BenchmarkScenario::BroadPhaseDynamic:
         case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
         case BenchmarkScenario::BroadPhase:
@@ -1225,6 +1229,7 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions& options) {
     switch (options.scenario) {
         case BenchmarkScenario::BroadPhaseDynamic:
         case BenchmarkScenario::BroadPhaseClusters:
+        case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
             scenario.dynamicBroadPhase.layout = broad_workload::Layout(

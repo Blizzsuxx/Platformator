@@ -124,6 +124,12 @@ class Grid {
         uint64_t additions = 0;
         uint64_t fatBoundReplacements = 0;
     };
+
+    struct CellDiagSnapshot {
+        uint64_t pendingOps = 0;
+        uint64_t emittedDeltas = 0;
+        bool wasDense = false;
+    };
 #endif
 
     struct FlushScratch {
@@ -134,6 +140,7 @@ class Grid {
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         std::vector<GeometryDiagCounts> geometryDiagChunks;
+        std::vector<CellDiagSnapshot> cellDiagSnapshots;
 #endif
         std::vector<std::vector<ColliderPair*>> pairQueueChunks;
         std::vector<size_t> pairQueueOffsets;
@@ -148,6 +155,7 @@ class Grid {
             structuralWorkChunks.clear();
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
             geometryDiagChunks.clear();
+            cellDiagSnapshots.clear();
 #endif
             pairQueueChunks.clear();
             pairQueueOffsets.clear();

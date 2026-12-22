@@ -10,6 +10,20 @@ Keep intended runtime behavior covered by tests. When only tests need a low-leve
 - Use RAII and normal container operations. Let allocation failures propagate. Do not wrap individual `push_back`, `emplace_back` or `reserve` calls in OOM checks or catch-and-rethrow blocks. Handle an error where the caller can recover or a specific contract requires it.
 - Preserve memory safety, ownership, synchronization and required failure behavior. A narrower API can eliminate invalid states and the checks they would require.
 
+## Optimization workflow
+
+Use this workflow by default for Platformator performance experiments unless the user requests a different approach. Gemini Website and Antigravity have separate usage budgets. Reserve Antigravity for work that benefits from the local checkout.
+
+1. **GPT Astra (Codex)** maintains the roadmap, identifies the next question and designs the experiment. After a context reset, check the current branch, commit, working tree and `docs/physics/` before choosing the next step.
+2. **🟣 Neon — Gemini Website** handles independent research, architectural alternatives and design reviews through a repository clone. Skip this step for straightforward changes. For an independent second opinion, give Neon the evidence and constraints without revealing the first recommendation.
+3. **GPT Astra (Codex)** checks the research against the code, resolves competing recommendations and chooses one focused experiment.
+4. **🔵 Helium — Antigravity** implements locally, debugs, runs targeted tests and captures measurements under the benchmark policy below. Return the diff summary, verification results, report paths and remaining uncertainties for review.
+5. **GPT Astra (Codex)** independently reviews the diff, tests and available raw measurements, then recommends keeping, revising or rejecting the change and identifies the next step.
+
+When the user pastes a Gemini handoff, treat it as a request for review. Give the user a copy-ready next prompt labeled with the destination above. The user relays prompts and results between tools.
+
+Make website prompts self-contained. Identify the branch and commit Neon can access, summarize relevant local findings and flag any missing changes or reports. A remote clone cannot see uncommitted work, unpushed commits or local build artifacts. Do not commit or push solely to synchronize a clone without user authorization.
+
 # Benchmark artifact policy
 
 Benchmark results must stay compact. This applies to all benchmark tools and overrides historical instructions to retain exhaustive campaigns or entire source/build bundles.

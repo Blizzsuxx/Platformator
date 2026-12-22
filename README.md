@@ -15,7 +15,7 @@ Platformator is a C++20 2D component-based game engine with script behaviors, JS
 | `engine/benchmarks/` | Cross-engine, upstream Box2D, and Linux `perf` PMU benchmarks and plotting |
 | `engine/tests/` | Automated CTest suite |
 | `vendored/` | Bundled SDL3, Eigen, oneTBB, nlohmann/json, and Dear ImGui |
-| `diplomski/` | Thesis document (`asd.odt`) |
+| `diplomski/` | Thesis document (`diplomski.odt`) |
 
 ## Build and test
 

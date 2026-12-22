@@ -1,8 +1,8 @@
 # Physics performance findings and roadmap
 
-22 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4a-2b reviewed
+23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P5-profile reviewed
 
-**Keep B1 and the corrected pair-order test. Next, measure deferred index writes against B1.** Keep the four-member inline cells, dense repair change and movement visibility optimization. Retain the GameObject and component model.
+**B1 with stored box corners is restored.** Keep the recovery and geometry tests. Next, compare skipping redundant sleep timer resets with B1. The Swarm Relay grid sizing study remains queued.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change.
 
@@ -80,11 +80,15 @@ Four members yield at most six unordered comparisons. Testing those directly and
 
 ### 3. Candidate pairs reserve storage for contacts
 
-The cluster captures have 86,016–92,160 candidates and zero physical contacts at 65,536 bodies. Each [ColliderPair](../../engine/src/physics/colliderpair.h) embeds an 80-byte Collision in a 160-byte record. That reserves 6.56–7.03 MiB for collision fields alone. It also avoids allocation on contact creation. A separate pool could reduce the candidate stride but increase cost for real contacts. Require a contact-heavy control.
+The cluster captures have 86,016–92,160 candidates and zero physical contacts at 65,536 bodies. Each [ColliderPair](../../engine/src/physics/colliderpair.h) embeds an 80-byte Collision in a 160-byte record. That reserves 6.56–7.03 MiB for collision fields alone. It also avoids allocation on contact creation. In the local Debug build, GDB reports a byte offset of 56 for `collisionStorage`. The source's cache-line labels are approximate. Non-contact dispatch can check `hasCollision` without reading the payload. A separate pool could reduce candidate stride but increase cost for real contacts. Require evidence of a density bottleneck and a solver-active box control. Check the existing [box scenes](../../engine/src/benchmark/benchmark_scenarios.cpp) before adding one.
 
 ### 4. Initial grid sizing depends on how the world is built
 
-[Initial sizing](../../engine/src/physics/broadphase/grid.cpp) falls back to 200 units for fewer than 32 colliders. A larger first batch uses a sampled median extent, multiplied by 7.1, rounded up and clamped to at least 13. [Scene loading](../../engine/src/scene/scenebuilder.cpp) can assess a batch. Attaching the first collider while idle can commit the fallback immediately. [Swarm Relay](../../examples/swarm_relay/game.cpp) creates the pilot first in a [78 × 48 arena](../../examples/swarm_relay/presentation.h). Much of the arena could occupy one cell. Check actual occupancy before proposing a per-world hint or explicit bulk initialization. This is a code-based prediction.
+[Initial sizing](../../engine/src/physics/broadphase/grid.cpp) falls back to 200 units for fewer than 32 colliders. A larger first batch uses a sampled median extent, multiplied by 7.1, rounded up and clamped to at least 13. Both [scene loading](../../engine/src/scene/scenebuilder.cpp) and procedural batches can reach the sampling path. The [fixed-size test](../../engine/tests/physics_bookkeeping_test.cpp) creates 130 eight-unit boxes in one callback and gets a width of 57. Deactivating every collider preserves the chosen width. Clearing the scene resets it.
+
+[Swarm Relay](../../examples/swarm_relay/game.cpp) attaches its active pilot while idle, before the drones and sparks. [Immediate reconciliation](../../engine/src/core/gamemanagermutations.cpp) therefore selects 200 for a [78 × 48 arena](../../examples/swarm_relay/presentation.h). Most colliders should share a cell, though wrapping drones and padded bounds can cross its edges. Only the pilot can form pairs with drones and sparks. Dense interval repair can still cost time even with very few candidates. Actual occupancy and the performance impact remain unmeasured.
+
+The [P8 proposal](implementation.md#p8--check-world-sizing-early) keeps cell width fixed during play. If manual control is useful, expose an optional startup setting. Defer live resizing and mutation batching.
 
 ## Architecture decision
 
@@ -101,7 +105,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 
 ## Roadmap
 
-**Resume at the [P4a-2c handoff](implementation.md#current-assignment).** Check the user's latest handoff and working tree before assigning work. Preserve the [reviewed B1 runner](testing.md#p4a-2b-fix) and the P4a-2b capture.
+**Resume at the [current handoff](implementation.md#current-assignment).** Check the user's latest handoff and working tree before assigning work. Preserve the [reviewed B1 runner](testing.md#p4a-2b-fix) and the P4a-2b and P4a-2c captures.
 
 | Task | Deliverable | Decision after review |
 |---|---|---|
@@ -117,14 +121,18 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4a-2a | Batch benchmark accounting for successful isolated sync insertions | Accepted as A1. Production code generation remained unchanged in the two reviewed objects. |
 | P4a-2b | Simplify serial insertion while assigning queue indices immediately | Keep B1. Lane means improved. Cluster effects remain uncertain. |
 | P4a-2b-fix | Exercise existing candidates and compare order before event sorting | Accepted. Reversing ownership failed the new raw event comparison. |
-| **P4a-2c** | Assign eligible indices during geometry publication | Next experiment. Establish recovery on B1 first, then compare C1 with the same accounting and insertion order. |
-| P4a-2d | Optional bulk transfer of contiguous collider pointers | Consider only if the pointer loop still costs enough to justify a separate path. |
-| P5a, P5b | Translation-specific geometry, then a separate empty-candidate adjacency experiment | Move to P5a if further queue work gives little benefit or adds too much complexity. |
+| P4a-2c | Assign eligible indices during geometry publication | Reject C1 production changes. Keep the post-solve recovery coverage on B1. |
+| P4a-2d | Bulk transfer of contiguous collider pointers | Shelved without a trial. No evidence yet that further queue complexity pays. |
+| P5a-1 | Compute box corners and face endpoints from published geometry on demand | [Rejected](#why-keep-stored-box-corners). Preserve B1's reference-returning API and the improved tests. |
+| P5-profile | [Profile B1](testing.md#post-p5a-1-diagnostics) | [Reviewed](#why-try-p5c-first). Sleep accounts for 15.93% of lane time and 19.80% of cluster time. |
+| **P5c** | Avoid redundant isolated-body sleep timer resets | One paired experiment. Preserve quiet and island behavior. |
+| P5b | Separate adjacency reads from queue consumption | Check both an empty world and movers alongside a persistent pair. |
+| Later P5a | Consider range reads and translation-specific shape work independently | Preserve the validation barrier. |
+| P8 | Check Swarm Relay sizing and occupancy | Compare fixed widths before tuning the example. Preserve immediate idle queries. |
 | P4b | Optional type-specific block allocation trial | Revisit after the focused movement and geometry experiments if locality evidence warrants it. Preserve identity and order. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
-| P8 | World sizing experiment | Confirm fallback grid behavior in a real game first. |
-| P9 | Optional gameplay ECS trial | Decide on gameplay ergonomics, compatibility and measured end-to-end cost. |
+| P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
 
 ### Why keep P3e?
 
@@ -191,7 +199,7 @@ P4a-2a repeated the P4a-1 protocol. All 23,040 measured steps matched the expect
 
 All six lane pairs improved, saving 24.57 µs per step on average. Cluster timing was inconclusive. Retain A1 to keep recorder costs comparable between queue designs. Do not extrapolate the lane saving to other workloads or subtract it from older instrumented phase times.
 
-Both Neon reviews favored assigning isolated collider indices in [geometry publication](../../engine/src/physics/broadphase/grid.cpp), where workers already write bounds after validating the full batch. This could remove scattered writes from the serial loop without another parallel launch. The number of cache-line transfers and the remaining cost after P4a-1 are unknown. The [queue design notes](implementation.md#p4a-2-queue-design) explain the alternatives, failure boundary and criteria for continuing.
+Both Neon reviews favored assigning isolated collider indices in [geometry publication](../../engine/src/physics/broadphase/grid.cpp), where workers already write bounds after validating the full batch. This could remove scattered writes from the serial loop without another parallel launch. The number of cache-line transfers and the remaining cost after P4a-1 are unknown. The [queue design notes](history.md#p4a-2-queue-design) explain the alternatives, failure boundary and criteria for continuing.
 
 ### Why keep immediate insertion in B1?
 
@@ -205,6 +213,73 @@ The already-dirty isolated branch now appends a known unique pointer and assigns
 All six lane pairs improved on ordinary steps (median −6.06%, inferred by matching all counters to the aligned P3e diagnostic schedule). Cluster mean changes ranged from −14.40% to +10.50%. Host load varied. Preserve all pairs and avoid claiming a cluster or tail-latency benefit.
 
 The corrected [pair-order fixture](testing.md#p4a-2b-fix) detects a reversed endpoint comparison. B1 still writes one index per eligible collider from the calling thread. [P4a-2c](testing.md#p4a-2c-validation) tests whether moving that write to the existing geometry workers saves enough time to justify the recovery code. The B1 comparison did not isolate the cost of those writes.
+
+### Why reject C1?
+
+The P4a-2c timer-off comparison used six balanced pairs per workload at 16,384 bodies and six workers. Both manifests and all 23,040 measured steps checked out. Generated code moved the targeted index store. Negative changes favor C1.
+
+| Workload | B1 → C1 mean (ms) | Median paired mean | Ratio of means change | AB / BA median | Median paired p95 |
+|---|---:|---:|---:|---:|---:|
+| Dynamic lanes | 0.7032 → 0.6984 | −5.47% | −0.68% | −5.99% / +13.56% | −4.16% |
+| Clusters | 1.5473 → 1.6365 | +1.28% | +5.76% | +3.82% / −1.25% | +1.21% |
+
+Leaving out any one pair in turn gives ratio-of-means changes from −3.84% to +1.35% on lanes and +2.54% to +8.14% on clusters. All pairs remain in the primary result. Host load varied, and the capture cannot explain the spikes. The result fails to justify a period of invalid membership, a recovery guard and extra publication logic. Retain the new integration-failure tests, which also cover immediate indexing. No repeat capture planned.
+
+### Geometry work before P5a-1
+
+The retained **P4a** diagnostics predate B1. At six workers and 16,384 bodies, each workload has three 96-step processes. These are pooled calling-thread times including worker waits. Shares divide summed preparation and publication time by summed complete-step time within the same diagnostic runs.
+
+| Workload | Steps | Prepare (µs) | Publish (µs) | Combined share |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 288 | 109.16 | 57.03 | 18.56% |
+| Lanes with no fat-bound replacements | 240 | 106.64 | 56.22 | 24.31% |
+| Clusters | 288 | 199.42 | 71.10 | 13.90% |
+
+These totals include work that P5a-1 cannot remove. They motivate a trial without predicting a B1 speedup. The website review identified a 32-byte corner array written on every box publication. The [separating axis tests](../../engine/src/physics/physicsgeometry.cpp) use the published center, axes and dimensions. Box clipping needs two face endpoints per box after overlap, and [debug drawing](../../engine/src/rendering/debugdraw.cpp) needs four corners. Computing these on demand can save writes on lanes and add work to each contact.
+
+The Debug layouts changed from 272 to 240 bytes per box, 32 to 16 bytes per box frame and 92 to 76 bytes per prepared geometry slot. At 16,384 boxes and slots this saves 512 KiB of box payload and 256 KiB of staging payload. These are size calculations. Allocator overhead, cache misses and writebacks were not measured.
+
+Both cluster variants use circles with zero contacts. Use the moving trigger boxes in [narrow_phase](../../engine/src/benchmark/benchmark_scenarios.cpp) to exercise [contact geometry](../../engine/src/physics/physicsnarrowphase.cpp) and clipping repeatedly. This control excludes solver costs. See [P5a-1 validation](testing.md#p5a-1-validation).
+
+### Why keep stored box corners?
+
+The timer-off P5a-1 capture compared B1 with on-demand vertices over six balanced process pairs per workload, six workers, 192 warmup and 960 measured steps per process. The reviewed source manifests and runner hashes matched. All 23,040 measured steps had identical counters within each workload. Positive changes favor B1.
+
+| Workload | B1 → P5a-1 mean (µs) | Median paired mean | Ratio of means change | Median paired p95 | Slower means |
+|---|---:|---:|---:|---:|---:|
+| Dynamic lanes, 16,384 boxes | 578.72 → 568.34 | −2.60% | −1.79% | +0.79% | 1/6 |
+| Narrow phase, 256 trigger boxes | 205.66 → 221.66 | +7.53% | +7.78% | +9.69% | 6/6 |
+
+Each contact step processed 14,044–14,134 post-solve geometry pairs with 128 syncs. B1 computes corners once per updated box. The candidate recomputed two face endpoints per box during clipping, so one box could pay that cost many times. All six contact pairs were slower on mean, p95 and median step time (median paired change in step medians +6.42%). The exact magnitude varies, but this fails the contact control. The trigger workload stresses repeated clipping and does not establish a regression of the same size in typical gameplay.
+
+Use the saved `P5a-1/runs.jsonl` for the capture boundaries. Its one-minute load averages were 2.90 and 3.88. The report lists a different starting observation. The candidate Debug layout puts published half-width at byte 224 and X axis at 232, reversed in the report's assembly notes. Static instruction counts do not measure executed instructions per contact.
+
+### Sleep and pair queue costs
+
+The same historical six-worker P4a captures include [sleep evaluation](../../engine/src/physics/physicssleep.cpp) and [pair queueing](../../engine/src/physics/broadphase/grid.cpp). Shares use the same pooled complete-step denominator as the geometry table above.
+
+| Workload | Sleep (µs) | Sleep share | Pair queue (µs) | Pair queue share |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 121.81 | 13.61% | 75.68 | 8.45% |
+| Lanes with no fat-bound replacements | 111.32 | 16.62% | 72.10 | 10.76% |
+| Clusters | 317.69 | 16.33% | 203.47 | 10.46% |
+
+These times include the entire stages. The B1 timer-off Release object calls `advanceSleepTimer`, which calls the validating setter below the sleep threshold. A moving isolated body can reset an already-zero timer. The cost of that specific call and store is unknown. With zero candidates, the grid still visits each immediate entry serially to check adjacent pairs and clear membership. The clustered path uses workers and has different costs.
+
+### Why try P5c first?
+
+The B1 diagnostic profile in `build/physics-reports/P5-profile/` covers 16,384 bodies on six workers at 120 Hz. Each scene has three processes with 48 warmup and 96 measured steps each. Per scene the replacement counter identified 240 ordinary and 48 full-refresh steps. The source manifest matched the restored engine. All 576 measured steps had 16,384 awake bodies, 16,384 syncs and zero active contacts.
+
+| Workload | Step (µs) | Movement (µs) | Sleep (µs) | Sleep share | Pair queue (µs) | Geometry prepare + publish (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| Dynamic lanes | 727.26 | 193.85 | 115.82 | 15.93% | 71.68 | 93.35 + 50.03 |
+| Ordinary lanes | 513.30 | 195.13 | 107.34 | 20.91% | 66.91 | 90.20 + 48.46 |
+| Clusters | 1,604.88 | 350.14 | 317.81 | 19.80% | 186.55 | 177.23 + 61.15 |
+| Ordinary clusters | 1,114.19 | 352.97 | 297.74 | 26.72% | 168.29 | 159.75 + 59.38 |
+
+Sleep means ranged from 113.10 to 117.80 µs on lanes and 312.49 to 327.63 µs on clusters. The [workload speeds](../../engine/src/benchmark/broadphaseworkload.h) and [velocity conversion](../../engine/src/benchmark/benchmark_scenarios.cpp) imply 600 units/s on lanes and 420 or 540 on clusters. Both exceed the quiet threshold of 5. The timer does not directly count redundant writes. On the local Debug layout velocity starts at byte 64 and the sleep timer at byte 128. A guard still reads the timer. Measure the full-step effect against B1 before keeping it.
+
+Refresh costs deserve separate investigation. Structure averaged 788.62 µs on lane refreshes. Cell processing and reduction averaged 1,163.63 and 660.84 µs on cluster refreshes. The workloads differ in shape, occupancy and adjacency, so their timing gap alone cannot establish an allocation or cache bottleneck.
 
 ## Evidence and limits
 

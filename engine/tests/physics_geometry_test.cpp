@@ -4,6 +4,7 @@
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -355,6 +356,201 @@ void rigidbodyAttachRemoveUpdatesFatBounds() {
 }
 }  // namespace
 
+void boxCornersEdgesAndDeferredEdits() {
+    auto nearVec = [](const Eigen::Vector2f& a, const Eigen::Vector2f& b, float eps = 1e-3f) {
+        return (a - b).cwiseAbs().maxCoeff() <= eps;
+    };
+    auto expectedCorners = [](const Eigen::Vector2f& pos, float rot, const Eigen::Vector2f& scale,
+                              const Eigen::Vector2f& offset, float w, float h,
+                              Eigen::Vector2f& outC, Eigen::Vector2f& outXAxis,
+                              Eigen::Vector2f& outYAxis) -> std::array<Eigen::Vector2f, 4> {
+        const float c = std::cos(rot);
+        const float s = std::sin(rot);
+        outXAxis = {c, s};
+        outYAxis = {-s, c};
+        const Eigen::Vector2f rotatedOff{offset.x() * c - offset.y() * s,
+                                         offset.x() * s + offset.y() * c};
+        outC = pos + rotatedOff;
+        const float hw = w * scale.x() * 0.5f;
+        const float hh = h * scale.y() * 0.5f;
+        const float hxX = c * hw;
+        const float hxY = s * hw;
+        const float hyX = -s * hh;
+        const float hyY = c * hh;
+        return {
+            Eigen::Vector2f(outC.x() - hxX - hyX, outC.y() - hxY - hyY),  // TL
+            Eigen::Vector2f(outC.x() + hxX - hyX, outC.y() + hxY - hyY),  // TR
+            Eigen::Vector2f(outC.x() + hxX + hyX, outC.y() + hxY + hyY),  // BR
+            Eigen::Vector2f(outC.x() - hxX + hyX, outC.y() - hxY + hyY),  // BL
+        };
+    };
+    auto verifyBoxPose = [&](const BoxCollider* box, const Eigen::Vector2f& pos, float rot,
+                             const Eigen::Vector2f& scale, const Eigen::Vector2f& offset, float w,
+                             float h, const char* label) {
+        Eigen::Vector2f expC, expX, expY;
+        const auto expV = expectedCorners(pos, rot, scale, offset, w, h, expC, expX, expY);
+        const auto gotV = box->getVertices();
+        for (size_t i = 0; i < 4; ++i) {
+            require(nearVec(gotV[i], expV[i], 1e-3f),
+                    std::string(label) + ": vertex " + std::to_string(i) + " mismatch");
+        }
+        struct FaceSpec {
+            int axis;
+            bool positive;
+            size_t i1;
+            size_t i2;
+            EdgeNumber tag;
+            Eigen::Vector2f tangent;
+        };
+        const std::array<FaceSpec, 4> faces = {{
+            {0, true, 1, 2, EDGE4, expY},
+            {0, false, 3, 0, EDGE2, -expY},
+            {1, true, 2, 3, EDGE3, -expX},
+            {1, false, 0, 1, EDGE1, expX},
+        }};
+        for (const auto& f : faces) {
+            Eigen::Vector2f tangent = Eigen::Vector2f::Zero();
+            const Edge e = box->getFaceEdge(f.axis, f.positive, &tangent);
+            const Edge eNoTan = box->getFaceEdge(f.axis, f.positive);
+            require(e.edgeNumber == f.tag && eNoTan.edgeNumber == f.tag,
+                    std::string(label) + ": face edge tag mismatch");
+            require(nearVec(e.v1, expV[f.i1]) && nearVec(e.v2, expV[f.i2]) &&
+                        nearVec(eNoTan.v1, expV[f.i1]) && nearVec(eNoTan.v2, expV[f.i2]),
+                    std::string(label) + ": face edge endpoints mismatch");
+            require(nearVec(tangent, f.tangent, 1e-5f),
+                    std::string(label) + ": face edge unit tangent mismatch");
+        }
+    };
+
+    // 1. Arbitrary rotation, nonuniform scale, offset, and exact face edges / tangents.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const Eigen::Vector2f pos{12.5f, -7.25f};
+        const float rot = 0.73f;
+        const Eigen::Vector2f scale{2.5f, 1.5f};
+        const Eigen::Vector2f offset{3.0f, -2.0f};
+        auto* obj = runtime.createGameObject()
+                        ->setPosition(pos)
+                        ->setRotation(rot)
+                        ->setScale(scale)
+                        ->addComponent<BoxCollider>(14.0f, 8.0f);
+        auto* box = obj->getComponent<BoxCollider>();
+        box->setOffset(offset);
+        runtime.simulateFrame(dt);
+        verifyBoxPose(box, pos, rot, scale, offset, 14.0f, 8.0f, "rotated/scaled/offset");
+
+        // 2. Deferred shape edits must NOT leak into published vertices/edges before physics runs.
+        const Eigen::Vector2f nextPos{20.0f, -3.0f};
+        const float nextRot = -1.1f;
+        const Eigen::Vector2f nextScale{1.2f, 3.0f};
+        const Eigen::Vector2f nextOffset{-1.5f, 4.0f};
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            obj->setPosition(nextPos);
+            obj->setRotation(nextRot);
+            obj->setScale(nextScale);
+            box->setOffset(nextOffset);
+            box->setWidth(18.0f);
+            box->setHeight(6.0f);
+            verifyBoxPose(box, pos, rot, scale, offset, 14.0f, 8.0f, "deferred before commit");
+        });
+        verifyBoxPose(box, nextPos, nextRot, nextScale, nextOffset, 18.0f, 6.0f,
+                      "deferred after commit");
+
+        // 3. Rejected preparation must preserve previous published corners/edges until retry.
+        bool rejected = false;
+        try {
+            runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+                obj->setPosition({1e14f, 0.0f});
+                obj->setRotation(0.25f);
+                box->setWidth(30.0f);
+            });
+        } catch (const std::out_of_range&) {
+            rejected = true;
+        }
+        require(rejected, "Out-of-range box edit must fail preparation");
+        verifyBoxPose(box, nextPos, nextRot, nextScale, nextOffset, 18.0f, 6.0f,
+                      "rejected batch preserves published pose");
+        obj->setPosition({45.0f, 15.0f});
+        runtime.simulateFrame(dt);
+        verifyBoxPose(box, {45.0f, 15.0f}, 0.25f, nextScale, nextOffset, 30.0f, 6.0f,
+                      "retry after rejected batch");
+    }
+
+    // 4. Large coordinates and repeated translation (no accumulated corner drift).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const Eigen::Vector2f start{100000.0f, -80000.0f};
+        auto* obj = runtime.createGameObject()
+                        ->setPosition(start)
+                        ->setRotation(0.42f)
+                        ->setScale({1.5f, 2.0f})
+                        ->addComponent<BoxCollider>(12.0f, 10.0f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* box = obj->getComponent<BoxCollider>();
+        box->setOffset({2.0f, 1.0f});
+        obj->getComponent<Rigidbody>()->setVelocity({120.0f, -60.0f});
+        for (int step = 0; step < 120; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        verifyBoxPose(box, obj->getPosition(), obj->getRotation(), obj->getScale(), {2.0f, 1.0f},
+                      12.0f, 10.0f, "large-coord repeated translation");
+    }
+
+    // 5. Real box-box contact reference edge and exact persistent contact feature keys.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        uint32_t contactCount = 0;
+        std::array<Eigen::Vector2f, 2> contactPoints = {Eigen::Vector2f::Zero(),
+                                                        Eigen::Vector2f::Zero()};
+        std::array<uint32_t, 2> featureKeys = {0, 0};
+        struct FeatureProbe final : test_support::Behavior {
+            uint32_t& contactCount;
+            std::array<Eigen::Vector2f, 2>& contactPoints;
+            std::array<uint32_t, 2>& featureKeys;
+            FeatureProbe(uint32_t& c, std::array<Eigen::Vector2f, 2>& p,
+                         std::array<uint32_t, 2>& k)
+                : contactCount(c), contactPoints(p), featureKeys(k) {}
+            void onCollisionEnter(const Collision* collision, Collider*, double) override {
+                const auto& m = collision->getContactPoints();
+                contactCount = m.count;
+                for (size_t i = 0; i < m.count && i < 2; ++i) {
+                    contactPoints[i] = m.points[i].point.point;
+                    featureKeys[i] = m.points[i].point.feature.key;
+                }
+            }
+        };
+        runtime.createGameObject()
+            ->setPosition({0.0f, 0.0f})
+            ->addComponent<BoxCollider>(20.0f, 20.0f)
+            ->addComponent<Rigidbody>(STATIC, false);
+        auto* right = runtime.createGameObject()
+                          ->setPosition({19.5f, 0.0f})
+                          ->addComponent<BoxCollider>(20.0f, 20.0f)
+                          ->addComponent<Rigidbody>(STATIC, false)
+                          ->addComponent<ScriptComponent>();
+        right->getComponent<ScriptComponent>()->addBehavior(
+            new FeatureProbe(contactCount, contactPoints, featureKeys));
+        runtime.simulateFrame(dt);
+        // Expected box-box X-axis contact (left ref, right inc): exact point-to-key pairs.
+        const uint32_t expectedTopKey = makeContactFeature(NO_EDGE, NO_EDGE, EDGE3, EDGE2).key;
+        const uint32_t expectedBottomKey = makeContactFeature(NO_EDGE, NO_EDGE, EDGE1, EDGE2).key;
+        const Eigen::Vector2f expectedTopPoint{9.5f, 10.0f};
+        const Eigen::Vector2f expectedBottomPoint{9.5f, -10.0f};
+        const bool directOrder =
+            nearVec(contactPoints[0], expectedTopPoint, 1e-5f) &&
+            featureKeys[0] == expectedTopKey &&
+            nearVec(contactPoints[1], expectedBottomPoint, 1e-5f) &&
+            featureKeys[1] == expectedBottomKey;
+        const bool swappedOrder =
+            nearVec(contactPoints[0], expectedBottomPoint, 1e-5f) &&
+            featureKeys[0] == expectedBottomKey &&
+            nearVec(contactPoints[1], expectedTopPoint, 1e-5f) &&
+            featureKeys[1] == expectedTopKey;
+        require(contactCount == 2 && (directOrder || swappedOrder),
+                "Box-box contact must match exact expected incident points and feature keys");
+    }
+}
+
 int main() {
     headlessEnvironment();
     try {
@@ -379,6 +575,7 @@ int main() {
         changedShapeWakesBody(false);
         impulseWakeUsesVelocityDelta();
         rigidbodyAttachRemoveUpdatesFatBounds();
+        boxCornersEdgesAndDeferredEdits();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
     } catch (const std::exception& error) {

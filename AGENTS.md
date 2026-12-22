@@ -24,6 +24,11 @@ When the user pastes a Gemini handoff, treat it as a request for review. Give th
 
 Make website prompts self-contained. Identify the branch and commit Neon can access, summarize relevant local findings and flag any missing changes or reports. A remote clone cannot see uncommitted work, unpushed commits or local build artifacts. Do not commit or push solely to synchronize a clone without user authorization.
 
+For Gemini Website tasks, name the relevant Neon skill in the prompt when useful. Both are optional.
+
+- Use `review-swarm` for independent review of a risky plan, subsystem or published diff. Ask for a single verdict, ranked findings with code references and the smallest checks that could change the decision. Separate measured results from hypotheses about their cause.
+- Use `cleanup-pass` after an experiment has been accepted or rejected. Ask Neon to map the lifecycle and invariants, then propose small refactors with a verification step for each. Keep the website review read-only and hand selected changes to Helium separately from performance experiments.
+
 # Benchmark artifact policy
 
 Benchmark results must stay compact. This applies to all benchmark tools and overrides historical instructions to retain exhaustive campaigns or entire source/build bundles.

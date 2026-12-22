@@ -1092,6 +1092,224 @@ void testRaycastAfterGridPreparationFailure(size_t workers) {
             "The recovered grid update must generate the new contact");
 }
 
+void testPostSolveIntegrationFailureAndRecovery(size_t workers) {
+    // Part A: Direct physics->step(dt) — verify recovery BEFORE AfterStep cleanup can mask
+    // missing queue-index repair.
+    {
+        tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        constexpr size_t fillerCount = 596;
+        constexpr size_t totalMovers = fillerCount + 4;  // 600 > 256 (move) and > 512 (geometry)
+        static_assert(totalMovers > BODY_INTEGRATION_PARALLEL_THRESHOLD &&
+                          totalMovers > GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD,
+                      "Post-solve failure fixture must exceed parallel movement and geometry "
+                      "thresholds");
+
+        auto* moved = runtime.createGameObject()
+                          ->setPosition({0.0f, 0.0f})
+                          ->addComponent<BoxCollider>(4.0f, 4.0f)
+                          ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* circleObj = runtime.createGameObject()
+                              ->setPosition({0.0f, -60.0f})
+                              ->addComponent<CircleCollider>(3.0f)
+                              ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* circle = circleObj->getComponent<CircleCollider>();
+        auto* toCancel = runtime.createGameObject()
+                             ->setPosition({0.0f, -120.0f})
+                             ->addComponent<BoxCollider>(4.0f, 4.0f)
+                             ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* invalid = runtime.createGameObject()
+                            ->setPosition({-30.0f, 0.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f)
+                            ->addComponent<Rigidbody>(DYNAMIC, false);
+        std::vector<GameObject*> fillers;
+        fillers.reserve(fillerCount);
+        for (size_t i = 0; i < fillerCount; ++i) {
+            fillers.push_back(runtime.createGameObject()
+                                  ->setPosition({10.0f * static_cast<float>(i), 100.0f})
+                                  ->addComponent<BoxCollider>(2.0f, 2.0f)
+                                  ->addComponent<Rigidbody>(DYNAMIC, false));
+        }
+        runtime.simulateFrame(dt);
+
+        const auto* invalidCollider = invalid->getComponent<BoxCollider>();
+        const auto oldCenter = invalidCollider->getCachedWorldPosition();
+        const auto oldVertex = invalidCollider->getVertices().front();
+        const float oldMinX = invalidCollider->getTightMinX();
+
+        // Trigger out-of-range strictly through body integration inside commitMovedBodies().
+        moved->getComponent<Rigidbody>()->setVelocity({120000.0f, 0.0f});  // +1000 in 1 step
+        circleObj->getComponent<Rigidbody>()->setVelocity({120.0f, 0.0f});
+        toCancel->getComponent<Rigidbody>()->setVelocity({120.0f, 0.0f});
+        invalid->getComponent<Rigidbody>()->setVelocity({1.2e16f, 0.0f});  // +1e14 in 1 step
+        for (auto* obj : fillers) {
+            obj->getComponent<Rigidbody>()->setVelocity({0.0f, 600.0f});  // +5 in 1 step
+        }
+
+        bool rejected = false;
+        try {
+            physics->step(dt);
+        } catch (const std::out_of_range&) {
+            rejected = true;
+        }
+        require(rejected, "Direct physics->step() integration must trigger out_of_range");
+
+        // Immediately inspect BEFORE any AfterStep cleanup or idle registration.
+        require(moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    circle->getIsQueuedForSync() &&
+                    toCancel->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    invalidCollider->getIsQueuedForSync(),
+                "Queued survivors must report valid membership immediately after post-solve "
+                "failure");
+        for (auto* obj : fillers) {
+            require(obj->getComponent<BoxCollider>()->getIsQueuedForSync(),
+                    "Every queued filler must retain valid membership before AfterStep cleanup");
+            require(obj->getComponent<BoxCollider>()->getCachedWorldPosition().y() == 100.0f,
+                    "Post-solve failure must preserve previously published filler positions");
+        }
+        const auto oldHit = runtime.raycast({-5.0f, 0.0f}, {1.0f, 0.0f}, 10.0f);
+        require(oldHit && oldHit->gameObject == moved && nearFloat(oldHit->distance, 3.0f) &&
+                    !runtime.raycast({995.0f, 0.0f}, {1.0f, 0.0f}, 5.0f),
+                "Direct post-solve failure must keep previously published raycast geometry");
+        require(nearFloat(circle->getPublishedRadius(), 3.0f) &&
+                    invalidCollider->getCachedWorldPosition() == oldCenter &&
+                    invalidCollider->getVertices().front() == oldVertex &&
+                    invalidCollider->getTightMinX() == oldMinX,
+                "Direct post-solve failure must keep old circle and invalid collider geometry");
+
+        // Cancel one queued collider, re-edit another, fix invalid pose, and retry cleanly.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            moved->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+            circleObj->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+            toCancel->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+            invalid->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+            for (auto* obj : fillers) {
+                obj->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+            }
+            runtime.destroyGameObject(toCancel);
+            circle->setRadius(8.0f);
+            invalid->setPosition({-30.0f, 0.0f});
+        });
+        require(!moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    !circle->getIsQueuedForSync() && !invalidCollider->getIsQueuedForSync(),
+                "Recovered post-solve step must consume all surviving queue entries");
+        require(nearFloat(circle->getPublishedRadius(), 8.0f),
+                "Recovered circle must publish latest edited radius");
+        const auto newHit = runtime.raycast({990.0f, 0.0f}, {1.0f, 0.0f}, 20.0f);
+        require(newHit && newHit->gameObject == moved,
+                "Recovered moved collider must publish its integrated position");
+        for (auto* obj : fillers) {
+            require(!obj->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                        nearFloat(obj->getComponent<BoxCollider>()->getCachedWorldPosition().y(),
+                                  105.0f, 1e-3f),
+                    "Every filler must publish its integrated Y position once on recovery");
+        }
+    }
+
+    // Part B: Normal runtime.simulateFrame(dt) — verify AfterStep defer, idle registration
+    // while deferred prefix stays hidden, deferred cancel, re-edit, and retry.
+    {
+        tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        constexpr size_t fillerCount = 596;
+        auto* moved = runtime.createGameObject()
+                          ->setPosition({0.0f, 0.0f})
+                          ->addComponent<BoxCollider>(4.0f, 4.0f)
+                          ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* circleObj = runtime.createGameObject()
+                              ->setPosition({0.0f, -60.0f})
+                              ->addComponent<CircleCollider>(3.0f)
+                              ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* circle = circleObj->getComponent<CircleCollider>();
+        auto* toCancel = runtime.createGameObject()
+                             ->setPosition({0.0f, -120.0f})
+                             ->addComponent<BoxCollider>(4.0f, 4.0f)
+                             ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* invalid = runtime.createGameObject()
+                            ->setPosition({-30.0f, 0.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f)
+                            ->addComponent<Rigidbody>(DYNAMIC, false);
+        std::vector<GameObject*> fillers;
+        fillers.reserve(fillerCount);
+        for (size_t i = 0; i < fillerCount; ++i) {
+            fillers.push_back(runtime.createGameObject()
+                                  ->setPosition({10.0f * static_cast<float>(i), 100.0f})
+                                  ->addComponent<BoxCollider>(2.0f, 2.0f)
+                                  ->addComponent<Rigidbody>(DYNAMIC, false));
+        }
+        runtime.simulateFrame(dt);
+
+        moved->getComponent<Rigidbody>()->setVelocity({120000.0f, 0.0f});
+        circleObj->getComponent<Rigidbody>()->setVelocity({120.0f, 0.0f});
+        toCancel->getComponent<Rigidbody>()->setVelocity({120.0f, 0.0f});
+        invalid->getComponent<Rigidbody>()->setVelocity({1.2e16f, 0.0f});
+        for (auto* obj : fillers) {
+            obj->getComponent<Rigidbody>()->setVelocity({0.0f, 600.0f});
+        }
+
+        bool rejected = false;
+        try {
+            runtime.simulateFrame(dt);
+        } catch (const std::out_of_range&) {
+            rejected = true;
+        }
+        require(rejected, "runtime.simulateFrame() integration must trigger out_of_range");
+        require(moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    circle->getIsQueuedForSync() &&
+                    toCancel->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    invalid->getComponent<BoxCollider>()->getIsQueuedForSync(),
+                "Deferred survivors must remain queued after AfterStep commit");
+
+        // Cancel a deferred collider while idle; must not throw or advance deferred prefix.
+        runtime.destroyGameObject(toCancel);
+        require(moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    !runtime.raycast({995.0f, 0.0f}, {1.0f, 0.0f}, 5.0f),
+                "Cancelling a deferred collider must leave deferred survivors unpublished");
+
+        // Register an idle addition; it must publish immediately while deferred prefix stays
+        // hidden.
+        auto* idleObj = runtime.createGameObject()
+                            ->setPosition({500.0f, -200.0f})
+                            ->addComponent<BoxCollider>(6.0f, 6.0f);
+        const auto idleHit = runtime.raycast({490.0f, -200.0f}, {1.0f, 0.0f}, 20.0f);
+        require(idleHit && idleHit->gameObject == idleObj,
+                "Idle registration must publish immediately despite deferred prefix");
+        require(moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    runtime.raycast({-5.0f, 0.0f}, {1.0f, 0.0f}, 10.0f) &&
+                    !runtime.raycast({995.0f, 0.0f}, {1.0f, 0.0f}, 5.0f) &&
+                    nearFloat(circle->getPublishedRadius(), 3.0f),
+                "Idle registration must not advance deferred post-solve survivors");
+
+        // Re-edit a deferred survivor, fix invalid pose, stop velocities, and retry.
+        circle->setRadius(8.0f);
+        moved->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        circleObj->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        invalid->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        invalid->setPosition({-30.0f, 0.0f});
+        for (auto* obj : fillers) {
+            obj->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        }
+        runtime.simulateFrame(dt);
+
+        require(!moved->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                    !circle->getIsQueuedForSync() &&
+                    !invalid->getComponent<BoxCollider>()->getIsQueuedForSync(),
+                "Retry frame must consume all surviving deferred entries");
+        require(nearFloat(circle->getPublishedRadius(), 8.0f),
+                "Deferred re-edit radius must publish on retry");
+        const auto newHit = runtime.raycast({990.0f, 0.0f}, {1.0f, 0.0f}, 20.0f);
+        require(newHit && newHit->gameObject == moved,
+                "Deferred moved collider must publish on retry");
+        for (auto* obj : fillers) {
+            require(!obj->getComponent<BoxCollider>()->getIsQueuedForSync() &&
+                        nearFloat(obj->getComponent<BoxCollider>()->getCachedWorldPosition().y(),
+                                  105.0f, 1e-3f),
+                    "All deferred fillers must publish exactly once on retry");
+        }
+    }
+}
+
 void testLargeCoordinateParallelAndSparseRaycast() {
     platformator::Runtime runtime(physicsOnly());
     // At x = 1e8, unclamped 1e-6 * maxAbsCoord = 100 would exceed smaller grid cell sizes.
@@ -1198,6 +1416,8 @@ int main() {
         testPrunedLimitDoesNotClampFartherCollider();
         testRaycastAfterGridPreparationFailure(1);
         testRaycastAfterGridPreparationFailure(6);
+        testPostSolveIntegrationFailureAndRecovery(1);
+        testPostSolveIntegrationFailureAndRecovery(6);
         testLargeCoordinateParallelAndSparseRaycast();
         testUpdateRaycastObservesPostStepPhysicsMovement();
         testLargeWorldInitialCellSizeSelection();

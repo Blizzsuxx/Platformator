@@ -1158,6 +1158,92 @@ void referenceFaceChangeClearsWarmStart() {
         pair->getCollision()->getContactPoints().points[0].accumulatedNormalImpulse == 0.0f,
         "Switching reference faces on the same box must not carry over stale warm-start impulses");
 }
+
+void isolatedSleepTimerTransitions(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    const auto makeBody = [&](const Eigen::Vector2f& pos) -> Rigidbody* {
+        return runtime.createGameObject()
+            ->setPosition(pos)
+            ->addComponent<BoxCollider>(4.0f, 4.0f)
+            ->addComponent<Rigidbody>(DYNAMIC, false)
+            ->getComponent<Rigidbody>();
+    };
+
+    // 1. Repeated fast motion with already-zero timer stays awake and at zero.
+    auto* fast = makeBody({0.0f, 0.0f});
+    fast->setVelocity({600.0f, 0.0f});
+    const float fastStartX = fast->getGameObject()->getX();
+    for (int step = 0; step < 5; ++step) {
+        runtime.simulateFrame(dt);
+        require(!fast->getIsSleeping() && fast->getSleepTimer() == 0.0,
+                "Fast isolated body must stay awake with a zero sleep timer");
+    }
+    require(fast->getGameObject()->getX() > fastStartX,
+            "Fast isolated body must continue moving across steps");
+
+    // 2. Positive timer reset by linear motion above threshold.
+    auto* linReset = makeBody({0.0f, 100.0f});
+    linReset->setSleepTimer(0.10);
+    linReset->setVelocity({LINEAR_SLEEP_THRESHOLD + 0.5f, 0.0f});
+    require(!linReset->getIsSleeping() && linReset->getSleepTimer() == 0.10,
+            "Positive timer must remain positive immediately before linear reset step");
+    runtime.simulateFrame(dt);
+    require(!linReset->getIsSleeping() && linReset->getSleepTimer() == 0.0,
+            "Linear motion above quiet threshold must reset a positive sleep timer to zero");
+
+    // 3. Positive timer reset by angular motion above threshold.
+    auto* angReset = makeBody({0.0f, 200.0f});
+    angReset->setSleepTimer(0.12);
+    angReset->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD + 0.02f);
+    require(!angReset->getIsSleeping() && angReset->getSleepTimer() == 0.12,
+            "Positive timer must remain positive immediately before angular reset step");
+    runtime.simulateFrame(dt);
+    require(!angReset->getIsSleeping() && angReset->getSleepTimer() == 0.0,
+            "Angular motion above quiet threshold must reset a positive sleep timer to zero");
+
+    // 4. Exact linear and angular quiet thresholds still accumulate.
+    auto* exactLin = makeBody({0.0f, 300.0f});
+    exactLin->setVelocity({LINEAR_SLEEP_THRESHOLD, 0.0f});
+    auto* exactAng = makeBody({0.0f, 400.0f});
+    exactAng->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD);
+    // 5. Slow movement strictly below quiet threshold moves yet accumulates.
+    auto* slow = makeBody({0.0f, 500.0f});
+    slow->setVelocity({LINEAR_SLEEP_THRESHOLD * 0.5f, 0.0f});
+    const float slowStartX = slow->getGameObject()->getX();
+
+    runtime.simulateFrame(dt);
+    require(!exactLin->getIsSleeping() && exactLin->getSleepTimer() > 0.0 &&
+                std::abs(exactLin->getSleepTimer() - dt) < 1e-9,
+            "Exact linear quiet threshold must accumulate sleep timer");
+    require(!exactAng->getIsSleeping() && exactAng->getSleepTimer() > 0.0 &&
+                std::abs(exactAng->getSleepTimer() - dt) < 1e-9,
+            "Exact angular quiet threshold must accumulate sleep timer");
+    require(!slow->getIsSleeping() && slow->getSleepTimer() > 0.0 &&
+                std::abs(slow->getSleepTimer() - dt) < 1e-9 &&
+                slow->getGameObject()->getX() > slowStartX,
+            "Slow moving body below threshold must move and accumulate sleep timer");
+
+    // 6. Renewed quiet accumulation after reset reaches SLEEP_DELAY and sleeps, then wakes.
+    // linReset was reset to 0.0; stop it and accumulate through SLEEP_DELAY.
+    linReset->setVelocity(Eigen::Vector2f::Zero());
+    int stepsToSleep = 0;
+    while (!linReset->getIsSleeping() && stepsToSleep < 60) {
+        runtime.simulateFrame(dt);
+        ++stepsToSleep;
+    }
+    require(linReset->getIsSleeping() && stepsToSleep * dt >= SLEEP_DELAY &&
+                exactLin->getIsSleeping() && exactAng->getIsSleeping() && slow->getIsSleeping(),
+            "Quiet isolated bodies must sleep after accumulating SLEEP_DELAY");
+    const Eigen::Vector2f sleepPos = linReset->getGameObject()->getPosition();
+    linReset->setVelocity({LINEAR_SLEEP_THRESHOLD + 10.0f, 0.0f});
+    require(!linReset->getIsSleeping() && linReset->getSleepTimer() == 0.0,
+            "Above-threshold velocity must wake a sleeping body and reset its timer");
+    runtime.simulateFrame(dt);
+    require(!linReset->getIsSleeping() && linReset->getGameObject()->getX() > sleepPos.x() &&
+                linReset->getSleepTimer() == 0.0,
+            "Woken fast body must move and remain awake with zero sleep timer");
+}
 }  // namespace
 
 int main() {
@@ -1176,6 +1262,7 @@ int main() {
             bodyParticipation(workers);
             sameValuesAndWakeThresholds(workers);
             sleepTransitionsAndGroups(workers);
+            isolatedSleepTimerTransitions(workers);
             checkDetachedIslandBodyIntegration(workers, false);
             checkDetachedIslandBodyIntegration(workers, true);
         }

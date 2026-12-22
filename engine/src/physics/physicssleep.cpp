@@ -82,8 +82,11 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
 
     for (Rigidbody* body : awakeDynamicBodies) {
         if (body->islandId == ColliderPair::INVALID_ISLAND_ID) {
-            advanceSleepTimer(body, isBodyQuiet(body) ? body->getSleepTimer() + timeDelta : 0.0,
-                              bodiesToSleep);
+            if (isBodyQuiet(body)) {
+                advanceSleepTimer(body, body->getSleepTimer() + timeDelta, bodiesToSleep);
+            } else if (body->getSleepTimer() != 0.0) {
+                advanceSleepTimer(body, 0.0, bodiesToSleep);
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. P4a-2b-fix is accepted. The next task is [P4a-2c](#p4a-2c-validation).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. The B1 profile is complete. Next is [P5c](#p5c-validation).
 
 ## Boundaries
 
@@ -63,10 +63,43 @@ prepare_physics_runner() {
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
 
+## P5c validation
+
+1. Before production edits, verify the [B1 timer-off runner](#p4a-2b-fix). Never rebuild its tree. Add focused coverage in [physics bookkeeping](../../engine/tests/physics_bookkeeping_test.cpp) and run it on B1. Use isolated gravity-free dynamic bodies at one and six workers where available. Verify an already-zero timer during repeated fast motion, a positive timer immediately before a linear or angular reset, exact quiet thresholds, renewed quiet accumulation through sleep and subsequent wake. Include a moving body below the threshold. Keep existing island, moving kinematic and membership tests.
+2. Apply [P5c](implementation.md#p5c--sleep-timer-resets). Rebuild and run Debug physics and rendering and the [Release checks](#release-builds) in fresh `build/physics-p5c-diag` and `build/physics-p5c-after` trees. Run `git diff --check`. Inspect optimized code for the avoided call and store and any added loads or branches. No new counter or diagnostic capture.
+3. Follow the [paired protocol](#one-paired-capture-and-review) with A = preserved B1 and B = timer-off P5c. Use one shared `build/physics-reports/P5c/` capture for lanes and clusters. Keep all 24 processes, original limits, six-pair order and per-step checks. Report absolute µs/step, paired mean and p95 changes, ratios of means, order sensitivity and ranges. Omit the older per-enqueue metric. Judge the full-step effect. Prefer B1 if inconclusive or materially slower on either workload. Stop for review.
+
+## P5a-1 validation
+
+Historical protocol for the rejected on-demand corner experiment.
+
+1. Follow the [B1 restoration instructions](implementation.md#current-assignment) and verify [both B1 hashes](#p4a-2b-fix). Never rebuild the B1 runner. Add a test against the old corner formulas before changing box storage. Use independent expected values, including signed tangents, endpoint order, edge IDs and contact features. An edge computed from the same new helper as the expected corners is insufficient. Exercise rotation, scale, offset, large coordinates, repeated translation, deferred edits, rejected projection and retry. Reuse existing tests where applicable.
+2. After [P5a-1](history.md#p5a-1-on-demand-box-corners), verify the public return type, all callers, actual object and staging sizes and generated code for the edge path. Build the affected Debug targets and run the physics and rendering suites with one and six worker fixture coverage. Run the [Release checks](#release-builds) in fresh `build/physics-p5a-1-diag` and `build/physics-p5a-1-after` trees and run `git diff --check`.
+3. After correctness passes, use **one** timer-off capture in `build/physics-reports/P5a-1/` with A = preserved B1 and B = P5a-1. Follow the [paired protocol](#one-paired-capture-and-review) for affinity, warmup, samples, six-pair order, analysis and shared limits. Replace clusters with the box control below. Total 24 processes, 50 MiB and 600 seconds. Compare identical per-step counters and parameters across builds within each workload. Adapt runner arguments and reader expectations to each scene.
+
+| Headless scenario | Population option | Required checks |
+|---|---|---|
+| `broad_phase_dynamic` | `--broad-count 16384` | 16,384 objects, awake bodies and syncs per step, zero candidates and contacts |
+| `narrow_phase` | `--narrow-count 64` | 256 boxes in four groups. Verify active contacts and repeated geometry evaluations throughout measurement. Report their ranges. Lane-specific counter requirements and per-enqueue normalization do not apply. |
+
+Report mean and p95 changes and sensitivity to ordering for each scene. Compare full-step costs. Watch for contact regressions, including tail time. Prefer B1 if lane gains are inconclusive or contact cost rises materially. Preserve the evidence and stop for review.
+
+## Post-P5a-1 diagnostics
+
+Completed as [P5-profile](README.md#why-try-p5c-first). Historical protocol only.
+
+Use the existing Release runner `build/physics-p4a-2b-diag/platformator_benchmark_runner` with phase timings enabled. Verify the source SHA-256 `04e7971e705a6b3f11aafa080c2ad024ea67c57afd66e31f44d6fd156a160058` and executable SHA-256 `624df72ca3c20b1f6a44cdaf39fb4ecd931bfb4b9db260cee2a890123a3fcc5e`. This build predates the B1 commit and its source manifest matches the accepted timer-off build. Preserve all runners. Use existing instrumentation.
+
+1. Adapt the [focused capture](#focused-capture) for diagnostic mode with the matching tree and a single new `build/physics-reports/P5-profile/` directory. Use lanes and clusters, six physical cores, 16,384 bodies, 120 Hz, 48 warmup and 96 measured steps, three processes each. Share the 50 MiB and 600 second budget across all six. Record affinity, load and governor.
+2. Validate per-step counters within each scenario, including 16,384 awake bodies and syncs, zero contacts and zero lane candidates. Group by actual fat-bound replacements (none, some, all). Report counts, process ranges, pooled µs/step and shares of complete-step time for movement, movement publication, preparation, geometry publication, structure, cells, reduction, pair queue, narrow phase and sleep. Keep nested stages separate. Report `move_publish_ns` inside `move_ns`.
+3. Rank one next experiment and state what the timers cannot distinguish. Use timer-off paired comparisons for performance decisions. Stop before editing production code.
+
 ## P4a-2c validation
 
+Historical protocol for the rejected C1 experiment.
+
 1. Verify and preserve the [B1 runner](#p4a-2b-fix) and P4a-2b report. Before changing production code, run the new [queue recovery tests](#queue-recovery-tests) against B1 in Debug. Use a direct physics step for the check before cleanup and a normal frame for the AfterStep and idle-registration scenario. Confirm integration caused the rejected projection. Keep the existing pre-solve failure fixture.
-2. Apply the [C1 design](implementation.md#conditional-experiments-after-a1-review). Run the new tests again, the Debug physics and rendering suites, and the [Release checks](#release-builds) in fresh `build/physics-p4a-2c-diag` and `build/physics-p4a-2c-after` trees. Check the [pair-order fixture](#p4a-2b-fix) at one and six workers. Verify the fast append no longer writes to the collider in optimized code, the publication loop assigns absolute indices and ordinary insertion still indexes immediately. Compare timer-off and benchmark-disabled code where available. Run `git diff --check`.
+2. Apply the [C1 design](history.md#conditional-experiments-after-a1-review). Run the new tests again, the Debug physics and rendering suites, and the [Release checks](#release-builds) in fresh `build/physics-p4a-2c-diag` and `build/physics-p4a-2c-after` trees. Check the [pair-order fixture](#p4a-2b-fix) at one and six workers. Verify the fast append no longer writes to the collider in optimized code, the publication loop assigns absolute indices and ordinary insertion still indexes immediately. Compare timer-off and benchmark-disabled code where available. Run `git diff --check`.
 3. After correctness passes, follow the [paired protocol](#one-paired-capture-and-review) once with A = preserved B1 and B = timer-off C1. Use `build/physics-reports/P4a-2c/` for the shared capture. Keep all 24 processes, the same counter checks, limits and reporting metrics. Evaluate full-step changes against the extra recovery and publication work. Treat an inconclusive result as a reason to prefer B1. Stop for review.
 
 ## P4a-2b-fix
@@ -91,7 +124,7 @@ Before editing, verify and preserve A1 at `build/physics-p4a-2a-after/platformat
 
 ## P4a-2a validation
 
-How much does batching the benchmark recorder calls change complete-step time while the engine still enqueues and indexes each collider individually? Use the [P4a-2a scope](implementation.md#p4a-2a-benchmark-accounting). These settings supersede the three-pair example below for this assignment.
+How much does batching the benchmark recorder calls change complete-step time while the engine still enqueues and indexes each collider individually? Use the [P4a-2a scope](history.md#p4a-2a-benchmark-accounting). These settings supersede the three-pair example below for this assignment.
 
 | Role | Build or report path | Identity or expected mode |
 |---|---|---|
@@ -121,7 +154,7 @@ Verify A0 against the manifest and the executable separately.
 
 ### Queue recovery tests
 
-For later [queue experiments](implementation.md#conditional-experiments-after-a1-review), cover one and six workers where available. Exercise the movement (256 bodies), geometry (512 changes) and pair collection (1,024 changes with candidates) thresholds. Check ordered pending pairs, contact events, poses, counters, collider-free and unchanged bodies, centered circle rotation, mixed hierarchy and rendered visibility transitions.
+For later [queue experiments](history.md#conditional-experiments-after-a1-review), cover one and six workers where available. Exercise the movement (256 bodies), geometry (512 changes) and pair collection (1,024 changes with candidates) thresholds. Check ordered pending pairs, contact events, poses, counters, collider-free and unchanged bodies, centered circle rotation, mixed hierarchy and rendered visibility transitions.
 
 For deferred indices, extend the [raycast failure fixture](../../engine/tests/raycast_test.cpp). Trigger an invalid projection through **integration** so preparation fails during post-solve refresh after movement publication. Check that queries see the previous geometry and queued survivors report membership. Cancel one collider, re-edit another, register an idle addition and verify the deferred prefix stays hidden. Correct the invalid pose and verify every surviving change publishes once on retry. Check recovery before AfterStep cleanup can mask a missing index repair.
 

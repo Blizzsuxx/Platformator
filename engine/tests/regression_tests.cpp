@@ -1,3 +1,4 @@
+#include "core/gamemanager.h"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -303,14 +304,14 @@ std::filesystem::path createTemporaryStripBmpAsset(const std::string& fileName) 
 
 void addColliderToLocalAabb(Grid& grid, AABB& aabb, Collider* collider) {
     require(collider != nullptr, "Local AABB regression received a null collider.");
-    collider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
     aabb.add(collider);
     grid.mergePairWitnessDeltas();
 }
 
 void syncColliderInLocalAabb(Grid& grid, AABB& aabb, Collider* collider) {
     require(collider != nullptr, "Local AABB regression received a null collider for repair.");
-    collider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
     aabb.repair(collider);
     grid.mergePairWitnessDeltas();
 }
@@ -727,7 +728,7 @@ void testSegmentedIntervalListEndpointTieOrdering() {
             createStaticBox(runtime, "Tied X endpoint", 100.0f, 100.0f * index, 20.0f, 20.0f);
         sceneScope.add(object);
         auto* collider = object->getComponent<Collider>();
-        collider->prepareSync();
+        platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
         colliders.push_back(collider);
     }
     std::sort(colliders.begin(), colliders.end(), [](const Collider* a, const Collider* b) {
@@ -779,6 +780,20 @@ void testSegmentedIntervalListAgainstBruteForce() {
     SceneScope scene(runtime);
     Grid grid;
     AABB aabb(&grid);
+    struct IntervalBox : BoxCollider {
+        explicit IntervalBox(GameObject* object) : BoxCollider(object, 4, 6) {}
+        void setIntervalBounds() {
+            const auto center = getGameObject()->getPosition();
+            const auto scale = getGameObject()->getScale();
+            const float halfW = getWidth() * scale.x() * 0.5f;
+            const float halfH = getHeight() * scale.y() * 0.5f;
+            fatMinX = center.x() - halfW;
+            fatMaxX = center.x() + halfW;
+            fatMinY = center.y() - halfH;
+            fatMaxY = center.y() + halfH;
+            setTightBounds(fatMinX, fatMaxX, fatMinY, fatMaxY);
+        }
+    };
     std::mt19937 random(3907);
     std::vector<Collider*> pool;
     const auto edit = [&](Collider* collider) {
@@ -786,14 +801,14 @@ void testSegmentedIntervalListAgainstBruteForce() {
         auto* object = collider->getGameObject();
         object->setPosition({float(random() % 80) * 4, float(random() % 8) * 4});
         object->setScale({float(random() % 10 == 0 ? 80 : 1 + random() % 6), 1});
-        collider->prepareSync();
+        static_cast<IntervalBox*>(collider)->setIntervalBounds();
     };
     for (int i = 0; i < 96; ++i) {
         // Only the local grid should own these colliders' pair lists.
-        auto* object =
-            runtime.createGameObject()->setActive(false)->addComponent<BoxCollider>(4, 6);
+        auto* object = runtime.createGameObject()->setActive(false);
         scene.add(object);
-        auto* collider = object->getComponent<Collider>();
+        auto* collider = new IntervalBox(object);
+        object->addComponent(collider);
         edit(collider);
         pool.push_back(collider);
     }
@@ -2157,7 +2172,7 @@ void testRotatedBoxSupportEdgeSelection() {
     BoxCollider* boxCollider = boxObject->getComponent<BoxCollider>();
     require(boxCollider != nullptr, "Rotated support-edge regression lost the box collider.");
 
-    boxCollider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
 
     const auto& vertices = boxCollider->getVertices();
 
@@ -2240,7 +2255,7 @@ void testColliderOffsetAffectsGeometry() {
     require(boxCollider != nullptr, "Collider offset regression lost the box collider.");
 
     boxCollider->setOffset(Eigen::Vector2f(10.0f, -5.0f));
-    boxCollider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
 
     Eigen::Vector2f boxCenter = Eigen::Vector2f::Zero();
     for (const Eigen::Vector2f& vertex : boxCollider->getVertices()) {
@@ -2253,7 +2268,7 @@ void testColliderOffsetAffectsGeometry() {
         "Collider offset regression expected an unrotated box collider to shift by its offset.");
 
     boxObject->setRotation(std::numbers::pi_v<float> / 2.0f);
-    boxCollider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
 
     boxCenter = Eigen::Vector2f::Zero();
     for (const Eigen::Vector2f& vertex : boxCollider->getVertices()) {
@@ -2273,7 +2288,7 @@ void testColliderOffsetAffectsGeometry() {
     require(circleCollider != nullptr, "Collider offset regression lost the circle collider.");
 
     circleCollider->setOffset(Eigen::Vector2f(-6.0f, 4.0f));
-    circleCollider->prepareSync();
+    platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
 
     require(std::abs((circleCollider->getTightMinX() + circleCollider->getTightMaxX()) * 0.5f -
                      74.0f) <= 1e-6f,

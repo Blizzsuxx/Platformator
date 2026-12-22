@@ -110,6 +110,7 @@ class SegmentedIntervalList {
     size_t binarySearch(const platformator_detail::ProjectionEndpoint& endpoint) const noexcept;
 
     void add(platformator_detail::ProjectionEndpoint endpoint);
+    void addWithoutEmit(platformator_detail::ProjectionAxisBinding& binding, float min, float max);
     void removeEndpoint(platformator_detail::ProjectionProxy& proxy);
     void removeAt(LocalSortArray* chunk, size_t index);
 

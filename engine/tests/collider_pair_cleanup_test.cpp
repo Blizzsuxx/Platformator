@@ -1,3 +1,4 @@
+#include "core/gamemanager.h"
 #include <SDL3/SDL.h>
 #include <oneapi/tbb/global_control.h>
 
@@ -230,7 +231,7 @@ void runDirectAabbDeltaFlush() {
     for (size_t i = 0; i < colliderCount; ++i) {
         auto* collider = createStaticBox(runtime, "Batch collider", 100, 100, 20, 20)
                              ->getComponent<BoxCollider>();
-        collider->prepareSync();
+        platformator_detail::RuntimeAccess::gameManager().flushIfIdle();
         colliders.push_back(collider);
     }
 

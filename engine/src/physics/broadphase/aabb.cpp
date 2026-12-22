@@ -163,3 +163,56 @@ void AABB::axisOverlapEnd(Collider* colliderA, Collider* colliderB) {
 
     recordDelta(colliderA, colliderB, -1);
 }
+
+void AABB::promoteFromSmall(const std::vector<Collider*>& survivors,
+                            const std::vector<Collider*>& synced,
+                            std::span<const PairKey> oldPairs,
+                            const std::vector<Collider*>& additions, BatchScratch& batchScratch,
+                            std::vector<PairDelta>& deltaSink) {
+    assert(getIsEmpty());
+    activeDeltaSink = owner ? &deltaSink : nullptr;
+    if (survivors.empty()) {
+        addBatch(additions, &batchScratch);
+        return;
+    }
+
+    for (Collider* survivor : survivors) {
+        ColliderBinding* binding =
+            bindingMap.emplaceIfAbsent(survivor, [&]() { return bindingPool.create(survivor); });
+        if (binding == nullptr) {
+            continue;
+        }
+        intervalListX.addWithoutEmit(binding->xBinding, survivor->getFatMinX(),
+                                     survivor->getFatMaxX());
+        intervalListY.addWithoutEmit(binding->yBinding, survivor->getFatMinY(),
+                                     survivor->getFatMaxY());
+    }
+
+    // Seed preserved survivor pairs without reading deferred filters on untouched endpoints.
+    for (size_t i = 0; i < survivors.size(); ++i) {
+        Collider* u = survivors[i];
+        const bool uSynced = std::find(synced.begin(), synced.end(), u) != synced.end();
+        for (size_t j = i + 1; j < survivors.size(); ++j) {
+            Collider* v = survivors[j];
+            const bool vSynced = std::find(synced.begin(), synced.end(), v) != synced.end();
+            const PairKey key(u, v);
+            const bool wasPresent =
+                std::find(oldPairs.begin(), oldPairs.end(), key) != oldPairs.end();
+            bool keep = false;
+            if (uSynced || vSynced) {
+                keep = u->overlapsFatBounds(*v) &&
+                       (wasPresent || ((u->getCollisionGroup() & v->getCollisionMask()) != 0 &&
+                                       (v->getCollisionGroup() & u->getCollisionMask()) != 0));
+            } else {
+                keep = wasPresent;
+            }
+            if (keep && pairsWithBothAxisOverlapping.insert(key) && owner != nullptr) {
+                PairDeltaCollector::recordTo(deltaSink, key.a, key.b, 1);
+            }
+        }
+    }
+
+    for (Collider* added : additions) {
+        add(added);
+    }
+}

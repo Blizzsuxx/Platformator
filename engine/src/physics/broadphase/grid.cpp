@@ -86,18 +86,59 @@ void Grid::updateDirtyCells() {
     pairDeltasPending = true;
     // Scratch storage may retain slots from a larger batch.
     auto pending = std::span{scratch.cellPendingOps}.first(cellsWithOperations.size());
-    if (PhysicsManager::hasParallelPhysicsWorkers() &&
-        GridCellPendingOps::hasParallelWork(pending)) {
-        tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
-            cellsWithOperations[i]->flushPendingOperations(pending[i],
-                                                           scratch.batchAddScratch.local());
-        });
-    } else {
-        auto& batchScratch = scratch.batchAddScratch.local();
-        for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
-            cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t syncOps = 0;
+    uint64_t removeOps = 0;
+    uint64_t addOps = 0;
+    for (const auto& ops : pending) {
+        syncOps += ops.collidersToSync.size();
+        removeOps += ops.collidersToRemove.size();
+        addOps += ops.collidersToAdd.size();
+    }
+    PLATFORMATOR_GRID_DIAG_ADD(DirtyCells, cellsWithOperations.size());
+    PLATFORMATOR_GRID_DIAG_ADD(CellSyncOps, syncOps);
+    PLATFORMATOR_GRID_DIAG_ADD(CellRemoveOps, removeOps);
+    PLATFORMATOR_GRID_DIAG_ADD(CellAddOps, addOps);
+#endif
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(CellsNs);
+        if (PhysicsManager::hasParallelPhysicsWorkers() &&
+            GridCellPendingOps::hasParallelWork(pending)) {
+            tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
+                cellsWithOperations[i]->flushPendingOperations(
+                    pending[i], scratch.batchAddScratch.local(), getLocalPairDeltaSink());
+            });
+        } else {
+            auto& batchScratch = scratch.batchAddScratch.local();
+            auto& deltaSink = getLocalPairDeltaSink();
+            for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
+                cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch, deltaSink);
+            }
         }
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    // Touched-cell final occupancy before empty-cell reclamation.
+    uint64_t occ0 = 0;
+    uint64_t occ1To4 = 0;
+    uint64_t occ5To8 = 0;
+    uint64_t occ9Plus = 0;
+    for (const GridCell* cell : cellsWithOperations) {
+        const size_t occupancy = cell->getColliderCount();
+        if (occupancy == 0) {
+            ++occ0;
+        } else if (occupancy <= 4) {
+            ++occ1To4;
+        } else if (occupancy <= 8) {
+            ++occ5To8;
+        } else {
+            ++occ9Plus;
+        }
+    }
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc0, occ0);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc1To4, occ1To4);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc5To8, occ5To8);
+    PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc9Plus, occ9Plus);
+#endif
 }
 
 GridCellPendingOps& Grid::ensureCellPendingOps(GridCell& cell) {
@@ -303,11 +344,9 @@ void Grid::mergePairWitnessDeltas() {
 }
 
 bool Grid::containsCellPair(Collider* colliderA, Collider* colliderB) const {
-    const platformator_detail::CanonicalColliderPairKey pair(colliderA, colliderB);
-
     bool found = false;
     cells.forEach([&](const GridCellKey&, const GridCell& cell) {
-        found = found || cell.getAABB()->pairsWithBothAxisOverlapping.contains(pair);
+        found = found || cell.containsOverlappingPair(colliderA, colliderB);
     });
     return found;
 }
@@ -390,23 +429,48 @@ void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize) 
     }
 }
 
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+void Grid::publishGeometryRange(size_t start, size_t end,
+                                std::vector<StructuralWorkItem>& structuralOut,
+                                GeometryDiagCounts& diagOut) {
+    uint64_t localAdditions = 0;
+    uint64_t localFatBoundReplacements = 0;
+#else
 void Grid::publishGeometryRange(size_t start, size_t end,
                                 std::vector<StructuralWorkItem>& structuralOut) {
+#endif
     structuralOut.clear();
     const auto changes = colliderChanges.immediate();
     for (size_t i = start; i < end; ++i) {
         Collider* collider = changes[i];
         const bool registered = collider->getIsRegisteredInGrid();
+        const bool needsGeo = collider->needsGeometryUpdate();
         GridCellRange nextRange = collider->getGridCellRange();
-        if (collider->needsGeometryUpdate()) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        bool replacedFatBounds = false;
+#endif
+        if (needsGeo) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            replacedFatBounds = scratch.geometry[i].replaceFatBounds;
+#endif
             collider->publishGeometry(scratch.geometry[i]);
             nextRange = scratch.geometry[i].range;
         }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        if (!registered) {
+            ++localAdditions;
+        } else if (replacedFatBounds) {
+            ++localFatBoundReplacements;
+        }
+#endif
         if (!registered || collider->isBroadPhaseSyncNeeded() ||
             (collider->dirty & Collider::Filter)) {
             structuralOut.push_back({collider, nextRange});
         }
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    diagOut = {localAdditions, localFatBoundReplacements};
+#endif
 }
 
 size_t Grid::updateColliderGeometry() {
@@ -423,6 +487,11 @@ size_t Grid::updateColliderGeometry() {
     if (chunks.size() < chunkCount) {
         chunks.resize(chunkCount);
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    if (scratch.geometryDiagChunks.size() < chunkCount) {
+        scratch.geometryDiagChunks.resize(chunkCount);
+    }
+#endif
     if (scratch.geometry.size() < opCount) {
         scratch.geometry.resize(opCount);
     }
@@ -441,12 +510,32 @@ size_t Grid::updateColliderGeometry() {
 
     // An invalid range must leave every raycast on the previous published geometry.
     const float activeCellSize = cellSize ? *cellSize : initialCellSize(changes);
-    forEachChunk([&](size_t, size_t start, size_t end) {
-        prepareGeometryRange(start, end, activeCellSize);
-    });
-    forEachChunk([&](size_t chunk, size_t start, size_t end) {
-        publishGeometryRange(start, end, chunks[chunk]);
-    });
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(PrepareNs);
+        forEachChunk([&](size_t, size_t start, size_t end) {
+            prepareGeometryRange(start, end, activeCellSize);
+        });
+    }
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(PublishNs);
+        forEachChunk([&](size_t chunk, size_t start, size_t end) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            publishGeometryRange(start, end, chunks[chunk], scratch.geometryDiagChunks[chunk]);
+#else
+            publishGeometryRange(start, end, chunks[chunk]);
+#endif
+        });
+    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t additions = 0;
+    uint64_t fatBoundReplacements = 0;
+    for (size_t chunk = 0; chunk < chunkCount; ++chunk) {
+        additions += scratch.geometryDiagChunks[chunk].additions;
+        fatBoundReplacements += scratch.geometryDiagChunks[chunk].fatBoundReplacements;
+    }
+    PLATFORMATOR_GRID_DIAG_ADD(Additions, additions);
+    PLATFORMATOR_GRID_DIAG_ADD(FatBoundReplacements, fatBoundReplacements);
+#endif
     cellSize = activeCellSize;
     return chunkCount;
 }
@@ -480,7 +569,7 @@ void Grid::reclaimEmptyCells() {
     bool boundsNeedRebuild = false;
     for (auto* cell : potentiallyEmptyCells) {
         cell->queuedForEmpty = false;
-        if (!cell->getAABB()->getIsEmpty()) {
+        if (!cell->isEmpty()) {
             continue;
         }
 
@@ -600,9 +689,13 @@ void Grid::publishNarrowPhasePairs(size_t chunkCount) {
 void Grid::commitCellChanges() {
     updateDirtyCells();
     if (pairDeltasPending) {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceNs);
         mergePairWitnessDeltas();
     }
-    reclaimEmptyCells();
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReclaimNs);
+        reclaimEmptyCells();
+    }
 }
 
 void Grid::queuePairsForNarrowPhase() {
@@ -635,10 +728,16 @@ void Grid::applyImmediateChanges() {
     }
 
     const size_t prepChunkCount = updateColliderGeometry();
-    stageColliderRemovals();
-    applyStructuralChanges(prepChunkCount);
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(StructureNs);
+        stageColliderRemovals();
+        applyStructuralChanges(prepChunkCount);
+    }
     commitCellChanges();
-    queuePairsForNarrowPhase();
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueNs);
+        queuePairsForNarrowPhase();
+    }
     colliderChanges.finishImmediate();
 }
 
@@ -661,7 +760,7 @@ void Grid::clearAll() {
         }
     } else {
         cells.forEach([](const GridCellKey&, GridCell& cell) {
-            cell.getAABB()->forEachRegisteredCollider(&Grid::resetColliderState);
+            cell.forEachRegisteredCollider(&Grid::resetColliderState);
         });
         candidateCollisions.forEach([](const ColliderPair& pair) {
             pair.getObjectA()->adjacentPairs.clear();

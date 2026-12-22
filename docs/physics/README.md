@@ -2,7 +2,7 @@
 
 22 December 2026 · Reviewed at `a7ded760` on `branch-for-testing-new-approach`
 
-**Keep the public object API and the grid algorithm. Measure the cost of refreshing padded bounds first.** The first substantial design experiment is a compact representation for cells with up to four members, provided the profile points to cell maintenance. A separate experiment should address the cost of moving bodies between refreshes. Defer an engine-wide ECS migration.
+**Keep the GameObject and component model and the grid algorithm. Measure the cost of refreshing padded bounds first.** The first substantial design experiment is a compact representation for cells with up to four members, provided the profile points to cell maintenance. A separate experiment should address the cost of moving bodies between refreshes. Defer an engine-wide ECS migration.
 
 This is a research record and a proposed sequence of experiments. None of the proposed speedups has been measured. To work on a single task, start with the [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The findings below stand on their own if local build artifacts are unavailable.
 

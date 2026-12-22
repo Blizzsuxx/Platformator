@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -106,6 +107,14 @@ class AABB {
         return bindingMap.empty();
     }
 
+    size_t getBindingCount() const noexcept {
+        return bindingMap.size();
+    }
+
+    bool containsOverlappingPair(Collider* colliderA, Collider* colliderB) const noexcept {
+        return pairsWithBothAxisOverlapping.contains(PairKey(colliderA, colliderB));
+    }
+
    private:
     using PairKey = platformator_detail::CanonicalColliderPairKey;
 
@@ -113,6 +122,11 @@ class AABB {
     void sortAndLoadAxis(Axis axis, BatchScratch& work);
     // Grid queues only existing bindings for removal, at most once per collider.
     void removeBatch(const std::vector<Collider*>& colliders);
+    void promoteFromSmall(const std::vector<Collider*>& survivors,
+                          const std::vector<Collider*>& synced,
+                          std::span<const PairKey> oldPairs,
+                          const std::vector<Collider*>& additions, BatchScratch& batchScratch,
+                          std::vector<PairDelta>& deltaSink);
     void recordDelta(Collider* colliderA, Collider* colliderB, int delta);
     void axisOverlapBegin(Collider* colliderA, Collider* colliderB);
     void axisOverlapEnd(Collider* colliderA, Collider* colliderB);

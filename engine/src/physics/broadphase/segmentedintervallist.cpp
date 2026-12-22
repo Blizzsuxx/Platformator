@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
+#include "benchmark/workprobe.h"
 #include "physics/broadphase/aabb.h"
 
 using platformator_detail::ProjectionAxisBinding;
@@ -12,10 +13,11 @@ using platformator_detail::ProjectionProxy;
 SegmentedIntervalList::SegmentedIntervalList(AABB* owner, AxisRole role)
     : chunks(), owner(owner), role(role) {
     chunks.push_back(std::make_unique<LocalSortArray>());
+    PLATFORMATOR_WORK_ADD(gridIntervalChunkAllocations, 1);
     chunks.front()->chunkListIndex = 0;
 }
 
-void SegmentedIntervalList::add(ProjectionAxisBinding& binding, float min, float max) {
+void SegmentedIntervalList::addWithoutEmit(ProjectionAxisBinding& binding, float min, float max) {
     add({&binding.minProxy, min, false});
     add({&binding.maxProxy, max, true});
 
@@ -30,6 +32,13 @@ void SegmentedIntervalList::add(ProjectionAxisBinding& binding, float min, float
     Collider* collider = binding.minProxy.getCollider();
     for (size_t c = lowerChunk->chunkListIndex; c < upperChunk->chunkListIndex; c++) {
         chunks[c]->addCheckpoint(collider);
+    }
+}
+
+void SegmentedIntervalList::add(ProjectionAxisBinding& binding, float min, float max) {
+    addWithoutEmit(binding, min, max);
+    if (role == AxisRole::Secondary) {
+        return;
     }
 
     processProjectionCollisions(
@@ -49,6 +58,7 @@ void SegmentedIntervalList::addBulkEmpty(const std::vector<BulkEndpoint>& sorted
 
     for (size_t i = 1; i < chunkCount; ++i) {
         chunks.push_back(std::make_unique<LocalSortArray>());
+        PLATFORMATOR_WORK_ADD(gridIntervalChunkAllocations, 1);
     }
 
     size_t cursor = 0;
@@ -231,6 +241,7 @@ void SegmentedIntervalList::add(ProjectionEndpoint endpoint) {
     size_t chunkIndex = binarySearch(endpoint);
     if (chunks[chunkIndex]->add(endpoint) == SIZE_MAX) {
         auto newChunk = std::make_unique<LocalSortArray>();
+        PLATFORMATOR_WORK_ADD(gridIntervalChunkAllocations, 1);
         newChunk->initFromSplit(chunks[chunkIndex].get(), role);
         chunks.insert(chunks.begin() + static_cast<std::ptrdiff_t>(chunkIndex + 1),
                       std::move(newChunk));

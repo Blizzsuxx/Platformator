@@ -123,8 +123,6 @@ class Collider : public Component {
                (isResponseQueued() || (gridQueueIndex != INVALID_INDEX && dirty));
     }
 
-    void prepareSync();
-
     const GridCellRange& getGridCellRange() const {
         return gridCellRange;
     }

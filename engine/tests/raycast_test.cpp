@@ -747,7 +747,7 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
     // Both intersections are about 10.0 + 1e-7 and round down to float 10.0f.
     // The circle farther left has a larger y offset, so broadphase visit order
     // can vary while both hits still round to the same distance.
-    auto verifyOrder = [](bool reverseVisitOrder) {
+    auto verifyOrder = [](bool reverseVisitOrder, bool forceDense) {
         platformator::Runtime runtime(physicsOnly());
         const Eigen::Vector2f center{15.0f, 1e-3f};
         const Eigen::Vector2f leftCenter{std::nextafter(15.0f, 0.0f), 3.25e-3f};
@@ -762,12 +762,22 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
         Collider* colHigh = objHigh->getComponent<Collider>();
         require(colLow->getId() < colHigh->getId(), "Expected ascending collider IDs");
 
+        if (forceDense) {
+            for (int i = 0; i < 4; ++i) {
+                GameObject* filler = runtime.createGameObject()->setName("TieDenseFiller");
+                filler->setPosition({100.0f + 10.0f * i, 100.0f});
+                filler->addComponent<CircleCollider>(2.0f);
+            }
+        }
+
         runtime.simulateFrame(dt);
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
         const GridCell* cell = grid.getCells().find({0, 0});
         require(cell != nullptr, "Expected the raycast tie fixture in the origin cell");
+        require(cell->isDense() == forceDense,
+                "The raycast tie fixture must exercise the requested cell storage mode");
         std::vector<Collider*> visited;
-        cell->getAABB()->forEachOverlappingAABB(
+        cell->forEachOverlappingAABB(
             0.0f, 50.0f, 0.0f, 0.0f,
             [&](Collider* c, float, float, float, float) { visited.push_back(c); });
         const std::vector<Collider*> expected{reverseVisitOrder ? colHigh : colLow,
@@ -788,8 +798,10 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
                 "Caller maxDistance bound must strictly reject hits at 10.0f");
     };
 
-    verifyOrder(false);
-    verifyOrder(true);
+    verifyOrder(false, false);
+    verifyOrder(true, false);
+    verifyOrder(false, true);
+    verifyOrder(true, true);
 }
 
 void testFixedUpdateBehaviorRaycasts() {

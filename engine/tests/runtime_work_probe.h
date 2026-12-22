@@ -56,6 +56,9 @@ struct WorkCounters {
     size_t solverWideBlocks = 0;
     size_t solverBodySlotsInitialized = 0;
     size_t gridSizingSampleVisits = 0;
+    size_t gridCellPromotions = 0;
+    size_t gridDenseCellAllocations = 0;
+    size_t gridIntervalChunkAllocations = 0;
 };
 
 inline WorkCounters work;

@@ -42,6 +42,15 @@ constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
     "post_solve_geometry_pairs",
     "broad_phase_pass_count",
     "narrow_phase_pass_count"};
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNames = {
+    "move_ns",    "move_publish_ns", "prepare_ns", "publish_ns",    "structure_ns",
+    "cells_ns",   "reduce_ns",       "reclaim_ns", "pair_queue_ns", "sleep_ns"};
+constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCountNames = {
+    "fat_bound_replacements", "additions",           "dirty_cells",          "cell_sync_ops",
+    "cell_remove_ops",        "cell_add_ops",        "touched_cells_occ_0",  "touched_cells_occ_1_4",
+    "touched_cells_occ_5_8",  "touched_cells_occ_9_plus"};
+#endif
 
 template <typename T>
 void appendRingSample(std::vector<T>& ring, size_t& nextIndex, size_t maxSamples, const T& value) {
@@ -143,6 +152,12 @@ void BenchmarkRecorder::reset() {
     frames.reserve(ringCapacity);
     renders.reserve(ringCapacity);
     nextFrame = nextRender = 0;
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    currentGridDiag = {};
+    gridDiagnostics.clear();
+    gridDiagnostics.reserve(ringCapacity);
+    nextGridDiag = 0;
+#endif
     totalSteps = 0;
     totalRenders = 0;
     metadata = {{"scenario", "host"},
@@ -170,12 +185,18 @@ void BenchmarkRecorder::configure(size_t expectedSamples, nlohmann::json run) {
     ringCapacity = expectedSamples;
     frames.reserve(ringCapacity);
     renders.reserve(ringCapacity);
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    gridDiagnostics.reserve(ringCapacity);
+#endif
     metadata = std::move(run);
 }
 
 void BenchmarkRecorder::beginFrame() {
     assert(!frameActive);
     currentFrame = {};
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    currentGridDiag = {};
+#endif
     frameStartTime = std::chrono::steady_clock::now();
     frameActive = true;
 }
@@ -187,6 +208,9 @@ void BenchmarkRecorder::endFrame() {
                                                              frameStartTime)
             .count();
     appendRingSample(frames, nextFrame, ringCapacity, currentFrame);
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    appendRingSample(gridDiagnostics, nextGridDiag, ringCapacity, currentGridDiag);
+#endif
     ++totalSteps;
     frameActive = false;
 }
@@ -226,6 +250,20 @@ void BenchmarkRecorder::addCounter(BenchmarkCounterId counter, int64_t delta) {
         currentFrame.counters[static_cast<size_t>(counter)] += delta;
     }
 }
+
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+void BenchmarkRecorder::addGridDiagTime(BenchmarkGridDiagTimeId id, uint64_t nanoseconds) {
+    if (frameActive) {
+        currentGridDiag.durationsNs[static_cast<size_t>(id)] += nanoseconds;
+    }
+}
+
+void BenchmarkRecorder::addGridDiagCount(BenchmarkGridDiagCountId id, uint64_t delta) {
+    if (frameActive) {
+        currentGridDiag.counts[static_cast<size_t>(id)] += delta;
+    }
+}
+#endif
 
 void BenchmarkRecorder::updateMetadata(const nlohmann::json& fields) {
     metadata.update(fields);
@@ -385,6 +423,29 @@ void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
         output["render_samples_ns"] = std::move(renderSamplesNs);
         output["scopes_ns"] = std::move(scopesNs);
         output["counters"] = std::move(counters);
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        assert(gridDiagnostics.size() == frames.size());
+        nlohmann::json gridDiag = nlohmann::json::object();
+        for (size_t id = 0; id < BENCHMARK_GRID_DIAG_TIME_COUNT; ++id) {
+            std::vector<uint64_t> values;
+            values.reserve(gridDiagnostics.size());
+            for (size_t i = 0; i < gridDiagnostics.size(); ++i) {
+                const auto& entry = gridDiagnostics[(nextGridDiag + i) % gridDiagnostics.size()];
+                values.push_back(entry.durationsNs[id]);
+            }
+            gridDiag[gridDiagTimeNames[id]] = std::move(values);
+        }
+        for (size_t id = 0; id < BENCHMARK_GRID_DIAG_COUNT_COUNT; ++id) {
+            std::vector<uint64_t> values;
+            values.reserve(gridDiagnostics.size());
+            for (size_t i = 0; i < gridDiagnostics.size(); ++i) {
+                const auto& entry = gridDiagnostics[(nextGridDiag + i) % gridDiagnostics.size()];
+                values.push_back(entry.counts[id]);
+            }
+            gridDiag[gridDiagCountNames[id]] = std::move(values);
+        }
+        output["grid_diagnostics"] = std::move(gridDiag);
+#endif
         write(path, output.dump() + '\n');
     } catch (const std::exception& error) {
         throw std::runtime_error("Benchmark output '" + pathToUtf8(path) + "': " + error.what());
@@ -422,5 +483,17 @@ BenchmarkScopeTimer::~BenchmarkScopeTimer() {
                    std::chrono::steady_clock::now() - started)
                    .count());
 }
+
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+BenchmarkGridDiagTimer::BenchmarkGridDiagTimer(BenchmarkGridDiagTimeId id)
+    : id(id), started(std::chrono::steady_clock::now()) {}
+
+BenchmarkGridDiagTimer::~BenchmarkGridDiagTimer() {
+    BenchmarkRecorder::getInstance().addGridDiagTime(
+        id, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                 started)
+                .count());
+}
+#endif
 }  // namespace platformator_detail
 #endif

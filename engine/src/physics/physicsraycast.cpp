@@ -519,7 +519,7 @@ void visitRayHits(const Grid& grid, const Eigen::Vector2f& origin, const Eigen::
         const float segMinY = static_cast<float>(std::min(p0y, p1y)) - pad;
         const float segMaxY = static_cast<float>(std::max(p0y, p1y)) + pad;
 
-        cell.getAABB()->forEachOverlappingAABB(
+        cell.forEachOverlappingAABB(
             segMinX, segMaxX, segMinY, segMaxY,
             [&](Collider* c, float cMinX, float cMaxX, float cMinY, float cMaxY) {
                 const GridCellRange& range = c->getGridCellRange();

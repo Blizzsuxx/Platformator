@@ -153,6 +153,228 @@ void generatedEventCounters() {
                 "Out-of-frame Exit cannot leak into next sample");
     }
 }
+
+void gridDiagnosticsContract() {
+    auto& recorder = BenchmarkRecorder::getInstance();
+#if !PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    {
+        platformator::Runtime runtime(physicsOnly());
+        recorder.configure(2, {{"scenario", "grid-diag-off"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 0},
+                               {"measured_steps", 2},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        runtime.createGameObject()->addComponent<BoxCollider>(10, 10);
+        measureStep(runtime);
+        measureStep(runtime);
+        const auto path = std::filesystem::absolute("benchmark-grid-diag-off.json");
+        recorder.writeOutputs(path.string());
+        nlohmann::json runJson;
+        {
+            std::ifstream file(path);
+            file >> runJson;
+        }
+        require(!runJson.contains("grid_diagnostics"),
+                "grid_diagnostics must be absent when phase timings are disabled");
+        std::filesystem::remove(path);
+    }
+#else
+    const std::array<const char*, 20> expectedKeys = {
+        "move_ns",    "move_publish_ns", "prepare_ns", "publish_ns",    "structure_ns",
+        "cells_ns",   "reduce_ns",       "reclaim_ns", "pair_queue_ns", "sleep_ns",
+        "fat_bound_replacements", "additions",           "dirty_cells",
+        "cell_sync_ops",          "cell_remove_ops",     "cell_add_ops",
+        "touched_cells_occ_0",    "touched_cells_occ_1_4", "touched_cells_occ_5_8",
+        "touched_cells_occ_9_plus"};
+    const auto checkJsonShape = [&](const nlohmann::json& runJson, size_t expectedLen) {
+        require(runJson.contains("grid_diagnostics"),
+                "grid_diagnostics must be present when phase timings are enabled");
+        const auto& diag = runJson.at("grid_diagnostics");
+        require(diag.is_object() && diag.size() == expectedKeys.size(),
+                "Unexpected grid_diagnostics key count");
+        for (const char* key : expectedKeys) {
+            require(diag.contains(key) && diag.at(key).is_array() &&
+                        diag.at(key).size() == expectedLen,
+                    std::string("Missing or misaligned grid_diagnostics array: ") + key);
+            for (const auto& value : diag.at(key)) {
+                require(value.is_number_unsigned(),
+                        std::string("Non-unsigned value in grid_diagnostics.") + key);
+            }
+        }
+        for (size_t i = 0; i < expectedLen; ++i) {
+            const uint64_t dirty = diag.at("dirty_cells")[i].get<uint64_t>();
+            const uint64_t occSum = diag.at("touched_cells_occ_0")[i].get<uint64_t>() +
+                                    diag.at("touched_cells_occ_1_4")[i].get<uint64_t>() +
+                                    diag.at("touched_cells_occ_5_8")[i].get<uint64_t>() +
+                                    diag.at("touched_cells_occ_9_plus")[i].get<uint64_t>();
+            require(occSum == dirty,
+                    "Touched-cell occupancy buckets must sum to dirty_cells per step");
+            require(diag.at("move_publish_ns")[i].get<uint64_t>() <=
+                        diag.at("move_ns")[i].get<uint64_t>(),
+                    "move_publish_ns must be a subset of move_ns");
+        }
+    };
+
+    // Reset after warmup, empty frame, known counts, and two grid calls in one frame.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        recorder.reset();
+        // Warmup step before configure must not leak into measured samples.
+        auto* warmupBody =
+            runtime.createGameObject()->addComponent<BoxCollider>(10, 10)->addComponent<Rigidbody>(
+                STATIC, false);
+        warmupBody->getComponent<Collider>()->setIsTrigger(true);
+        measureStep(runtime);
+        recorder.configure(4, {{"scenario", "grid-diag-on"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 4},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+
+        // Out-of-frame diagnostic writes must be ignored.
+        recorder.addGridDiagCount(BenchmarkGridDiagCountId::Additions, 77);
+        recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PrepareNs, 999);
+
+        // Step 0: empty frame (no grid work).
+        measureStep(runtime);
+        {
+            const auto& diag = recorder.gridDiagnosticSamples().back();
+            for (uint64_t count : diag.counts) {
+                require(count == 0, "Empty frame must record zero grid diagnostic counts");
+            }
+            require(diag.durationsNs[static_cast<size_t>(BenchmarkGridDiagTimeId::PrepareNs)] == 0 &&
+                        diag.durationsNs[static_cast<size_t>(BenchmarkGridDiagTimeId::PublishNs)] == 0 &&
+                        diag.durationsNs[static_cast<size_t>(BenchmarkGridDiagTimeId::CellsNs)] == 0 &&
+                        diag.durationsNs[static_cast<size_t>(BenchmarkGridDiagTimeId::MovePublishNs)] == 0,
+                    "Empty frame must ignore out-of-frame writes and warmup");
+        }
+
+        // Step 1: add one new collider inside the step -> known additions=1, fat_bound_replacements=0,
+        // dirty_cells>=1, cell_add_ops==dirty_cells, touched_cells_occ_1_4==dirty_cells.
+        GameObject* mover = nullptr;
+        measureStep(runtime, [&](double) {
+            mover = runtime.createGameObject()
+                        ->setPosition({500, 0})
+                        ->addComponent<BoxCollider>(10, 10)
+                        ->addComponent<Rigidbody>(KINEMATIC, false);
+            mover->getComponent<Collider>()->setIsTrigger(true);
+        });
+        {
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto get = [&](BenchmarkGridDiagCountId id) {
+                return c[static_cast<size_t>(id)];
+            };
+            require(get(BenchmarkGridDiagCountId::Additions) == 1 &&
+                        get(BenchmarkGridDiagCountId::FatBoundReplacements) == 0 &&
+                        get(BenchmarkGridDiagCountId::DirtyCells) >= 1 &&
+                        get(BenchmarkGridDiagCountId::CellAddOps) ==
+                            get(BenchmarkGridDiagCountId::DirtyCells) &&
+                        get(BenchmarkGridDiagCountId::CellRemoveOps) == 0 &&
+                        get(BenchmarkGridDiagCountId::CellSyncOps) == 0 &&
+                        get(BenchmarkGridDiagCountId::TouchedCellsOcc1To4) ==
+                            get(BenchmarkGridDiagCountId::DirtyCells),
+                    "Single collider addition must record exact diagnostic counts (add=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::Additions)) +
+                        " repl=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::FatBoundReplacements)) +
+                        " dirty=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::DirtyCells)) +
+                        " cellAdd=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::CellAddOps)) +
+                        " cellRem=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::CellRemoveOps)) +
+                        " cellSync=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::CellSyncOps)) +
+                        " occ1_4=" +
+                        std::to_string(get(BenchmarkGridDiagCountId::TouchedCellsOcc1To4)) + ")");
+        }
+
+        // Step 2: two grid calls in one frame (PreSolve + PostSolve).
+        // First jump far enough to replace fat bounds in PreSolve, then move fast enough
+        // to replace fat bounds again in PostSolve.
+        measureStep(runtime, [&](double) {
+            mover->setPosition({1000, 0});
+            mover->getComponent<Rigidbody>()->setVelocity({6000, 0});
+        });
+        {
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto get = [&](BenchmarkGridDiagCountId id) {
+                return c[static_cast<size_t>(id)];
+            };
+            require(get(BenchmarkGridDiagCountId::Additions) == 0 &&
+                        get(BenchmarkGridDiagCountId::FatBoundReplacements) == 2 &&
+                        get(BenchmarkGridDiagCountId::DirtyCells) >= 2,
+                    "Two grid calls in one frame must accumulate fat-bound replacements and dirty cells");
+        }
+
+        // Step 3: remove mover -> cell_remove_ops >= 1 and touched_cells_occ_0 >= 1.
+        measureStep(runtime, [&](double) { mover->destroy(); });
+        {
+            const auto& c = recorder.gridDiagnosticSamples().back().counts;
+            const auto get = [&](BenchmarkGridDiagCountId id) {
+                return c[static_cast<size_t>(id)];
+            };
+            require(get(BenchmarkGridDiagCountId::Additions) == 0 &&
+                        get(BenchmarkGridDiagCountId::FatBoundReplacements) == 0 &&
+                        get(BenchmarkGridDiagCountId::CellRemoveOps) >= 1 &&
+                        get(BenchmarkGridDiagCountId::TouchedCellsOcc0) >= 1,
+                    "Removing an isolated collider must record empty touched cell occupancy");
+        }
+
+        const auto path = std::filesystem::absolute("benchmark-grid-diag-on.json");
+        recorder.writeOutputs(path.string());
+        nlohmann::json runJson;
+        {
+            std::ifstream file(path);
+            file >> runJson;
+        }
+        checkJsonShape(runJson, 4);
+        require(runJson.at("grid_diagnostics").at("additions")[1] == 1 &&
+                    runJson.at("grid_diagnostics").at("fat_bound_replacements")[2] == 2,
+                "Serialized grid_diagnostics must preserve per-step chronological values");
+        std::filesystem::remove(path);
+    }
+
+    // Ring wraparound must preserve chronological order for grid_diagnostics.
+    {
+        recorder.configure(4, {{"scenario", "grid-diag-wrap"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 0},
+                               {"measured_steps", 4},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        for (uint64_t i = 0; i < 6; ++i) {
+            recorder.beginFrame();
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::Additions, i + 1);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::DirtyCells, i + 10);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::TouchedCellsOcc1To4, i + 10);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveNs, 1000 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MovePublishNs, 100 + i);
+            recorder.endFrame();
+        }
+        const auto path = std::filesystem::absolute("benchmark-grid-diag-wrap.json");
+        recorder.writeOutputs(path.string());
+        nlohmann::json runJson;
+        {
+            std::ifstream file(path);
+            file >> runJson;
+        }
+        checkJsonShape(runJson, 4);
+        const auto& diag = runJson.at("grid_diagnostics");
+        require(diag.at("additions") == nlohmann::json::array({3, 4, 5, 6}) &&
+                    diag.at("dirty_cells") == nlohmann::json::array({12, 13, 14, 15}) &&
+                    diag.at("move_ns") == nlohmann::json::array({1002, 1003, 1004, 1005}) &&
+                    diag.at("move_publish_ns") == nlohmann::json::array({102, 103, 104, 105}),
+                "Ring wrap must write grid_diagnostics in chronological order");
+        std::filesystem::remove(path);
+    }
+#endif
+}
 }  // namespace
 #endif
 int main() {
@@ -161,6 +383,7 @@ int main() {
     try {
         generatedEventCounters();
         collisionPassCounters();
+        gridDiagnosticsContract();
         Trace trace;
         {
             platformator::Runtime runtime(physicsOnly());
@@ -228,8 +451,11 @@ int main() {
             require(runJson.at("samples_ns").size() == 64 &&
                         runJson.at("samples_ns").front().is_number_unsigned() &&
                         !runJson.at("scopes_ns").contains("complete_step") &&
-                        runJson.at("render_samples_ns").empty(),
-                    "Only samples_ns must hold the 64 complete_step durations");
+                        runJson.at("render_samples_ns").empty() &&
+                        runJson.contains("grid_diagnostics") ==
+                            bool(PLATFORMATOR_BENCHMARK_PHASE_TIMINGS),
+                    "Only samples_ns must hold the 64 complete_step durations and "
+                    "grid_diagnostics must match phase_timings");
             require(recorder.renderSampleCount() == 0,
                     "Headless complete-step measurements cannot manufacture render samples");
             require(!std::filesystem::exists(path.parent_path() / "benchmark-contract.manifest.json") &&

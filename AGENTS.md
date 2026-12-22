@@ -1,3 +1,15 @@
+# Experimental branch
+
+On `branch-for-testing-new-approach`, public API and ABI compatibility are optional. You may remove, rename or redesign SDK entry points when that simplifies the task. No separate approval is needed for a breaking change. Update affected in-repo callers, tests, examples and documentation, and mention the break in the handoff. Skip compatibility wrappers, deprecation periods and fallback paths unless requested.
+
+Keep intended runtime behavior covered by tests. When only tests need a low-level operation, use the normal engine path or a fixture in `engine/tests/`. Avoid adding public methods solely for test setup.
+
+## Keep error handling proportional
+
+- Validate external input at the boundary. Inside the engine, rely on established invariants and use debug assertions where they help diagnose programmer errors. Avoid repeated checks in hot loops and silent returns that hide bugs.
+- Use RAII and normal container operations. Let allocation failures propagate. Do not wrap individual `push_back`, `emplace_back` or `reserve` calls in OOM checks or catch-and-rethrow blocks. Handle an error where the caller can recover or a specific contract requires it.
+- Preserve memory safety, ownership, synchronization and required failure behavior. A narrower API can eliminate invalid states and the checks they would require.
+
 # Benchmark artifact policy
 
 Benchmark results must stay compact. This applies to all benchmark tools and overrides historical instructions to retain exhaustive campaigns or entire source/build bundles.

@@ -162,13 +162,17 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
         }
     });
 
-    for (size_t i = 0; i < totalMoving; ++i) {
-        if (moveScratch.bodyChanges[i] == 0) {
-            continue;
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
+        for (size_t i = 0; i < totalMoving; ++i) {
+            if (moveScratch.bodyChanges[i] == 0) {
+                continue;
+            }
+            auto* body =
+                i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+            publishBodyMovement(body, {moveScratch.bodyChanges[i], moveScratch.fastColliders[i]},
+                                manager);
         }
-        auto* body = i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-        publishBodyMovement(body, {moveScratch.bodyChanges[i], moveScratch.fastColliders[i]},
-                            manager);
     }
 }
 
@@ -286,7 +290,10 @@ void PhysicsManager::step(double timeDelta) {
     }
 
     solveDynamics(timeDelta);
-    commitMovedBodies(timeDelta);
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(MoveNs);
+        commitMovedBodies(timeDelta);
+    }
     // Events and sleeping decisions need contacts at the committed positions.
     refreshCollisions(CollisionPhase::PostSolve);
 
@@ -295,7 +302,10 @@ void PhysicsManager::step(double timeDelta) {
     PLATFORMATOR_BENCH_SET_COUNTER(CandidatePairCount, grid.getCandidatePairCount());
     PLATFORMATOR_BENCH_SET_COUNTER(ActiveCollisionCount, activeContactCount);
 
-    updateSleepingStates(timeDelta);
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SleepNs);
+        updateSleepingStates(timeDelta);
+    }
     emitNarrowPhaseDebugDraw();
     PLATFORMATOR_BENCH_SET_COUNTER(AwakeDynamicBodyCount, awakeDynamicBodies.size());
 }

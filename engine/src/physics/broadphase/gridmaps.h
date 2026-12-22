@@ -75,6 +75,7 @@ class FlatCellMap {
         }
 
         if (recycledCells.size() < maxRecycled) {
+            cell->releaseDenseStorage();
             recycledCells.push_back(cell);
             return true;
         }

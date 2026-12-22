@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "buildconfig.h"
 #include "core/constants.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/gridmaps.h"
@@ -118,12 +119,22 @@ class Grid {
         GridCellRange nextRange;
     };
 
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    struct GeometryDiagCounts {
+        uint64_t additions = 0;
+        uint64_t fatBoundReplacements = 0;
+    };
+#endif
+
     struct FlushScratch {
         std::vector<PairDelta> pairDeltas;
         std::vector<GridCellPendingOps> cellPendingOps;
         tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
         std::vector<Collider::PreparedGeometry> geometry;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        std::vector<GeometryDiagCounts> geometryDiagChunks;
+#endif
         std::vector<std::vector<ColliderPair*>> pairQueueChunks;
         std::vector<size_t> pairQueueOffsets;
 
@@ -135,6 +146,9 @@ class Grid {
             }
             geometry.clear();
             structuralWorkChunks.clear();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            geometryDiagChunks.clear();
+#endif
             pairQueueChunks.clear();
             pairQueueOffsets.clear();
         }
@@ -194,8 +208,14 @@ class Grid {
     void stageColliderRemovals();
     size_t updateColliderGeometry();
     void prepareGeometryRange(size_t start, size_t end, float activeCellSize);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    void publishGeometryRange(size_t start, size_t end,
+                              std::vector<StructuralWorkItem>& structuralOut,
+                              GeometryDiagCounts& diagOut);
+#else
     void publishGeometryRange(size_t start, size_t end,
                               std::vector<StructuralWorkItem>& structuralOut);
+#endif
     void applyStructuralChanges(size_t prepChunkCount);
     void reclaimEmptyCells();
     void queuePairsForNarrowPhase();

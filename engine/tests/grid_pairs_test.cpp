@@ -1,19 +1,1500 @@
+#include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/task_arena.h>
 #include <platformator/boxcollider.h>
+#include <platformator/circlecollider.h>
+#include <platformator/rigidbody.h>
+#include <platformator/scriptcomponent.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
+#include <map>
+#include <random>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "benchmark/broadphaseworkload.h"
+#include "core/constants.h"
 #include "core/runtimeaccess.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
 #include "test_support.h"
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+#include "runtime_work_probe.h"
+#endif
 
 namespace {
 using namespace test_support;
+
+struct TrackedFixture {
+    int logicalId = 0;
+    Collider* collider = nullptr;
+};
+
+struct EventCounts {
+    int enters = 0;
+    int exits = 0;
+};
+
+struct PairEventListener : test_support::Behavior {
+    explicit PairEventListener(EventCounts& counts) : counts(counts) {}
+
+    void onCollisionEnter(const Collision*, Collider*, double) override {
+        ++counts.enters;
+    }
+
+    void onCollisionExit(Collider*, double) override {
+        ++counts.exits;
+    }
+
+    EventCounts& counts;
+};
+
+PairEventListener* attachEventListener(GameObject* object, EventCounts& counts) {
+    if (!object->getComponent<ScriptComponent>()) {
+        object->addComponent<ScriptComponent>();
+    }
+    auto* listener = new PairEventListener(counts);
+    object->getComponent<ScriptComponent>()->addBehavior(listener);
+    return listener;
+}
+
+using OracleSnapshot = std::map<std::pair<int, int>, int64_t>;
+
+struct Bounds4 {
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+};
+
+int64_t floorCellIndex(float coord, double cellSize) {
+    return static_cast<int64_t>(std::floor(static_cast<double>(coord) / cellSize));
+}
+
+bool masksAllow(const Collider& a, const Collider& b) {
+    return (a.getCollisionGroup() & b.getCollisionMask()) != 0 &&
+           (b.getCollisionGroup() & a.getCollisionMask()) != 0;
+}
+
+bool fatBoundsOverlapInclusive(const Collider& a, const Collider& b) {
+    return a.getFatMaxX() >= b.getFatMinX() && a.getFatMinX() <= b.getFatMaxX() &&
+           a.getFatMaxY() >= b.getFatMinY() && a.getFatMinY() <= b.getFatMaxY();
+}
+
+Bounds4 computeExpectedFatBounds(Eigen::Vector2f center, Eigen::Vector2f halfExtents,
+                                   Eigen::Vector2f velocity) {
+    const float minX = center.x() - halfExtents.x();
+    const float maxX = center.x() + halfExtents.x();
+    const float minY = center.y() - halfExtents.y();
+    const float maxY = center.y() + halfExtents.y();
+    const float width = maxX - minX;
+    const float height = maxY - minY;
+    const float minExtent = std::min(width, height);
+    const float maxExtent = std::max(width, height);
+    const float margin = std::clamp(minExtent * 0.125f, 0.1f, FAT_AABB_MARGIN);
+    float newMinX = minX - margin;
+    float newMaxX = maxX + margin;
+    float newMinY = minY - margin;
+    float newMaxY = maxY + margin;
+    const float leadScale = static_cast<float>(FIXED_TIME_STEP) * FAT_AABB_VELOCITY_LEAD_STEPS;
+    const float maxLead = std::clamp(maxExtent * 0.75f, 0.5f, FAT_AABB_MAX_VELOCITY_LEAD);
+    const float leadX = std::clamp(velocity.x() * leadScale, -maxLead, maxLead);
+    const float leadY = std::clamp(velocity.y() * leadScale, -maxLead, maxLead);
+    if (leadX > 0.0f) {
+        newMaxX += leadX;
+    } else {
+        newMinX += leadX;
+    }
+    if (leadY > 0.0f) {
+        newMaxY += leadY;
+    } else {
+        newMinY += leadY;
+    }
+    return {newMinX, newMaxX, newMinY, newMaxY};
+}
+
+void requireFatBoundsNear(const Collider& collider, const Bounds4& expected, float tol,
+                          const std::string& label) {
+    const bool ok = std::abs(collider.getFatMinX() - expected.minX) <= tol &&
+                    std::abs(collider.getFatMaxX() - expected.maxX) <= tol &&
+                    std::abs(collider.getFatMinY() - expected.minY) <= tol &&
+                    std::abs(collider.getFatMaxY() - expected.maxY) <= tol;
+    require(ok, label + " fat bounds mismatch: got [" + std::to_string(collider.getFatMinX()) +
+                    ", " + std::to_string(collider.getFatMaxX()) + ", " +
+                    std::to_string(collider.getFatMinY()) + ", " +
+                    std::to_string(collider.getFatMaxY()) + "] expected [" +
+                    std::to_string(expected.minX) + ", " + std::to_string(expected.maxX) + ", " +
+                    std::to_string(expected.minY) + ", " + std::to_string(expected.maxY) + "]");
+}
+
+void verifyDynamicOracle(const Grid& grid, const std::vector<TrackedFixture>& live,
+                         const std::string& context, OracleSnapshot* snapshotOut = nullptr,
+                         bool useSweep = false) {
+    const double cellSize = static_cast<double>(grid.getCellSize());
+    require(std::isfinite(cellSize) && cellSize > 0.0, context + " invalid grid cell size");
+
+    for (const auto& entry : live) {
+        require(entry.collider != nullptr && entry.collider->getIsRegisteredInPhysicsManager() &&
+                    entry.collider->getIsRegisteredInGrid(),
+                context + " fixture " + std::to_string(entry.logicalId) +
+                    " is not registered in physics/grid");
+        require(std::isfinite(entry.collider->getFatMinX()) &&
+                    std::isfinite(entry.collider->getFatMaxX()) &&
+                    std::isfinite(entry.collider->getFatMinY()) &&
+                    std::isfinite(entry.collider->getFatMaxY()),
+                context + " fixture " + std::to_string(entry.logicalId) +
+                    " has non-finite fat bounds");
+    }
+
+    const auto& pool = grid.getCandidatePairPool();
+    std::set<const ColliderPair*> expectedPointers;
+    if (snapshotOut) {
+        snapshotOut->clear();
+    }
+
+    const auto checkEligiblePair = [&](const TrackedFixture& fa, const TrackedFixture& fb) {
+        const auto& a = *fa.collider;
+        const auto& b = *fb.collider;
+        const int idA = std::min(fa.logicalId, fb.logicalId);
+        const int idB = std::max(fa.logicalId, fb.logicalId);
+        const std::string pairCtx =
+            context + " pair=(" + std::to_string(idA) + "," + std::to_string(idB) + ")";
+        const bool eligible = fatBoundsOverlapInclusive(a, b) && masksAllow(a, b);
+        const ColliderPair* pair = pool.find(fa.collider, fb.collider);
+        if (!eligible) {
+            require(pair == nullptr, pairCtx + " unexpected candidate pair");
+            return;
+        }
+        const int64_t aMinX = floorCellIndex(a.getFatMinX(), cellSize);
+        const int64_t aMaxX = floorCellIndex(a.getFatMaxX(), cellSize);
+        const int64_t aMinY = floorCellIndex(a.getFatMinY(), cellSize);
+        const int64_t aMaxY = floorCellIndex(a.getFatMaxY(), cellSize);
+        const int64_t bMinX = floorCellIndex(b.getFatMinX(), cellSize);
+        const int64_t bMaxX = floorCellIndex(b.getFatMaxX(), cellSize);
+        const int64_t bMinY = floorCellIndex(b.getFatMinY(), cellSize);
+        const int64_t bMaxY = floorCellIndex(b.getFatMaxY(), cellSize);
+        const int64_t w = std::min(aMaxX, bMaxX) - std::max(aMinX, bMinX) + 1;
+        const int64_t h = std::min(aMaxY, bMaxY) - std::max(aMinY, bMinY) + 1;
+        require(w > 0 && h > 0, pairCtx + " fat overlap produced empty cell intersection");
+        const int64_t expectedWitnesses = w * h;
+        require(pair != nullptr, pairCtx + " missing candidate pair (expected witnesses=" +
+                                     std::to_string(expectedWitnesses) + ")");
+        const bool endpointsMatch =
+            (pair->getObjectA() == fa.collider && pair->getObjectB() == fb.collider) ||
+            (pair->getObjectA() == fb.collider && pair->getObjectB() == fa.collider);
+        require(endpointsMatch, pairCtx + " returned pair has mismatched endpoints");
+        require(pair->getWitnessCount() == expectedWitnesses,
+                pairCtx + " witness count mismatch: got " +
+                    std::to_string(pair->getWitnessCount()) + " expected " +
+                    std::to_string(expectedWitnesses));
+        require(expectedPointers.insert(pair).second,
+                pairCtx + " duplicate ColliderPair pointer returned for distinct logical pairs");
+        if (snapshotOut) {
+            snapshotOut->emplace(std::make_pair(idA, idB), expectedWitnesses);
+        }
+    };
+
+    if (!useSweep) {
+        for (size_t i = 0; i < live.size(); ++i) {
+            for (size_t j = 0; j < i; ++j) {
+                checkEligiblePair(live[i], live[j]);
+            }
+        }
+    } else {
+        std::vector<TrackedFixture> sorted = live;
+        std::sort(sorted.begin(), sorted.end(), [](const TrackedFixture& a, const TrackedFixture& b) {
+            if (a.collider->getFatMinX() != b.collider->getFatMinX()) {
+                return a.collider->getFatMinX() < b.collider->getFatMinX();
+            }
+            return a.logicalId < b.logicalId;
+        });
+        for (size_t i = 0; i < sorted.size(); ++i) {
+            const float aMaxX = sorted[i].collider->getFatMaxX();
+            for (size_t j = i + 1; j < sorted.size(); ++j) {
+                if (sorted[j].collider->getFatMinX() > aMaxX) {
+                    break;
+                }
+                checkEligiblePair(sorted[i], sorted[j]);
+            }
+        }
+    }
+
+    require(grid.getCandidatePairCount() == expectedPointers.size(),
+            context + " candidate count mismatch: got " +
+                std::to_string(grid.getCandidatePairCount()) + " expected " +
+                std::to_string(expectedPointers.size()));
+    pool.forEach([&](const ColliderPair& pair) {
+        require(expectedPointers.contains(&pair),
+                context + " extra/stale pair found in candidate pool between collider slots " +
+                    std::to_string(pair.getObjectA()->getHandle().slot) + " and " +
+                    std::to_string(pair.getObjectB()->getHandle().slot));
+    });
+}
+
+Collider* createDynamicTriggerBox(platformator::Runtime& runtime, Eigen::Vector2f pos,
+                                  float width, float height, Eigen::Vector2f velocity,
+                                  float rotation = 0.0f, uint64_t group = 1, uint64_t mask = 1) {
+    // Set velocity before attaching the collider so initial fat bounds include lead.
+    auto* object = runtime.createGameObject()->setPosition(pos)->setRotation(rotation);
+    auto* body = object->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+    body->setVelocity(velocity);
+    auto* collider = object->addComponent<BoxCollider>(width, height)->getComponent<BoxCollider>();
+    collider->setIsTrigger(true);
+    collider->setCollisionGroup(group);
+    collider->setCollisionMask(mask);
+    return collider;
+}
+
+Collider* createDynamicTriggerCircle(platformator::Runtime& runtime, Eigen::Vector2f pos,
+                                     float radius, Eigen::Vector2f velocity, uint64_t group = 1,
+                                     uint64_t mask = 1) {
+    auto* object = runtime.createGameObject()->setPosition(pos);
+    auto* body = object->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+    body->setVelocity(velocity);
+    auto* collider = object->addComponent<CircleCollider>(radius)->getComponent<CircleCollider>();
+    collider->setIsTrigger(true);
+    collider->setCollisionGroup(group);
+    collider->setCollisionMask(mask);
+    return collider;
+}
+
+void removeFixture(std::vector<TrackedFixture>& live, int logicalId) {
+    live.erase(std::remove_if(live.begin(), live.end(),
+                              [logicalId](const TrackedFixture& f) { return f.logicalId == logicalId; }),
+               live.end());
+}
+
+void runTargetedDynamicEdgeCases(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "targeted workers=" + std::to_string(workers);
+    require(PhysicsManager::parallelPhysicsWorkerCount() ==
+                std::min(workers, static_cast<size_t>(tbb::this_task_arena::max_concurrency())),
+            baseCtx + " unexpected effective worker count");
+
+    // 1. Known poses & expected padded projections, negative coords, exact cell boundary,
+    //    rotated box, shape spanning >4 cells (3x3 = 9 cells), reversal, and movement inside
+    //    an unchanged fat envelope.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+
+        // With <32 colliders the grid selects GRID_CELL_SIZE = 200.0f.
+        constexpr float cell = GRID_CELL_SIZE;
+        auto* negBox = createDynamicTriggerBox(runtime, {-250.0f, -150.0f}, 20.0f, 10.0f,
+                                               {-24.0f, 12.0f});
+        live.push_back({nextId++, negBox});
+
+        auto* circle = createDynamicTriggerCircle(runtime, {50.0f, -50.0f}, 8.0f, {30.0f, -18.0f});
+        live.push_back({nextId++, circle});
+
+        // 45-degree rotated 10x10 box -> half extent = 5 * (cos45 + sin45) = 5 * sqrt(2).
+        constexpr float pi4 = 0.7853981633974483f;
+        auto* rotBox =
+            createDynamicTriggerBox(runtime, {-100.0f, 100.0f}, 10.0f, 10.0f, {6.0f, 0.0f}, pi4);
+        live.push_back({nextId++, rotBox});
+
+        // Exact boundary pair: boxA fatMaxX == 200.0f, boxB fatMinX == 200.0f.
+        // For 10x10 zero-vel box, margin = min(10*0.125, 2.5) = 1.25 -> half padded = 6.25.
+        auto* boundA =
+            createDynamicTriggerBox(runtime, {cell - 6.25f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        auto* boundB =
+            createDynamicTriggerBox(runtime, {cell + 6.25f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        live.push_back({nextId++, boundA});
+        live.push_back({nextId++, boundB});
+
+        // Large boxes spanning 3x3 = 9 cells (exceeds MAX_CACHED_GRID_CELLS = 4).
+        auto* bigA = createDynamicTriggerBox(runtime, {100.0f, 100.0f}, 420.0f, 420.0f,
+                                             {0.0f, 0.0f}, 0.0f, 2, 2);
+        auto* bigB = createDynamicTriggerBox(runtime, {100.0f, 100.0f}, 420.0f, 420.0f,
+                                             {0.0f, 0.0f}, 0.0f, 2, 2);
+        live.push_back({nextId++, bigA});
+        live.push_back({nextId++, bigB});
+
+        runtime.simulateFrame(dt);
+        require(grid.getCellSize() == cell, baseCtx + " expected default cell size 200");
+        verifyDynamicOracle(grid, live, baseCtx + " known-pose step=0");
+
+        // Independent fat-bound projections from the initial published pose
+        // (1 step of motion stays inside the velocity-led fat envelope).
+        requireFatBoundsNear(*negBox,
+                             computeExpectedFatBounds({-250.0f, -150.0f}, {10.0f, 5.0f},
+                                                      {-24.0f, 12.0f}),
+                             1e-4f, baseCtx + " negBox initial");
+        requireFatBoundsNear(*circle,
+                             computeExpectedFatBounds({50.0f, -50.0f}, {8.0f, 8.0f},
+                                                      {30.0f, -18.0f}),
+                             1e-4f, baseCtx + " circle initial");
+        const float rotHalf = 5.0f * (std::cos(pi4) + std::sin(pi4));
+        requireFatBoundsNear(*rotBox,
+                             computeExpectedFatBounds({-100.0f, 100.0f}, {rotHalf, rotHalf},
+                                                      {6.0f, 0.0f}),
+                             1e-4f, baseCtx + " rotBox initial");
+        require(boundA->getFatMaxX() == cell && boundB->getFatMinX() == cell,
+                baseCtx + " exact boundary endpoints must land on 200.0f");
+        const auto* boundPair = grid.getCandidatePairPool().find(boundA, boundB);
+        require(boundPair != nullptr && boundPair->getWitnessCount() == 1,
+                baseCtx + " exact boundary pair must share 1 witness cell");
+        const auto* bigPair = grid.getCandidatePairPool().find(bigA, bigB);
+        require(bigPair != nullptr && bigPair->getWitnessCount() == 9,
+                baseCtx + " >4-cell pair must have 3x3=9 witnesses");
+
+        // Move negBox slightly inside its unchanged fat envelope.
+        const Bounds4 savedNegFat{negBox->getFatMinX(), negBox->getFatMaxX(), negBox->getFatMinY(),
+                                  negBox->getFatMaxY()};
+        runtime.simulateFrame(dt);
+        verifyDynamicOracle(grid, live, baseCtx + " inside-envelope step=1");
+        requireFatBoundsNear(*negBox, savedNegFat, 0.0f,
+                             baseCtx + " negBox must keep exact fat envelope while inside");
+
+        // Reverse negBox sharply so it leaves its fat envelope and recomputes lead in opposite dir.
+        negBox->getAttachedRigidbody()->setVelocity({480.0f, -360.0f});
+        const auto negPosBefore = negBox->getGameObject()->getPosition();
+        runtime.simulateFrame(dt);
+        verifyDynamicOracle(grid, live, baseCtx + " reversal step=2");
+        const Eigen::Vector2f negPosAfter = {negPosBefore.x() + 480.0f * static_cast<float>(dt),
+                                             negPosBefore.y() - 360.0f * static_cast<float>(dt)};
+        requireFatBoundsNear(*negBox,
+                             computeExpectedFatBounds(negPosAfter, {10.0f, 5.0f},
+                                                      {480.0f, -360.0f}),
+                             1e-3f, baseCtx + " negBox after reversal");
+    }
+
+    // 2. Asymmetric filter, filter-only removal & restoration, movement inside envelope.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        auto* a = createDynamicTriggerBox(runtime, {0.0f, 0.0f}, 12.0f, 12.0f, {0.0f, 0.0f}, 0.0f,
+                                          1, 2);
+        auto* b = createDynamicTriggerBox(runtime, {14.0f, 0.0f}, 12.0f, 12.0f, {0.0f, 0.0f}, 0.0f,
+                                          2, 0);
+        EventCounts eventsA, eventsB;
+        attachEventListener(a->getGameObject(), eventsA);
+        attachEventListener(b->getGameObject(), eventsB);
+        live.push_back({1, a});
+        live.push_back({2, b});
+
+        runtime.simulateFrame(dt);
+        verifyDynamicOracle(grid, live, baseCtx + " asymmetric-filter blocked");
+        require(grid.getCandidatePairCount() == 0 && eventsA.enters == 0 && eventsB.enters == 0,
+                baseCtx + " asymmetric filter must block candidate pair");
+
+        // Filter-only restoration (no movement).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { b->setCollisionMask(1); });
+        verifyDynamicOracle(grid, live, baseCtx + " filter-only restore");
+        require(grid.getCandidatePairCount() == 1, baseCtx + " filter restore must add pair");
+
+        // Tight bounds are still separated (gap = 2.0), fat bounds overlap (margin = 1.5 each).
+        // Move a and b together inside unchanged fat bounds to start and end tight contact.
+        const Bounds4 aFat{a->getFatMinX(), a->getFatMaxX(), a->getFatMinY(), a->getFatMaxY()};
+        const auto* idBefore = grid.getCandidatePairPool().find(a, b);
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            a->getGameObject()->setPosition({1.2f, 0.0f});
+            b->getGameObject()->setPosition({12.8f, 0.0f});
+        });
+        verifyDynamicOracle(grid, live, baseCtx + " inside-fat tight enter");
+        requireFatBoundsNear(*a, aFat, 0.0f, baseCtx + " fat bounds unchanged on tight enter");
+        require(grid.getCandidatePairPool().find(a, b) == idBefore && eventsA.enters == 1 &&
+                    eventsB.enters == 1,
+                baseCtx + " tight enter inside fat bounds keeps pair identity and fires Enter");
+
+        // Filter-only removal while in contact.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { b->setCollisionMask(0); });
+        verifyDynamicOracle(grid, live, baseCtx + " filter-only remove");
+        require(grid.getCandidatePairCount() == 0 && eventsA.exits == 1 && eventsB.exits == 1,
+                baseCtx + " filter removal must drop pair and emit Exit");
+
+        // Restore filter while still overlapping tight bounds.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { b->setCollisionMask(1); });
+        verifyDynamicOracle(grid, live, baseCtx + " filter-only re-restore");
+        require(grid.getCandidatePairCount() == 1 && eventsA.enters == 2 && eventsB.enters == 2,
+                baseCtx + " filter restore must re-add pair and emit Enter");
+    }
+
+    // 3. Cross-cell migration preserving pair identity & zero spurious callbacks, then exit.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        auto* p1 = createDynamicTriggerBox(runtime, {150.0f, 50.0f}, 20.0f, 20.0f, {600.0f, 0.0f});
+        auto* p2 = createDynamicTriggerBox(runtime, {155.0f, 50.0f}, 20.0f, 20.0f, {600.0f, 0.0f});
+        EventCounts ev1, ev2;
+        attachEventListener(p1->getGameObject(), ev1);
+        attachEventListener(p2->getGameObject(), ev2);
+        live.push_back({1, p1});
+        live.push_back({2, p2});
+
+        runtime.simulateFrame(dt);
+        verifyDynamicOracle(grid, live, baseCtx + " cross-cell start");
+        const ColliderPair* initialPair = grid.getCandidatePairPool().find(p1, p2);
+        require(initialPair != nullptr && ev1.enters == 1 && ev1.exits == 0 && ev2.enters == 1 &&
+                    ev2.exits == 0,
+                baseCtx + " cross-cell pair must start overlapping with 1 Enter");
+
+        bool sawMultiCell = false;
+        for (int step = 0; step < 80; ++step) {
+            runtime.simulateFrame(dt);
+            verifyDynamicOracle(grid, live, baseCtx + " cross-cell step=" + std::to_string(step));
+            const ColliderPair* currentPair = grid.getCandidatePairPool().find(p1, p2);
+            require(currentPair == initialPair,
+                    baseCtx + " cross-cell pair identity changed at step " + std::to_string(step));
+            require(ev1.enters == 1 && ev1.exits == 0 && ev2.enters == 1 && ev2.exits == 0,
+                    baseCtx + " spurious Enter/Exit during cross-cell migration at step " +
+                        std::to_string(step));
+            sawMultiCell |= currentPair->getWitnessCount() >= 2;
+        }
+        require(p1->getGameObject()->getX() > 450.0f && sawMultiCell,
+                baseCtx + " cross-cell migration must cross multiple cell boundaries");
+
+        // Reverse p2 to lose the final witness.
+        p2->getAttachedRigidbody()->setVelocity({-1200.0f, 0.0f});
+        for (int step = 0; step < 15; ++step) {
+            runtime.simulateFrame(dt);
+            verifyDynamicOracle(grid, live, baseCtx + " cross-cell exit step=" + std::to_string(step));
+        }
+        require(grid.getCandidatePairPool().find(p1, p2) == nullptr && ev1.exits == 1 &&
+                    ev2.exits == 1,
+                baseCtx + " reversing pair must lose final witness and emit Exit once");
+    }
+
+    // 4. Simultaneous remove/add, slot reuse, and empty-cell recycle.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+
+        auto* anchor =
+            createDynamicTriggerBox(runtime, {5000.0f, 5000.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+        const int anchorId = nextId++;
+        live.push_back({anchorId, anchor});
+        runtime.simulateFrame(dt);
+        verifyDynamicOracle(grid, live, baseCtx + " recycle initial");
+        const GridCellKey cellKey{25, 25};
+        require(grid.getCells().find(cellKey) != nullptr, baseCtx + " expected cell (25,25)");
+
+        // Simultaneous remove + add + second cell. Save value handle before retirement.
+        std::map<uint32_t, uint64_t> retiredHandles;
+        retiredHandles.emplace(anchor->getHandle().slot, anchor->getHandle().generation);
+        GameObject* oldObj = anchor->getGameObject();
+        removeFixture(live, anchorId);
+        Collider* repl = nullptr;
+        Collider* other = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            runtime.destroyGameObject(oldObj);
+            repl = createDynamicTriggerBox(runtime, {5000.0f, 5000.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            other =
+                createDynamicTriggerBox(runtime, {7000.0f, 7000.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+        });
+        const int replId = nextId++;
+        const int otherId = nextId++;
+        live.push_back({replId, repl});
+        live.push_back({otherId, other});
+        verifyDynamicOracle(grid, live, baseCtx + " simultaneous remove/add");
+
+        // Empty cell (25, 25) completely so it is reclaimed for recycling.
+        retiredHandles.emplace(repl->getHandle().slot, repl->getHandle().generation);
+        oldObj = repl->getGameObject();
+        removeFixture(live, replId);
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) { runtime.destroyGameObject(oldObj); });
+        verifyDynamicOracle(grid, live, baseCtx + " cell emptied");
+        require(grid.getCells().find(cellKey) == nullptr,
+                baseCtx + " emptied cell (25,25) must be reclaimed");
+
+        // Allocate new colliders (including an overlapping pair in a recycled cell) and verify
+        // at least one retired slot is reused with a changed generation without assuming order.
+        Collider* r1 = nullptr;
+        Collider* r2 = nullptr;
+        std::vector<Collider*> extra;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            r1 = createDynamicTriggerBox(runtime, {9000.0f, 9000.0f}, 16.0f, 16.0f, {12.0f, 0.0f});
+            r2 = createDynamicTriggerBox(runtime, {9004.0f, 9000.0f}, 16.0f, 16.0f, {-12.0f, 0.0f});
+            for (int k = 0; k < 4; ++k) {
+                extra.push_back(createDynamicTriggerBox(runtime, {9500.0f + 200.0f * k, 9000.0f},
+                                                        16.0f, 16.0f, {0.0f, 0.0f}));
+            }
+        });
+        live.push_back({nextId++, r1});
+        live.push_back({nextId++, r2});
+        bool sawSlotReuse = false;
+        const auto checkReuse = [&](const Collider* col) {
+            const auto handle = col->getHandle();
+            const auto it = retiredHandles.find(handle.slot);
+            if (it != retiredHandles.end()) {
+                require(handle.generation != it->second,
+                        baseCtx + " reused retired slot " + std::to_string(handle.slot) +
+                            " without changing generation");
+                sawSlotReuse = true;
+            }
+        };
+        checkReuse(r1);
+        checkReuse(r2);
+        for (Collider* col : extra) {
+            live.push_back({nextId++, col});
+            checkReuse(col);
+        }
+        verifyDynamicOracle(grid, live, baseCtx + " recycled cell pair");
+        require(sawSlotReuse,
+                baseCtx + " expected at least one retired collider slot to be reused with a new generation");
+        require(grid.getCandidatePairCount() == 1,
+                baseCtx + " overlapping pair in recycled cell must be reported");
+    }
+}
+
+std::vector<OracleSnapshot> runRandomDynamicOracle(size_t workers, uint32_t seed) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> posDist(-320.0f, 320.0f);
+    std::uniform_real_distribution<float> velDist(-240.0f, 240.0f);
+    std::uniform_real_distribution<float> sizeDist(10.0f, 36.0f);
+    std::uniform_real_distribution<float> angleDist(-3.14159f, 3.14159f);
+    std::uniform_int_distribution<int> bitDist(1, 15);
+    std::uniform_int_distribution<int> shapeDist(0, 1);
+
+    constexpr size_t bodyCount = 40;
+    std::vector<TrackedFixture> live;
+    int nextId = 1;
+    auto spawn = [&](int logicalId) {
+        const Eigen::Vector2f pos{posDist(rng), posDist(rng)};
+        const Eigen::Vector2f vel{velDist(rng), velDist(rng)};
+        const uint64_t group = uint64_t(1) << (bitDist(rng) & 3);
+        const uint64_t mask = static_cast<uint64_t>(bitDist(rng));
+        Collider* collider =
+            shapeDist(rng) == 0
+                ? createDynamicTriggerBox(runtime, pos, sizeDist(rng), sizeDist(rng), vel,
+                                          angleDist(rng), group, mask)
+                : createDynamicTriggerCircle(runtime, pos, 0.5f * sizeDist(rng), vel, group, mask);
+        live.push_back({logicalId, collider});
+    };
+
+    for (size_t i = 0; i < bodyCount; ++i) {
+        spawn(nextId++);
+    }
+    runtime.simulateFrame(dt);
+
+    const std::string prefix = "random workers=" + std::to_string(workers) +
+                               " seed=" + std::to_string(seed) + " step=";
+    std::vector<OracleSnapshot> snapshots;
+    snapshots.reserve(31);
+    {
+        OracleSnapshot initial;
+        verifyDynamicOracle(grid, live, prefix + "initial", &initial);
+        snapshots.push_back(std::move(initial));
+    }
+    for (int step = 0; step < 30; ++step) {
+        const size_t editIdx = static_cast<size_t>(step) % live.size();
+        const int action = step % 5;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            if (action == 0) {
+                // Reverse velocity and rotate if box.
+                auto* rb = live[editIdx].collider->getAttachedRigidbody();
+                rb->setVelocity(-rb->getVelocity() * 1.5f);
+                if (live[editIdx].collider->getColliderType() == ColliderType::BoxCollider) {
+                    live[editIdx].collider->getGameObject()->setRotation(angleDist(rng));
+                }
+            } else if (action == 1) {
+                // Filter-only edit.
+                live[editIdx].collider->setCollisionMask(static_cast<uint64_t>(bitDist(rng)));
+            } else if (action == 2) {
+                // Jump across cells.
+                live[editIdx].collider->getGameObject()->setPosition({posDist(rng), posDist(rng)});
+            } else if (action == 3) {
+                // Simultaneous retire + respawn.
+                GameObject* oldObj = live[editIdx].collider->getGameObject();
+                live.erase(live.begin() + static_cast<ptrdiff_t>(editIdx));
+                runtime.destroyGameObject(oldObj);
+                spawn(nextId++);
+            } else {
+                // Small nudge inside/near envelope.
+                auto* obj = live[editIdx].collider->getGameObject();
+                obj->setPosition(obj->getPosition() + Eigen::Vector2f(0.5f, -0.5f));
+            }
+        });
+        OracleSnapshot snap;
+        verifyDynamicOracle(grid, live, prefix + std::to_string(step), &snap);
+        snapshots.push_back(std::move(snap));
+    }
+    return snapshots;
+}
+
+std::vector<OracleSnapshot> runParallelThresholdDynamicOracle(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+
+    // Crosses all parallel dispatch thresholds:
+    // BODY_INTEGRATION (256), GRID_GEOMETRY_PREP (512), GRID_CELL_FLUSH (4 cells, 64 ops),
+    // GRID_PAIR_QUEUE (1024) with non-empty candidateCollisions.
+    constexpr size_t clusters = 68;
+    constexpr size_t perCluster = 16;
+    constexpr size_t totalBodies = clusters * perCluster;
+    static_assert(totalBodies >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD);
+    static_assert(totalBodies >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD);
+    static_assert(totalBodies >= BODY_INTEGRATION_PARALLEL_THRESHOLD);
+    static_assert(clusters >= GRID_CELL_FLUSH_MIN_CELLS);
+
+    std::vector<TrackedFixture> live;
+    live.reserve(totalBodies);
+    int nextId = 1;
+    for (size_t c = 0; c < clusters; ++c) {
+        const float cx = static_cast<float>(c % 17) * 180.0f - 1440.0f;
+        const float cy = static_cast<float>(c / 17) * 180.0f - 270.0f;
+        for (size_t k = 0; k < perCluster; ++k) {
+            const float ox = static_cast<float>(k % 4) * 6.0f - 9.0f;
+            const float oy = static_cast<float>(k / 4) * 6.0f - 9.0f;
+            const float dir = (c + k) % 2 == 0 ? 1.0f : -1.0f;
+            const Eigen::Vector2f vel{dir * 120.0f, (k % 3 == 0 ? -60.0f : 60.0f)};
+            const uint64_t group = (k % 5 == 0) ? 2u : 1u;
+            const uint64_t mask = (k % 7 == 0) ? 2u : 3u;
+            Collider* col =
+                (k % 2 == 0)
+                    ? createDynamicTriggerBox(runtime, {cx + ox, cy + oy}, 14.0f, 14.0f, vel,
+                                              (k % 4 == 0) ? 0.4f : 0.0f, group, mask)
+                    : createDynamicTriggerCircle(runtime, {cx + ox, cy + oy}, 7.0f, vel, group,
+                                                 mask);
+            live.push_back({nextId++, col});
+        }
+    }
+
+    runtime.simulateFrame(dt);
+    std::vector<OracleSnapshot> snapshots;
+    const std::string prefix = "threshold workers=" + std::to_string(workers) + " step=";
+    bool sawNonEmpty = false;
+    for (int step = 0; step < 8; ++step) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            if (step == 2) {
+                // Force every body to cross its envelope and migrate cells simultaneously.
+                for (size_t i = 0; i < live.size(); ++i) {
+                    auto* obj = live[i].collider->getGameObject();
+                    auto* rb = live[i].collider->getAttachedRigidbody();
+                    obj->setPosition(obj->getPosition() + Eigen::Vector2f(85.0f, -45.0f));
+                    rb->setVelocity(-rb->getVelocity() * 2.0f);
+                }
+            } else if (step == 4) {
+                // Filter-only changes mixed with moving bodies.
+                for (size_t i = 0; i < live.size(); i += 8) {
+                    live[i].collider->setCollisionMask(i % 16 == 0 ? 1u : 3u);
+                }
+            } else if (step == 6) {
+                // Simultaneous retire + respawn of 64 entries while the rest move.
+                std::vector<GameObject*> toDestroy;
+                toDestroy.reserve(64);
+                for (size_t i = 0; i < 64; ++i) {
+                    toDestroy.push_back(live.back().collider->getGameObject());
+                    live.pop_back();
+                }
+                for (size_t i = 0; i < toDestroy.size(); ++i) {
+                    runtime.destroyGameObject(toDestroy[i]);
+                    const float cx = static_cast<float>(i % 17) * 180.0f - 1440.0f;
+                    const float cy = static_cast<float>(i / 17) * 180.0f - 270.0f;
+                    live.push_back(
+                        {nextId++, createDynamicTriggerBox(runtime, {cx, cy}, 14.0f, 14.0f,
+                                                           {180.0f, 0.0f}, 0.0f, 1u, 3u)});
+                }
+            }
+        });
+        OracleSnapshot snap;
+        verifyDynamicOracle(grid, live, prefix + std::to_string(step), &snap, true);
+        sawNonEmpty |= !snap.empty();
+        snapshots.push_back(std::move(snap));
+    }
+    require(sawNonEmpty, prefix + " expected overlapping candidate pairs");
+    return snapshots;
+}
+
+void runGeometryAndSyncEdgeCases(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "sync-edge workers=" + std::to_string(workers);
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+
+    // Dynamic zero-velocity trigger box (10x10, margin 1.25 -> padded half 6.25) and
+    // a neighbor for witness checking.
+    auto* a = createDynamicTriggerBox(runtime, {50.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+    auto* b = createDynamicTriggerBox(runtime, {54.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+    std::vector<TrackedFixture> live{{1, a}, {2, b}};
+    runtime.simulateFrame(dt);
+    verifyDynamicOracle(grid, live, baseCtx + " init");
+
+    // 1. Move inside unchanged fat envelope (no replacement).
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({50.5f, 50.5f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " no-replacement");
+
+    // 2. X-only same-range change with zero velocity.
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({60.0f, 50.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " x-only same-range");
+
+    // 3. Y-only same-range change with zero velocity.
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({60.0f, 60.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " y-only same-range");
+
+    // 4. Both axes changed (same-range).
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({70.0f, 70.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " both same-range");
+
+    // 5. X-only cross-range migration with a retained cell.
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({200.0f, 50.0f}); });
+    auto* wide = createDynamicTriggerBox(runtime, {210.0f, 50.0f}, 40.0f, 10.0f, {0.0f, 0.0f});
+    live.push_back({3, wide});
+    runtime.simulateFrame(dt);
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { wide->getGameObject()->setPosition({170.0f, 50.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " x-only cross-range");
+
+    // 6. Y-only cross-range migration with a retained cell.
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { wide->getGameObject()->setPosition({170.0f, 200.0f}); });
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { wide->getGameObject()->setPosition({170.0f, 180.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " y-only cross-range");
+
+    // 7. Body with non-zero X velocity and zero Y velocity jumping in Y.
+    auto* vxOnly = createDynamicTriggerBox(runtime, {500.0f, 50.0f}, 10.0f, 10.0f, {12.0f, 0.0f});
+    live.push_back({4, vxOnly});
+    runtime.simulateFrame(dt);
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { vxOnly->getGameObject()->setPosition({500.0f, 90.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " vx-only jump-in-y");
+
+    // 8. Teleport (both axes change, no retained cell).
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setPosition({-850.0f, -850.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " teleport");
+
+    // 9. Offset & scale grow/shrink changes.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) { a->setOffset({2.0f, 0.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " offset");
+
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setScale({2.0f, 1.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " scale grow x");
+
+    runtime.simulateFrameWithCustomCallback(
+        dt, [&](double) { a->getGameObject()->setScale({1.0f, 1.0f}); });
+    verifyDynamicOracle(grid, live, baseCtx + " scale shrink");
+
+    // 10. Filter + movement combined.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        a->setCollisionMask(2);
+        a->getGameObject()->setPosition({-840.0f, -850.0f});
+    });
+    verifyDynamicOracle(grid, live, baseCtx + " filter+movement");
+
+    // 11. Move before physics commits geometry.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        b->getGameObject()->setPosition({54.0f, 70.0f});
+    });
+    verifyDynamicOracle(grid, live, baseCtx + " movement before commit");
+}
+
+void resetCellAllocProbes() {
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work.gridCellPromotions = 0;
+    platformator_test::work.gridDenseCellAllocations = 0;
+    platformator_test::work.gridIntervalChunkAllocations = 0;
+#endif
+}
+
+void requireCellAllocProbes(size_t expectedPromotions, size_t expectedDense,
+                            size_t minIntervalChunks, const std::string& label,
+                            bool exactChunks = false) {
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    require(platformator_test::work.gridCellPromotions == expectedPromotions &&
+                platformator_test::work.gridDenseCellAllocations == expectedDense &&
+                (exactChunks
+                     ? platformator_test::work.gridIntervalChunkAllocations == minIntervalChunks
+                     : platformator_test::work.gridIntervalChunkAllocations >= minIntervalChunks),
+            label + " cell alloc probe mismatch: promotions=" +
+                std::to_string(platformator_test::work.gridCellPromotions) + " dense=" +
+                std::to_string(platformator_test::work.gridDenseCellAllocations) + " chunks=" +
+                std::to_string(platformator_test::work.gridIntervalChunkAllocations));
+#else
+    (void)expectedPromotions;
+    (void)expectedDense;
+    (void)minIntervalChunks;
+    (void)label;
+    (void)exactChunks;
+#endif
+}
+
+void runSmallCellTests(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "small-cell workers=" + std::to_string(workers);
+
+    // 1. 0 -> 1 -> 4 -> 5, multiple overlapping pairs surviving promotion,
+    //    no demotion (5 -> 2), dense -> empty -> recycled small.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        std::vector<EventCounts> events(6);
+        int nextId = 1;
+
+        resetCellAllocProbes();
+        Collider* c0 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            c0 = createDynamicTriggerBox(runtime, {50.0f, 50.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            attachEventListener(c0->getGameObject(), events[0]);
+        });
+        live.push_back({nextId++, c0});
+        const GridCell* cell0 = grid.getCells().find({0, 0});
+        require(cell0 != nullptr && !cell0->isDense() && cell0->getColliderCount() == 1,
+                baseCtx + " 0->1 must remain small");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " 0->1", true);
+        verifyDynamicOracle(grid, live, baseCtx + " 0->1");
+
+        // 1 -> 4 with multiple overlapping pairs (c0, c1, c2, c3 all overlap in center).
+        Collider *c1 = nullptr, *c2 = nullptr, *c3 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            c1 = createDynamicTriggerBox(runtime, {54.0f, 50.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            c2 = createDynamicTriggerBox(runtime, {50.0f, 54.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            c3 = createDynamicTriggerBox(runtime, {54.0f, 54.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            attachEventListener(c1->getGameObject(), events[1]);
+            attachEventListener(c2->getGameObject(), events[2]);
+            attachEventListener(c3->getGameObject(), events[3]);
+        });
+        live.push_back({nextId++, c1});
+        live.push_back({nextId++, c2});
+        live.push_back({nextId++, c3});
+        require(grid.getCells().find({0, 0}) == cell0 && !cell0->isDense() &&
+                    cell0->getColliderCount() == 4,
+                baseCtx + " 1->4 must remain small with stable GridCell address");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " 1->4", true);
+        verifyDynamicOracle(grid, live, baseCtx + " 1->4");
+        require(grid.getCandidatePairCount() == 6,
+                baseCtx + " 4 overlapping members must form 6 candidate pairs");
+
+        // Record all 6 ColliderPair* identities and event counts before promotion.
+        std::array<Collider*, 4> quad{c0, c1, c2, c3};
+        std::map<std::pair<int, int>, const ColliderPair*> savedPairs;
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                const auto* p = grid.getCandidatePairPool().find(quad[i], quad[j]);
+                require(p != nullptr && p->getWitnessCount() == 1,
+                        baseCtx + " expected pre-promotion witness=1");
+                savedPairs.emplace(std::make_pair(i, j), p);
+            }
+        }
+        const int entersBefore = events[0].enters;
+        const int exitsBefore = events[0].exits;
+
+        // 4 -> 5 promotion! Must preserve all 6 surviving pairs and fire zero spurious exits.
+        Collider* c4 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            c4 = createDynamicTriggerBox(runtime, {150.0f, 150.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            attachEventListener(c4->getGameObject(), events[4]);
+        });
+        live.push_back({nextId++, c4});
+        require(grid.getCells().find({0, 0}) == cell0 && cell0->isDense() &&
+                    cell0->getColliderCount() == 5,
+                baseCtx + " 4->5 must promote with stable GridCell address");
+        requireCellAllocProbes(1, 1, 2, baseCtx + " 4->5");
+        verifyDynamicOracle(grid, live, baseCtx + " 4->5");
+        for (const auto& [key, oldPtr] : savedPairs) {
+            const auto* nowPtr = grid.getCandidatePairPool().find(quad[key.first], quad[key.second]);
+            require(nowPtr == oldPtr && nowPtr->getWitnessCount() == 1,
+                    baseCtx + " promotion must preserve pair identity and witness count");
+        }
+        require(events[0].enters == entersBefore && events[0].exits == exitsBefore,
+                baseCtx + " promotion must emit zero spurious Enter/Exit events");
+
+        // Dense cell stays dense when reduced 5 -> 2 (no demotion).
+        removeFixture(live, 3);
+        removeFixture(live, 4);
+        removeFixture(live, 5);
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            runtime.destroyGameObject(c2->getGameObject());
+            runtime.destroyGameObject(c3->getGameObject());
+            runtime.destroyGameObject(c4->getGameObject());
+        });
+        require(cell0->isDense() && cell0->getColliderCount() == 2,
+                baseCtx + " dense cell must stay dense at 2 members");
+        verifyDynamicOracle(grid, live, baseCtx + " dense 5->2");
+
+        // Empty the dense cell so it is reclaimed, then allocate a new cell (recycled small).
+        live.clear();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            runtime.destroyGameObject(c0->getGameObject());
+            runtime.destroyGameObject(c1->getGameObject());
+        });
+        require(grid.getCells().find({0, 0}) == nullptr, baseCtx + " dense cell must be reclaimed");
+
+        resetCellAllocProbes();
+        Collider *r0 = nullptr, *r1 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            r0 = createDynamicTriggerBox(runtime, {4050.0f, 4050.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            r1 = createDynamicTriggerBox(runtime, {4054.0f, 4050.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+        });
+        live.push_back({nextId++, r0});
+        live.push_back({nextId++, r1});
+        const GridCell* recycled = grid.getCells().find({20, 20});
+        require(recycled != nullptr && !recycled->isDense() && recycled->getColliderCount() == 2,
+                baseCtx + " recycled dense cell must restart as small");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " recycled small", true);
+        verifyDynamicOracle(grid, live, baseCtx + " recycled small");
+    }
+
+    // 2. Empty -> 4 in a single batch (stays small, 0 allocs) and 4 -> 4 replacement (no promo).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+        resetCellAllocProbes();
+        std::array<Collider*, 4> batch{};
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 4; ++i) {
+                batch[i] = createDynamicTriggerBox(runtime, {50.0f + i * 2.0f, 50.0f}, 16.0f, 16.0f,
+                                                   {0.0f, 0.0f});
+            }
+        });
+        for (int i = 0; i < 4; ++i) {
+            live.push_back({nextId++, batch[i]});
+        }
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && !cell->isDense() && cell->getColliderCount() == 4,
+                baseCtx + " empty->4 in one batch must stay small");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " empty->4", true);
+        verifyDynamicOracle(grid, live, baseCtx + " empty->4");
+
+        // 4 -> 4 simultaneous removal + replacement of 2 members without promotion.
+        removeFixture(live, 1);
+        removeFixture(live, 2);
+        Collider *n0 = nullptr, *n1 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            runtime.destroyGameObject(batch[0]->getGameObject());
+            runtime.destroyGameObject(batch[1]->getGameObject());
+            n0 = createDynamicTriggerBox(runtime, {51.0f, 50.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            n1 = createDynamicTriggerBox(runtime, {53.0f, 50.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+        });
+        live.push_back({nextId++, n0});
+        live.push_back({nextId++, n1});
+        require(cell != nullptr && !cell->isDense() && cell->getColliderCount() == 4,
+                baseCtx + " 4->4 replacement must not promote");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " 4->4 replacement", true);
+        verifyDynamicOracle(grid, live, baseCtx + " 4->4 replacement");
+    }
+
+    // 3. Empty -> 5 in a single batch and bulk empty -> 40 directly into dense mode.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+        resetCellAllocProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 5; ++i) {
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {50.0f + i * 2.0f, 50.0f},
+                                                                  16.0f, 16.0f, {0.0f, 0.0f})});
+            }
+        });
+        const GridCell* cell5 = grid.getCells().find({0, 0});
+        require(cell5 != nullptr && cell5->isDense() && cell5->getColliderCount() == 5,
+                baseCtx + " empty->5 must promote cleanly");
+        requireCellAllocProbes(1, 1, 2, baseCtx + " empty->5");
+        verifyDynamicOracle(grid, live, baseCtx + " empty->5");
+
+        // Bulk empty -> 40 in a separate cell (hits dense sort-and-bulk-load path).
+        resetCellAllocProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 40; ++i) {
+                const float ox = static_cast<float>(i % 8) * 3.0f;
+                const float oy = static_cast<float>(i / 8) * 3.0f;
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {1050.0f + ox, 50.0f + oy},
+                                                                  12.0f, 12.0f, {0.0f, 0.0f})});
+            }
+        });
+        const GridCell* bulkCell = grid.getCells().find({5, 0});
+        require(bulkCell != nullptr && bulkCell->isDense() && bulkCell->getColliderCount() == 40,
+                baseCtx + " bulk empty->40 must promote cleanly");
+        requireCellAllocProbes(1, 1, 2, baseCtx + " bulk empty->40");
+        verifyDynamicOracle(grid, live, baseCtx + " bulk empty->40");
+    }
+
+    // 4. Filter-only removal and re-addition during promotion.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        std::array<Collider*, 4> members{};
+        for (int i = 0; i < 4; ++i) {
+            members[i] = createDynamicTriggerBox(runtime, {50.0f + i * 2.0f, 50.0f}, 16.0f, 16.0f,
+                                                 {0.0f, 0.0f}, 0.0f, 1u, 1u);
+            live.push_back({i + 1, members[i]});
+        }
+        runtime.simulateFrame(dt);
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && !cell->isDense() && grid.getCandidatePairCount() == 6,
+                baseCtx + " filter+promo initial state");
+        const auto* survivorPair = grid.getCandidatePairPool().find(members[1], members[2]);
+
+        Collider* fifth = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            // Filter edit on member[0] removes & re-adds it while member[4] forces promotion.
+            members[0]->setCollisionMask(0u);
+            fifth = createDynamicTriggerBox(runtime, {52.0f, 50.0f}, 16.0f, 16.0f, {0.0f, 0.0f},
+                                            0.0f, 1u, 1u);
+        });
+        live.push_back({5, fifth});
+        require(cell->isDense() && cell->getColliderCount() == 5,
+                baseCtx + " filter+promo must promote with 5 distinct members");
+        verifyDynamicOracle(grid, live, baseCtx + " filter+promo");
+        require(grid.getCandidatePairPool().find(members[1], members[2]) == survivorPair,
+                baseCtx + " unaffected pair must survive filter+promotion");
+        require(grid.getCandidatePairPool().find(members[0], members[1]) == nullptr,
+                baseCtx + " filter-blocked member must lose pairs during promotion");
+    }
+
+    // 5. Cross-cell transfer during promotion preserving pair identity and exact witnesses.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        EventCounts evA, evB;
+        // Straddle x=200 (cells (0,0) and (1,0)) so pair starts with 2 witnesses.
+        auto* pA = createDynamicTriggerBox(runtime, {200.0f, 50.0f}, 20.0f, 20.0f, {0.0f, 0.0f});
+        auto* pB = createDynamicTriggerBox(runtime, {202.0f, 50.0f}, 20.0f, 20.0f, {0.0f, 0.0f});
+        attachEventListener(pA->getGameObject(), evA);
+        attachEventListener(pB->getGameObject(), evB);
+        // Add 2 more non-overlapping members in (1,0) so (1,0) holds 4 members total (small).
+        auto* s1 = createDynamicTriggerBox(runtime, {300.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        auto* s2 = createDynamicTriggerBox(runtime, {340.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        live.insert(live.end(), {{1, pA}, {2, pB}, {3, s1}, {4, s2}});
+        runtime.simulateFrame(dt);
+        const GridCell* cell1 = grid.getCells().find({1, 0});
+        require(cell1 != nullptr && !cell1->isDense(), baseCtx + " cross-cell starts small");
+        const auto* initialPair = grid.getCandidatePairPool().find(pA, pB);
+        require(initialPair != nullptr && initialPair->getWitnessCount() == 2 &&
+                    evA.enters == 1 && evA.exits == 0,
+                baseCtx + " cross-cell pair starts with 2 witnesses");
+
+        // Shift pair to straddle x=400 (cells (1,0) and (2,0)) while promoting cell (1,0) to dense.
+        Collider* s3 = nullptr;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            pA->getGameObject()->setPosition({398.0f, 50.0f});
+            pB->getGameObject()->setPosition({400.0f, 50.0f});
+            s3 = createDynamicTriggerBox(runtime, {320.0f, 120.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        });
+        live.push_back({5, s3});
+        require(cell1->isDense() && cell1->getColliderCount() == 5,
+                baseCtx + " cross-cell target cell must promote");
+        verifyDynamicOracle(grid, live, baseCtx + " cross-cell transfer during promotion");
+        const auto* afterPair = grid.getCandidatePairPool().find(pA, pB);
+        require(afterPair == initialPair && afterPair->getWitnessCount() == 2 &&
+                    evA.enters == 1 && evA.exits == 0 && evB.enters == 1 && evB.exits == 0,
+                baseCtx + " cross-cell transfer during promotion must keep pair identity and "
+                          "emit zero spurious events");
+    }
+}
+
+void runPromotionDeferredFilterTests(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "promo-deferred workers=" + std::to_string(workers);
+
+    struct ToggleFilter : test_support::Behavior {
+        Collider* target = nullptr;
+        uint64_t nextMask = 0;
+        bool changed = false;
+        int enters = 0;
+        int exits = 0;
+
+        void update(double) override {
+            if (!changed) {
+                target->setCollisionMask(nextMask);
+                changed = true;
+            }
+        }
+
+        void onCollisionEnter(const Collision*, Collider*, double) override {
+            ++enters;
+        }
+
+        void onCollisionExit(Collider*, double) override {
+            ++exits;
+        }
+    };
+
+    // 1. Codex reproducer matrix: 3->4, 4->5 (promotion), 5->6 (already dense) across
+    //    deferred disable, deferred enable, deferred disable cancelled, deferred enable cancelled.
+    const auto verifyCase = [&](int count, bool enable, bool cancel) {
+        const std::string ctx = baseCtx + " members=" + std::to_string(count) +
+                                " enable=" + std::to_string(enable) +
+                                " cancel=" + std::to_string(cancel);
+        platformator::Runtime runtime(physicsOnly());
+        auto spawn = [&](float x) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, 50.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f);
+            auto* collider = obj->getComponent<BoxCollider>();
+            collider->setIsTrigger(true);
+            return collider;
+        };
+        auto* a = spawn(50.0f);
+        auto* b = spawn(51.0f);
+        if (enable) {
+            a->setCollisionMask(0);
+        }
+        for (int i = 2; i < count; ++i) {
+            spawn(50.0f + 10.0f * i);
+        }
+        auto* listener = new ToggleFilter();
+        listener->target = a;
+        listener->nextMask = enable ? 1u : 0u;
+        a->getGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(listener);
+
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        runtime.simulateFrame(dt);
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr, ctx + " missing cell (0,0)");
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(grid.hasPendingChanges() && (before != nullptr) == !enable &&
+                    cell->containsOverlappingPair(a, b) == !enable,
+                ctx + " bad initial fixture state");
+
+        // Idle unrelated addition to the same cell (triggers promotion for count==4).
+        spawn(150.0f);
+        const auto* idle = grid.getCandidatePairPool().find(a, b);
+        require(cell->isDense() == (count >= 4), ctx + " unexpected storage mode after idle add");
+        require(idle == before && grid.hasPendingChanges() &&
+                    cell->containsOverlappingPair(a, b) == !enable &&
+                    (idle == nullptr || idle->getWitnessCount() == 1) && listener->exits == 0 &&
+                    listener->enters == int(!enable),
+                ctx + " idle promotion must not apply deferred filter or emit callbacks");
+
+        if (cancel) {
+            a->setCollisionMask(enable ? 0u : 1u);
+        }
+        runtime.simulateFrame(dt);
+        const bool expectedPresent = cancel ? !enable : enable;
+        const auto* after = grid.getCandidatePairPool().find(a, b);
+        require((after != nullptr) == expectedPresent &&
+                    cell->containsOverlappingPair(a, b) == expectedPresent,
+                ctx + " post-step candidate/cell mismatch");
+        if (after != nullptr) {
+            require(after->getWitnessCount() == 1, ctx + " post-step witness mismatch");
+        }
+        if (!enable && cancel) {
+            require(after == before, ctx + " cancelled disable must preserve pair identity");
+        }
+        require(listener->enters == int(!enable || !cancel) &&
+                    listener->exits == int(!enable && !cancel),
+                ctx + " unexpected callback counts: enters=" + std::to_string(listener->enters) +
+                    " exits=" + std::to_string(listener->exits));
+    };
+
+    for (int count : {3, 4, 5}) {
+        verifyCase(count, false, false);
+        verifyCase(count, true, false);
+        verifyCase(count, false, true);
+        verifyCase(count, true, true);
+    }
+
+    // 2. Multiple simultaneous deferred endpoints during promotion.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto spawn = [&](float x, uint64_t group, uint64_t mask) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, 50.0f})
+                            ->addComponent<BoxCollider>(12.0f, 12.0f);
+            auto* c = obj->getComponent<BoxCollider>();
+            c->setIsTrigger(true);
+            c->setCollisionGroup(group);
+            c->setCollisionMask(mask);
+            return c;
+        };
+        std::array<Collider*, 4> quad = {spawn(50.0f, 1u, 1u), spawn(51.0f, 1u, 1u),
+                                         spawn(52.0f, 1u, 1u), spawn(53.0f, 1u, 1u)};
+        std::array<ToggleFilter*, 3> listeners{};
+        for (int i = 0; i < 3; ++i) {
+            listeners[i] = new ToggleFilter();
+            listeners[i]->target = quad[i];
+            listeners[i]->nextMask = 0u;
+            quad[i]
+                ->getGameObject()
+                ->addComponent<ScriptComponent>()
+                ->getComponent<ScriptComponent>()
+                ->addBehavior(listeners[i]);
+        }
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        runtime.simulateFrame(dt);
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && !cell->isDense() && grid.getCandidatePairCount() == 6,
+                baseCtx + " multi-deferred initial state");
+        std::map<std::pair<int, int>, const ColliderPair*> saved;
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                saved.emplace(std::make_pair(i, j),
+                              grid.getCandidatePairPool().find(quad[i], quad[j]));
+            }
+        }
+        // Promote with unrelated 5th collider while 3 endpoints have deferred mask=0.
+        spawn(150.0f, 1u, 1u);
+        require(cell->isDense() && cell->getColliderCount() == 5 &&
+                    grid.getCandidatePairCount() == 6,
+                baseCtx + " multi-deferred idle promotion must preserve all 6 pairs");
+        for (const auto& [k, oldPtr] : saved) {
+            const auto* nowPtr = grid.getCandidatePairPool().find(quad[k.first], quad[k.second]);
+            require(nowPtr == oldPtr && nowPtr->getWitnessCount() == 1 &&
+                        cell->containsOverlappingPair(quad[k.first], quad[k.second]),
+                    baseCtx + " multi-deferred promotion altered pair state");
+        }
+        for (auto* l : listeners) {
+            require(l->exits == 0 && l->enters == 3,
+                    baseCtx + " multi-deferred promotion emitted spurious callback");
+        }
+        // Next step applies all 3 deferred disables -> only pair (0..2) are blocked, 0 pairs left.
+        runtime.simulateFrame(dt);
+        require(grid.getCandidatePairCount() == 0,
+                baseCtx + " multi-deferred next step must remove all 6 blocked pairs");
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                require(!cell->containsOverlappingPair(quad[i], quad[j]),
+                        baseCtx + " multi-deferred dense cell kept stale pair");
+            }
+        }
+    }
+
+    // 3. Multi-cell pair where ONLY one cell promotes (other stays small).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto spawn = [&](float x) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, 50.0f})
+                            ->addComponent<BoxCollider>(20.0f, 20.0f);
+            auto* c = obj->getComponent<BoxCollider>();
+            c->setIsTrigger(true);
+            return c;
+        };
+        auto* a = spawn(200.0f);  // spans cells (0,0) and (1,0)
+        auto* b = spawn(202.0f);  // spans cells (0,0) and (1,0)
+        spawn(320.0f);            // only in cell (1,0) -> 3 members
+        spawn(360.0f);            // only in cell (1,0) -> 4 members
+        auto* listener = new ToggleFilter();
+        listener->target = a;
+        listener->nextMask = 0u;
+        a->getGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(listener);
+
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        runtime.simulateFrame(dt);
+        const GridCell* cell0 = grid.getCells().find({0, 0});
+        const GridCell* cell1 = grid.getCells().find({1, 0});
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(cell0 != nullptr && cell1 != nullptr && !cell0->isDense() && !cell1->isDense() &&
+                    before != nullptr && before->getWitnessCount() == 2 &&
+                    cell0->containsOverlappingPair(a, b) && cell1->containsOverlappingPair(a, b),
+                baseCtx + " multi-cell initial state");
+
+        // Promote ONLY cell (1,0) via idle addition inside (1,0).
+        spawn(380.0f);
+        const auto* idle = grid.getCandidatePairPool().find(a, b);
+        require(!cell0->isDense() && cell1->isDense() && idle == before &&
+                    idle->getWitnessCount() == 2 && cell0->containsOverlappingPair(a, b) &&
+                    cell1->containsOverlappingPair(a, b) && listener->exits == 0 &&
+                    listener->enters == 1,
+                baseCtx + " single-cell promotion must preserve both cell witnesses and identity");
+
+        // Next step commits deferred disable across both cells -> witnesses 2 -> 0, 1 Exit.
+        runtime.simulateFrame(dt);
+        require(grid.getCandidatePairPool().find(a, b) == nullptr &&
+                    !cell0->containsOverlappingPair(a, b) &&
+                    !cell1->containsOverlappingPair(a, b) && listener->exits == 1 &&
+                    listener->enters == 1,
+                baseCtx + " multi-cell deferred disable must clear both cells and emit 1 Exit");
+    }
+}
+
+void runPromotionDeferredGeometryTests(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "promo-deferred-geo workers=" + std::to_string(workers);
+
+    struct MoveAfterPhysics : test_support::Behavior {
+        Collider* target = nullptr;
+        Eigen::Vector2f nextPos = Eigen::Vector2f::Zero();
+        bool changed = false;
+        int enters = 0;
+        int exits = 0;
+
+        void update(double) override {
+            if (!changed) {
+                target->getGameObject()->setPosition(nextPos);
+                changed = true;
+            }
+        }
+
+        void onCollisionEnter(const Collision*, Collider*, double) override {
+            ++enters;
+        }
+
+        void onCollisionExit(Collider*, double) override {
+            ++exits;
+        }
+    };
+
+    // 1. Single-cell ordinary-gameplay deferred geometry (from p3b-deferred-geometry-review.cpp,
+    //    without explicit prepareSync()).
+    const auto verifySingleCell = [&](int count, bool enable, bool cancel) {
+        const std::string ctx = baseCtx + " single members=" + std::to_string(count) +
+                                " enable=" + std::to_string(enable) +
+                                " cancel=" + std::to_string(cancel);
+        platformator::Runtime runtime(physicsOnly());
+        auto spawn = [&](float x) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, 50.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f);
+            auto* collider = obj->getComponent<BoxCollider>();
+            collider->setIsTrigger(true);
+            return collider;
+        };
+        const Eigen::Vector2f startPos{enable ? 30.0f : 50.0f, 50.0f};
+        const Eigen::Vector2f movedPos{enable ? 50.0f : 30.0f, 50.0f};
+        auto* a = spawn(startPos.x());
+        auto* b = spawn(51.0f);
+        for (int i = 2; i < count; ++i) {
+            spawn(50.0f + 10.0f * i);
+        }
+        auto* listener = new MoveAfterPhysics();
+        listener->target = a;
+        listener->nextPos = movedPos;
+        a->getGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(listener);
+
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        runtime.simulateFrame(dt);
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(grid.hasPendingChanges() && (before != nullptr) == !enable &&
+                    grid.containsCellPair(a, b) == !enable,
+                ctx + " bad initial fixture state");
+
+        // Idle addition to the same cell, away from the overlapping pair.
+        spawn(150.0f);
+        const GridCell* cell = grid.getCells().find({0, 0});
+        const auto* idle = grid.getCandidatePairPool().find(a, b);
+        require(cell != nullptr && cell->isDense() == (count >= 4),
+                ctx + " unexpected storage mode after idle add");
+        require(idle == before && grid.hasPendingChanges() &&
+                    grid.containsCellPair(a, b) == !enable && listener->exits == 0 &&
+                    listener->enters == int(!enable),
+                ctx + " idle promotion must not publish deferred geometry");
+
+        if (cancel) {
+            a->getGameObject()->setPosition(startPos);
+        }
+        runtime.simulateFrame(dt);
+        const bool expectedPresent = cancel ? !enable : enable;
+        const auto* after = grid.getCandidatePairPool().find(a, b);
+        require((after != nullptr) == expectedPresent &&
+                    grid.containsCellPair(a, b) == expectedPresent,
+                ctx + " post-step candidate/cell mismatch");
+        require((after ? after->getWitnessCount() : 0) == (expectedPresent ? 1 : 0),
+                ctx + " post-step witness mismatch");
+        if (!enable && cancel) {
+            require(after == before, ctx + " cancelled move-away must preserve pair identity");
+        }
+        require(listener->enters == int(!enable || !cancel) &&
+                    listener->exits == int(!enable && !cancel),
+                ctx + " unexpected callback counts");
+    };
+
+    // 2. Multi-cell ordinary-gameplay deferred geometry (from p3b-multicell-geometry-review.cpp,
+    //    without explicit prepareSync()).
+    const auto verifyMultiCell = [&](int count, bool enable, bool cancel) {
+        const std::string ctx = baseCtx + " multi members=" + std::to_string(count) +
+                                " enable=" + std::to_string(enable) +
+                                " cancel=" + std::to_string(cancel);
+        platformator::Runtime runtime(physicsOnly());
+        auto spawn = [&](float x, float y = 50.0f) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, y})
+                            ->addComponent<BoxCollider>(20.0f, 4.0f);
+            auto* collider = obj->getComponent<BoxCollider>();
+            collider->setIsTrigger(true);
+            return collider;
+        };
+        const Eigen::Vector2f startPos{200.0f, enable ? 30.0f : 50.0f};
+        const Eigen::Vector2f movedPos{200.0f, enable ? 50.0f : 30.0f};
+        auto* a = spawn(startPos.x(), startPos.y());
+        auto* b = spawn(202.0f);
+        for (int i = 2; i < count; ++i) {
+            spawn(220.0f + 30.0f * i);
+        }
+        auto* listener = new MoveAfterPhysics();
+        listener->target = a;
+        listener->nextPos = movedPos;
+        a->getGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(listener);
+
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        runtime.simulateFrame(dt);
+        const auto* before = grid.getCandidatePairPool().find(a, b);
+        require(grid.hasPendingChanges() && (before != nullptr) == !enable &&
+                    grid.containsCellPair(a, b) == !enable,
+                ctx + " bad initial fixture state");
+
+        // Idle addition inside cell (1,0), promoting ONLY cell (1,0) when count==4.
+        spawn(380.0f);
+        const GridCell* cell1 = grid.getCells().find({1, 0});
+        const auto* idle = grid.getCandidatePairPool().find(a, b);
+        require(cell1 != nullptr && cell1->isDense() == (count >= 4),
+                ctx + " unexpected storage mode after idle add");
+        require(idle == before && grid.hasPendingChanges() &&
+                    grid.containsCellPair(a, b) == !enable && listener->exits == 0 &&
+                    listener->enters == int(!enable),
+                ctx + " idle promotion must not publish deferred multi-cell geometry");
+
+        if (cancel) {
+            a->getGameObject()->setPosition(startPos);
+        }
+        runtime.simulateFrame(dt);
+        const bool expectedPresent = cancel ? !enable : enable;
+        const auto* after = grid.getCandidatePairPool().find(a, b);
+        require((after ? after->getWitnessCount() : 0) == (expectedPresent ? 2 : 0),
+                ctx + " post-step multi-cell witness mismatch");
+        require((after != nullptr) == expectedPresent &&
+                    grid.containsCellPair(a, b) == expectedPresent,
+                ctx + " post-step candidate/cell mismatch");
+        if (!enable && cancel) {
+            require(after == before, ctx + " cancelled multi-cell move must preserve identity");
+        }
+        require(listener->enters == int(!enable || !cancel) &&
+                    listener->exits == int(!enable && !cancel),
+                ctx + " unexpected callback counts");
+    };
+
+    for (int count : {3, 4, 5}) {
+        verifySingleCell(count, false, false);
+        verifySingleCell(count, true, false);
+        verifySingleCell(count, false, true);
+        verifySingleCell(count, true, true);
+        verifyMultiCell(count, false, false);
+        verifyMultiCell(count, true, false);
+        verifyMultiCell(count, false, true);
+        verifyMultiCell(count, true, true);
+    }
+}
 
 void checkCellFlushThresholds() {
     std::vector<GridCellPendingOps> cells(16);
@@ -105,6 +1586,56 @@ int main() {
                            broad_workload::churn}) {
             checkGridPairs(scene);
         }
+
+        const size_t available = static_cast<size_t>(tbb::this_task_arena::max_concurrency());
+        std::cout << "[INFO] tbb::this_task_arena::max_concurrency()=" << available << '\n';
+        const bool hasSixWorkers = available >= 6;
+        if (!hasSixWorkers) {
+            std::cout << "[INFO] fewer than 6 workers available (" << available
+                      << "); running serial coverage only\n";
+        }
+        runTargetedDynamicEdgeCases(1);
+        if (hasSixWorkers) {
+            runTargetedDynamicEdgeCases(6);
+        }
+        for (uint32_t seed : {1337u, 4242u, 9001u}) {
+            const auto s1 = runRandomDynamicOracle(1, seed);
+            if (hasSixWorkers) {
+                const auto s6 = runRandomDynamicOracle(6, seed);
+                require(s1.size() == s6.size(),
+                        "1-worker and 6-worker random oracle snapshot count mismatch for seed " +
+                            std::to_string(seed));
+                for (size_t i = 0; i < s1.size(); ++i) {
+                    const std::string stepLabel = i == 0 ? "initial" : std::to_string(i - 1);
+                    require(s1[i] == s6[i],
+                            "1-worker and 6-worker random oracle mismatch for seed " +
+                                std::to_string(seed) + " step=" + stepLabel);
+                }
+            }
+        }
+        const auto t1 = runParallelThresholdDynamicOracle(1);
+        if (hasSixWorkers) {
+            const auto t6 = runParallelThresholdDynamicOracle(6);
+            require(t1.size() == t6.size(),
+                    "1-worker and 6-worker parallel-threshold snapshot count mismatch");
+            for (size_t i = 0; i < t1.size(); ++i) {
+                require(t1[i] == t6[i],
+                        "1-worker and 6-worker parallel-threshold oracle mismatch at step=" +
+                            std::to_string(i));
+            }
+        }
+        runGeometryAndSyncEdgeCases(1);
+        runSmallCellTests(1);
+        runPromotionDeferredFilterTests(1);
+        runPromotionDeferredGeometryTests(1);
+        if (hasSixWorkers) {
+            runGeometryAndSyncEdgeCases(6);
+            runSmallCellTests(6);
+            runPromotionDeferredFilterTests(6);
+            runPromotionDeferredGeometryTests(6);
+        }
+        std::cout << "[PASS] dynamic grid oracle tests (effective workers="
+                  << (hasSixWorkers ? "1,6" : "1") << ")\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

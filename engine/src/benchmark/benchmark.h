@@ -42,6 +42,43 @@ enum class BenchmarkCounterId : uint8_t {
 constexpr size_t BENCHMARK_SCOPE_COUNT = static_cast<size_t>(BenchmarkScopeId::COUNT);
 constexpr size_t BENCHMARK_COUNTER_COUNT = static_cast<size_t>(BenchmarkCounterId::COUNT);
 
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+enum class BenchmarkGridDiagTimeId : uint8_t {
+    MoveNs,
+    MovePublishNs,
+    PrepareNs,
+    PublishNs,
+    StructureNs,
+    CellsNs,
+    ReduceNs,
+    ReclaimNs,
+    PairQueueNs,
+    SleepNs,
+    COUNT
+};
+enum class BenchmarkGridDiagCountId : uint8_t {
+    FatBoundReplacements,
+    Additions,
+    DirtyCells,
+    CellSyncOps,
+    CellRemoveOps,
+    CellAddOps,
+    TouchedCellsOcc0,
+    TouchedCellsOcc1To4,
+    TouchedCellsOcc5To8,
+    TouchedCellsOcc9Plus,
+    COUNT
+};
+constexpr size_t BENCHMARK_GRID_DIAG_TIME_COUNT = static_cast<size_t>(BenchmarkGridDiagTimeId::COUNT);
+constexpr size_t BENCHMARK_GRID_DIAG_COUNT_COUNT =
+    static_cast<size_t>(BenchmarkGridDiagCountId::COUNT);
+
+struct BenchmarkGridDiagnostics {
+    std::array<uint64_t, BENCHMARK_GRID_DIAG_TIME_COUNT> durationsNs{};
+    std::array<uint64_t, BENCHMARK_GRID_DIAG_COUNT_COUNT> counts{};
+};
+#endif
+
 struct BenchmarkFrameStats {
     std::array<uint64_t, BENCHMARK_SCOPE_COUNT> scopeDurationsNanoseconds{};
     std::array<int64_t, BENCHMARK_COUNTER_COUNT> counters{};
@@ -59,6 +96,14 @@ class BenchmarkRecorder {
     bool scopeActive(BenchmarkScopeId scope) const;
     void setCounter(BenchmarkCounterId counter, int64_t value);
     void addCounter(BenchmarkCounterId counter, int64_t delta);
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    void addGridDiagTime(BenchmarkGridDiagTimeId id, uint64_t nanoseconds);
+    void addGridDiagCount(BenchmarkGridDiagCountId id, uint64_t delta);
+
+    const std::vector<BenchmarkGridDiagnostics>& gridDiagnosticSamples() const {
+        return gridDiagnostics;
+    }
+#endif
     void updateMetadata(const nlohmann::json& metadata);
     nlohmann::json manifest() const;
     void writeOutputs(const std::string& path) const;
@@ -89,6 +134,11 @@ class BenchmarkRecorder {
     std::array<unsigned, BENCHMARK_SCOPE_COUNT> activeScopes{};
     std::vector<BenchmarkFrameStats> frames;
     std::vector<uint64_t> renders;
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    size_t nextGridDiag = 0;
+    BenchmarkGridDiagnostics currentGridDiag;
+    std::vector<BenchmarkGridDiagnostics> gridDiagnostics;
+#endif
     nlohmann::json metadata;
 };
 
@@ -119,6 +169,22 @@ class BenchmarkScopeTimer {
     BenchmarkScopeId scope;
     std::chrono::steady_clock::time_point started;
 };
+
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+class BenchmarkGridDiagTimer {
+   public:
+    explicit BenchmarkGridDiagTimer(BenchmarkGridDiagTimeId id);
+    ~BenchmarkGridDiagTimer();
+    BenchmarkGridDiagTimer(const BenchmarkGridDiagTimer&) = delete;
+    BenchmarkGridDiagTimer& operator=(const BenchmarkGridDiagTimer&) = delete;
+    BenchmarkGridDiagTimer(BenchmarkGridDiagTimer&&) = delete;
+    BenchmarkGridDiagTimer& operator=(BenchmarkGridDiagTimer&&) = delete;
+
+   private:
+    BenchmarkGridDiagTimeId id;
+    std::chrono::steady_clock::time_point started;
+};
+#endif
 }  // namespace platformator_detail
 
 #define PLATFORMATOR_BENCH_CONCAT_INNER(a, b) a##b
@@ -142,6 +208,14 @@ class BenchmarkScopeTimer {
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 #define PLATFORMATOR_BENCH_PHASE(scope) PLATFORMATOR_BENCH_SCOPE(scope)
+#define PLATFORMATOR_GRID_DIAG_SCOPE(id)                                   \
+    platformator_detail::BenchmarkGridDiagTimer PLATFORMATOR_BENCH_CONCAT( \
+        gridDiagScope_, __LINE__)(platformator_detail::BenchmarkGridDiagTimeId::id)
+#define PLATFORMATOR_GRID_DIAG_ADD(id, delta)                               \
+    platformator_detail::BenchmarkRecorder::getInstance().addGridDiagCount( \
+        platformator_detail::BenchmarkGridDiagCountId::id, static_cast<uint64_t>(delta))
 #else
 #define PLATFORMATOR_BENCH_PHASE(scope) ((void)0)
+#define PLATFORMATOR_GRID_DIAG_SCOPE(id) ((void)0)
+#define PLATFORMATOR_GRID_DIAG_ADD(id, delta) ((void)0)
 #endif

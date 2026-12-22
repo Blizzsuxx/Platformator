@@ -19,6 +19,17 @@ def invoke(*command):
     return result.stdout
 
 
+GRID_DIAG_TIMES = (
+    "move_ns", "move_publish_ns", "prepare_ns", "publish_ns", "structure_ns",
+    "cells_ns", "reduce_ns", "reclaim_ns", "pair_queue_ns", "sleep_ns",
+)
+GRID_DIAG_COUNTS = (
+    "fat_bound_replacements", "additions", "dirty_cells", "cell_sync_ops",
+    "cell_remove_ops", "cell_add_ops", "touched_cells_occ_0", "touched_cells_occ_1_4",
+    "touched_cells_occ_5_8", "touched_cells_occ_9_plus",
+)
+
+
 class BroadPhaseTest(unittest.TestCase):
     # Partial cluster, two replacements per step and two direction changes.
     count, steps = 209, 109
@@ -36,9 +47,24 @@ class BroadPhaseTest(unittest.TestCase):
         self.assertEqual(run.metrics["counter.awake_dynamic_body_count.min"], self.count)
         payload = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
+        phase_timings = run.manifest["build"]["phase_timings"]
+        self.assertEqual("grid_diagnostics" in payload, phase_timings)
+        diag_counts = None
+        if phase_timings:
+            diag = payload["grid_diagnostics"]
+            self.assertEqual(set(diag), set(GRID_DIAG_TIMES) | set(GRID_DIAG_COUNTS))
+            for key, values in diag.items():
+                self.assertEqual(len(values), self.steps, key)
+                self.assertTrue(all(type(v) is int and v >= 0 for v in values), key)
+            for i in range(self.steps):
+                occ_sum = (diag["touched_cells_occ_0"][i] + diag["touched_cells_occ_1_4"][i]
+                           + diag["touched_cells_occ_5_8"][i] + diag["touched_cells_occ_9_plus"][i])
+                self.assertEqual(occ_sum, diag["dirty_cells"][i])
+                self.assertLessEqual(diag["move_publish_ns"][i], diag["move_ns"][i])
+            diag_counts = [[diag[name][i] for name in GRID_DIAG_COUNTS] for i in range(self.steps)]
         counters = payload["counters"]
-        return [[counters[name][i] for name in COUNTERS if name != "object_count"]
-                for i in range(self.steps)]
+        return ([[counters[name][i] for name in COUNTERS if name != "object_count"]
+                 for i in range(self.steps)], diag_counts)
 
     def test_shared_trajectories(self):
         for scenario in DYNAMIC_BROAD_PHASE:

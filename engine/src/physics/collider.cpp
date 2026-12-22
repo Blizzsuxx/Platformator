@@ -116,14 +116,6 @@ void Collider::markDirty(Dirty change) {
     }
 }
 
-void Collider::prepareSync() {
-    platformator_detail::RuntimeAccess::gameManager().synchronizeTransforms();
-    const auto* physics = platformator_detail::RuntimeAccess::physicsManager();
-    if (getGameObject()) {
-        syncFromCache(physics->getGridCellSize());
-    }
-}
-
 void Collider::syncFromCache(float cellSize) {
     PreparedGeometry geometry;
     prepareSyncFromCache(cellSize, geometry);

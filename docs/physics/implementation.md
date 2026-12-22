@@ -11,7 +11,7 @@ For later sessions replace P0 with the chosen task ID and include any decision f
 ## Shared rules
 
 - Check `git status --short --branch` and `git rev-parse HEAD`. The research baseline is `a7ded760` on `branch-for-testing-new-approach`. Use the actual reviewed starting state for comparisons. Preserve other work.
-- Keep the public SDK, serialization, editor, object identities, callback order, oneTBB and physics math stable unless the selected task explicitly explores a change. Keep changes local to the task. Avoid incidental cleanup.
+- Follow the [experimental branch guidance](../../AGENTS.md) for SDK changes and error handling. Keep serialization, editor behavior, object identities, callback order, oneTBB and physics math stable unless the selected task explicitly explores a change. Keep changes local to the task.
 - For an optimization, prepare the baseline **before editing**. Follow [testing.md](testing.md) for commands, correctness and capture limits. No performance run is needed for test-only or interface-only work. Stop after the assigned task and report.
 - P0 tells us where to investigate. P1 protects later grid behavior. P2 and P3 are independent candidates. If P2 wins, measure P3 against the reviewed baseline that includes P2. Distinguish the incremental effect from the combined effect.
 - Stop the benchmark on its first failure or budget breach, retain partial evidence and diagnose. No retries or expanded campaigns. A failed correctness check rules out a performance claim.

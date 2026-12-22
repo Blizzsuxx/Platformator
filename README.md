@@ -13,6 +13,7 @@ Platformator is a C++20 2D component-based game engine with script behaviors, JS
 | `editor/` | Optional native C++20 / SDL3 / Dear ImGui scene editor |
 | `examples/` | Standalone demo projects (`mario`, `doom`, `crystal_citadel`, `swarm_relay`) |
 | `engine/benchmarks/` | Cross-engine, upstream Box2D, and Linux `perf` PMU benchmarks and plotting |
+| [Physics roadmap](docs/physics/README.md) | Performance findings, [implementation tasks](docs/physics/implementation.md) and [test instructions](docs/physics/testing.md) |
 | `engine/tests/` | Automated CTest suite |
 | `vendored/` | Bundled SDL3, Eigen, oneTBB, nlohmann/json, and Dear ImGui |
 | `diplomski/` | Thesis document (`diplomski.odt`) |

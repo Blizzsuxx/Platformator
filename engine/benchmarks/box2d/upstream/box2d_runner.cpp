@@ -125,8 +125,9 @@ int main(int argc, char **argv)
                           {"continuous_collision", worldDef.enableContinuous},
                           {"sub_steps", subSteps},
                           {"timed_call", "b2World_Step"}};
-        const nlohmann::json result = {{"identity", identity},
-                                      {"scenario", fixture.name},
+        const nlohmann::json result = {{"schema_version", 7},
+                                       {"identity", identity},
+                                       {"scenario", fixture.name},
                                       {"workers", options.workers},
                                       {"dt_seconds", dt},
                                       {"warmup_steps", options.warmupSteps},

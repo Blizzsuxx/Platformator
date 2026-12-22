@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent schema-v6 runs; raw artifacts are retained beside the aggregate."""
+"""Capture independent schema-7 JSON runs beside an aggregate CSV."""
 import argparse
 import csv
 import io
@@ -177,15 +177,15 @@ def run_sweep(argv, *, limits=None, env=None):
         directory.mkdir(parents=True, exist_ok=True)
         for repetition in range(args.repetitions):
             limits.check()
-            csv_path = directory / f"run-{repetition:02d}.csv"
-            if csv_path.exists() or csv_path.with_suffix(".manifest.json").exists():
-                raise FileExistsError(csv_path)
-            command = apply_count_argument(base, args, count) + ["--run-index", str(repetition), "--csv-output", str(csv_path)]
+            run_path = directory / f"run-{repetition:02d}.json"
+            if run_path.exists():
+                raise FileExistsError(run_path)
+            command = apply_count_argument(base, args, count) + ["--run-index", str(repetition), "--output", str(run_path)]
             print(f"[Sweep] {args.scenario} count={count} run={repetition + 1}/{args.repetitions}", flush=True)
-            with csv_path.with_suffix(".log").open("x") as log:
+            with run_path.with_suffix(".log").open("x") as log:
                 print(json.dumps(command), file=log, flush=True)
                 limits.run(command, stdout=log, env=env)
-            run = read_run(csv_path, expected={**expected, "repetition_index": repetition})
+            run = read_run(run_path, expected={**expected, "repetition_index": repetition})
             manifest = run.manifest
             if first_manifest is None:
                 first_manifest = manifest

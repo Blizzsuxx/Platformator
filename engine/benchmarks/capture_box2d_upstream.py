@@ -9,11 +9,13 @@ import statistics
 import subprocess
 import sys
 
-from benchmark_data import BENCHMARK_BUILD_DIR, SDL_ENV, digest, read_run, write_report
+from benchmark_data import (BENCHMARK_BUILD_DIR, SDL_ENV, digest, read_run, require_schema,
+                            validate_samples, write_report)
 from capture_limits import CaptureLimits
 
 
 ENGINES = ("Box2D v3.2.0", "Platformator")
+UPSTREAM_FPS = 60
 SCENES = {"large_pyramid": (5050, 1), "many_pyramids": (22000, 20), "smash": (9601, 0)}
 BOX2D_COMMIT = "178495ba35695aefe9c321e569d2277f06db3b90"
 
@@ -29,7 +31,9 @@ def capture_run(budget, command, output, environment):
 
 def read_box2d_run(path, args):
     run = json.loads(path.read_text(encoding="utf-8"))
-    expected = {"scenario": args.scenario, "workers": args.workers, "dt_seconds": 1 / 60,
+    require_schema(run)
+    validate_samples(run.get("samples_ns"), args.measure_steps)
+    expected = {"scenario": args.scenario, "workers": args.workers, "dt_seconds": 1 / UPSTREAM_FPS,
                 "warmup_steps": args.warmup_steps, "measure_steps": args.measure_steps}
     if any(run[key] != value for key, value in expected.items()):
         raise RuntimeError("Unexpected Box2D run settings")
@@ -54,7 +58,7 @@ def read_box2d_run(path, args):
 
 
 def read_platformator_run(path, args, repetition):
-    expected = {"scenario": args.scenario, "workers": args.workers, "effective_workers": args.workers, "dt": 1 / 60,
+    expected = {"scenario": args.scenario, "workers": args.workers, "effective_workers": args.workers, "dt": 1 / UPSTREAM_FPS,
                 "warmup_steps": args.warmup_steps, "measured_steps": args.measure_steps,
                 "repetitions": args.repetitions, "repetition_index": repetition - 1,
                 "rendering": False, "render_samples": 0, "timing_eligible": True}
@@ -76,7 +80,7 @@ def capture(args):
     budget = CaptureLimits([output])
     settings = ["--scenario", args.scenario, "--workers", str(args.workers)]
     commands = {engine: [] for engine in ENGINES}
-    report = {"scenario": args.scenario, "workers": args.workers, "warmup_steps": args.warmup_steps,
+    report = {"scenario": args.scenario, "workers": args.workers, "fps": UPSTREAM_FPS, "warmup_steps": args.warmup_steps,
               "measure_steps": args.measure_steps, "repetitions": args.repetitions,
               "capture_command": sys.argv, "commands": commands, "sdl_environment": SDL_ENV,
               "system": platform.platform(), "cpu_affinity": sorted(os.sched_getaffinity(0))
@@ -98,16 +102,14 @@ def capture(args):
                 capture_run(budget, command, raw, os.environ | SDL_ENV)
                 identity, samples = read_box2d_run(raw, args)
             else:
-                raw = output / f"platformator-{repetition}.csv"
+                raw = output / f"platformator-{repetition}.json"
                 stdout = raw.with_suffix(".log")
                 command += ["--warmup-frames", str(args.warmup_steps), "--measure-frames", str(args.measure_steps),
-                            "--dt", str(1 / 60), "--repetitions", str(args.repetitions),
-                            "--run-index", str(repetition - 1), "--csv-output", str(raw)]
+                            "--dt", str(1 / UPSTREAM_FPS), "--repetitions", str(args.repetitions),
+                            "--run-index", str(repetition - 1), "--output", str(raw)]
                 capture_run(budget, command, stdout, os.environ | SDL_ENV)
                 identity, samples = read_platformator_run(raw, args, repetition)
                 stdout.unlink()
-            if len(samples) != args.measure_steps or any(type(sample) is not int or sample <= 0 for sample in samples):
-                raise RuntimeError(f"Invalid timing samples from {engine}")
             commands[engine].append(command)
             engine_report = report["engines"][engine]
             if engine_report.setdefault("identity", identity) != identity:

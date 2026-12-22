@@ -12,8 +12,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <thread>
 
 #include "benchmarkbuildconfig.h"
@@ -24,7 +22,7 @@
 
 namespace {
 using namespace platformator_detail;
-constexpr int schemaVersion = 6;
+constexpr int schemaVersion = 7;
 constexpr std::array<const char*, BENCHMARK_SCOPE_COUNT> scopeNames = {
     "complete_step", "physics", "render", "broad_phase", "narrow_phase", "resolve_collisions"};
 constexpr std::array<const char*, BENCHMARK_COUNTER_COUNT> counterNames = {
@@ -312,7 +310,7 @@ nlohmann::json BenchmarkRecorder::manifest() const {
 void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
     const auto path = pathFromUtf8(requestedPath);
     if (path.empty()) {
-        throw std::invalid_argument("Benchmark CSV output path is empty");
+        throw std::invalid_argument("Benchmark output path is empty");
     }
     if (frames.empty()) {
         throw std::runtime_error("Benchmark produced no complete steps");
@@ -321,16 +319,20 @@ void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
         if (!path.parent_path().empty()) {
             std::filesystem::create_directories(path.parent_path());
         }
-        std::ostringstream summary;
-        summary << std::setprecision(12)
-                << "schema_version,category,name,samples,avg,median,p95,p99,min,max,unit\n";
+        auto output = manifest();
+        nlohmann::json scopeSummary = nlohmann::json::object();
         for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope) {
             auto values = collectScopeMilliseconds(scope);
             const auto stats = statistics(values);
-            summary << schemaVersion << ",scope," << scopeNames[scope] << ',' << values.size()
-                    << ',' << stats.average << ',' << stats.median << ',' << stats.p95 << ','
-                    << stats.p99 << ',' << stats.minimum << ',' << stats.maximum << ",ms\n";
+            scopeSummary[scopeNames[scope]] = {{"samples", values.size()},
+                                               {"avg_ms", stats.average},
+                                               {"median_ms", stats.median},
+                                               {"p95_ms", stats.p95},
+                                               {"p99_ms", stats.p99},
+                                               {"min_ms", stats.minimum},
+                                               {"max_ms", stats.maximum}};
         }
+        nlohmann::json counterSummary = nlohmann::json::object();
         for (size_t counter = 0; counter < BENCHMARK_COUNTER_COUNT; ++counter) {
             long double total = 0;
             int64_t minimum = frames.front().counters[counter];
@@ -342,49 +344,48 @@ void BenchmarkRecorder::writeOutputs(const std::string& requestedPath) const {
                 maximum = std::max(maximum, value);
             }
             const double average = static_cast<double>(total / frames.size());
-            summary << schemaVersion << ",counter," << counterNames[counter] << ',' << frames.size()
-                    << ',' << average << ",,,," << minimum << ',' << maximum << ",count\n";
+            counterSummary[counterNames[counter]] = {
+                {"samples", frames.size()}, {"avg", average}, {"min", minimum}, {"max", maximum}};
         }
-        std::ostringstream raw;
-        raw << "schema_version,sample_kind,index";
-        for (auto scope : scopeNames) {
-            raw << ',' << scope << "_ns";
-        }
-        for (auto counter : counterNames) {
-            raw << ',' << counter;
-        }
-        raw << '\n';
-        for (size_t i = 0; i < frames.size(); ++i) {
-            const auto& frame = frames[(nextFrame + i) % frames.size()];
-            raw << schemaVersion << ",step," << i;
-            for (auto value : frame.scopeDurationsNanoseconds) {
-                raw << ',' << value;
+        output["summary"] = {{"scopes", std::move(scopeSummary)},
+                             {"counters", std::move(counterSummary)}};
+
+        nlohmann::json scopesNs = nlohmann::json::object();
+        for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope) {
+            if (scope == static_cast<size_t>(BenchmarkScopeId::Render)) {
+                continue;
             }
-            for (auto value : frame.counters) {
-                raw << ',' << value;
+            std::vector<uint64_t> values;
+            values.reserve(frames.size());
+            for (size_t i = 0; i < frames.size(); ++i) {
+                const auto& frame = frames[(nextFrame + i) % frames.size()];
+                values.push_back(frame.scopeDurationsNanoseconds[scope]);
             }
-            raw << '\n';
+            if (scope == static_cast<size_t>(BenchmarkScopeId::CompleteStep)) {
+                output["samples_ns"] = std::move(values);
+            } else {
+                scopesNs[scopeNames[scope]] = std::move(values);
+            }
         }
+        std::vector<uint64_t> renderSamplesNs;
+        renderSamplesNs.reserve(renders.size());
         for (size_t i = 0; i < renders.size(); ++i) {
-            raw << schemaVersion << ",render," << i;
-            for (size_t scope = 0; scope < BENCHMARK_SCOPE_COUNT; ++scope) {
-                raw << ','
-                    << (scope == static_cast<size_t>(BenchmarkScopeId::Render)
-                            ? renders[(nextRender + i) % renders.size()]
-                            : 0);
-            }
-            for (size_t counter = 0; counter < BENCHMARK_COUNTER_COUNT; ++counter) {
-                raw << ",0";
-            }
-            raw << '\n';
+            renderSamplesNs.push_back(renders[(nextRender + i) % renders.size()]);
         }
-        auto samplesPath = path;
-        samplesPath.replace_extension(".samples.csv");
-        auto manifestPath = path;
-        manifestPath.replace_extension(".manifest.json");
-        write(path, summary.str());
-        write(samplesPath, raw.str());
-        write(manifestPath, manifest().dump(2) + '\n');
+        nlohmann::json counters = nlohmann::json::object();
+        for (size_t counter = 0; counter < BENCHMARK_COUNTER_COUNT; ++counter) {
+            std::vector<int64_t> values;
+            values.reserve(frames.size());
+            for (size_t i = 0; i < frames.size(); ++i) {
+                const auto& frame = frames[(nextFrame + i) % frames.size()];
+                values.push_back(frame.counters[counter]);
+            }
+            counters[counterNames[counter]] = std::move(values);
+        }
+        output["render_samples_ns"] = std::move(renderSamplesNs);
+        output["scopes_ns"] = std::move(scopesNs);
+        output["counters"] = std::move(counters);
+        write(path, output.dump() + '\n');
     } catch (const std::exception& error) {
         throw std::runtime_error("Benchmark output '" + pathToUtf8(path) + "': " + error.what());
     }

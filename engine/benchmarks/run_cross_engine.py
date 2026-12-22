@@ -16,7 +16,8 @@ import sys
 import tempfile
 import time
 
-from benchmark_data import BENCHMARK_BUILD_DIR, DYNAMIC_BROAD_PHASE, SDL_ENV, digest, read_run, write_report
+from benchmark_data import (BENCHMARK_BUILD_DIR, DYNAMIC_BROAD_PHASE, SDL_ENV, digest, read_run,
+                            require_schema, validate_samples, write_report)
 from sweep_scaling import parse_counts
 from capture_limits import CaptureLimits
 
@@ -65,13 +66,15 @@ def engines_for(args):
         engines["box2d_v3_w6"] = Engine(engines["box2d_v3_w1"].binary, 6, "Box2D 3.2.0 (w = 6)",
                                        "b2World_Step", "box2d_3.2.0")
     if args.native:
-        return {key: engine for key, engine in engines.items() if key.startswith(("platformator", "box2d_v3"))}
-    if args.unity_player:
+        engines = {key: engine for key, engine in engines.items() if key.startswith(("platformator", "box2d_v3"))}
+    elif args.unity_player:
         engines["unity_w1"] = Engine(args.unity_player, 1, "Unity 6.3 (Physics2D, 1T)", "Physics2D.Simulate",
                                      "unity_6000.3.22f1")
         if args.worker_cores:
             engines["unity_w6"] = Engine(args.unity_player, 6, "Unity 6.3 (Physics2D, 6T Jobs)",
                                          "Physics2D.Simulate", "unity_6000.3.22f1")
+    if args.workers_only is not None:
+        engines = {key: engine for key, engine in engines.items() if engine.workers == args.workers_only}
     return engines
 
 
@@ -92,7 +95,7 @@ def command_for(key, engine, cpus, scenario, count, repeat, raw, timing):
             "ideal_world": ["--ideal-count", str(count)],
         }.get(scenario, ["--broad-count", str(count)])
         flags = [*steps, *population, *workers, "--dt", repr(1 / FPS),
-                 "--repetitions", str(timing.repetitions), "--run-index", str(repeat), "--csv-output", str(raw)]
+                 "--repetitions", str(timing.repetitions), "--run-index", str(repeat), "--output", str(raw)]
     elif key.startswith("box2d"):
         flags = [*settings, *workers, *iterations, "--substeps", "4", "--raw-samples"]
     elif key.startswith("unity"):
@@ -134,14 +137,16 @@ def read_platformator(engine, scenario, count, repeat, raw, timing):
             observations["avg_grid_ms"] = run.metrics["scope.broad_phase.avg"]
         observations.update(avg_candidates=run.metrics["counter.candidate_pair_count.avg"],
                             avg_geometry_checks=run.metrics["counter.pending_narrow_phase_pair_count.avg"])
-    return run.manifest["build"], [ns / 1e6 for ns in run.step_ns], observations, raw.with_suffix(".samples.csv")
+    return run.manifest["build"], [ns / 1e6 for ns in run.step_ns], observations, raw
 
 
 def read_external(key, engine, scenario, count, raw, log, timing):
     payload = next((json.loads(line) for line in log.read_text(errors="replace").splitlines()
-                    if line.startswith('{"') and '"step_samples_ms"' in line), None)
+                    if line.startswith('{"') and '"samples_ns"' in line), None)
     if payload is None:
         raise ValueError(f"No timing samples in {log}")
+    require_schema(payload)
+    validate_samples(payload.get("samples_ns"), timing.measure)
     expected = {"engine": engine.identifier, "scenario": scenario, "count": count, "dynamic_bodies": count,
                 "static_bodies": wall_count(scenario, count), "warmup_frames": timing.warmup,
                 "measure_frames": timing.measure, "physics_fps": FPS}
@@ -168,7 +173,7 @@ def read_external(key, engine, scenario, count, raw, log, timing):
         raise ValueError(f"Unexpected {key} settings in {log}")
     raw.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     observations = {name: value for name, value in payload.items() if name.startswith("avg_")}
-    return identity, payload["step_samples_ms"], observations, raw
+    return identity, [ns / 1e6 for ns in payload["samples_ns"]], observations, raw
 
 
 def capture_point(engines, cpus, scenario, count, output, commands, limits, env, identities, cwd, timing):
@@ -183,8 +188,7 @@ def capture_point(engines, cpus, scenario, count, output, commands, limits, env,
         for key in order[offset:] + order[:offset]:
             engine = engines[key]
             is_platformator = key.startswith("platformator")
-            suffix = "csv" if is_platformator else "json"
-            raw = group / f"{key}-{repeat + 1}.{suffix}"
+            raw = group / f"{key}-{repeat + 1}.json"
             log = raw.with_suffix(".log")
             command = command_for(key, engine, cpus, scenario, count, repeat, raw, timing)
             commands.write(json.dumps({"command": command, "log": str(log.relative_to(output))}) + "\n")
@@ -247,15 +251,19 @@ def write_broad_phase_table(result, path, limits):
 
 def select_cpus(args):
     allowed = os.sched_getaffinity(0)
-    single = min(allowed) if args.single_core is None else args.single_core
-    if single not in allowed:
-        raise ValueError("--single-core must be in the current CPU affinity mask")
-    cpus = {1: str(single)}
-    if args.worker_cores:
+    cpus = {}
+    if args.workers_only != 6:
+        single = min(allowed) if args.single_core is None else args.single_core
+        if single not in allowed:
+            raise ValueError("--single-core must be in the current CPU affinity mask")
+        cpus[1] = str(single)
+    if args.worker_cores and args.workers_only != 1:
         cores = [int(value) for value in args.worker_cores.split(",")]
         if len(cores) != 6 or len(set(cores)) != 6 or not set(cores) <= allowed:
             raise ValueError("--worker-cores requires six distinct allowed logical CPUs")
         cpus[6] = ",".join(map(str, cores))
+    if args.workers_only is not None and args.workers_only not in cpus:
+        raise ValueError(f"--workers-only {args.workers_only} requires corresponding core affinity flags")
     return cpus
 
 
@@ -339,6 +347,7 @@ def main(argv=None):
     parser.add_argument("--counts", type=parse_counts, help="Comma-separated populations for the selected scenarios")
     parser.add_argument("--single-core", type=int, help="Pin one-worker variants to this logical CPU")
     parser.add_argument("--worker-cores", help="Enable six-worker variants on six comma-separated logical CPUs")
+    parser.add_argument("--workers-only", type=int, choices=(1, 6), help="Restrict comparison to only one worker count")
     parser.add_argument("--scenario", choices=POPULATIONS, action="append", help="Select scenarios (default: broad_phase, repeat to include more)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Fresh capture directory (default: build/cross-engine)")
     args = parser.parse_args(argv)

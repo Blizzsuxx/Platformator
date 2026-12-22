@@ -13,8 +13,11 @@ COMMANDS = {
     "capture": ("capture_engine", "Record a build for before-and-after comparisons"),
     "compare": ("capture_engine", "Compare matched builds"),
     "cross": ("run_cross_engine", "Compare Platformator, Box2D, Godot and optional Unity"),
-    "plot-cross": ("plot_cross_engine", "Plot a cross-engine comparison"),
+    "plot-cross": ("plot_cross_engine", "Plot a cross-engine comparison (thesis layout by default)"),
     "box2d": ("capture_box2d_upstream", "Compare one upstream Box2D scene with its port"),
+    "plot-box2d": ("plot_thesis", "Plot an upstream Box2D vs Platformator report"),
+    "pmu": ("thesis_pmu", "Capture or summarize Linux perf PMU counters"),
+    "plot-pmu": ("plot_thesis", "Plot a PMU cache/dTLB/IPC report"),
 }
 
 
@@ -26,7 +29,12 @@ def main():
     command = parser.parse_args(sys.argv[1:2]).command
     module, _ = COMMANDS[command]
     driver = import_module(module)
-    args = sys.argv[1:] if module == "capture_engine" else sys.argv[2:]
+    if module == "capture_engine":
+        args = sys.argv[1:]
+    elif command in ("plot-box2d", "plot-pmu"):
+        args = [command, *sys.argv[2:]]
+    else:
+        args = sys.argv[2:]
     try:
         return driver.main(args)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:

@@ -22,77 +22,95 @@ COUNTERS = list(sweep.COUNTERS)
 
 
 def fixture(path, value=1, workers=1, warmup=0, repetition=0):
-    with path.open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["schema_version", "category", "name", "samples", "avg", "median", "p95", "p99", "min", "max", "unit"])
-        for scope in SCOPES:
-            metric = 0 if scope == "render" else value
-            writer.writerow([sweep.SCHEMA_VERSION, "scope", scope, 0 if scope == "render" else 10, metric, metric, metric, metric, metric, metric, "ms"])
-        counts = [0 if name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs")
-                  else 1 for name in COUNTERS]
-        for counter, count in zip(COUNTERS, counts):
-            writer.writerow([sweep.SCHEMA_VERSION, "counter", counter, 10, count, "", "", "", count, count, "count"])
-    path.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": sweep.SCHEMA_VERSION, "workers": workers, "effective_workers": workers,
-        "dt": 1 / 120, "measured_steps": 10, "requested_measured_steps": 10, "warmup_steps": warmup, "repetitions": 5, "repetition_index": repetition,
-        "rendering": False, "render_samples": 0, "complete_capture": True, "scenario": "broad_phase",
-        "resolved_parameters": {}, "validation_mode": "boundary-only", "timing_eligible": True,
-        "build": {"commit": "fixture", "dirty": False, "source_sha256": "a" * 64, "compiler": "fixture", "flags": "-O3", "configuration": "Release", "sanitizer": "none", "work_probes": False, "phase_timings": True, "debug_tools": False, "debug_logging": False, "debug_draw": False},
-        "machine": {"cpu": "fixture"}, "dependencies": {"test": "fixture"}, "boundaries": {name: "fixture" for name in SCOPES},
-        "physical_invariants": {"finite": True, "populations_valid": True, "supports_valid": True}}))
-    with path.with_suffix(".samples.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["schema_version", "sample_kind", "index"] + [name + "_ns" for name in SCOPES] + COUNTERS)
-        for index in range(10):
-            writer.writerow([sweep.SCHEMA_VERSION, "step", index] + [0 if name == "render" else int(value * 1e6) for name in SCOPES] + counts)
+    counts = {name: (0 if name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs") else 1)
+              for name in COUNTERS}
+    step_ns = int(value * 1e6)
+    payload = {
+        "schema_version": sweep.SCHEMA_VERSION,
+        "workers": workers,
+        "effective_workers": workers,
+        "dt": 1 / 120,
+        "measured_steps": 10,
+        "requested_measured_steps": 10,
+        "warmup_steps": warmup,
+        "repetitions": 5,
+        "repetition_index": repetition,
+        "rendering": False,
+        "render_samples": 0,
+        "complete_capture": True,
+        "scenario": "broad_phase",
+        "resolved_parameters": {},
+        "validation_mode": "boundary-only",
+        "timing_eligible": True,
+        "build": {
+            "commit": "fixture", "dirty": False, "source_sha256": "a" * 64,
+            "compiler": "fixture", "flags": "-O3", "configuration": "Release",
+            "sanitizer": "none", "work_probes": False, "phase_timings": True,
+            "debug_tools": False, "debug_logging": False, "debug_draw": False,
+        },
+        "machine": {"cpu": "fixture"},
+        "dependencies": {"test": "fixture"},
+        "boundaries": {name: "fixture" for name in SCOPES},
+        "physical_invariants": {"finite": True, "populations_valid": True, "supports_valid": True},
+        "summary": {
+            "scopes": {
+                scope: (
+                    {"samples": 0, "avg_ms": 0, "median_ms": 0, "p95_ms": 0, "p99_ms": 0, "min_ms": 0, "max_ms": 0}
+                    if scope == "render"
+                    else {"samples": 10, "avg_ms": value, "median_ms": value, "p95_ms": value,
+                          "p99_ms": value, "min_ms": value, "max_ms": value}
+                )
+                for scope in SCOPES
+            },
+            "counters": {name: {"samples": 10, "avg": counts[name], "min": counts[name], "max": counts[name]}
+                         for name in COUNTERS},
+        },
+        "samples_ns": [step_ns] * 10,
+        "render_samples_ns": [],
+        "scopes_ns": {scope: [step_ns] * 10 for scope in SCOPES if scope not in ("complete_step", "render")},
+        "counters": {name: [counts[name]] * 10 for name in COUNTERS},
+    }
+    Path(path).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def mutate_json(path, fn):
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    fn(payload)
+    Path(path).write_text(json.dumps(payload), encoding="utf-8")
 
 
 class SweepContract(unittest.TestCase):
     def test_phase_scopes_require_complete_matching_capture(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
+            path = Path(directory) / "run.json"
             fixture(path)
             metrics = data.read_run(path).metrics
             for scope in ("broad_phase", "narrow_phase", "resolve_collisions"):
                 self.assertEqual(metrics[f"scope.{scope}.avg"], 1)
-            manifest_path = path.with_suffix(".manifest.json")
-            manifest = json.loads(manifest_path.read_text())
-            for scope in ("broad_phase", "narrow_phase", "resolve_collisions"):
-                del manifest["boundaries"][scope]
-            manifest_path.write_text(json.dumps(manifest))
+            mutate_json(path, lambda p: [p["boundaries"].pop(s) for s in ("broad_phase", "narrow_phase", "resolve_collisions")])
             with self.assertRaisesRegex(ValueError, "Incomplete machine/dependency/scope metadata"):
                 data.read_run(path)
 
     def test_current_schema_rejects_historical_captures(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
+            path = Path(directory) / "run.json"
             for version in (sweep.SCHEMA_VERSION - 1, sweep.SCHEMA_VERSION):
                 fixture(path)
-                manifest_path = path.with_suffix(".manifest.json")
-                manifest = json.loads(manifest_path.read_text())
-                manifest["schema_version"] = version
-                manifest_path.write_text(json.dumps(manifest))
-                for csv_path in (path, path.with_suffix(".samples.csv")):
-                    with csv_path.open() as handle:
-                        rows = list(csv.reader(handle))
-                    for row in rows[1:]:
-                        row[0] = str(version)
-                    with csv_path.open("w", newline="") as handle:
-                        csv.writer(handle).writerows(rows)
+                mutate_json(path, lambda p: p.__setitem__("schema_version", version))
                 if version != sweep.SCHEMA_VERSION:
                     with self.assertRaises(ValueError):
                         data.read_run(path)
                 else:
                     data.read_run(path)
-                    manifest["schema_version"] = 2
-                    manifest_path.write_text(json.dumps(manifest))
+                    mutate_json(path, lambda p: p.__setitem__("schema_version", 2))
                     with self.assertRaises(ValueError):
                         data.read_run(path)
 
     def test_comparison_requires_current_schema_and_separate_debug_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            fixture(root / "run.csv")
-            build = data.load_manifest(root / "run.csv")["build"]
+            fixture(root / "run.json")
+            build = data.load_manifest(root / "run.json")["build"]
             report = {"build": build, "controls": {}, "workloads": {}}
             path = root / "report.json"
             data.write_report(path, report, sweep.CaptureLimits([root]))
@@ -108,27 +126,44 @@ class SweepContract(unittest.TestCase):
 
     def test_dynamic_broad_phase_commands_use_matched_populations(self):
         args = SimpleNamespace(platformator=Path("runner"), box2d_dir=Path("."), native=True,
-                               godot=None, worker_cores=None)
+                               godot=None, worker_cores=None, workers_only=None)
         engines = cross.engines_for(args)
         self.assertEqual(set(engines), {"platformator_w1", "box2d_v3_w1"})
+        args_w6 = SimpleNamespace(platformator=Path("runner"), box2d_dir=Path("."), native=True,
+                                  godot=None, worker_cores="0,2,4,6,8,10", workers_only=6)
+        self.assertEqual(set(cross.engines_for(args_w6)), {"platformator_w6", "box2d_v3_w6"})
         for scenario in data.DYNAMIC_BROAD_PHASE:
             self.assertEqual(sweep.sweep_parameter_name(scenario), "broad_count")
             for key, engine in engines.items():
-                cmd = cross.command_for(key, engine, {1: "0"}, scenario, 209, 0, Path("raw"),
+                cmd = cross.command_for(key, engine, {1: "0"}, scenario, 209, 0, Path("raw.json"),
                                         cross.Timing(120, 96, 3))
                 flag = "--broad-count" if key.startswith("platformator") else "--count"
                 self.assertEqual(cmd[cmd.index(flag) + 1], "209")
                 self.assertEqual(cmd[cmd.index("--measure-frames") + 1], "96")
                 self.assertEqual(cross.wall_count(scenario, 209), 0)
 
+    def test_workers_only_filters_report_affinity_and_table(self):
+        args = SimpleNamespace(platformator=Path("runner"), box2d_dir=Path("."), native=True,
+                               godot=None, single_core=2, worker_cores="0,1,2,3,4,5", workers_only=1)
+        with patch.object(cross.os, "sched_getaffinity", return_value=set(range(6))):
+            for selection, expected in ((1, [1]), (6, [6]), (None, [1, 6])):
+                with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:
+                    args.workers_only = selection
+                    cpus = cross.select_cpus(args)
+                    self.assertEqual(list(cpus), expected)
+                    row = {key: {"mean_ms": 1, "observations": {}} for key in cross.engines_for(args)}
+                    row["n"] = 128
+                    report = {"meta": {"affinity": cpus}, "sweeps": {"broad_phase_dynamic": [row]}}
+                    table = Path(directory) / "broad_phase.csv"
+                    cross.write_broad_phase_table(report, table, sweep.CaptureLimits([table]))
+                    with table.open() as stream:
+                        self.assertEqual([int(r["workers"]) for r in csv.DictReader(stream)], expected)
+
     def test_comparison_drivers_validate_the_same_platformator_samples(self):
         with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "run.csv"
+            source = Path(directory) / "run.json"
             fixture(source)
-            path = source.with_suffix(".manifest.json")
-            manifest = data.load_manifest(source)
-            manifest["resolved_parameters"] = {"body_count": 1}
-            path.write_text(json.dumps(manifest))
+            mutate_json(source, lambda p: p.__setitem__("resolved_parameters", {"body_count": 1}))
             timing = cross.Timing(0, 10, 5)
             engine = SimpleNamespace(workers=1)
             _, times, _, _ = cross.read_platformator(engine, "broad_phase", 1, 0, source, timing)
@@ -136,14 +171,12 @@ class SweepContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "population"):
                 cross.read_platformator(engine, "broad_phase", 2, 0, source, timing)
             args = SimpleNamespace(scenario="smash", workers=1, warmup_steps=0, measure_steps=10, repetitions=5)
-            manifest.update(scenario=args.scenario, dt=1 / 60,
-                            resolved_parameters={"box2d_release": "v3.2.0", "dynamic_body_count": 9601,
-                                                 "static_body_count": 0})
-            path.write_text(json.dumps(manifest))
+            mutate_json(source, lambda p: p.update(
+                scenario=args.scenario, dt=1 / 60,
+                resolved_parameters={"box2d_release": "v3.2.0", "dynamic_body_count": 9601, "static_body_count": 0}))
             _, samples = paired.read_platformator_run(source, args, 1)
             self.assertEqual(samples, [1000000] * 10)
-            manifest["schema_version"] -= 1
-            path.write_text(json.dumps(manifest))
+            mutate_json(source, lambda p: p.__setitem__("schema_version", p["schema_version"] - 1))
             with self.assertRaisesRegex(ValueError, "schema"):
                 paired.read_platformator_run(source, args, 1)
 
@@ -151,7 +184,7 @@ class SweepContract(unittest.TestCase):
         self.assertEqual([key for key, *_ in plot._default_series(False, False, False)],
                          ["complete_step_avg_ms", "complete_step_p95_ms"])
         with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "run.csv"
+            source = Path(directory) / "run.json"
             fixture(source)
             run = data.read_run(source, collect_steps=True)
             self.assertEqual(run.step_ns, [1000000] * 10)
@@ -159,61 +192,76 @@ class SweepContract(unittest.TestCase):
                 sweep.build_result_row(SimpleNamespace(scenario="broad_phase", workers=1,
                                                        validate_invariants=False), 10,
                                        [run.metrics, dict(run.metrics, phase_timings=False)])
-            path = source.with_suffix(".manifest.json")
-            run.manifest["build"]["phase_timings"] = False
-            path.write_text(json.dumps(run.manifest))
+            mutate_json(source, lambda p: p["build"].__setitem__("phase_timings", False))
             with self.assertRaisesRegex(ValueError, "standard capture"):
                 data.read_run(source)
 
     def test_three_collision_passes(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
+            path = Path(directory) / "run.json"
             fixture(path)
-            raw = path.with_suffix(".samples.csv")
-            with raw.open() as handle:
-                rows = list(csv.reader(handle))
-            for name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs"):
-                rows[1][rows[0].index(name)] = "1"
-            for name in ("pending_narrow_phase_pair_count", "narrow_phase_pass_count", "broad_phase_pass_count"):
-                rows[1][rows[0].index(name)] = "3"
-            with raw.open("w", newline="") as handle:
-                csv.writer(handle).writerows(rows)
+            def set_three(p):
+                for name in ("pre_solve_geometry_pairs", "kinematic_correction_geometry_pairs"):
+                    p["counters"][name][0] = 1
+                for name in ("pending_narrow_phase_pair_count", "narrow_phase_pass_count", "broad_phase_pass_count"):
+                    p["counters"][name][0] = 3
+            mutate_json(path, set_three)
             data.read_run(path)
-            rows[1][rows[0].index("narrow_phase_pass_count")] = "2"
-            with raw.open("w", newline="") as handle:
-                csv.writer(handle).writerows(rows)
+            mutate_json(path, lambda p: p["counters"]["narrow_phase_pass_count"].__setitem__(0, 2))
             with self.assertRaisesRegex(ValueError, "Inconsistent collision pass counters"):
                 data.read_run(path)
 
     def test_inconsistent_collision_pass_counters_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
+            path = Path(directory) / "run.json"
             fixture(path)
-            raw = path.with_suffix(".samples.csv")
-            with raw.open() as handle:
-                rows = list(csv.reader(handle))
-            rows[1][rows[0].index("pending_narrow_phase_pair_count")] = "2"
-            with raw.open("w", newline="") as handle:
-                csv.writer(handle).writerows(rows)
+            mutate_json(path, lambda p: p["counters"]["pending_narrow_phase_pair_count"].__setitem__(0, 2))
             with self.assertRaisesRegex(ValueError, "Inconsistent collision pass counters"):
                 data.read_run(path)
 
     def test_raw_removed_or_duplicate_counter_rejects(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
-            old_metric = "collision_stay_event_count"
-            for extra in (old_metric, "collision_enter_event_count"):
-                fixture(path)
-                raw = path.with_suffix(".samples.csv")
-                with raw.open() as handle:
-                    rows = list(csv.reader(handle))
-                rows[0].append(extra)
-                for row in rows[1:]:
-                    row.append("0")
-                with raw.open("w", newline="") as handle:
-                    csv.writer(handle).writerows(rows)
-                with self.assertRaises(ValueError):
-                    data.read_run(path)
+            path = Path(directory) / "run.json"
+            fixture(path)
+            mutate_json(path, lambda p: p["counters"].__setitem__("collision_stay_event_count", [0] * 10))
+            with self.assertRaises(ValueError):
+                data.read_run(path)
+
+    def test_raw_arrays_require_integers_and_one_complete_step_series(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.json"
+            fixture(path)
+            original = path.read_text()
+            for field, invalid in (("samples_ns", [1000000.5, 999999.5]),
+                                   ("samples_ns", [0]), ("samples_ns", [True]),
+                                   ("scopes_ns.physics", [1000000.0]),
+                                   ("counters.candidate_pair_count", ["1"]),
+                                   ("counters.object_count", [-1]),
+                                   ("counters.queued_add_count", [False])):
+                with self.subTest(field=field, invalid=invalid):
+                    payload = json.loads(original)
+                    values = payload
+                    for key in field.split("."):
+                        values = values[key]
+                    values[:len(invalid)] = invalid
+                    path.write_text(json.dumps(payload))
+                    with self.assertRaisesRegex(ValueError, field):
+                        data.read_run(path)
+            payload = json.loads(original)
+            payload["scopes_ns"]["complete_step"] = payload["samples_ns"]
+            path.write_text(json.dumps(payload))
+            with self.assertRaisesRegex(ValueError, "scope arrays"):
+                data.read_run(path)
+
+    def test_external_drivers_reject_fractional_nanoseconds_before_conversion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "external.log"
+            path.write_text(json.dumps({"schema_version": data.SCHEMA_VERSION, "samples_ns": [1.5]}))
+            with self.assertRaisesRegex(ValueError, "samples_ns"):
+                paired.read_box2d_run(path, SimpleNamespace(measure_steps=1))
+            with self.assertRaisesRegex(ValueError, "samples_ns"):
+                cross.read_external("box2d_v3_w1", SimpleNamespace(identifier="box2d_3.2.0", workers=1),
+                                    "broad_phase", 1, path.with_suffix(".json"), path, cross.Timing(0, 1, 1))
 
     def test_persistent_contact_count_and_recipient_arguments(self):
         for recipients in (0, 1, 2):
@@ -222,42 +270,32 @@ class SweepContract(unittest.TestCase):
             self.assertEqual(command, ["runner", "--contact-pair-count", "100", "--scripted-endpoints", str(recipients)])
         self.assertEqual(sweep.sweep_parameter_name("persistent_contacts"), "contact_pair_count")
 
-
     def test_legacy_and_incomplete_data_reject(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
-            fixture(path)
+            path = Path(directory) / "run.json"
             path.write_text("category,name,avg\nscope,frame,1\n")
             with self.assertRaises(ValueError):
                 data.read_run(str(path))
             fixture(path)
-            text = path.read_text().replace("scope,complete_step,", "scope,unknown_metric,")
-            path.write_text(text)
+            mutate_json(path, lambda p: p["summary"]["scopes"].pop("complete_step"))
             with self.assertRaises(ValueError):
                 data.read_run(str(path))
 
     def test_missing_manifest_and_failed_invariants_reject(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
-            fixture(path)
-            path.with_suffix(".manifest.json").unlink()
+            path = Path(directory) / "run.json"
             with self.assertRaises((ValueError, FileNotFoundError)):
                 data.read_run(str(path))
             fixture(path)
-            manifest = json.loads(path.with_suffix(".manifest.json").read_text())
-            manifest["physical_invariants"]["finite"] = False
-            path.with_suffix(".manifest.json").write_text(json.dumps(manifest))
+            mutate_json(path, lambda p: p["physical_invariants"].__setitem__("finite", False))
             with self.assertRaises(ValueError):
                 data.read_run(str(path))
 
     def test_missing_build_provenance_rejects(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "run.csv"
+            path = Path(directory) / "run.json"
             fixture(path)
-            manifest_path = path.with_suffix(".manifest.json")
-            manifest = json.loads(manifest_path.read_text())
-            del manifest["build"]["source_sha256"]
-            manifest_path.write_text(json.dumps(manifest))
+            mutate_json(path, lambda p: p["build"].pop("source_sha256"))
             with self.assertRaises(ValueError):
                 data.read_run(path)
 
@@ -271,7 +309,7 @@ class SweepContract(unittest.TestCase):
                 calls.append(command)
                 self.assertIn("--workers", command)
                 self.assertNotIn("--seed", command)
-                path = Path(command[command.index("--csv-output") + 1])
+                path = Path(command[command.index("--output") + 1])
                 fixture(path, value=len(calls), workers=6,
                     warmup=int(command[command.index("--warmup-frames") + 1]), repetition=int(command[command.index("--run-index") + 1]))
                 process = MagicMock()
@@ -283,10 +321,11 @@ class SweepContract(unittest.TestCase):
                 self.assertEqual(sweep.main(["--runner", str(runner), "--scenario", "broad_phase", "--step-size", "10", "--ending-step", "20",
                     "--workers", "6", "--repetitions", "5", "--measure-frames", "10", "--output", str(output)]), 0)
             self.assertEqual(len(calls), 10)
-            paths = [Path(command[command.index("--csv-output") + 1]) for command in calls]
+            paths = [Path(command[command.index("--output") + 1]) for command in calls]
             self.assertEqual(len(set(paths)), 10)
             for path in paths:
-                self.assertTrue(path.exists() and path.with_suffix(".manifest.json").exists() and path.with_suffix(".samples.csv").exists())
+                self.assertTrue(path.exists())
+                self.assertEqual(path.suffix, ".json")
             with output.open() as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(len(rows), 2)
@@ -308,12 +347,9 @@ class PlotAndFailureContract(unittest.TestCase):
             process.poll.return_value = 0
 
             def start(command, **_kwargs):
-                path = Path(command[command.index("--csv-output") + 1])
+                path = Path(command[command.index("--output") + 1])
                 fixture(path, workers=6)
-                manifest_path = path.with_suffix(".manifest.json")
-                manifest = json.loads(manifest_path.read_text())
-                manifest["effective_workers"] = 1
-                manifest_path.write_text(json.dumps(manifest))
+                mutate_json(path, lambda p: p.__setitem__("effective_workers", 1))
                 return process
 
             with patch.object(subprocess, "Popen", side_effect=start):

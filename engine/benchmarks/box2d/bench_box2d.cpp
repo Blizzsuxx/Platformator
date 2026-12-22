@@ -114,21 +114,23 @@ struct Profile
     double refitMs = 0.0;
 };
 
-void printSummaryJson(const char *engineLabel, const Options &opts, const std::vector<double> &samplesMs,
-                             int dynamicBodies, int staticBodies, double avgAwake, double avgContacts, const Profile &profile)
+void printSummaryJson(const char *engineLabel, const Options &opts, const std::vector<int64_t> &samplesNs,
+                      int dynamicBodies, int staticBodies, double avgAwake, double avgContacts, const Profile &profile)
 {
-    std::vector<double> sorted = samplesMs;
+    std::vector<int64_t> sorted = samplesNs;
     std::sort(sorted.begin(), sorted.end());
-    const double sum = std::accumulate(samplesMs.begin(), samplesMs.end(), 0.0);
-    const double meanMs = sum / static_cast<double>(samplesMs.size());
-    const double medianMs = sorted[sorted.size() / 2];
+    long double sumNs = 0;
+    for (int64_t ns : samplesNs)
+        sumNs += static_cast<long double>(ns);
+    const double meanMs = static_cast<double>(sumNs / samplesNs.size()) / 1e6;
+    const double medianMs = static_cast<double>(sorted[sorted.size() / 2]) / 1e6;
     const size_t p95Idx = std::min(
         sorted.size() - 1,
         static_cast<size_t>(std::max(0.0, std::ceil(0.95 * static_cast<double>(sorted.size())) - 1.0)));
-    const double p95Ms = sorted[p95Idx];
+    const double p95Ms = static_cast<double>(sorted[p95Idx]) / 1e6;
 
     std::printf(
-        "{\"engine\":\"%s\",\"scenario\":\"%s\",\"count\":%d,\"workers\":%d,"
+        "{\"schema_version\":7,\"engine\":\"%s\",\"scenario\":\"%s\",\"count\":%d,\"workers\":%d,"
         "\"warmup_frames\":%d,\"measure_frames\":%d,\"physics_fps\":%d,\"unit_scale\":%.2f,"
         "\"dynamic_bodies\":%d,\"static_bodies\":%d,"
         "\"mean_ms\":%.4f,\"median_ms\":%.4f,\"p95_ms\":%.4f,"
@@ -152,9 +154,9 @@ void printSummaryJson(const char *engineLabel, const Options &opts, const std::v
 #endif
     if (opts.rawSamples)
     {
-        std::printf(",\"step_samples_ms\":[");
-        for (size_t i = 0; i < samplesMs.size(); ++i)
-            std::printf("%s%.9f", i == 0 ? "" : ",", samplesMs[i]);
+        std::printf(",\"samples_ns\":[");
+        for (size_t i = 0; i < samplesNs.size(); ++i)
+            std::printf("%s%lld", i == 0 ? "" : ",", static_cast<long long>(samplesNs[i]));
         std::putchar(']');
     }
     std::puts("}");
@@ -584,8 +586,8 @@ int main(int argc, char **argv)
                 broad.bodies.push_back(broad.spawn(world, i, 0, dt));
         }
 #endif
-        std::vector<double> samplesMs;
-        samplesMs.reserve(static_cast<size_t>(opts.measureFrames));
+        std::vector<int64_t> samplesNs;
+        samplesNs.reserve(static_cast<size_t>(opts.measureFrames));
 
         double awakeSum = 0.0;
         double contactSum = 0.0;
@@ -606,7 +608,7 @@ int main(int argc, char **argv)
 #endif
             if (step >= opts.warmupFrames)
             {
-                samplesMs.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+                samplesNs.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 #ifdef BOX2D_BENCHMARK_V3
                 world.recordProfile(profile);
 #endif
@@ -618,7 +620,7 @@ int main(int argc, char **argv)
             }
         }
 
-        printSummaryJson(engineLabel, opts, samplesMs, population.dynamicBodies, population.staticBodies,
+        printSummaryJson(engineLabel, opts, samplesNs, population.dynamicBodies, population.staticBodies,
                          awakeSum / opts.measureFrames, contactSum / opts.measureFrames, profile);
         return 0;
     }

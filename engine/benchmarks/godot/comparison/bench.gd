@@ -120,14 +120,18 @@ func _finish() -> void:
 	var ver := Engine.get_version_info()
 	var ver_str := "godot_%d.%d.%d" % [ver["major"], ver["minor"], ver["patch"]]
 
+	var samples_ns := []
+	for t_ms in _step_times_ms:
+		samples_ns.append(int(round(float(t_ms) * 1000000.0)))
 	print(JSON.stringify({
+		"schema_version": 7,
 		"engine": ver_str,
 		"scenario": scenario,
 		"count": count,
 		"warmup_frames": warmup_frames,
 		"physics_fps": physics_fps,
 		"debug_build": OS.is_debug_build(),
-		"step_samples_ms": Array(_step_times_ms),
+		"samples_ns": samples_ns,
 		"measure_frames": measure_frames,
 		"can_sleep": can_sleep,
 		"server_only": use_server_only,

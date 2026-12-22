@@ -198,39 +198,44 @@ int main() {
             }
             require(recorder.samples().size() == 64 && recorder.sampleCapacity() == capacity,
                     "Measured steps must reuse reserved sample storage");
-            const auto path = std::filesystem::absolute("benchmark-contract.csv");
+            const auto path = std::filesystem::absolute("benchmark-contract.json");
             recorder.writeOutputs(path.string());
-            nlohmann::json manifest;
+            nlohmann::json runJson;
             {
-                std::ifstream file(path.parent_path() / "benchmark-contract.manifest.json");
-                file >> manifest;
+                std::ifstream file(path);
+                file >> runJson;
             }
-            require(manifest.at("schema_version") == 6 && manifest.at("measured_steps") == 64 &&
-                        manifest.at("complete_capture") == true &&
-                        manifest.contains("boundaries") && manifest.contains("build") &&
-                        manifest.contains("machine") && manifest.contains("dependencies"),
-                    "A run must record schema, boundaries, resolved parameters and "
-                    "build/machine/dependency identity");
-            const auto& build = manifest.at("build");
+            require(runJson.at("schema_version") == 7 && runJson.at("measured_steps") == 64 &&
+                        runJson.at("complete_capture") == true &&
+                        runJson.contains("boundaries") && runJson.contains("build") &&
+                        runJson.contains("machine") && runJson.contains("dependencies") &&
+                        runJson.contains("summary") && runJson.contains("samples_ns") &&
+                        runJson.contains("scopes_ns") && runJson.contains("counters"),
+                    "A run must record unified schema-7 JSON with summary, samples_ns, scopes_ns, "
+                    "counters, boundaries, and build/machine/dependency identity");
+            const auto& build = runJson.at("build");
             require(build.at("debug_logging") == bool(PLATFORMATOR_ENABLE_DEBUG_LOGGING) &&
                         build.at("debug_draw") == bool(PLATFORMATOR_ENABLE_DEBUG_DRAW) &&
                         build.at("debug_tools") ==
                             (PLATFORMATOR_ENABLE_DEBUG_LOGGING || PLATFORMATOR_ENABLE_DEBUG_DRAW),
-                    "The manifest records both debug features and their combined state");
-            const auto& boundaries = manifest.at("boundaries");
+                    "The JSON records both debug features and their combined state");
+            const auto& boundaries = runJson.at("boundaries");
             require(boundaries.size() == 6 && boundaries.contains("complete_step") &&
                         boundaries.contains("physics") && boundaries.contains("render") &&
                         boundaries.contains("broad_phase") && boundaries.contains("narrow_phase") &&
                         boundaries.contains("resolve_collisions"),
                     "Unexpected timing scopes");
-            require(std::filesystem::is_regular_file(path.parent_path() /
-                                                     "benchmark-contract.samples.csv"),
-                    "Raw step samples must accompany the summary");
+            require(runJson.at("samples_ns").size() == 64 &&
+                        runJson.at("samples_ns").front().is_number_unsigned() &&
+                        !runJson.at("scopes_ns").contains("complete_step") &&
+                        runJson.at("render_samples_ns").empty(),
+                    "Only samples_ns must hold the 64 complete_step durations");
             require(recorder.renderSampleCount() == 0,
                     "Headless complete-step measurements cannot manufacture render samples");
+            require(!std::filesystem::exists(path.parent_path() / "benchmark-contract.manifest.json") &&
+                        !std::filesystem::exists(path.parent_path() / "benchmark-contract.samples.csv"),
+                    "Schema 7 must write a single JSON file without sidecar CSV/manifest files");
             std::filesystem::remove(path);
-            std::filesystem::remove(path.parent_path() / "benchmark-contract.manifest.json");
-            std::filesystem::remove(path.parent_path() / "benchmark-contract.samples.csv");
         }
         {
             platformator::Runtime runtime;
@@ -297,39 +302,22 @@ int main() {
                 recorder.leaveScope(BenchmarkScopeId::Physics, ns);
                 recorder.endFrame();
             }
-            const auto path = std::filesystem::absolute("benchmark-median-nesting.csv");
+            const auto path = std::filesystem::absolute("benchmark-median-nesting.json");
             recorder.writeOutputs(path.string());
-            std::ifstream csv(path);
-            std::string line;
-            bool checkedPhysicsMedian = false;
-            while (std::getline(csv, line)) {
-                if (line.rfind("6,scope,physics,", 0) == 0) {
-                    // Columns: schema,category,name,samples,avg,median,...
-                    std::vector<std::string> cols;
-                    size_t start = 0;
-                    while (start <= line.size()) {
-                        const size_t comma = line.find(',', start);
-                        cols.push_back(line.substr(
-                            start, comma == std::string::npos ? std::string::npos : comma - start));
-                        if (comma == std::string::npos) {
-                            break;
-                        }
-                        start = comma + 1;
-                    }
-                    require(cols.size() >= 6, "Expected summary columns for physics scope");
-                    const double avgMs = std::stod(cols[4]);
-                    const double medianMs = std::stod(cols[5]);
-                    require(std::abs(avgMs - 4.25) < 1e-6,
-                            "Nested scope leave must not double-count duration");
-                    require(std::abs(medianMs - 3.0) < 1e-6,
-                            "Even-N median must average the two middle samples");
-                    checkedPhysicsMedian = true;
-                }
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
             }
+            const auto& physics = runJson.at("summary").at("scopes").at("physics");
+            const double avgMs = physics.at("avg_ms").get<double>();
+            const double medianMs = physics.at("median_ms").get<double>();
+            require(runJson.at("schema_version") == 7, "Expected schema version 7");
+            require(std::abs(avgMs - 4.25) < 1e-6,
+                    "Nested scope leave must not double-count duration");
+            require(std::abs(medianMs - 3.0) < 1e-6,
+                    "Even-N median must average the two middle samples");
             std::filesystem::remove(path);
-            std::filesystem::remove(path.parent_path() / "benchmark-median-nesting.manifest.json");
-            std::filesystem::remove(path.parent_path() / "benchmark-median-nesting.samples.csv");
-            require(checkedPhysicsMedian, "Summary CSV must contain physics scope row");
         }
         std::cout << "[PASS] complete-step benchmark contracts\n";
         return 0;

@@ -211,8 +211,8 @@ public sealed class BenchmarkRunner : MonoBehaviour
             avgAwake
         );
         string samplesJson = string.Join(",", Array.ConvertAll(samplesMs,
-            sample => sample.ToString("R", CultureInfo.InvariantCulture)));
-        Console.WriteLine(json[..^1] + ",\"step_samples_ms\":[" + samplesJson + "]}");
+            sample => ((long)Math.Round(sample * 1_000_000.0)).ToString(CultureInfo.InvariantCulture)));
+        Console.WriteLine("{\"schema_version\":7," + json[1..^1] + ",\"samples_ns\":[" + samplesJson + "]}");
         Application.Quit(0);
     }
 

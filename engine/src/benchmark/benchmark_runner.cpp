@@ -153,7 +153,7 @@ BenchmarkRunnerOptions parseBenchmarkRunnerOptions(int argc, char* args[]) {
             const int churnCount = parseNonNegativeInteger(nextValue(), argument);
             options.addRemoveAddCount = churnCount;
             options.addRemoveRemoveCount = churnCount;
-        } else if (argument == "--csv-output" || argument == "--csv") {
+        } else if (argument == "--output" || argument == "--csv-output" || argument == "--csv") {
             options.csvOutputPath = nextValue();
         } else if (argument == "--debug-draw") {
             platformator_detail::addDebugDrawSettings(options.runtimeOptions.debugSettings,
@@ -590,7 +590,7 @@ void printUsage(FILE* output) {
         "N] [--broad-count N] "
         "[--contact-pair-count N] [--scripted-endpoints 0|1|2] [--narrow-count N] [--ideal-count "
         "N] [--steady-count N] "
-        "[--add-count N] [--remove-count N] [--churn-count N] [--csv-output|--csv path] "
+        "[--add-count N] [--remove-count N] [--churn-count N] [--output|--csv-output|--csv path] "
         "[--repetitions N] "
         "[--run-index N] [--workers N] [--validate-invariants] [--asset-root path] "
         "[--render|--render-uncapped] [--debug-draw <categories>]\n"

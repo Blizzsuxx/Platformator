@@ -10,13 +10,16 @@ python3 engine/benchmarks --help
 
 | Command | Purpose | Output |
 | --- | --- | --- |
-| [sweep](#platformator-scaling) | Vary the population of one workload | Aggregate CSV and a sibling `.runs/` directory |
+| [sweep](#platformator-scaling) | Vary the population of one workload | Aggregate CSV and a sibling `.runs/` directory of schema-7 JSON runs |
 | [plot](#platformator-scaling) | Chart one sweep or overlay two worker counts | PNG beside the input |
 | [capture and compare](#compare-builds) | Measure a change to Platformator | One `report.json` per build and a Markdown comparison |
-| [cross and plot-cross](#compare-engines) | Compare the same scenario across engines | JSON, raw samples and plots |
-| [box2d](#upstream-box2d-scenes) | Compare a port with the original Box2D scene | JSON and raw samples |
+| [cross and plot-cross](#compare-engines) | Compare the same scenario across engines | JSON reports, raw schema-7 JSON runs (`samples_ns`), and thesis-style plots |
+| [box2d and plot-box2d](#upstream-box2d-scenes) | Compare a port with the original Box2D scene | JSON report, raw schema-7 JSON runs (`samples_ns`), and bar chart |
+| [pmu and plot-pmu](#hardware-counters) | Capture and chart Linux `perf stat` cache/dTLB counters | `pmu_report.json` (schema 7, optional CSV tables) and 2×2 chart |
 
-All Platformator benchmark readers require **schema 6**. Use a fresh output path for each capture. The [capture limits](../../AGENTS.md) are 600 seconds and 50 MiB across all processes in a capture. Failures leave partial files for diagnosis. Keep reports under `build/`, separate from build trees. Use `python3 engine/benchmarks <command> --help` for options.
+The benchmark tools require **schema 7**. Raw JSON runs store complete-step timings once in `samples_ns` as positive integer nanoseconds. Platformator stores rendering separately in `render_samples_ns`, the four physics timings in `scopes_ns` and per-step counts in `counters`. These arrays allow nonnegative integers, including zero for disabled phases. The Platformator runner accepts `--output`, `--csv-output` and `--csv` for the same JSON file. Sweeps still produce aggregate CSV files and dynamic broad-phase captures include a diagnostic CSV.
+
+Use a fresh output path for each capture. The [capture limits](../../AGENTS.md) are 600 seconds and 50 MiB across all processes in a capture. Failures leave partial files for diagnosis. Keep reports under `build/`, separate from build trees. Use `python3 engine/benchmarks <command> --help` for options.
 
 ## Platformator scaling
 
@@ -130,6 +133,8 @@ Each point defaults to three processes per engine, 120 warmup steps and **96 mea
 
 The native charts compare Platformator's complete headless step to Box2D's input edits plus `b2World_Step`. In particular, both timings include replacements. The companion `broad_phase.csv` gives additional diagnostics in milliseconds and counts per step.
 
+Use `--workers-only 1` or `--workers-only 6` to restrict the capture to one worker count. Six-worker runs require `--worker-cores`. Plots sort populations by size independently of capture order. The zoom chart includes populations up to 8,192 and is omitted if none qualify. Use `plot-cross --legacy-layout` for separate scenario charts.
+
 - Platformator reports candidate pairs and geometry checks. Diagnostic builds also report broad-phase time within physics.
 - Box2D reports `b2World_GetProfile().pairs` (pair discovery and contact creation) and `refit` (tree refitting). Other tree work can overlap the step. Box2D's allocated contacts and Platformator's candidates use different retention rules. Avoid deriving a grid-versus-tree speedup by adding or dividing these timers.
 
@@ -141,12 +146,24 @@ cmake --build --preset test --target platformator_grid_pairs_test
 ctest --preset test -R platformator_grid_pairs_test --output-on-failure
 ```
 
+## Hardware counters
+
+The Linux PMU capture defaults to one worker and 2,048 dynamic bodies. It uses three paired measurements for each event group and engine. Check that `perf stat` is available and that the selected logical CPUs are allowed on your machine. The one-worker configuration uses CPU 4 and the six-worker configuration uses CPUs 0,2,4,6,8,10.
+
+```sh
+python3 engine/benchmarks pmu capture --build build/benchmark --output build/pmu-lanes
+python3 engine/benchmarks plot-pmu --input build/pmu-lanes/pmu_report.json --lang sr --pdf
+```
+
+Select other points explicitly with `--workers` and `--counts`. To regenerate the summary and export CSV tables from existing counter files, run `python3 engine/benchmarks pmu summarize --output build/pmu-lanes --export-csv`.
+
 ## Upstream Box2D scenes
 
 After building `cross_engine_benchmarks`, run one paired scene.
 
 ```sh
 python3 engine/benchmarks box2d --scenario large_pyramid --output build/pyramid
+python3 engine/benchmarks plot-box2d --input build/pyramid/report.json --lang sr --pdf
 ```
 
 The [upstream scenes](box2d/box2d-3.2.0/shared/benchmarks.c) are `large_pyramid` (5,050 boxes), `many_pyramids` (22,000) and `smash` (9,601). Defaults are three processes per engine, five warmup steps (65 for `smash`) and 30 measured steps at 60 Hz. The report gives the median of run medians. Both runners record body, shape and awake counts at measurement boundaries.

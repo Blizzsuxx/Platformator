@@ -168,4 +168,45 @@ python3 engine/benchmarks plot-box2d --input build/pyramid/report.json --lang sr
 
 The [upstream scenes](box2d/box2d-3.2.0/shared/benchmarks.c) are `large_pyramid` (5,050 boxes), `many_pyramids` (22,000) and `smash` (9,601). Defaults are three processes per engine, five warmup steps (65 for `smash`) and 30 measured steps at 60 Hz. The report gives the median of run medians. Both runners record body, shape and awake counts at measurement boundaries.
 
+## Reproducing the thesis evaluation (`w = 6`)
+
+Run from the repository root on Linux. Replace `0,2,4,6,8,10` with six distinct physical cores from `lscpu -e=CPU,CORE` if your CPU topology differs. Every command writes unified schema-7 JSON (`samples_ns`) and refuses to overwrite an existing output directory.
+
+```sh
+# 1. Build Release benchmark runners (no editor, no phase timers)
+cmake --preset benchmark -B build/thesis-native-release \
+  -DPLATFORMATOR_BUILD_EDITOR=OFF -DPLATFORMATOR_BENCHMARK_PHASE_TIMINGS=OFF
+cmake --build build/thesis-native-release --parallel 10 \
+  --target platformator_benchmark_runner box2d_v3_benchmark_runner box2d_upstream_reference_runner
+
+# 2. Dynamic broad-phase (Platformator vs Box2D 3.2.0, w = 6) + plots
+python3 -B engine/benchmarks cross --native --workers-only 6 --worker-cores 0,2,4,6,8,10 \
+  --platformator build/thesis-native-release/platformator_benchmark_runner \
+  --box2d-dir build/thesis-native-release \
+  --scenario broad_phase_dynamic --scenario broad_phase_clusters \
+  --scenario broad_phase_sizes --scenario broad_phase_churn \
+  --counts 512,1024,2048,4096,8192,16384,32768,65536 \
+  --warmup-frames 48 --measure-frames 96 --repetitions 3 \
+  --output build/thesis-v7/broad
+python3 -B engine/benchmarks plot-cross \
+  --input build/thesis-v7/broad/cross_engine_comparison.json --lang sr --lang en --pdf
+
+# 3. Many Pyramids (22,000 bodies, 60 Hz, w = 6) + plot
+taskset -c 0,2,4,6,8,10 python3 -B engine/benchmarks box2d \
+  --platformator build/thesis-native-release/platformator_benchmark_runner \
+  --box2d build/thesis-native-release/box2d_upstream_reference_runner \
+  --scenario many_pyramids --workers 6 --warmup-steps 5 --measure-steps 30 --repetitions 5 \
+  --output build/thesis-v7/pyramids-w6
+python3 -B engine/benchmarks plot-box2d \
+  --input build/thesis-v7/pyramids-w6/report.json --lang sr --lang en --pdf
+
+# 4. Linux perf PMU cache/dTLB counters (broad_phase_dynamic, w = 6) + plot
+python3 -B engine/benchmarks pmu capture --workers 6 --counts 2048,4096,8192,65536 \
+  --build build/thesis-native-release --output build/thesis-v7/pmu
+python3 -B engine/benchmarks plot-pmu \
+  --input build/thesis-v7/pmu/pmu_report.json --lang sr --lang en --pdf
+```
+
+Pass `--export-csv` to `pmu capture` or `pmu summarize` if you also want optional CSV tables alongside `pmu_report.json`.
+
 Platformator reflects the Y axis and uses 9.81 world units per meter. Its discrete solver and runtime bookkeeping differ from Box2D's continuous collision and native scheduler. For `many_pyramids`, Platformator uses 20 thin box floors in place of segments on one body. For Box2D's standalone scene list, use `build/benchmark/benchmark --list`.

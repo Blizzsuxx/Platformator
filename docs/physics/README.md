@@ -1,8 +1,8 @@
 # Physics performance findings and roadmap
 
-22 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · Updated through P3f-2
+22 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4a-2b reviewed
 
-**Keep the four-member inline cells and the dense repair change. Next, measure the work done when publishing body movement.** Retain the GameObject and component model while investigating this cost.
+**Keep B1 and the corrected pair-order test. Next, measure deferred index writes against B1.** Keep the four-member inline cells, dense repair change and movement visibility optimization. Retain the GameObject and component model.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change.
 
@@ -101,7 +101,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 
 ## Roadmap
 
-**Resume at P4a.** The reviewed state includes the P3b test corrections, P3d diagnostics, P3e optimization and P3f-2 mixed workload and plotting support. Preserve those changes if they are still uncommitted. Review each experiment separately.
+**Resume at the [P4a-2c handoff](implementation.md#current-assignment).** Check the user's latest handoff and working tree before assigning work. Preserve the [reviewed B1 runner](testing.md#p4a-2b-fix) and the P4a-2b capture.
 
 | Task | Deliverable | Decision after review |
 |---|---|---|
@@ -112,9 +112,15 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P3e | Suppress temporary overlap endings during dense interval repair | Accepted. Keep unconditional removal on structural exits. |
 | P3f-1, P3f-2 | Longer lane control and mixed-size, opposing-motion clusters | Completed. Keep P3e within the tested scope. |
 | P3g | Per-cell reconciliation of affected pairs after the batch | Deferred. Reopen if a workload shows expensive residual same-cell churn. |
-| **P4a** | Profile movement preparation and serial publication | Select one measured target before changing data layout or queues. |
-| P4b | Optional type-specific block allocation trial | Investigate if locality evidence warrants it. Preserve identity and order. |
-| P5 | Translation-specific geometry and separately measured queue cleanup | Target ordinary steps without compromising publication. |
+| P4a and P4a-fix | Separate parallel integration, serial publication and fallback costs | Diagnostics accepted. Isolated sync counts and whole-step counts have different scopes. |
+| P4a-1 and P4a-1-fix | Skip repeated visibility checks on isolated movers once visibility is dirty | Accepted with the rendered and mixed-body test corrections. |
+| P4a-2a | Batch benchmark accounting for successful isolated sync insertions | Accepted as A1. Production code generation remained unchanged in the two reviewed objects. |
+| P4a-2b | Simplify serial insertion while assigning queue indices immediately | Keep B1. Lane means improved. Cluster effects remain uncertain. |
+| P4a-2b-fix | Exercise existing candidates and compare order before event sorting | Accepted. Reversing ownership failed the new raw event comparison. |
+| **P4a-2c** | Assign eligible indices during geometry publication | Next experiment. Establish recovery on B1 first, then compare C1 with the same accounting and insertion order. |
+| P4a-2d | Optional bulk transfer of contiguous collider pointers | Consider only if the pointer loop still costs enough to justify a separate path. |
+| P5a, P5b | Translation-specific geometry, then a separate empty-candidate adjacency experiment | Move to P5a if further queue work gives little benefit or adds too much complexity. |
+| P4b | Optional type-specific block allocation trial | Revisit after the focused movement and geometry experiments if locality evidence warrants it. Preserve identity and order. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
 | P8 | World sizing experiment | Confirm fallback grid behavior in a real game first. |
@@ -145,7 +151,7 @@ P3e produced exactly 91,492 raw changes in the original clusters, preserving abs
 
 The short lane comparison's +6.44% median slowdown did not recur. The mixed result is inconclusive for small effects. Its ratio of process means rose 2.71%, with one candidate process 27.07% slower than its baseline. Full refreshes alone were 1.95% slower at the median and comprised 20 of 960 steps per process. Retain all pairs. These contact-free workloads do not establish performance in arbitrary gameplay.
 
-### Why investigate publication next?
+### What did movement profiling reveal?
 
 The following diagnostic shares use the accepted P3e implementation. Each share divides pooled stage time by pooled complete-step time. Publication is included in movement.
 
@@ -155,7 +161,50 @@ The following diagnostic shares use the accepted P3e implementation. Each share 
 | Clusters | P3e-diag, three runs | 27.42% | 12.88% |
 | Mixed clusters | P3f-2-diag, B only | 27.98% | 11.99% |
 
-All three recorded 16,384 successful collider sync enqueues per measured step. The existing timer covers the whole serial loop. It cannot identify the individual cost of sprite visibility checks, body lookups or enqueueing. P4a will measure path frequency and separate the parallel batch from serial work before selecting an optimization.
+All three recorded 16,384 successful collider sync enqueues per measured step. These shares predate P4a-1. The timer covers the entire serial loop, including benchmark accounting.
+
+In `build/physics-reports/P4a/`, all 576 measured steps across lanes and clusters had one parallel batch of 16,384 changed, translation-only, isolated movers. All 16,384 requested collider syncs entered the queue. Visibility was already dirty on every visit, with zero sprite lookups or invalidations. The instrumented serial loop took 57.03% of movement time in lanes and 54.87% in clusters. The additional per-body diagnostics and different capture sessions limit comparisons with P3e.
+
+### Why keep P4a-1?
+
+Only rendering can clear dirty sprite visibility. Once visibility is dirty, [movement publication](../../engine/src/physics/physicsmanager.cpp) can use the existing flags and collider pointers for isolated bodies without resolving each Rigidbody and GameObject again. While visibility is clean, the first moving registered sprite can invalidate it. Hierarchy fallback still runs in order. The [rendering fixture](../../engine/tests/render_culling_worker_test.cpp) exercises both transitions and collider-free sprites above the 256-body threshold.
+
+The timer-off comparison in `build/physics-reports/P4a-1/` used 16,384 bodies, six workers, 192 warmup and 960 measured steps per process at 120 Hz. Each workload had six balanced pairs. Times are averages of process means. Percentages are medians of paired changes in complete-step time, with negative values indicating faster execution.
+
+| Workload | Before → after (ms) | Mean change | p95 change | Faster mean |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 0.6784 → 0.6431 | −5.53% | −1.94% | 6/6 |
+| Clusters | 1.6676 → 1.6250 | −3.77% | +0.49% | 5/6 |
+
+The wrapper paused between the first lane pair's processes. Retaining all pairs gives −5.53%, and omitting that pair for sensitivity gives −5.58%. Cluster p95 and refresh effects remain inconclusive. These headless, contact-free scenes establish the benefit for the measured workloads only.
+
+### Why separate accounting from queue changes?
+
+All 11,520 measured candidate steps in P4a-1 recorded exactly 16,384 successful sync insertions. That timer-off runner (A0) called [the recorder](../../engine/src/benchmark/benchmark.h) for each insertion. A1 tallies successful isolated insertions and flushes once per nonempty tally. Other sources still record individually. The benchmark-disabled Release objects for `grid.cpp` and `physicsmanager.cpp` were byte-identical before and after.
+
+P4a-2a repeated the P4a-1 protocol. All 23,040 measured steps matched the expected sync count and all per-step counters matched within each workload. These differences measure benchmark overhead including compiler effects. Exclude them from production speedup totals.
+
+| A0 → A1 | Average step (ms) | Median paired mean change | Ratio of means change | Median paired p95 change |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 0.6587 → 0.6341 | −4.17% | −3.73% | −0.83% |
+| Clusters | 1.5735 → 1.5789 | −1.74% | +0.34% | −0.47% |
+
+All six lane pairs improved, saving 24.57 µs per step on average. Cluster timing was inconclusive. Retain A1 to keep recorder costs comparable between queue designs. Do not extrapolate the lane saving to other workloads or subtract it from older instrumented phase times.
+
+Both Neon reviews favored assigning isolated collider indices in [geometry publication](../../engine/src/physics/broadphase/grid.cpp), where workers already write bounds after validating the full batch. This could remove scattered writes from the serial loop without another parallel launch. The number of cache-line transfers and the remaining cost after P4a-1 are unknown. The [queue design notes](implementation.md#p4a-2-queue-design) explain the alternatives, failure boundary and criteria for continuing.
+
+### Why keep immediate insertion in B1?
+
+The already-dirty isolated branch now appends a known unique pointer and assigns its queue index immediately after insertion. Both Release builds inline the common case and retain the vector growth path. A1 and B1 use the same batched accounting. The P4a-2b capture matched all counters across 23,040 measured steps using the P4a-1 protocol.
+
+| A1 → B1 | Average step (ms) | Median paired mean change | Median paired p95 change | Faster mean |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 0.7114 → 0.6710 | −5.36% | −4.24% | 5/6 |
+| Clusters | 1.7360 → 1.6747 | −1.32% | +3.47% | 4/6 |
+
+All six lane pairs improved on ordinary steps (median −6.06%, inferred by matching all counters to the aligned P3e diagnostic schedule). Cluster mean changes ranged from −14.40% to +10.50%. Host load varied. Preserve all pairs and avoid claiming a cluster or tail-latency benefit.
+
+The corrected [pair-order fixture](testing.md#p4a-2b-fix) detects a reversed endpoint comparison. B1 still writes one index per eligible collider from the calling thread. [P4a-2c](testing.md#p4a-2c-validation) tests whether moving that write to the existing geometry workers saves enough time to justify the recovery code. The B1 comparison did not isolate the cost of those writes.
 
 ## Evidence and limits
 

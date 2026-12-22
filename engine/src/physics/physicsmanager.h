@@ -277,6 +277,11 @@ class PhysicsManager {
                                         MoveDiagCounts& diag);
     void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
                              MoveDiagCounts& diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
+                                        uint64_t& isolatedSyncEnqueues);
+    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
+                             uint64_t& isolatedSyncEnqueues);
 #else
     void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync);
     void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager);

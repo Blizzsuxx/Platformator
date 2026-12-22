@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Use the section for the [assigned task](implementation.md). For the current experiment start with [P4a validation](#p4a-validation). The historical results in [the roadmap](README.md) are separate from your baseline.
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. P4a-2b-fix is accepted. The next task is [P4a-2c](#p4a-2c-validation).
 
 ## Boundaries
 
@@ -62,6 +62,68 @@ prepare_physics_runner() {
 - **P0** after adding the diagnostic code, run `prepare_physics_runner build/physics-diag ON` and `prepare_physics_runner build/physics-standard OFF`. Confirm absence of the optional section and zero disabled phase arrays in standard output. Capture only the diagnostic build for attribution.
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
+
+## P4a-2c validation
+
+1. Verify and preserve the [B1 runner](#p4a-2b-fix) and P4a-2b report. Before changing production code, run the new [queue recovery tests](#queue-recovery-tests) against B1 in Debug. Use a direct physics step for the check before cleanup and a normal frame for the AfterStep and idle-registration scenario. Confirm integration caused the rejected projection. Keep the existing pre-solve failure fixture.
+2. Apply the [C1 design](implementation.md#conditional-experiments-after-a1-review). Run the new tests again, the Debug physics and rendering suites, and the [Release checks](#release-builds) in fresh `build/physics-p4a-2c-diag` and `build/physics-p4a-2c-after` trees. Check the [pair-order fixture](#p4a-2b-fix) at one and six workers. Verify the fast append no longer writes to the collider in optimized code, the publication loop assigns absolute indices and ordinary insertion still indexes immediately. Compare timer-off and benchmark-disabled code where available. Run `git diff --check`.
+3. After correctness passes, follow the [paired protocol](#one-paired-capture-and-review) once with A = preserved B1 and B = timer-off C1. Use `build/physics-reports/P4a-2c/` for the shared capture. Keep all 24 processes, the same counter checks, limits and reporting metrics. Evaluate full-step changes against the extra recovery and publication work. Treat an inconclusive result as a reason to prefer B1. Stop for review.
+
+## P4a-2b-fix
+
+Preserve `build/physics-p4a-2b-after/platformator_benchmark_runner` (source SHA-256 `04e7971e705a6b3f11aafa080c2ad024ea67c57afd66e31f44d6fd156a160058`, executable SHA-256 `3bdced63acfe56e7e0d3c84451e0a416aa6e20eb7fc325b45c8545b670d6fbdb`). No timed capture or runner rebuild.
+
+**Accepted.** All 13 Debug physics tests passed, including the one- and six-worker comparison. Linking the revised test with a temporary copy of the grid that reversed the ownership comparison failed specifically at the raw Enter order assertion. No benchmark rerun was needed.
+
+In the original [runParallelPairOwnershipOrderTest](../../engine/tests/grid_pairs_test.cpp), 16-unit boxes at separation 26 started without candidates. On closing, [registration](../../engine/src/physics/broadphase/grid.cpp) queued all 600 new pairs before parallel collection. [Event dispatch](../../engine/src/physics/physicsmanager.cpp) sorts callbacks by stage, family and endpoint slots. A temporary probe reversing the endpoint ownership comparison still passed the original fixture.
+
+1. Exercise 600 existing fat-bound candidates with separated tight bounds. A verified setup uses center separation 18 and opposing velocities ±180 at 120 Hz. After settling, require 600 candidates, no active contacts and no pending pairs. Both endpoints move 1.5 units inside their padding. The parallel pass then takes the pending list from zero to 600 across 1,200 changes.
+2. Use the internal physics manager for the closing step. Check exactly 600 distinct expected Enter pairs in `getPendingPhysicsEvents()` before `handlePendingPhysicsEvents(dt)`. Preserve sequence when mapping endpoints to logical IDs. Compare one and six workers, then separately verify callbacks and the dynamic oracle. With work probes enabled check the post-solve geometry pair count to catch duplicate evaluations. The temporary ownership reversal changed the raw order while leaving callbacks identical.
+3. Run the Debug grid-pairs test and physics suite. Report actual worker coverage and stop. Keep changes in the fixture.
+
+## P4a-2b validation
+
+Before editing, verify and preserve A1 at `build/physics-p4a-2a-after/platformator_benchmark_runner`. Do not rebuild that tree. Its source SHA-256 is `f6517ec6184f94206926ed708b12e89f4c6aaae578f99ae336982baef7717516` and its executable SHA-256 is `725df0a68c94c7f20bd9af354a2dd02cf05a5df4134e2285d5cdf655fffec257`.
+
+1. Correct the [mixed accounting fixture](../../engine/tests/benchmark_contract_test.cpp) first. Its `PreStepEdit::update` currently runs after physics. Use the existing `measureStep(runtime, hook)` to make both filter edits before physics, assert both colliders are queued in the hook and consumed after the step. The reviewed temporary probe observed 220 isolated + 2 fallback + 2 external = 224 successful enqueues at both one and six workers in both Release modes.
+2. Run the [correctness and generated code checks](#correctness-and-generated-code) with fresh `build/physics-p4a-2b-diag` and `build/physics-p4a-2b-after` builds. Check ordered pair handling above the 1,024-change threshold with nonempty candidates, hierarchy deduplication and mixed visibility. Inspect optimized code to confirm immediate index writes and the removal of the targeted duplicate check. Check that accounting remains equivalent and that the production path benefits from the same code change.
+3. Follow the [paired protocol](#one-paired-capture-and-review) once with A = preserved A1, B = timer-off B1, report `build/physics-reports/P4a-2b/`. Apply the same correctness checks, six-pair order, budgets and reporting metrics. Interpret this comparison as an insertion experiment. Report any remaining benchmark-specific code generation differences and stop for review.
+
+## P4a-2a validation
+
+How much does batching the benchmark recorder calls change complete-step time while the engine still enqueues and indexes each collider individually? Use the [P4a-2a scope](implementation.md#p4a-2a-benchmark-accounting). These settings supersede the three-pair example below for this assignment.
+
+| Role | Build or report path | Identity or expected mode |
+|---|---|---|
+| A0, preserved P4a-1 | `build/physics-p4a-1-after/platformator_benchmark_runner` | Release, phase timings OFF. Never rebuild this tree for the comparison. |
+| A1, contract checks | `build/physics-p4a-2a-diag` | Release, phase timings ON |
+| A1, timed candidate | `build/physics-p4a-2a-after` | Release, phase timings OFF |
+| Single shared capture | `build/physics-reports/P4a-2a/` | 24 processes total, 50 MiB and 600 seconds including logs and report |
+
+Verify A0 against the manifest and the executable separately.
+
+- Source SHA-256 `af93cb60e329ccf3cabf9eb7615af9bf2d3e31b7f44a363870914a15db1e677c`
+- Executable SHA-256 `6ccf87b3c125991540662fb767a0ecb3d6394639ec57388326e8cb6da30b2eb0`
+
+### Correctness and generated code
+
+1. Build the affected Debug targets and run `ctest --test-dir build/physics-test -L '^(physics|rendering)$' --no-tests=error --output-on-failure`. Use the [Release helper](#release-builds) for both A1 modes and run `git diff --check`.
+2. Check successful insertions, duplicate requests, unchanged and collider-free movers, serial and parallel batches, clean and dirty visibility, and mixed fallback. A translating parent with a rotation-only child should generate two child requests but only one successful child insertion. Check whole-frame totals including edits outside movement, resets and failure handling.
+3. Distinguish `move_isolated_sync_requests` and `move_isolated_sync_enqueues` from whole-step `queued_sync_count`. The original P4a JSON predates the scope correction. Its `move_sync_requests` and `move_sync_enqueues` only counted isolated bodies, and `move_isolated_collider_syncs` duplicated requests. Keep those historical files intact.
+4. Inspect timer-off assembly for intact enqueue operations, duplicate checks and immediate index writes, with recorder calls moved out of the isolated loop. Compare matching Release code with benchmarks compiled out where available. Report any changes in inlining or call structure that affect interpretation.
+
+### One paired capture and review
+
+- Compare A0 and A1 on `broad_phase_dynamic` and `broad_phase_clusters`, 16,384 bodies, six workers on six physical cores, 120 Hz, 192 warmup and 960 measured steps. Verify affinity, preferably CPUs `0,2,4,6,8,10`, and record load and governor. Use six pairs per workload in order `AB BA BA AB AB BA`, with A = A0 and B = A1.
+- In the [focused capture](#focused-capture) procedure, update both the runner arguments and `read_run` expectations, including six repetitions and indices 0–5. Share one `CaptureLimits` across both workloads. `run()` returns `None` on success and raises on failure. Stop on failure or budget breach and retain partial output.
+- Require matching settings, workload identities, complete timer-off samples and identical per-step counters within each workload. Verify `queued_sync_count == 16384` every step, 16,384 awake bodies, zero contacts and zero lane candidates. Preserve all pairs.
+- Report all paired mean and p95 changes, medians, ratio of process means, ranges and AB versus BA sensitivity. Give absolute differences per step and per successful enqueue. The latter divides the step difference by 16,384 and includes compiler effects. A0 versus A1 estimates benchmark overhead only. Do not claim an engine speedup or subtract this result from historical timer-on stages to estimate remaining publication time. Recommend whether to use A1 as the next baseline and stop for review.
+
+### Queue recovery tests
+
+For later [queue experiments](implementation.md#conditional-experiments-after-a1-review), cover one and six workers where available. Exercise the movement (256 bodies), geometry (512 changes) and pair collection (1,024 changes with candidates) thresholds. Check ordered pending pairs, contact events, poses, counters, collider-free and unchanged bodies, centered circle rotation, mixed hierarchy and rendered visibility transitions.
+
+For deferred indices, extend the [raycast failure fixture](../../engine/tests/raycast_test.cpp). Trigger an invalid projection through **integration** so preparation fails during post-solve refresh after movement publication. Check that queries see the previous geometry and queued survivors report membership. Cancel one collider, re-edit another, register an idle addition and verify the deferred prefix stays hidden. Correct the invalid pose and verify every surviving change publishes once on retry. Check recovery before AfterStep cleanup can mask a missing index repair.
 
 ## P4a validation
 
@@ -172,8 +234,8 @@ The diagnostic mode runs six processes. Paired mode runs twelve. For other exper
 
 1. Verify the build identity, affinity, validation mode, warmup and complete step count. Diagnostic builds can still report `timing_eligible=true`. Check `build.phase_timings` explicitly. Use only timer-off comparisons for speedup claims.
 2. For P0 summarize each measured stage by **actual** envelope replacements (zero, some, all). Report mean time per group and its frequency. For each stage, multiply group means by group frequencies to estimate mean cost per full step. Include the unaccounted remainder. Keep nested regions separate. Use the smallest clearly expensive operation to choose the next task.
-3. For paired runs, calculate `100 × (candidate mean / baseline mean − 1)` per matching pair. Report all three changes, median paired change, process mean ranges and p95 for both builds. Use complete steps as the primary metric. Negative changes are faster. Three pairs are exploratory. Mixed signs or a change small relative to variation are inconclusive.
-4. If the change preserves the exact motion and padding schedule, apply the P0 step indices for that workload to both standard builds for secondary analysis. Label the split as inferred. Otherwise omit it until the schedule is measured. Do not classify by observed elapsed time.
+3. For paired runs, calculate `100 × (candidate mean / baseline mean − 1)` per matching pair. Report every paired change, median paired change, process mean ranges and p95 for both builds. Use complete steps as the primary metric. Negative changes are faster. Three pairs are exploratory. Mixed signs or a change small relative to variation are inconclusive.
+4. For an optional ordinary/refresh split, verify the motion and padding schedule against retained diagnostics for the same workload. Align the step indices for different warmups and verify the per-step counters over the full sequence before applying the split to both standard builds. Label it as inferred. Otherwise omit it. Do not classify by observed elapsed time.
 5. Compare correctness before performance. Any incorrect pair, missing event, stale hit, order change, counter discrepancy or incomplete capture needs an explanation before landing. A smaller structure or fewer operations alone is insufficient. Look for consistent primary improvement and no material loss on the control. If evidence is inconclusive, stop for review with the results available.
 6. Keep the short report within the reserved 16 KiB and remaining time in the same monitored output directory. If no time remains, give the summary in the handoff. A later review can use the existing samples without launching a new capture. Further work at 65,536 bodies, other worker counts, staggered movement, mostly sleeping scenes or PMU sampling belongs to a separate decision.
 

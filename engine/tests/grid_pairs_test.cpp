@@ -1939,6 +1939,161 @@ void checkMixedClusterDynamicOracle(size_t workers) {
     }
     require(sawPairs, "broad_phase_clusters_mixed dynamic oracle never saw candidate pairs");
 }
+struct PairOrderResult {
+    std::vector<std::pair<int, int>> rawPendingEnters;
+    std::vector<std::pair<int, int>> callbackEnters;
+};
+
+// P4a-2b / P4a-2b-fix: Parallel narrow-phase pair ownership & deterministic raw event ordering
+// with >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD (1024) immediate changes across 600 bounded local
+// clusters whose fat-bound candidate pairs already exist before closing motion.
+PairOrderResult runParallelPairOwnershipOrderTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics->getGrid();
+    constexpr int clusterCount = 600;  // 1200 overlapping colliders (> 1024)
+    static_assert(clusterCount * 2 >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD,
+                  "Pair ownership order test must cross GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
+
+    PairOrderResult result;
+    result.rawPendingEnters.reserve(clusterCount);
+    result.callbackEnters.reserve(clusterCount);
+
+    struct OrderedEnterListener final : test_support::Behavior {
+        OrderedEnterListener(int selfId, const std::map<const Collider*, int>& ids,
+                             std::vector<std::pair<int, int>>& log)
+            : selfId(selfId), ids(ids), log(log) {}
+        void onCollisionEnter(const Collision*, Collider* other, double) override {
+            auto it = ids.find(other);
+            if (it != ids.end() && selfId < it->second) {
+                log.emplace_back(selfId, it->second);
+            }
+        }
+        int selfId;
+        const std::map<const Collider*, int>& ids;
+        std::vector<std::pair<int, int>>& log;
+    };
+
+    std::vector<TrackedFixture> fixtures;
+    fixtures.reserve(clusterCount * 2);
+    std::map<const Collider*, int> idByCollider;
+    std::vector<std::pair<Rigidbody*, float>> movers;
+    movers.reserve(clusterCount * 2);
+    std::vector<std::pair<const Collider*, const Collider*>> pairs;
+    pairs.reserve(clusterCount);
+
+    int nextId = 1;
+    for (int k = 0; k < clusterCount; ++k) {
+        const float baseX = static_cast<float>(k) * 200.0f;
+        const bool isFallback = (k % 60 == 0);
+        const bool isKinematic = (!isFallback && k % 15 == 0);
+        GameObject* objA = runtime.createGameObject()->setPosition({baseX, 0.0f});
+        GameObject* objB = runtime.createGameObject()->setPosition({baseX + 18.0f, 0.0f});
+        if (isFallback) {
+            auto* anchor = runtime.createGameObject()->setPosition({baseX, 0.0f});
+            anchor->addChild(objA);
+        }
+        auto* colA =
+            objA->addComponent<BoxCollider>(16.0f, 16.0f)->getComponent<BoxCollider>();
+        auto* colB =
+            objB->addComponent<BoxCollider>(16.0f, 16.0f)->getComponent<BoxCollider>();
+        colA->setIsTrigger(true);
+        colB->setIsTrigger(true);
+        auto* rbA = objA->addComponent<Rigidbody>(isKinematic ? KINEMATIC : DYNAMIC, false)
+                        ->getComponent<Rigidbody>();
+        auto* rbB = objB->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        const int idA = nextId++;
+        const int idB = nextId++;
+        idByCollider.emplace(colA, idA);
+        idByCollider.emplace(colB, idB);
+        fixtures.push_back({idA, colA});
+        fixtures.push_back({idB, colB});
+        pairs.emplace_back(colA, colB);
+        objA->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+            new OrderedEnterListener(idA, idByCollider, result.callbackEnters));
+        objB->addComponent<ScriptComponent>()->getComponent<ScriptComponent>()->addBehavior(
+            new OrderedEnterListener(idB, idByCollider, result.callbackEnters));
+        // Separation 18 with 16-unit boxes leaves a 2-unit tight gap inside existing fat padding.
+        // Opposing velocities +-180 move each endpoint 1.5 units at 120 Hz, overlapping by 1 unit.
+        movers.emplace_back(rbA, 180.0f);
+        movers.emplace_back(rbB, -180.0f);
+    }
+
+    // Add a few unchanged and collider-free isolated movers interleaved in the batch.
+    for (int i = 0; i < 16; ++i) {
+        auto* obj = runtime.createGameObject()->setPosition({-2000.0f - i * 40.0f, 0.0f});
+        auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        if (i % 2 == 0) {
+            rb->setVelocity({90.0f, 0.0f});  // collider-free mover
+        }
+    }
+
+    // Settle stationary spawn poses: all 600 fat-bound candidates must exist with no contacts
+    // and no pending narrow-phase pairs while tight bounds remain separated.
+    runtime.simulateFrame(dt);
+    require(grid.getCandidatePairCount() == clusterCount,
+            "Expected 600 existing fat-bound candidate pairs after warmup: got=" +
+                std::to_string(grid.getCandidatePairCount()));
+    require(physics->getActiveContactCount() == 0,
+            "Expected zero active contacts after stationary warmup: got=" +
+                std::to_string(physics->getActiveContactCount()));
+    require(grid.getPendingNarrowPhasePairs().empty(),
+            "Expected zero pending narrow-phase pairs after stationary warmup: got=" +
+                std::to_string(grid.getPendingNarrowPhasePairs().size()));
+    for (const auto& [colA, colB] : pairs) {
+        require(colA->getTightMaxX() < colB->getTightMinX(),
+                "Expected tight bounds to remain separated after stationary warmup");
+    }
+
+    for (const auto& [rb, vx] : movers) {
+        rb->setVelocity({vx, 0.0f});
+    }
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    platformator_test::work = {};
+#endif
+    physics->step(dt);
+#if PLATFORMATOR_ENABLE_WORK_PROBES
+    require(platformator_test::work.postSolveGeometryPairs == clusterCount,
+            "Expected postSolveGeometryPairs == 600 (no duplicate pair evaluations): got=" +
+                std::to_string(platformator_test::work.postSolveGeometryPairs));
+#endif
+
+    // Inspect raw pending physics event order BEFORE handlePendingPhysicsEvents sorts it.
+    const auto& pendingEvents = physics->getPendingPhysicsEvents();
+    require(pendingEvents.size() == clusterCount,
+            "Expected 600 pending Enter events before dispatch: got=" +
+                std::to_string(pendingEvents.size()));
+    std::vector<bool> seen(clusterCount, false);
+    for (const PhysicsEvent& event : pendingEvents) {
+        require(event.type == PhysicsEvent::COLLISION_ENTER,
+                "Expected COLLISION_ENTER event on closing step");
+        const auto itA = idByCollider.find(event.colliderA);
+        const auto itB = idByCollider.find(event.colliderB);
+        require(itA != idByCollider.end() && itB != idByCollider.end(),
+                "Pending event referenced an unknown collider");
+        const int low = std::min(itA->second, itB->second);
+        const int high = std::max(itA->second, itB->second);
+        require(low % 2 == 1 && high == low + 1,
+                "Unexpected cross-cluster pair (" + std::to_string(low) + "," +
+                    std::to_string(high) + ")");
+        const size_t pairIdx = static_cast<size_t>((low - 1) / 2);
+        require(pairIdx < seen.size() && !seen[pairIdx],
+                "Duplicate pending Enter event for pair (" + std::to_string(low) + "," +
+                    std::to_string(high) + ")");
+        seen[pairIdx] = true;
+        result.rawPendingEnters.emplace_back(low, high);
+    }
+
+    physics->handlePendingPhysicsEvents(dt);
+    verifyDynamicOracle(grid, fixtures,
+                        "parallel-pair-order workers=" + std::to_string(workers));
+    require(result.callbackEnters.size() == clusterCount,
+            "Expected all bounded local clusters to trigger enter events: got=" +
+                std::to_string(result.callbackEnters.size()));
+    return result;
+}
+
 }  // namespace
 
 int main() {
@@ -1994,6 +2149,7 @@ int main() {
         runPromotionDeferredGeometryTests(1);
         runDenseRepairEndSuppressionTests(1);
         checkMixedClusterDynamicOracle(1);
+        const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
         if (hasSixWorkers) {
             runGeometryAndSyncEdgeCases(6);
             runSmallCellTests(6);
@@ -2001,6 +2157,13 @@ int main() {
             runPromotionDeferredGeometryTests(6);
             runDenseRepairEndSuppressionTests(6);
             checkMixedClusterDynamicOracle(6);
+            const auto pairOrder6 = runParallelPairOwnershipOrderTest(6);
+            require(pairOrder1.rawPendingEnters == pairOrder6.rawPendingEnters,
+                    "1-worker and 6-worker raw pending Enter event order diverged above "
+                    "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
+            require(pairOrder1.callbackEnters == pairOrder6.callbackEnters,
+                    "1-worker and 6-worker ordered pair enter callbacks diverged above "
+                    "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
         }
         std::cout << "[PASS] dynamic grid oracle tests (effective workers="
                   << (hasSixWorkers ? "1,6" : "1") << ")\n";

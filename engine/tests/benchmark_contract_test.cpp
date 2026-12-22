@@ -1063,6 +1063,200 @@ void gridDiagnosticsContract() {
     }
 #endif
 }
+
+// P4a-2a: Verify batched QueuedSyncCount accounting matches exact successful enqueue semantics
+// in both diagnostic and timer-off benchmark builds across serial and parallel movement paths.
+void queuedSyncAccountingContracts() {
+    auto& recorder = BenchmarkRecorder::getInstance();
+    const auto queuedSyncOf = [&]() -> int64_t {
+        return recorder.samples()
+            .back()
+            .counters[static_cast<size_t>(BenchmarkCounterId::QueuedSyncCount)];
+    };
+
+    // 1. Translating parent + rotation-only child: child rotation enqueues during fallback
+    //    publication, then synchronizeTransforms() requests the same child collider again.
+    //    Duplicate request must NOT double-count QueuedSyncCount.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* parent = runtime.createGameObject()
+                           ->setPosition({0.f, 0.f})
+                           ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+                           ->addComponent<BoxCollider>(10.f, 10.f);
+        auto* child = runtime.createGameObject()
+                          ->setPosition({100.f, 0.f})
+                          ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+                          ->addComponent<BoxCollider>(10.f, 10.f);
+        parent->addChild(child);
+        parent->getComponent<Rigidbody>()->setVelocity({120.f, 0.f});
+        child->getComponent<Rigidbody>()->setAngularVelocity(2.f);
+        // Settle initial registration before measuring one step.
+        measureStep(runtime);
+        recorder.configure(1, {{"scenario", "p4a2a-parent-trans-child-rot"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        measureStep(runtime);
+        require(queuedSyncOf() == 2,
+                "Translating parent + rotating child must count 2 unique enqueues, got " +
+                    std::to_string(queuedSyncOf()));
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        const auto& c = recorder.gridDiagnosticSamples().back().counts;
+        require(c[static_cast<size_t>(BenchmarkGridDiagCountId::MoveFallbackBodies)] == 2 &&
+                    c[static_cast<size_t>(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues)] == 0,
+                "Parent+child fallback must report 0 isolated sync enqueues");
+#endif
+    }
+
+    // 2. Mixed isolated + fallback + external filter edit + collider-free + unchanged
+    //    across serial (1 worker) and parallel (6 workers) movement batches.
+    for (size_t workers : {size_t(1), size_t(6)}) {
+        if (workers == 6 && tbb::this_task_arena::max_concurrency() < 6) {
+            continue;
+        }
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        constexpr size_t dynamicCount = 260;
+        constexpr size_t kinematicCount = 40;
+        constexpr size_t totalBodies = dynamicCount + kinematicCount;
+        static_assert(totalBodies > BODY_INTEGRATION_PARALLEL_THRESHOLD,
+                      "P4a-2a accounting fixture must exceed parallel threshold");
+
+        uint64_t expectedIsolatedEnqueues = 0;
+        uint64_t expectedFallbackEnqueues = 0;
+
+        std::vector<Collider*> extraEditColliders;
+        // Isolated dynamic bodies: 0..257 (mix of trans, rot, both, collider-free, unchanged).
+        for (size_t i = 0; i < dynamicCount - 2; ++i) {
+            auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 0.f});
+            const bool hasCol = (i % 5 != 0);
+            Collider* col = nullptr;
+            if (hasCol) {
+                col = obj->addComponent<BoxCollider>(10.f, 10.f)->getComponent<BoxCollider>();
+            }
+            auto* rb =
+                obj->addComponent<Rigidbody>(BodyType::DYNAMIC, false)->getComponent<Rigidbody>();
+            if (i % 13 == 0) {
+                // Unchanged body.
+            } else if (i % 7 == 0) {
+                rb->setAngularVelocity(1.5f);
+                if (hasCol) {
+                    ++expectedIsolatedEnqueues;
+                }
+            } else if (i % 11 == 0) {
+                rb->setVelocity({90.f, 0.f})->setAngularVelocity(-1.5f);
+                if (hasCol) {
+                    ++expectedIsolatedEnqueues;
+                }
+            } else {
+                rb->setVelocity({90.f, 0.f});
+                if (hasCol) {
+                    ++expectedIsolatedEnqueues;
+                }
+            }
+            if (i == 1 || i == 2) {
+                extraEditColliders.push_back(col);
+            }
+        }
+        // Fallback translating parent + rotation-only child (2 unique enqueues).
+        {
+            auto* parent = runtime.createGameObject()
+                               ->setPosition({260.f * 40.f, 120.f})
+                               ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+                               ->addComponent<BoxCollider>(10.f, 10.f);
+            auto* child = runtime.createGameObject()
+                              ->setPosition({260.f * 40.f + 40.f, 120.f})
+                              ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+                              ->addComponent<BoxCollider>(10.f, 10.f);
+            parent->addChild(child);
+            parent->getComponent<Rigidbody>()->setVelocity({120.f, 0.f});
+            child->getComponent<Rigidbody>()->setAngularVelocity(2.f);
+            expectedFallbackEnqueues += 2;
+        }
+        // Kinematic isolated bodies (40): 30 with collider, 10 without.
+        for (size_t i = 0; i < kinematicCount; ++i) {
+            auto* obj = runtime.createGameObject()->setPosition({float(i) * 40.f, 240.f});
+            const bool hasCol = (i < 30);
+            if (hasCol) {
+                obj->addComponent<BoxCollider>(10.f, 10.f);
+            }
+            auto* rb =
+                obj->addComponent<Rigidbody>(BodyType::KINEMATIC, false)->getComponent<Rigidbody>();
+            rb->setVelocity({60.f, 0.f});
+            if (hasCol) {
+                ++expectedIsolatedEnqueues;
+            }
+        }
+        // Settle initial setup before applying pre-step filter edits inside the measured step.
+        measureStep(runtime);
+        require(!extraEditColliders[0]->getIsQueuedForSync() &&
+                    !extraEditColliders[1]->getIsQueuedForSync(),
+                "External edit targets must start unqueued after settle step");
+        constexpr uint64_t expectedExternalEnqueues = 2;
+
+        recorder.configure(1, {{"scenario", "p4a2a-mixed-accounting"},
+                               {"workers", workers},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        bool hookRan = false;
+        measureStep(runtime, [&](double) {
+            hookRan = true;
+            extraEditColliders[0]->setCollisionGroup(2);
+            extraEditColliders[1]->setCollisionGroup(3);
+            require(extraEditColliders[0]->getIsQueuedForSync() &&
+                        extraEditColliders[1]->getIsQueuedForSync(),
+                    "External filter edits must be queued before physics runs");
+        });
+        require(hookRan, "Pre-step custom callback hook did not execute");
+        require(!extraEditColliders[0]->getIsQueuedForSync() &&
+                    !extraEditColliders[1]->getIsQueuedForSync(),
+                "External filter edits must be consumed after the successful step");
+        const int64_t expectedTotal = static_cast<int64_t>(
+            expectedExternalEnqueues + expectedIsolatedEnqueues + expectedFallbackEnqueues);
+        require(queuedSyncOf() == expectedTotal,
+                "P4a-2a mixed queued_sync_count mismatch (workers=" + std::to_string(workers) +
+                    "): got=" + std::to_string(queuedSyncOf()) +
+                    " expected=" + std::to_string(expectedTotal));
+        require(expectedIsolatedEnqueues == 220 && expectedFallbackEnqueues == 2 &&
+                    expectedExternalEnqueues == 2 && expectedTotal == 224,
+                "Unexpected P4a-2a fixture breakdown");
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        const auto& c = recorder.gridDiagnosticSamples().back().counts;
+        require(c[static_cast<size_t>(BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues)] ==
+                    expectedIsolatedEnqueues &&
+                c[static_cast<size_t>(BenchmarkGridDiagCountId::MoveIsolatedSyncRequests)] ==
+                    expectedIsolatedEnqueues,
+                "P4a-2a isolated sync diagnostic mismatch");
+#endif
+    }
+
+    // 3. All-unchanged step resets queued_sync_count to 0 cleanly.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        runtime.createGameObject()
+            ->setPosition({0.f, 0.f})
+            ->addComponent<Rigidbody>(BodyType::DYNAMIC, false)
+            ->addComponent<BoxCollider>(10.f, 10.f);
+        measureStep(runtime);
+        recorder.configure(1, {{"scenario", "p4a2a-empty-step"},
+                               {"workers", 1},
+                               {"dt", dt},
+                               {"warmup_steps", 1},
+                               {"measured_steps", 1},
+                               {"repetitions", 1},
+                               {"rendering", false}});
+        measureStep(runtime);
+        require(queuedSyncOf() == 0,
+                "All-unchanged step must report queued_sync_count == 0, got " +
+                    std::to_string(queuedSyncOf()));
+    }
+}
 }  // namespace
 #endif
 int main() {
@@ -1072,6 +1266,7 @@ int main() {
         generatedEventCounters();
         collisionPassCounters();
         gridDiagnosticsContract();
+        queuedSyncAccountingContracts();
         Trace trace;
         {
             platformator::Runtime runtime(physicsOnly());

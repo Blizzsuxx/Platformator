@@ -2,9 +2,9 @@
 
 ## Current assignment
 
-**P4a is next.** P3e was accepted after P3f-1 and P3f-2. P3g is deferred. Preserve the reviewed source, test, plotting and documentation changes. The public `Collider::prepareSync()` was removed during P3b.
+**Next task for Helium is P4a-2c (C1), deferred index writes against B1.** P4a diagnostics, P4a-1 and their test fixes are in `0c5a5da4`. Preserve the reviewed A1, B1 and P4a-2b-fix changes even if still uncommitted. Follow the [workflow](../../AGENTS.md#optimization-workflow). P3g remains deferred. The public `Collider::prepareSync()` was removed during P3b.
 
-> Work on the existing Platformator experiment branch. Read AGENTS.md, the shared rules and P4a below, and P4a validation in docs/physics/testing.md. Implement and test movement diagnostics only. Return the review packet with one recommended experiment and leave the diff uncommitted. Stop before optimizing.
+The filter-edit and [pair-order](testing.md#p4a-2b-fix) corrections passed. First establish the post-solve failure and retry test on B1. Then change only the timing of index writes for B1's known-unique insertion path. Use the [queue invariants](#queue-invariants-established-during-review), the [P4a-2c failure boundary](#conditional-experiments-after-a1-review) and [C1 validation](testing.md#p4a-2c-validation). Stop for review after one focused comparison.
 
 ## Shared rules
 
@@ -119,7 +119,7 @@ P3f-1 used a longer paired lane control. P3f-2 added [mixed clusters](../../engi
 
 Revisit this if repair-time suppression is unsafe or significant same-cell churn remains. A cell worker could collect canonical pairs affected by endpoint crossings, deduplicate them, then compare previous pair membership with final eligible overlap once per affected pair after the batch. Emit only actual changes to the existing worker-local sink. Preserve structural exits, deferred filters, survivor identity and cross-cell reduction. Summing raw X and Y crossings cannot establish two-axis overlap. Compare the cost of temporary storage, key insertion and the extra pass against the reviewed approach. Consolidating already-emitted deltas alone still pays for the cell's temporary hash erases and insertions.
 
-## P4a — Locate movement and publication costs
+## P4a — Locate movement and publication costs (completed)
 
 **Decision.** Determine how much movement time is spent in the parallel batch and the following serial loop, and which side effects the serial loop actually performs. Select one next experiment. Leave movement, queueing, component storage and rendering behavior unchanged.
 
@@ -129,6 +129,39 @@ Revisit this if repair-time suppression is unsafe or significant same-cell churn
 4. Determine how often publication encounters an already-dirty visibility cache versus a sprite lookup, and how often it actually invalidates visibility. Scope counts to movement. Prefer a local tally of the existing branch outcomes. Avoid repeated component lookups or a recorder call for each body. If these outcomes cannot be collected without materially changing the path, use a focused test probe and document the limit.
 5. Preserve published transforms, parent/child propagation, translation and rotation flags, existing dirty flags, duplicate suppression, callback order, sprite invalidation and worker safety. Exercise empty, serial and parallel paths. Test unchanged, rotating, translated, parented and collider-free objects as applicable. Use targeted fixtures for rendering and fallback paths that headless lanes cannot cover.
 6. Follow [P4a validation](testing.md#p4a-validation). Report nested times, path counts and measurement limitations. Counts establish frequency only. If costs within a fused loop remain ambiguous, propose a single controlled experiment that can distinguish the leading explanations. Avoid claims about individual instructions, cache misses or speedups from aggregate times.
+
+### P4a-1 — Skip redundant visibility work (accepted)
+
+Keep the [post-join loop](../../engine/src/physics/physicsmanager.cpp) in awake-dynamic then moving-kinematic order. An unchanged body needs no publication. When visibility is already dirty, a changed isolated root-leaf body can publish from `bodyChanges` and `fastColliders` alone. Preserve transform work counts even for a null collider. When clean, keep checking moving objects until a registered sprite invalidates visibility. A fallback body can cause this transition too. Only [rendering](../../engine/src/rendering/spriterenderer.cpp) clears it.
+
+The reviewed tests cover clean and dirty visibility, one and multiple workers, mixed motion and hierarchy. Keep optional collider vertices in the render comparison and the fixed 260 dynamic + 40 kinematic fixture above the parallel threshold. See the [measured result](README.md#why-keep-p4a-1).
+
+## P4a-2 queue design
+
+### P4a-2a benchmark accounting
+
+Compare A0 (accepted P4a-1) with A1 (batched accounting). Under `PLATFORMATOR_ENABLE_BENCHMARKS`, tally successful isolated movement insertions locally and add their total to `QueuedSyncCount` once per movement batch. Preserve the count on exceptional exits, across multiple phases and through frame resets. Keep ordinary requests outside that tally accounted for exactly once. The counter must work with phase timings disabled.
+
+Keep [indexedAdd](../../engine/src/core/membership.h), per-collider insertion, duplicate checks, immediate index assignment, visibility handling, scratch layout, TBB scheduling, work probes and schema 7 unchanged. Keep accounting out of benchmark-disabled builds. No pre-reservation, bulk transfer, deferred indices or geometry changes in A1. Stop with the [review packet](testing.md#review-packet).
+
+### Queue invariants established during review
+
+- **At entry.** In [PhysicsManager::step](../../engine/src/physics/physicsmanager.cpp), pre-solve synchronization drains dirty transforms and pending grid changes, including the deferred prefix. A kinematic position correction triggers another refresh. The dynamics solver adds no queue entries. Both queues are empty on normal entry to `commitMovedBodies`. This holds at that boundary only.
+- **Isolated results.** The [active lists](../../engine/src/physics/physicsbodyindexes.cpp) are disjoint. Each live object has at most one Rigidbody and one Collider. A non-null `fastColliders[i]` identifies a unique registered collider with dirty geometry on an isolated root-leaf outside the transform queue. Later subtree synchronization cannot revisit it. Unchanged bodies, collider-free bodies and rotations of centered circles can produce null slots.
+- **Fallback.** A rotating child can enqueue immediately. Its translating parent can later cause [subtree synchronization](../../engine/src/core/gamemanagermutations.cpp) to request the same child again. Keep fallback indices valid immediately and suppress that duplicate. Preserve the ordering of fallback entries relative to isolated entries.
+- **Order and lifetime.** The [queue](../../engine/src/physics/broadphase/grid.h) owns a deferred prefix and immediate suffix. Indices are absolute positions in the full vector. Cancellation, membership queries and duplicate suppression rely on them. [Parallel pair collection](../../engine/src/physics/broadphase/grid.cpp) uses the earliest eligible endpoint to own each pair. Preserve structural processing, pending pair order, callbacks and retirement safety.
+
+### Conditional experiments after A1 review
+
+Select one change at a time. Keep accounting equivalent on both sides of every engine comparison. Continue only when the evidence justifies the added complexity.
+
+1. **P4a-2b — Simplify serial insertion.** Target the already-dirty isolated branch in the post-join loop. Give proven unique non-null results a small internal append operation. Assert the invalid index in Debug, append in existing order, then immediately assign the absolute queue index. Preserve A1 accounting, diagnostic categories and work probes. Keep ordinary insertion for hierarchy, clean visibility and the fused serial path. Leave allocation policy, scheduling and geometry unchanged. Compare with A1. If this is sufficient, stop here or consider P5a.
+2. **P4a-2c — Defer isolated index writes.** First try the existing ordered publication loop. Append just the eligible pointers to the queue while preserving P4a-1 visibility behavior. Leave fallback fully indexed. In `Grid::publishGeometryRange`, after the validation barrier, assign each outstanding index using the deferred prefix size plus the local position. Ensure all indices are valid before pair collection. Compare with the reviewed immediate-index path.
+3. **P4a-2d — Optional bulk transfer.** Only if pointer traversal still matters, compare a contiguous copy for dense eligible batches with the existing mixed loop. Keep eligibility detection separate from the indexing experiment. Neither `parallel_reduce` nor fixed chunk summaries have demonstrated a benefit over scanning the existing pointers. Avoid assuming a vector swap is free. Swapping with an empty queue makes the next scratch resize initialize 128 KiB of pointers at 16,384 bodies on this build. A separate parallel indexing pass adds another launch and wait.
+
+**Failure boundary for P4a-2c.** A post-solve projection can fail after movement has populated the queue. Track whether any indices are outstanding. A single non-throwing scope guard should cover the first unindexed append through post-solve refresh in `PhysicsManager::step`. Starting it in `updateColliderGeometry` alone misses earlier exits during movement or transform synchronization. On unwind, repair outstanding membership in place before [AfterStep reconciliation](../../engine/src/core/gamemanager.cpp) or any caller can inspect, defer, cancel or retry. Clear the outstanding state after successful index publication. Never publish partially validated geometry. See [queue recovery tests](testing.md#queue-recovery-tests).
+
+If a focused queue trial is inconclusive, regresses mixed workloads or needs disproportionate recovery machinery, prefer the simpler reviewed path and consider P5a. A winning engine change can later be checked against P4a-1 with benchmarks compiled out and an external timer. This is a separate follow-up.
 
 ## Later assignments
 

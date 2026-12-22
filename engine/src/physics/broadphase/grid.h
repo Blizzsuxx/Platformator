@@ -110,11 +110,13 @@ class Grid {
     }
 
    private:
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-    bool queueSyncCollider(Collider* collider);
-#else
-    void queueSyncCollider(Collider* collider);
+    void queueSyncColliderKnownUnique(Collider* collider) {
+        colliderChanges.appendKnownUnique(collider);
+    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS
+    bool queueSyncColliderUnrecorded(Collider* collider);
 #endif
+    void queueSyncCollider(Collider* collider);
     void queueRemoveCollider(Collider* collider);
     void queueAddCollider(Collider* collider);
 
@@ -171,6 +173,15 @@ class Grid {
     class ColliderChangeQueue {
        public:
         bool enqueue(Collider* collider);
+        void appendKnownUnique(Collider* collider) {
+            assert(collider != nullptr);
+            assert(collider->gridQueueIndex == Collider::INVALID_INDEX);
+            assert(entries.size() < Collider::INVALID_INDEX);
+
+            const auto index = static_cast<uint32_t>(entries.size());
+            entries.push_back(collider);
+            collider->gridQueueIndex = index;
+        }
         void cancel(Collider* collider);
         void clear();
 

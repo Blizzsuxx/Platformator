@@ -117,7 +117,7 @@ void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* c
     if (colliderToSync != nullptr) {
         PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
         ++diag.isolatedSyncRequests;
-        if (grid.queueSyncCollider(colliderToSync)) {
+        if (grid.queueSyncColliderUnrecorded(colliderToSync)) {
             ++diag.isolatedSyncEnqueues;
         }
     }
@@ -125,6 +125,22 @@ void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* c
 
 void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movement,
                                          GameManager& manager, MoveDiagCounts& diag) {
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
+                                                    uint64_t& isolatedSyncEnqueues) {
+    if (translated) {
+        PLATFORMATOR_WORK_ADD(transformVisits, 1);
+    }
+    if (colliderToSync != nullptr) {
+        PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+        if (grid.queueSyncColliderUnrecorded(colliderToSync)) {
+            ++isolatedSyncEnqueues;
+        }
+    }
+}
+
+void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movement,
+                                         GameManager& manager, uint64_t& isolatedSyncEnqueues) {
 #else
 void PhysicsManager::publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync) {
     if (translated) {
@@ -166,6 +182,8 @@ void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movemen
     if ((flags & MOVED_FAST_ROOT_LEAF) != 0) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         publishIsolatedRootSideEffects(translated, colliderToSync, diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+        publishIsolatedRootSideEffects(translated, colliderToSync, isolatedSyncEnqueues);
 #else
         publishIsolatedRootSideEffects(translated, colliderToSync);
 #endif
@@ -190,8 +208,19 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
     }
 
     auto& manager = platformator_detail::RuntimeAccess::gameManager();
+#if PLATFORMATOR_ENABLE_BENCHMARKS
+    struct FlushBenchSyncGuard {
+        uint64_t& count;
+        ~FlushBenchSyncGuard() {
+            if (count > 0) {
+                PLATFORMATOR_BENCH_ADD_COUNTER(QueuedSyncCount, static_cast<int64_t>(count));
+            }
+        }
+    };
+#endif
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     MoveDiagCounts diag;
+    FlushBenchSyncGuard flushBenchSync{diag.isolatedSyncEnqueues};
     const auto flushDiag = [&](bool parallelBatch) {
         PLATFORMATOR_GRID_DIAG_ADD(MoveBodiesVisited, totalMoving);
         PLATFORMATOR_GRID_DIAG_ADD(MoveBodiesUnchanged, diag.unchanged);
@@ -211,6 +240,9 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
         PLATFORMATOR_GRID_DIAG_ADD(MoveVisSpriteLookups, diag.visSpriteLookups);
         PLATFORMATOR_GRID_DIAG_ADD(MoveVisInvalidations, diag.visInvalidations);
     };
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+    uint64_t isolatedSyncEnqueues = 0;
+    FlushBenchSyncGuard flushBenchSync{isolatedSyncEnqueues};
 #endif
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
@@ -219,6 +251,9 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
             const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                 publishBodyMovement(body, prepareBodyMovement(body, changes), manager, diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                publishBodyMovement(body, prepareBodyMovement(body, changes), manager,
+                                    isolatedSyncEnqueues);
 #else
                 publishBodyMovement(body, prepareBodyMovement(body, changes), manager);
 #endif
@@ -272,19 +307,34 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
             }
             if (visDirty && (flags & MOVED_FAST_ROOT_LEAF) != 0) {
                 const bool translated = (flags & MOVED_TRANSLATED) != 0;
+                Collider* colliderToSync = moveScratch.fastColliders[i];
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                 ++diag.visAlreadyDirty;
                 recordMoveKind(flags, diag);
-                publishIsolatedRootSideEffects(translated, moveScratch.fastColliders[i], diag);
-#else
-                publishIsolatedRootSideEffects(translated, moveScratch.fastColliders[i]);
+                ++diag.isolatedRoots;
 #endif
+                if (translated) {
+                    PLATFORMATOR_WORK_ADD(transformVisits, 1);
+                }
+                if (colliderToSync != nullptr) {
+                    PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+                    grid.queueSyncColliderKnownUnique(colliderToSync);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    ++diag.isolatedSyncRequests;
+                    ++diag.isolatedSyncEnqueues;
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                    ++isolatedSyncEnqueues;
+#endif
+                }
                 continue;
             }
             auto* body =
                 i < awakeCount ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
             publishBodyMovement(body, {flags, moveScratch.fastColliders[i]}, manager, diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+            publishBodyMovement(body, {flags, moveScratch.fastColliders[i]}, manager,
+                                isolatedSyncEnqueues);
 #else
             publishBodyMovement(body, {flags, moveScratch.fastColliders[i]}, manager);
 #endif

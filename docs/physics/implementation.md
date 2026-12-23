@@ -2,7 +2,13 @@
 
 ## Current assignment
 
-**P4L-C1a — Direct Collider shape dispatch.** [R1a was rejected](README.md#p4l-r1d-results). Keep the accepted GameObject layout. Use [C1a validation](testing.md#p4l-c1a-validation) for the baseline, targeted checks and one comparison. The [membership review](README.md#collider-membership-research) is complete. Keep the four-pointer cache, range and raycast logic unchanged.
+**P4L-C1b — Mixed-shape dispatch control.** [C1a](README.md#p4l-c1a-results) is committed at `3476e433` and remains provisional. Compare it against the pre-dispatch build at `257929d6` using the [standalone fixture protocol](testing.md#p4l-c1b-design). Both revisions have the accepted GameObject layout and original Rigidbody layout.
+
+Work only under `build/`. Preserve the existing runners, libraries and reports. Verify both sets of headers before linking. Stop after the single mixed-shape comparison and report correctness, timings and uncertainty. Leave the contact control for a separate review. Keep the [membership design](README.md#collider-membership-research), grid range selection and raycasts unchanged.
+
+## P4L-C1a implementation
+
+Completed at `3476e433`. The following is the historical implementation plan. See [C1a validation](testing.md#p4l-c1a-validation) for the original experiment.
 
 1. Inspect the staged and unstaged changes. Remove only the R1a field and constructor initializer reorder in `engine/include/platformator/rigidbody.h` and `engine/src/physics/rigidbody.cpp`. The trial files have SHA-256 prefixes `c3defa63342fd1ec` and `d32482841442aab5`. The intended originals at `257929d6` have prefixes `e458f8540ac57126` and `6b9cb62d42526092`. Preserve unrelated edits, documentation, all prior builds and reports. Verify the baseline before starting C1a.
 2. In [Collider](../../engine/include/platformator/collider.h), give BoxCollider and CircleCollider access to one private constructor taking `GameObject*` and `ColliderType`. Pass `ComponentType::COLLIDER` to Component internally. Remove the unused constructor overload. Retain each concrete class's detached default constructor and make `colliderType` const in place. Concrete subclasses must still work. Preserve serialized IDs, virtual destruction, cloning and the virtual `computeTightExtent()` entry point.
@@ -35,7 +41,7 @@ Later candidates require separate review. Check optimized code before changing r
 
 ## Experiments after profiling
 
-Cached-sync staging and the Rigidbody trial are closed. Only P4L-C1a is assigned locally.
+Cached-sync staging and the Rigidbody trial are closed. Only P4L-C1b is assigned locally.
 
 ### P5c — Sleep timer resets
 

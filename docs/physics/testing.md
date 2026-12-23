@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-C1a](#p4l-c1a-validation).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-C1b](#p4l-c1b-design).
 
 ## Boundaries
 
@@ -65,7 +65,9 @@ prepare_physics_runner() {
 
 ## P4L-C1a validation
 
-**Baseline.** Follow the [selective R1a removal](implementation.md#current-assignment). Before changing Collider, verify the preserved P4L-1 OFF runner and source hashes in [row A](#p4l-r1d-validation) against the executable and R1a A JSON. Do not rebuild A. Confirm that the engine sources match `257929d6` and keep the accepted GameObject fields. Inspect the actual diff if anything differs. Never overwrite unrelated work.
+[Reviewed](README.md#p4l-c1a-results). Historical protocol follows. The baseline restoration is complete.
+
+**Baseline.** Follow the [selective R1a removal](implementation.md#p4l-c1a-implementation). Before changing Collider, verify the preserved P4L-1 OFF runner and source hashes in [row A](#p4l-r1d-validation) against the executable and R1a A JSON. Do not rebuild A. Confirm that the engine sources match `257929d6` and keep the accepted GameObject fields. Inspect the actual diff if anything differs. Never overwrite unrelated work.
 
 **Type checks.** Use temporary translation units under `build/` with the applicable compiler includes and `-fsyntax-only`. Before the change, demonstrate that a direct Collider subtype can call the public base constructor and a BoxCollider subtype can assign the circle tag. Afterward test these separately. Adapt the first probe to the new signature and verify failure for private access, and the second for assignment to a const member. A constructor definition in an abstract subclass suffices. Remove obsolete override declarations from the probes. Compile a valid subclass as a positive control. Checking constructibility of the abstract base alone proves nothing.
 
@@ -81,12 +83,19 @@ prepare_physics_runner() {
 
 ## P4L-C1b design
 
-**Conditional design only.** Wait for review of [C1a](#p4l-c1a-validation). No new workload in its capture. If it advances, use one scratch source for two builds under `build/`, leaving the runner catalog and both production builds alone. Keep the same compiler flags, Release mode, worker cap, no probes and no phase timings. A needs the **pre-dispatch** Collider, BoxCollider and CircleCollider headers at `257929d6` before the current includes and its own generated headers, library and runtime paths. B needs the matching C1a set. Check include traces and hashes. Equal object sizes do not establish ABI compatibility.
+**Current control.** Use one scratch source for two builds under `build/physics-p4l-c1b/`, leaving the runner catalog and both production builds alone. Keep the same compiler flags, Release mode, worker cap, no probes and no phase timings. A needs the **pre-dispatch** Collider, BoxCollider and CircleCollider headers at `257929d6` before the current includes and its own generated headers, library and runtime paths. B needs the matching C1a set at `3476e433`. Check include traces and hashes. Equal object sizes do not establish ABI compatibility.
+
+| Build | Preserved library | SHA-256 |
+|---|---|---|
+| A | `build/physics-p4l-1-after/libplatformator.a` | `9a0714d46c19a7853e018d6a390e491b125cf20cf7e5719693427883a7c29a07` |
+| B | `build/physics-p4l-c1a-after/libplatformator.a` | `59a490b40308e88a97279c6ff9c1e1e1e43430f6c38b3e200bf375dc2c5cc11b` |
 
 1. Use [lanes](../../engine/src/benchmark/broadphaseworkload.h) with 65,536 objects. Start with 32,768 zero bytes for 32 × 32 boxes followed by 32,768 one bytes for circles of radius 16. Use standard SplitMix64 starting at `0x50344c433162` with increment before mixing and unsigned 64-bit wrap. For i descending from 65,535 to 1, swap i with `next() % (i + 1)`. Verify 32,893 changes across adjacent slots, first 16 bits `0110101010000100`, last 16 `1111101000010011`. This fixed mask is local to the fixture.
 2. Match [createBenchmarkBody](../../engine/src/benchmark/benchmark_scenarios.cpp) order. Attach the awake dynamic body without gravity, set the starting pose, velocity and zero angular velocity, friction and restitution, then attach the collider. Keep all orientations and scales at defaults. Initial cell size must be 200. Use a zero-based global step across 144 warmup and 384 measured calls at 120 Hz. Include the reversal callback inside each timed simulation call. Use the layout velocity at each positive multiple of 48. Preallocate timings and write output after the loop.
 3. Validate the measured workload separately from timing. Check actual shapes, grid, awake count, positions and zero contacts and candidates. The 384-step window spans four whole periods, so the final pose alone would also pass if the measured scene froze. In an untimed verification run check interior steps in both directions against `layout.body(i, completedSteps)`, verify the occupied-cell sequence and count actual envelope replacements against the saved P5-profile-65k lane schedule. Avoid full-scene validation scans between timed samples.
 4. Reversals and refreshes differ. For the specified warmup, expected zero-based refresh indices modulo 96 are 0, 6, 12, 18, 24, 30, 36, 42, 53, 59, 65, 71, 77, 83, 89 and 95. Reversals are 0 and 48. Verify alignment before splitting. Report the complete window first. Use balanced four-process blocks as in C1a, retain all samples and compare only like-for-like A and B. Report uncertainty across orders and blocks. Treat small noisy differences as unresolved. A separate [many pyramids](#p4l-r1a-validation) contact control can follow review.
+
+5. Preflight the analysis offline. Use one capture under `build/physics-reports/P4L-C1b/` with 16 fresh sequential timed processes in order `ABBA BAAB BAAB ABBA`, six workers on CPUs 0,2,4,6,8,10. Apply one 600 second and 50 MiB budget including verification, logs and raw samples. Record build identities, commands, affinity, timestamps, load and governor. Stop on failure or budget breach without retrying. For each block report the change in mean complete-step time as `100 × (mean of two B process means / mean of two A process means − 1)`. Include absolute changes, all four block values, medians by orientation and descriptive p95.
 
 ## P4L-R1d validation
 

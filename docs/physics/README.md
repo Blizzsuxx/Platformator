@@ -1,8 +1,8 @@
 # Physics performance findings and roadmap
 
-23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-C1a reviewed
+23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-C1 accepted
 
-**Direct Collider dispatch is provisional.** [C1a](#p4l-c1a-results) improved 11 of 12 blocks in the three single-shape scenes. Next is a [mixed-shape control](implementation.md#current-assignment). The [GameObject reorder](#p4l-2-results) stays. The [Rigidbody trial](#p4l-r1d-results) was removed. Despite its commit subject, `257929d6` is the baseline with the original Rigidbody layout and virtual shape dispatch.
+**Retain C1a and the new grid regression.** [P5a-R](#p5a-r-results) improved lanes and clusters but the independent churn control was inconclusive. The working tree matches C1a for [P4b](#p4b-allocation-order-probe). The accepted baseline keeps the [GameObject reorder](#p4l-2-results) and [direct Collider dispatch](#p4l-c1c-results). The [Rigidbody trial](#p4l-r1d-results) was removed. Despite its commit subject, `257929d6` is the baseline with the original Rigidbody layout and virtual shape dispatch.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change. See the [thesis rerun](#thesis-rerun-at-1b92406b) for the current comparison.
 
@@ -143,10 +143,14 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4L-R1c | [Sleep timing stability](#p4l-r1c-results) | B took 1.56% longer per cycle at the median. Quiet active steps account for most of the average difference. |
 | P4L-R1d | [Smash](#p4l-r1d-results) | B took 1.61% longer per step at the median. Keep the P4L-1 baseline. |
 | P4L-C | [Collider review](#p4l-c-review) | Defer field changes. Keep grid range selection separate. |
-| P4L-C1a | [Direct shape dispatch](#p4l-c1a-results) | Provisional. Median block mean changes of −8.69% on lanes, −4.18% on clusters and −4.26% on churn. |
-| **P4L-C1b** | [Mixed-shape control](testing.md#p4l-c1b-design) | Compare the same shuffled lane fixture on both builds. Review before a separate many-pyramids contact control. |
+| P4L-C1a | [Direct shape dispatch](#p4l-c1a-results) | Accepted after controls. Median block mean changes of −8.69% on lanes, −4.18% on clusters and −4.26% on churn. |
+| P4L-C1b | [Mixed-shape control](#mixed-shape-dispatch-review) | Advance. Median −1.38% under the performance governor, with weaker refresh and p95 results. |
+| P4L-C1c | [Contact control](#p4l-c1c-results) | Keep C1a. Seven of eight blocks faster on many pyramids, median −1.64%. |
+| P5a-R | [Range selection](#p5a-r-results) | Close without adopting. Churn slowdown failed to repeat, but the control was inconclusive. Keep the regression. |
 | P4L-M / P5e | [Collider membership](#collider-membership-research) | Keep four cached pointers. Defer sparse coverage. Static rotations can change membership without changing bounds. |
-| P4b | Optional type-specific block allocation trial | Deferred pending evidence that separate blocks would improve a measured pass. Preserve identity and order. |
+| P4b-0 | [Placement and parity](#p4b-0-results) | All four orders matched. The three object types touched 44.5% fewer pages in clusters with B. |
+| **P4b-1** | [Time allocation orders](testing.md#p4b-1-allocation-order-timing) | Measure complete simulation steps. Defer pools and mutation batching. |
+| P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
@@ -470,6 +474,67 @@ Each snapshot has 65,535 successive strides. Lanes and clusters followed scenari
 
 Reweighting the [compiled layouts](#field-layout-candidates) by the recorded base histograms reproduces the per-object line counts. Both alternatives save roughly one GameObject line on translation with little change in virtual page coverage at fixed addresses. The children-first order models 2.00 lines per full ancestor visit against 2.23–2.25 for Alt-1 and 1.47–1.50 for P5c. All three scenes are flat. Check the [hierarchy control](testing.md#hierarchy-control-design) before adoption. The snapshots retain aggregate counts only. They establish neither hardware misses nor individual allocations' huge-page backing.
 
+### P4b allocation order probe
+
+**Use C1a for the placement study.** The [P4L-0 snapshots](#p4l-0-results) predate the GameObject reorder. They show dispersion in clusters but cannot identify its cause. The 11,448 and 18,777 page counts describe the GameObject translation fields. The Rigidbody sleep fields covered 11,438 and 18,906 distinct virtual 4 KiB pages respectively. Neither count measures TLB misses. Interleaved grid and pair allocations during idle attachment are one possible cause.
+
+**Keep the grid width fixed.** Creating the whole world in one simulation callback changes [initial sizing](../../engine/src/physics/broadphase/grid.cpp). A first batch of 65,536 colliders selects 228 for 32-unit boxes and 213 for 30-unit circles. The existing idle loop selects 200 on its first attachment. The callback also advances physics during setup. These changes would confound an allocation comparison.
+
+Use a standalone fixture with four allocation orders. Prefer detached components over inactive owners. [Activation](../../engine/src/core/gameobject.cpp) visits collider before rigidbody in slot order, which can queue an extra response update. Detached setup preserves the benchmark's registration sequence without changing the engine or runner CLI.
+
+| Arm | Allocation order | Attachment |
+|---|---|---|
+| A | Current active procedural creation | Immediately per object |
+| B | GameObject, detached Rigidbody and detached collider for each slot | After all allocations |
+| C | All GameObjects, then all rigidbodies, then all colliders | After all allocations |
+| D | GameObject and detached collider per slot, then all rigidbodies | After all allocations |
+
+For B–D, create components with null owners and pre-size pointer vectors. Attach the Rigidbody to each active object in scenario order while idle, set pose, velocity and material as in the runner, then attach the collider. Respect the [ownership contract](../../engine/include/platformator/gameobject.h). Keep the unique pointer until attachment commits. If idle reconciliation throws after commit, the object already owns the component. The scratch helper checks the installed slot on exceptions.
+
+**Local correctness check.** The standalone source at `build/physics-p4b-review/parity.cpp` used the C1a Release library and 4,096 bodies. All four arms matched at initialization and after each of 96 steps for lanes and clusters. Checks covered cell width 200, occupied count, collider registration order, awake state, poses, inverse inertia, fat bounds, zero contacts and every candidate endpoint and witness count by scenario index. B–D also matched object and component IDs and slots. Private awake traversal order was not inspected.
+
+| Scene | Initial and step 5 cells / pairs / witnesses | Step 6 cells / pairs / witnesses |
+|---|---:|---:|
+| Lanes | 3,154 / 0 / 0 | 2,733 / 0 / 0 |
+| Clusters | 429 / 5,376 / 6,480 | 429 / 5,376 / 6,597 |
+
+The cloud report's 4K figures differ. Use the shared layout and verify local counts. Equal candidate totals can hide changed witness counts. This small check reused one process and establishes neither placement nor speed.
+
+### P4b-0 results
+
+**Advance to [P4b-1](testing.md#p4b-1-allocation-order-timing).** The [untimed probe](testing.md#p4b-0-placement-and-parity) used eight fresh processes with 65,536 bodies, one per scene and order. All 97 state summaries per scene matched across A–D in `build/physics-reports/P4b-0/`, including exact float digests and canonical candidate endpoints and witness counts. IDs and slots matched across B–D. All 96 post-step occupied-cell and candidate counts matched the corresponding C1a cycle after accounting for warmup. The synthetic placement helper passed 67 checks under UBSan. The fixture requested six workers but recorded the limit only.
+
+Each column counts distinct virtual 4 KiB pages touched by whole objects. The last column counts the fraction of triples with all three starting addresses on one page. The union excludes grid storage and other allocations. Address lists were intentionally omitted. These are placement snapshots, with no timing, resident memory or TLB measurements.
+
+| Scene | Order | GameObject | Rigidbody | Collider | Union | Same page |
+|---|---|---:|---:|---:|---:|---:|
+| Lanes | A | 11,448 | 11,439 | 11,451 | 11,470 | 89.78% |
+| Lanes | B | 11,267 | 11,266 | 11,266 | 11,267 | 90.47% |
+| Lanes | D | 8,963 | 2,314 | 8,962 | 11,267 | 0% |
+| Lanes | C | 4,355 | 2,315 | 4,609 | 11,267 | 0% |
+| Clusters | A | 18,774 | 18,900 | 18,861 | 18,930 | 69.53% |
+| Clusters | B | 10,499 | 10,498 | 10,498 | 10,499 | 89.80% |
+| Clusters | D | 8,195 | 2,306 | 8,194 | 10,499 | 0% |
+| Clusters | C | 4,355 | 2,315 | 3,841 | 10,499 | 0% |
+
+The most common successive GameObject stride in clusters (+656 bytes) occurred 14,438 times in A and 65,477 times in B out of 65,535. In lanes A already had 65,248 strides of +704 bytes. B concentrated 92.3% of lane GameObjects at offset zero modulo 64. Track alignment in every timing process. A to B changes setup and identity order. B to D separates bodies and changes object-to-collider spacing. D to C also separates colliders. The shared union size across B, D and C lets us compare these tradeoffs. Addresses affect [candidate hashing](../../engine/src/physics/broadphase/projectionproxy.h), so cluster timings cannot isolate a single cause.
+
+**Relevance to live scenes.** [Simulation callbacks](../../engine/src/core/gamemanager.cpp) already defer physics reconciliation and [scene loading](../../engine/src/core/gamemanagerscene.cpp) stages objects before registration. They can separate grid allocations from object creation. Their identity, component and allocation orders can still differ from B. B preserves per-object idle flushes. It tests a different change from deferring all flushes. A gain over A alone would warrant checking an actual procedural setup before proposing a new API. [Idle commit](../../engine/src/core/gamemanagermutations.cpp) can dispatch callbacks and propagate failures after processing mutations. A destructor that flushes on scope exit would need an explicit failure policy, and the initial grid width and query visibility could change.
+
+#### Conditional Rigidbody pool design
+
+Only investigate a pool if D improves on B and the ordinary creation baseline in local timings. D groups heap allocations. A 136-byte slot in a slab visits eight different offsets modulo 64, whereas a 144-byte heap stride visits four. Measure the actual stride and offsets before extrapolating. Neither a particular mutex cost nor a churn benefit has been established.
+
+Class-specific scalar allocation and deallocation would cover the existing typed attachment, clone and deserialization paths. Making Rigidbody final would break subclassing and simplify size handling. It would still leave an ownership issue. An external caller can use [global allocation](https://eel.is/c++draft/expr.new) with `::new Rigidbody` and pass it to [raw attachment](../../engine/include/platformator/gameobject.h). Ordinary [virtual deletion](https://eel.is/c++draft/expr.delete) through Component can then select the class deallocator. A local C++ probe reproduced this lookup with a final derived class. Size alone cannot identify pool storage. Before a production trial, constrain the accepted construction and attachment routes or provide a reliable way to distinguish allocations. Exercise failed attachment on both sides of the ownership transfer.
+
+**Conditional experiment only.** B → D also changes the spacing between GameObjects and colliders. If the placement and timing gates pass, consider a standalone control with a fieldless, fixture-private `final` subclass of Rigidbody. Use the same subclass, immediate per-body attachment and virtual destruction in both arms. Select ordinary heap or slab storage once per process, keep the allocator alive through runtime teardown and verify size, alignment, placement, identities, physics and allocation balance. This would test the effect of diverting body allocations under normal registration order. Other allocations can still move. No engine change or allocator trial is assigned.
+
+A local C1a Release smoke test used `template<> struct ComponentTypeFor<Probe> : ComponentTypeFor<Rigidbody> {};` in the fixture and [typed attachment](../../engine/include/platformator/gameobject.h) via `addComponent<Probe>(DYNAMIC, false)`. This preserves the engine's ownership transfer before idle reconciliation. Fetch through `getComponent<Rigidbody>()`. The derived type was 136 bytes with alignment 8. Motion, explicit retirement of one body and teardown of the other passed with two allocations and two class-specific releases forwarding to the global heap. This tests dispatch only. Stay with procedural construction because [cloning](../../engine/src/physics/rigidbody.cpp) creates a base body. Verify actual placement and parity before timing. Page counts from total slot bytes divided by 4,096 omit block boundaries and alignment.
+
+**If restricting construction later**, private constructors and a final Rigidbody would close the external construction path but require more than replacing `make_unique`. [Typed attachment](../../engine/include/platformator/gameobject.h) checks [is_constructible](https://eel.is/c++draft/meta.unary.prop) outside the friend's access context. A small compiler check confirmed the trait fails while a direct construction expression inside the friend succeeds. Keep [scene loading](../../engine/src/scene/scenecomponentio.cpp), cloning and the [JSON test](../../engine/tests/scene_io_contract_test.cpp) on a detached creation path. Deserialization calls [setId](../../engine/include/platformator/baseobject.h), which rejects registered bodies. Preserve the [failed attachment retry](../../engine/tests/object_reference_contract_test.cpp) separately from any ownership API cleanup.
+
+An allocator shared across runtimes has to protect detached users too. A single surviving body or template could retain every slab after scene teardown. If releasing storage at zero live allocations, synchronize the entire allocation, count and release protocol and reset any free-list and block cursors. Compare a small standard-library prototype with custom storage only after evidence warrants the added lifecycle work.
+
 ### P4L-1 results
 
 The [two-file trial](implementation.md#larger-experiments) changed private member order and matching constructor initialization. Review confirmed all initializers, including zero initialization of the component array. Compiling against each header verified 264 → 256 bytes with alignment 8 on local GCC. The public API is unchanged. The ABI changes, so consumers need matching headers and libraries. The local logs show 30 Debug passes and three passes per Release configuration.
@@ -632,9 +697,45 @@ The lane and cluster counters matched four cycles of the earlier diagnostic sche
 
 ### Mixed-shape dispatch review
 
-**Proceed with the design.** The three C1a scenes each contain one shape family. Mixed-size clusters also use only circles. A [standalone lane control](testing.md#p4l-c1b-design) can vary shape type without changing axis-aligned extents or contact work. Compare A and B on the same mixed population. Shape sizes, allocation addresses and scheduling can differ from homogeneous runs.
+**Advance to the contact control.** The [standalone lane control](testing.md#p4l-c1b-design) shuffles equal numbers of boxes and circles while preserving axis-aligned extents. All six verification runs matched the reference occupancy and refresh schedule with zero position error at the checked steps. The three captures used the same fixture executables. Each row below summarizes four separate blocks from 16 processes with 384 measured calls each. Negative changes favor direct dispatch. Keep the sessions separate.
+
+| Capture under `build/physics-reports/` | Governor | Median block change | Faster | Ordinary | Refresh | p95 |
+|---|---|---:|---:|---:|---:|---:|
+| `P4L-C1b` | powersave | +1.28% | 1/4 | +0.48% | +2.65% | +1.57% |
+| `P4L-C1b-rerun` | powersave | −5.13% | 4/4 | −6.64% | −1.98% | −2.03% |
+| `P4L-C1b-perf` | performance | −1.38% | 3/4 | −2.54% | +1.01% | +1.76% |
+
+Under the C1a governor the four blocks changed by −2.17%, +3.07%, −3.49% and −0.60%. Retaining all samples gives 7.0495 → 6.9911 ms across process means (−0.83%). A small mixed-shape gain remains uncertain. The two powersave results also differ substantially, so governor choice alone cannot explain the variation.
+
+In all 12 mixed blocks and all eight C1a lane and cluster blocks, the percentage change favored direct dispatch more on ordinary steps than on refreshes. All 48 mixed processes had their nearest-rank p95 sample on an inferred refresh step. This links the two tail observations. Refreshes include additional grid work, so the smaller relative benefit does not establish a dispatch penalty or its cause. Splits use the verified schedule, with 320 ordinary and 64 refresh steps per process.
 
 [Movement publication](../../engine/src/physics/physicsmanager.cpp) enqueues in active-body order on these lanes. [Geometry preparation and publication](../../engine/src/physics/broadphase/grid.cpp) each use [32 logical chunks](../../engine/src/physics/physicstaskcontext.h) of 2,048 entries at this population. Six workers impose a concurrency limit. They do not divide the array into six fixed streams. The proposed shuffle gives 32,893 adjacent shape changes in slot order and 32,879 within chunks. Neither count measures branch misses. Any timing result covers the whole dispatch and inlining change.
+
+### P4L-C1c results
+
+**Accept C1a.** The [contact control](testing.md#p4l-c1c-validation) in `build/physics-reports/P4L-C1c/` matched all 16 counter series and all three physical boundary states against the R1a A reference. All 3,840 samples from 32 processes were retained. The mean across processes fell from 10.2219 to 10.0276 ms. Seven of eight blocks favored direct dispatch. Median change was −1.64% (−165 µs), with ABBA at −1.29%, BAAB at −2.49% and leave-one-out medians from −1.89% to −1.38%. Descriptive p95 improved 3.10% at the median. This box-only scene disables sleeping. It provides no direct evidence about mixed-shape contacts or sleeping transitions.
+
+### P5a-R results
+
+**Keep C1a under the [predefined churn decision rule](testing.md#p5a-r-c-churn-control).** The [range change](implementation.md#p5a-r--read-the-range-only-when-emitting-structural-work) passed three Release checks in each timer configuration. All 64 timer-off runs under `build/physics-reports/P5a-R/` matched the archived C1a B reference on all 16 counters and physical boundary states. The table uses 24,576 complete steps, 65,536 bodies and six workers. Negative values favor the candidate. Each block compares the averages of two process means per variant. The p95 column applies the same calculation to nearest-rank process p95s.
+
+| Scene | Median mean change | Faster blocks | ABBA / BAAB mean | Median p95 change | Inferred ordinary / refresh |
+|---|---:|---:|---:|---:|---:|
+| Lanes | −3.26% | 7/8 | −4.20% / −1.67% | +0.18% | −4.89% / −0.04% |
+| Clusters | −1.81% | 4/4 | −3.69% / −1.81% | −1.28% | −2.05% / −1.72% |
+| Churn | +2.35% | 1/4 | −0.13% / +2.35% | +7.44% | Unsplit |
+
+Lane and cluster occupancy matched four cycles of the [65k diagnostic](#p5-profile-65k-results). Churn p95 increased in seven of eight adjacent pairs and both block orientations (+5.43% ABBA, +7.44% BAAB). The ratio of mean step times increased 1.03%. As an exploratory check, splitting each process chronologically into four 96-step windows gave median block changes of −1.09%, +0.02%, +0.78% and +6.45%. The final window varied from −6.32% to +9.44%. These windows share processes and do not identify refreshes. The host load average includes the benchmark itself. Neither outside interference nor a specific phase explains the result on the evidence available.
+
+**Independent churn control.** All 32 processes in `build/physics-reports/P5a-R-C/` matched the reference counters and states. Recomputing from 12,288 samples gave −1.40% median mean change and −1.47% median p95 change. Each metric favored the candidate in 8 of 16 adjacent pairs. Mean changes ranged from −10.98% to +10.32% across blocks. ABBA and BAAB disagreed (+1.98% and −1.40%), as did the first and second halves (−3.49% and +0.12%). The four window changes were −2.63%, +0.22%, −2.70% and −0.87%. Keep the sessions separate. Neither the initial slowdown nor the late drift reproduced. The spread still leaves a material churn cost unresolved. Close this trial without more timings. Retain the [scratch reuse regression](implementation.md#p5a-r-regression).
+
+**Same-executable comparison.** In the first churn ABBA block the consecutive B runs fell from 6.825 to 6.191 ms (−9.30%) and p95 fell from 8.782 to 7.549 ms (−14.05%). In the independent control the two middle launches averaged 7.198 ms (A) in block 1 and 7.018 ms (B) in block 8. The outer launches averaged 6.408 ms (B) and 6.361 ms (A) respectively. The slower middle runs switched variants, producing opposite swings. These observations establish process variation. They cannot separate CPU frequency, scheduling, heap placement and engine effects. No samples were dropped.
+
+**What the optimization saves.** The three removed 16-byte accesses total 3 MiB per 65,536 ordinary moves. The range lies between the tight bounds and the replacement flag in a 92-byte scratch slot. Enumerating all 16 base alignments for a 2,048-slot chunk gave the same distinct 64-byte scratch lines with and without the range access. A smaller instruction count or less load/store traffic can still help. In the retained Release objects the structural publication path also changed from one 16-byte load to two 8-byte loads and a combine. Its timing contribution is unknown. The exact local trial is saved in `build/physics-p5a-r-review/P5a-R.patch`. Revisit if a future change shrinks the ordinary scratch footprint or measurements can better distinguish a small effect from run variation.
+
+**Review of the churn model.** An independent replay applied the [rotating 655 replacements](../../engine/src/benchmark/benchmark_scenarios.cpp) before each move, initialized their envelopes at the current pose and refreshed on tight-bound escape. It matched all 384 measured occupied-cell counts. Modeled post-move replacements averaged 16.013% per window, including 10,480 bodies at each measured reversal and at most 11,135 on any step. Churn never reached a full refresh in this model. At 96 steps the replacement start advances by 62,880 slots modulo 65,536. Each later window differed from the first in 92 or 93 occupancy samples. These observations support similar average work but cannot establish identical heap layouts, thermal throttling or a cache effect.
+
+The local Debug layout has a 92-byte prepared slot, a 16-byte range at offset 72, the replacement flag at 88 and the Collider range at 200. [Chunking](../../engine/src/physics/physicstaskcontext.h) gives 11 logical chunks for 655 changes and 32 for 65,536 when parallel. A preparation-only version that omits the range write while keeping C1a publication can consume stale scratch on a simultaneous filter edit. Do not split the change in that direction.
 
 ### Collider membership research
 

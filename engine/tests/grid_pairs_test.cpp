@@ -546,6 +546,77 @@ void runTargetedDynamicEdgeCases(size_t workers) {
         require(grid.getCandidatePairCount() == 1,
                 baseCtx + " overlapping pair in recycled cell must be reported");
     }
+
+    // P5a-R regression: stale-range and scratch-reuse failures around filter edits.
+    // A moves first so its long move seeds a reusable geometry scratch slot with a
+    // disjoint range before B's small move and mask edit exercise range publication.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+        constexpr float cell = GRID_CELL_SIZE;
+        auto* a = createDynamicTriggerBox(runtime, {50.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        auto* b = createDynamicTriggerBox(runtime, {450.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f},
+                                          0.0f, 1, 0);
+        auto* w = createDynamicTriggerBox(runtime, {452.0f, 56.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        live.push_back({nextId++, a});
+        live.push_back({nextId++, b});
+        live.push_back({nextId++, w});
+
+        runtime.simulateFrame(dt);
+        require(grid.getCellSize() == cell, baseCtx + " p5ar expected default cell size 200");
+        require(grid.getCandidatePairCount() == 0,
+                baseCtx + " p5ar initial frame must have zero candidate pairs");
+        require(b->getGridCellRange() == GridCellRange(2, 2, 0, 0),
+                baseCtx + " p5ar initial B cell range");
+        verifyDynamicOracle(grid, live, baseCtx + " p5ar initial");
+        const Bounds4 bFat{b->getFatMinX(), b->getFatMaxX(), b->getFatMinY(), b->getFatMaxY()};
+        requireFatBoundsNear(*b, {443.75f, 456.25f, 43.75f, 56.25f}, 0.0f,
+                             baseCtx + " p5ar initial B fat bounds");
+
+        // Step 1: move only A far away; both range-before-publication variants fail here.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            a->getGameObject()->setPosition({1050.0f, 50.0f});
+        });
+        require(a->getGridCellRange() == GridCellRange(5, 5, 0, 0),
+                baseCtx + " p5ar step1 A cell range");
+        verifyDynamicOracle(grid, live, baseCtx + " p5ar step1");
+
+        // Step 2: move B inside its unchanged fat envelope and enable mask 1.
+        // Scratch-for-every-edit variants misplace B in cell (5, 0) and lose the
+        // witness and the ray hit.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            b->getGameObject()->setPosition({450.5f, 50.0f});
+            b->setCollisionMask(1);
+        });
+        require(b->getGridCellRange() == GridCellRange(2, 2, 0, 0),
+                baseCtx + " p5ar step2 B cell range");
+        requireFatBoundsNear(*b, bFat, 0.0f,
+                             baseCtx + " p5ar step2 B fat bounds unchanged");
+        const auto* bwPair = grid.getCandidatePairPool().find(b, w);
+        require(bwPair != nullptr && bwPair->getWitnessCount() == 1,
+                baseCtx + " p5ar step2 B-W pair must have exactly one witness");
+        const auto hit1 = runtime.raycast({430.0f, 48.0f}, {1.0f, 0.0f}, 40.0f, 1ULL, true);
+        require(hit1.has_value() && hit1->gameObject == b->getGameObject(),
+                baseCtx + " p5ar step2 raycast must hit B");
+        verifyDynamicOracle(grid, live, baseCtx + " p5ar step2");
+
+        // Step 3: move B out and widen its mask; old-range-for-filter-edit variants
+        // leave B in cell (2, 0) even though the pair disappears.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            b->getGameObject()->setPosition({650.0f, 50.0f});
+            b->setCollisionMask(3);
+        });
+        require(b->getGridCellRange() == GridCellRange(3, 3, 0, 0),
+                baseCtx + " p5ar step3 B cell range");
+        require(grid.getCandidatePairPool().find(b, w) == nullptr,
+                baseCtx + " p5ar step3 must have no B-W candidate");
+        const auto hit2 = runtime.raycast({630.0f, 48.0f}, {1.0f, 0.0f}, 40.0f, 1ULL, true);
+        require(hit2.has_value() && hit2->gameObject == b->getGameObject(),
+                baseCtx + " p5ar step3 raycast must hit B");
+        verifyDynamicOracle(grid, live, baseCtx + " p5ar step3");
+    }
 }
 
 std::vector<OracleSnapshot> runRandomDynamicOracle(size_t workers, uint32_t seed) {

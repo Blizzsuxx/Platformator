@@ -2,9 +2,9 @@
 
 ## Current assignment
 
-**P4L-C1b — Mixed-shape dispatch control.** [C1a](README.md#p4l-c1a-results) is committed at `3476e433` and remains provisional. Compare it against the pre-dispatch build at `257929d6` using the [standalone fixture protocol](testing.md#p4l-c1b-design). Both revisions have the accepted GameObject layout and original Rigidbody layout.
+**P4b-1 — Time the four allocation orders.** The [placement probe](README.md#p4b-0-results) passed. Follow the [timing protocol](testing.md#p4b-1-allocation-order-timing) in one standalone fixture linked against the preserved C1a Release library. Stop for review after the comparison. No production edits, allocator implementation, mutation batching or geometry experiments.
 
-Work only under `build/`. Preserve the existing runners, libraries and reports. Verify both sets of headers before linking. Stop after the single mixed-shape comparison and report correctness, timings and uncertainty. Leave the contact control for a separate review. Keep the [membership design](README.md#collider-membership-research), grid range selection and raycasts unchanged.
+**P5a-R closed.** The [independent control](README.md#p5a-r-results) was inconclusive. The working copies of collider.cpp and grid.cpp match `3476e433` (SHA-256 prefixes `779a990431a3fee7` and `5ed988ae2935e8ce`). All 13 Debug physics tests passed including the retained regression. The Git index still contained the trial at review time. Check the staged diff before a commit.
 
 ## P4L-C1a implementation
 
@@ -39,13 +39,37 @@ See the [decision table](README.md#roadmap) and [archived P0 through P5a-1 tasks
 
 ### P5a-R — Read the range only when emitting structural work
 
-**Candidate after the C1 controls.** Keep C1b and the contact control independent. The preserved local C1a Release objects confirm the [range copy](README.md#p4l-c-review) survived direct dispatch. For an ordinary inside-envelope move, preparation reads 16 bytes from Collider offset 200 and writes them to scratch offset 72. Publication reloads those bytes before testing whether to emit work. At 65,536 such moves this accounts for 2 MiB of scratch loads and stores. Cache misses, memory bandwidth and elapsed savings remain unmeasured.
+Closed without adoption. The following describes the experimental implementation.
+
+**Implementation reviewed.** All 13 Debug physics tests passed with the new regression. Temporary compilation of both edited files using the preserved C1a Release commands confirmed that ordinary inside-envelope moves skip the 16-byte load at Collider offset 200, the store at scratch offset 72 and the publication reload. At 65,536 such moves this removes 2 MiB of scratch loads and stores. Preparation changed from 802 to 788 bytes and publication from 672 to 685 bytes in these objects. [Complete-step results](README.md#p5a-r-results) are available. Cache misses and memory bandwidth remain unmeasured.
 
 1. In [preparation](../../engine/src/physics/collider.cpp), skip the copy from `gridCellRange` when inside valid registered fat bounds with no pending sync. Still set `replaceFatBounds = false`. Keep pending-sync projection and every potentially throwing projection before the batch publication barrier. Staged scene validation also uses this path.
 2. In [publication](../../engine/src/physics/broadphase/grid.cpp), decide **after** publishing geometry whether `!registered || collider->isBroadPhaseSyncNeeded()`. Either condition requires the prepared range. Both imply geometry was prepared because [needsGeometryUpdate()](../../engine/include/platformator/collider.h) includes both conditions and publishing replacement bounds sets the sync flag. Otherwise emit only for a dirty filter, using the published range even when the same collider moved. An unused scratch range may belong to a different collider. Preserve order and diagnostic counts.
 3. First isolate the skipped copy and delayed load. Leave the optional move of `PreparedGeometry::replaceFatBounds` from byte 88 to 56 for separate consideration. At a 92-byte stride across all 16 alignments relative to a 64-byte line, the ordinary fields touch an average of 2.375 then 1.875 lines per slot for **both** shapes. Adjacent slots share lines. The whole array still spans about 1.438 lines per slot.
-4. Check [grid oracle coverage](../../engine/tests/grid_pairs_test.cpp) with a mutation that incorrectly selects scratch for every geometry edit. Require a different collider to seed the reused slot with a disjoint range, then combine a small inside-envelope move with a filter change. Check exact membership and pair witnesses. Also verify simultaneous filter and replacement work and failed-batch raycast visibility. Use existing coverage where it catches the defect.
+4. Preserve the [slot reuse regression](#p5a-r-regression) already added to the grid test and verified in Debug. Retain the failed-batch raycast coverage.
 5. Check the local optimized objects again on the chosen baseline and candidate. Compare timer-off complete steps on lanes and clusters with churn as a control. Use separate diagnostics for attribution. If timings are inconclusive, retain the simpler baseline unless there is an independent reason to change it.
+
+#### P5a-R regression
+
+Before the new regression, the [grid test](../../engine/tests/grid_pairs_test.cpp) passed locally even when an ordinary move skipped the range write and every geometry edit consumed scratch. A standalone Debug check passed on the baseline and proposed selection with worker limits 1 and 6. The three-body case runs serially under either limit. It caught all four incorrect selections below.
+
+Use three stationary 10 × 10 dynamic trigger boxes in group 1. Start A at (50, 50), B at (450, 50) and W at (452, 56). Only B has mask 0. After initial registration confirm cell width 200 and no candidates. Use one callback per step.
+
+1. Move only A to (1050, 50). Require cell (5, 0). Both variants deciding the range before publication failed here.
+2. Move only B to (450.5, 50) and enable mask 1. Require unchanged fat bounds, cell (2, 0), one B–W witness and a hit on B from (430, 48). Using scratch for every geometry edit placed B in cell (5, 0) and lost the witness and ray hit.
+3. Move B to (650, 50) and set mask 3. Require cell (3, 0), no B–W candidate and a hit on B from (630, 48). Always using the old range for filter edits left B in cell (2, 0). The pair still disappeared, so the range and ray assertions matter.
+
+Use the dynamic oracle after each B edit. Both rays point right for 40 units with mask 1 and **includeTriggers=true**. The [default raycast](../../engine/include/platformator/runtime.h) missed both on the correct baseline. Keep pending-sync projection in this experiment. Normal completed flushes clear that flag, but removing the branch would impose an additional invariant on every caller.
+
+### P5a-S — Geometry scratch split
+
+**Research only.** [P5a-R](README.md#p5a-r-results) left the scratch stride at 92 bytes. At 65,536 entries the array occupies 5.75 MiB. Counting both a write pass and a read pass gives 11.50 MiB of modeled line visits, with cache reuse and actual transfers unknown. Moving the flag to offset 56 at the same stride still leaves no gap wide enough to skip a full interior line in an ordinary chunk.
+
+First compare a 60-byte ordinary record (center, existing shape, tight bounds, replacement flag) and a separate indexed 32-byte record (fat bounds and range) with the current code. The ordinary array would occupy 3.75 MiB. Full allocation still totals 5.75 MiB before capacity rounding. Only touch the second array for valid data. Preserve structural selection for pending sync inside the envelope and simultaneous filter edits. Retain the [stale-slot test](#p5a-r-regression), staged validation and every throwing projection before publication.
+
+An alternative has 56 ordinary bytes and emits final structural work plus a sparse list of fat replacements in preparation. It changes chunk ownership, scratch reuse and the publication loop. Check filter-only slots, deterministic order, pending sync without replacement, failed preparation and retry before considering this design. Only then consider shrinking the ordinary record to 40 or 24 bytes by recomputing shape terms or tight bounds. Those variants also change floating-point work. A combined trial cannot attribute the effect to layout alone.
+
+Treat the cloud estimates as hypotheses. A multiple-of-64 chunk length does not establish base alignment. The local [placement data](README.md#p4b-0-results) include collider bases at offset 48 modulo 64. There the 16-byte range at offset 200 straddles a line boundary, while width or radius at 216 lies entirely on the second line. The earlier ordinary improvement cannot be attributed solely to fewer instructions. Logical neighbors sharing vector headers also does not establish contention without measurements.
 
 ### Translation-only preparation
 
@@ -53,7 +77,7 @@ Consider using already published shape fields before adding caches. Shape edits 
 
 ## Experiments after profiling
 
-Cached-sync staging and the Rigidbody trial are closed. Only P4L-C1b is assigned locally.
+Cached-sync staging, the Rigidbody field trial and the churn control are closed. Follow the [current assignment](#current-assignment).
 
 ### P5c — Sleep timer resets
 

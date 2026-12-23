@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-C1b](#p4l-c1b-design).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4b-1 allocation order timing](#p4b-1-allocation-order-timing).
 
 ## Boundaries
 
@@ -63,6 +63,51 @@ prepare_physics_runner() {
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
 
+## P4b-1 allocation order timing
+
+**Question.** Does [changing placement](README.md#p4b-0-results) improve complete simulation steps after setup? Treat clusters as primary and lanes as a control. Set up once per fresh process. Exclude setup and teardown. This is a standalone experiment comparing arms within a single executable.
+
+1. Create a separate C++ fixture under `build/physics-p4b-review/`. Preserve `p4b_0_probe.cpp`, the original placement helper and prior artifacts. Verify their hashes and the preserved C1a library against `build/physics-reports/P4b-0/manifest.json`. Use `compile.json` with the new source and output names. Keep the same setup, pre-sized bookkeeping and registration order for [A, B, C and D](README.md#p4b-allocation-order-probe). Use one binary for all four, Release, phase timers and work probes off. No engine rebuilds.
+2. Mirror [the runner](../../engine/src/benchmark/benchmark_runner.cpp) with one preconstructed callback, step index starting at zero and continuing across warmup, and `BenchmarkStepTimer` around the simulation call including velocity reversals. Use 144 warmup steps, then configure [BenchmarkRecorder](../../engine/src/benchmark/benchmark.h) for 384 samples with the required metadata. Read `samples()` after measurement. Keep the fixture's own build identity separate from the library's. Do not include verification scans, placement analysis, hashing, sorting, logging or output in the measured loop. Collect placement statistics **after** measurement from the stable objects. Retain aggregate histograms and page and stride statistics per process.
+3. Check width 200, pose, 65,536 awake bodies, collider order and zero contacts at the warmup and final boundaries. Compare final inverse inertia, fat bounds and sorted canonical pairs with witnesses across arms via compact digests. Verify B/C/D identity digests against P4b-0. Check every run's 384 positive complete-step samples and all 16 per-step counter series against `build/physics-reports/P4L-C1a/<scene>-b0-s1-B.json` with the same warmup and scene. Preflight the order, parser and analysis offline before capture.
+4. One capture in `build/physics-reports/P4b-1/` with a shared 600 seconds and 50 MiB. Use 65,536 bodies, 120 Hz, headless, `performance`, CPUs 0,2,4,6,8,10 and six workers. Record and verify `PhysicsManager::parallelPhysicsWorkerCount()`. No concurrent inference or builds. Keep timestamped commands, host state, source and executable identities, compact raw samples, counters, logs and report. Stop on failure or budget breach without retries.
+5. Run eight blocks per scene in order **ABDC BCAD CDBA DACB CDBA DACB ABDC BCAD**. Run block 1 of clusters then block 1 of lanes, block 2 of lanes then block 2 of clusters, and continue alternating scene order. Finish each four-process block before switching. Each arm appears once per slot in each half and every directed neighboring pair appears once within the four blocks of each half. Total 64 sequential processes, 24,576 measured steps.
+6. Per scene and block compare B/A, D/B, C/D, D/A and C/A. Use signed differences in µs and `100 × (new / reference − 1)` for process means and nearest-rank p95s (sorted rank 365). Report every block, median changes, faster counts, ratios of means, first/second halves, earlier/later launch sensitivity and leave-one-block-out ranges. Report placement variation across runs. Keep all observations. These comparisons include changes to other allocations, alignment and pointer hashing. Stop for review. Advance only a repeatable, practically useful result. No allocator, batching or P5a-S implementation follows automatically.
+
+## P4b-0 placement and parity
+
+[Reviewed](README.md#p4b-0-results). Historical protocol follows.
+
+1. Use the existing `build/physics-p4b-review/parity.cpp` and `compile.json` as references. Write a separate scratch fixture alongside them. Link the preserved C1a Release library and use the [four allocation orders](README.md#p4b-allocation-order-probe). Keep the existing files and all tracked files untouched. Verify the placement helper's synthetic tests under UBSan, including strides of ±32 across the signed 64-bit boundary, before using it.
+2. Pre-size bookkeeping equally for all arms. Avoid growing identity arrays or allocating statistics containers between spawns. Take placement statistics only after setup, using scenario order and the actual concrete type sizes. Report per-type size, alignment, signed stride mode and frequency, distinct stride count, offset modulo 64 histogram, 4 KiB start pages and whole-object pages, pairwise and triple start-page co-location and whole-object union pages. No raw addresses in reports.
+3. Run one fresh process per arm and scene, eight total. Use 65,536 bodies on lanes and clusters, six workers, 120 Hz, initialization and 96 steps. Keep width 200. Check expected poses, registration order, awake state, inverse inertia, fat bounds, occupancy and zero contacts. Compare candidate endpoints and witness counts in canonical scenario-index order. Compare IDs and slots across B, C and D only. Reuse per-step buffers and retain compact deterministic digests of explicit values for cross-process comparisons. Exclude pointers, padding and container iteration order.
+4. Keep commands, identities, aggregate statistics and parity evidence in `build/physics-reports/P4b-0/`. Use the shared 600 second and 50 MiB limits, stop at the first failure and report it. No timing comparison or automatic follow-up. Interpret A to B, B to D and D to C separately.
+
+## P5a-R-C churn control
+
+[Completed with an inconclusive result](README.md#p5a-r-results). Retain C1a. Historical protocol follows.
+
+The [initial comparison](README.md#p5a-r-results) completed successfully. Check whether the churn slowdown recurs in an independent session starting directly with churn. Preserve every earlier process and keep the two sessions separate.
+
+| Variant | Existing timer-off runner under build/ | Executable SHA-256 | Source SHA-256 |
+|---|---|---|---|
+| A | `physics-p4l-c1a-after/platformator_benchmark_runner` | `e7500cfb3cb77a66bc54693af7f77168e710c15a241ce119ac05b7b30a79c4fe` | `beb81fa8332590e7f3ffaae7e12276f2eda45ad4b73b6b5c508a935b906e4588` |
+| B | `physics-p5a-r-after/platformator_benchmark_runner` | `a8dc82c691af3fec342fe58827358191df1f89fc2b32ce8de51b5d144491c7fd` | `268530faf77e6f607b502c679dc0547a41c76c9471a4bbd7dd632bec0f5b79b2` |
+
+1. Verify hashes, governor and affinity. Preflight on existing raw data. No rebuilds, concurrent inference or unrelated heavy jobs. Record host state before, between processes and after. Keep brief notes on any competing CPU consumers observed. Do not change system settings.
+2. One capture under `build/physics-reports/P5a-R-C/`, 600 seconds and 50 MiB total. Use only `broad_phase_churn`, 65,536 bodies, six workers on CPUs 0,2,4,6,8,10 with `performance`, 120 Hz, 144 warmup and 384 measured steps. Use 16 repetitions with adjacent pairs sharing indices 0–15. Run 32 sequential processes in order **BAAB ABBA ABBA BAAB ABBA BAAB BAAB ABBA**. Each half balances both orientations. Follow the [initial validation](#p5a-r-validation) for all 12,288 timings, reference counters, states, provenance, settings and artifacts. Stop on failure. No retries or additional captures.
+3. Compare complete steps. For each block calculate the signed difference in µs and `100 × (B/A − 1)` using the mean of each variant's two process means. Repeat for the two process p95s (sorted rank 365 of 384). For both metrics report block medians, orientation and half medians, positive counts, adjacent pair changes, ratio of means and leave-one-block-out range. Retain every observation. Separately report the same mean comparison for four consecutive 96-step windows per process to check the earlier late drift. These are descriptive windows, never independent runs or inferred refresh groups.
+4. Stop for review. A repeated material slowdown in either mean or p95 across orders and halves weighs against adoption. If churn is clear, consider a contact control. If results remain inconclusive, prefer C1a. Keep the regression test in all cases.
+
+## P5a-R validation
+
+[Initial comparison complete](README.md#p5a-r-results). Historical protocol follows.
+
+1. A is the preserved **B** runner from [C1c](#p4l-c1c-validation), `build/physics-p4l-c1a-after/platformator_benchmark_runner`. Verify its executable and source hashes against that row. Never rebuild A. The reviewed candidate has SHA-256 prefixes `3ef12532fddbbe78` for collider.cpp and `780bff840144a31a` for broadphase/grid.cpp.
+2. Run the three [Release checks](#release-builds) in fresh `build/physics-p5a-r-after` (OFF) and `build/physics-p5a-r-diag` (ON) trees. Verify that optimized ordinary moves avoid the range copy and reload. Use only OFF for timings. Preflight the parser and analysis offline against `build/physics-reports/P4L-C1a/<scene>-b0-s1-B.json` for each scene and synthetic schedules.
+3. One capture under `build/physics-reports/P5a-R/`. Use the [C1a workload settings](#p4l-c1a-validation), 65,536 bodies, six workers, CPUs 0,2,4,6,8,10 on `performance`, 120 Hz, 144 warmup and 384 measured steps. Use the [eight-block order](#p4l-r1c-validation) on `broad_phase_dynamic` with 16 repetitions. Use its first four blocks on each of `broad_phase_clusters` and `broad_phase_churn` with eight repetitions each. Adjacent A/B pairs share zero-based run indices within each scene. All 64 sequential processes share 600 seconds and 50 MiB. Stop on failure or budget breach. No retries, concurrent builds or local inference.
+4. Check timing eligibility, build identities, machine, settings, dependencies and boundaries. Require 384 positive complete-step samples and match all 16 counter series and physical states with the C1a B reference. Retain commands, timestamped launch order, host state, raw JSON and logs. Report each scene separately with all block changes in µs and percent, faster counts, orientation medians, leave-one-block-out sensitivity, launch drift and descriptive p95. Infer ordinary and refresh splits only for verified lanes and clusters. Keep churn unsplit. A small order-dependent change remains unresolved. Stop for review.
+
 ## P4L-C1a validation
 
 [Reviewed](README.md#p4l-c1a-results). Historical protocol follows. The baseline restoration is complete.
@@ -83,7 +128,7 @@ prepare_physics_runner() {
 
 ## P4L-C1b design
 
-**Current control.** Use one scratch source for two builds under `build/physics-p4l-c1b/`, leaving the runner catalog and both production builds alone. Keep the same compiler flags, Release mode, worker cap, no probes and no phase timings. A needs the **pre-dispatch** Collider, BoxCollider and CircleCollider headers at `257929d6` before the current includes and its own generated headers, library and runtime paths. B needs the matching C1a set at `3476e433`. Check include traces and hashes. Equal object sizes do not establish ABI compatibility.
+**[Reviewed](README.md#mixed-shape-dispatch-review).** Use one scratch source for two builds under `build/physics-p4l-c1b/`, leaving the runner catalog and both production builds alone. Keep the same compiler flags, Release mode, worker cap, no probes and no phase timings. A needs the **pre-dispatch** Collider, BoxCollider and CircleCollider headers at `257929d6` before the current includes and its own generated headers, library and runtime paths. B needs the matching C1a set at `3476e433`. Check include traces and hashes. Equal object sizes do not establish ABI compatibility.
 
 | Build | Preserved library | SHA-256 |
 |---|---|---|
@@ -93,9 +138,25 @@ prepare_physics_runner() {
 1. Use [lanes](../../engine/src/benchmark/broadphaseworkload.h) with 65,536 objects. Start with 32,768 zero bytes for 32 × 32 boxes followed by 32,768 one bytes for circles of radius 16. Use standard SplitMix64 starting at `0x50344c433162` with increment before mixing and unsigned 64-bit wrap. For i descending from 65,535 to 1, swap i with `next() % (i + 1)`. Verify 32,893 changes across adjacent slots, first 16 bits `0110101010000100`, last 16 `1111101000010011`. This fixed mask is local to the fixture.
 2. Match [createBenchmarkBody](../../engine/src/benchmark/benchmark_scenarios.cpp) order. Attach the awake dynamic body without gravity, set the starting pose, velocity and zero angular velocity, friction and restitution, then attach the collider. Keep all orientations and scales at defaults. Initial cell size must be 200. Use a zero-based global step across 144 warmup and 384 measured calls at 120 Hz. Include the reversal callback inside each timed simulation call. Use the layout velocity at each positive multiple of 48. Preallocate timings and write output after the loop.
 3. Validate the measured workload separately from timing. Check actual shapes, grid, awake count, positions and zero contacts and candidates. The 384-step window spans four whole periods, so the final pose alone would also pass if the measured scene froze. In an untimed verification run check interior steps in both directions against `layout.body(i, completedSteps)`, verify the occupied-cell sequence and count actual envelope replacements against the saved P5-profile-65k lane schedule. Avoid full-scene validation scans between timed samples.
-4. Reversals and refreshes differ. For the specified warmup, expected zero-based refresh indices modulo 96 are 0, 6, 12, 18, 24, 30, 36, 42, 53, 59, 65, 71, 77, 83, 89 and 95. Reversals are 0 and 48. Verify alignment before splitting. Report the complete window first. Use balanced four-process blocks as in C1a, retain all samples and compare only like-for-like A and B. Report uncertainty across orders and blocks. Treat small noisy differences as unresolved. A separate [many pyramids](#p4l-r1a-validation) contact control can follow review.
+4. For zero-based global call `g >= 144`, compare the observed counters with P5-profile-65k at index `(g - 144) % 96`. Its 48-call warmup differs by exactly one period. C1b calls 144, 186, 192 and 197 map to reference indices 0, 42, 48 and 53. Use the global call for motion and the measured index for comparison.
+
+   Expected refresh indices within each measured period are 0, 6, 12, 18, 24, 30, 36, 42, 53, 59, 65, 71, 77, 83, 89 and 95. Reversals are 0 and 48. Verify alignment before splitting. Report the complete window first. Use balanced four-process blocks as in C1a, retain all samples and compare only like-for-like A and B. Report uncertainty across orders and blocks. Treat small noisy differences as unresolved. A separate [many pyramids](#p4l-r1a-validation) contact control can follow review.
 
 5. Preflight the analysis offline. Use one capture under `build/physics-reports/P4L-C1b/` with 16 fresh sequential timed processes in order `ABBA BAAB BAAB ABBA`, six workers on CPUs 0,2,4,6,8,10. Apply one 600 second and 50 MiB budget including verification, logs and raw samples. Record build identities, commands, affinity, timestamps, load and governor. Stop on failure or budget breach without retrying. For each block report the change in mean complete-step time as `100 × (mean of two B process means / mean of two A process means − 1)`. Include absolute changes, all four block values, medians by orientation and descriptive p95.
+
+## P4L-C1c validation
+
+**[Reviewed](README.md#p4l-c1c-results).** Historical protocol follows. Reuse the following `platformator_benchmark_runner` executables for `many_pyramids` only. Verify hashes before launch and source identities in each JSON.
+
+| Build | Runner SHA-256 | Source SHA-256 |
+|---|---|---|
+| A · `build/physics-p4l-1-after` | `7dca936998256b2ffcd4c6dc829cae3396cd12cfecf2dc843764786fe8dfaa00` | `c521a2cd1549b40c03fb87aaa26361c0af75ba7accb70b1907064547d6d35d93` |
+| B · `build/physics-p4l-c1a-after` | `e7500cfb3cb77a66bc54693af7f77168e710c15a241ce119ac05b7b30a79c4fe` | `beb81fa8332590e7f3ffaae7e12276f2eda45ad4b73b6b5c508a935b906e4588` |
+
+1. Preflight [read_run](../../engine/benchmarks/benchmark_data.py) and the analysis offline using `build/physics-reports/P4L-R1a/many_pyramids-0-A.json` and synthetic records. Check six physical cores 0,2,4,6,8,10, each on `performance`. Avoid concurrent builds and local inference. Leave host settings alone.
+2. Use one capture in `build/physics-reports/P4L-C1c/` with the [R1c eight-block order](#p4l-r1c-validation). Pin each of 32 sequential processes to the six CPUs. Pass `--scenario many_pyramids --workers 6 --dt 0.016666666666666666 --warmup-frames 5 --measure-frames 120 --repetitions 16 --run-index I --output PATH`. Both runs of adjacent pair I share the index (0–15). Keep raw samples, logs, commands, timestamps and host state. Apply one 600 second and 50 MiB budget. Stop on failure without retries.
+3. Require six effective workers, probes and phase timers off, timing eligibility and 120 positive complete-step samples. Check settings, hardware, dependencies and timing boundaries across builds. Match all 16 counter series and all three physical boundary states across runs and against the R1a A reference. Expect 22,000 awake dynamic bodies, 20 static bodies, 58,000 candidates and 47,377–49,578 active contacts over the measured steps.
+4. Use mean complete-step time per process. For each block compute `100 × (mean of two B means / mean of two A means − 1)`. Report all eight differences in percent and µs, direction counts, median, orientation medians, leave-one-block-out sensitivity, launch drift and descriptive nearest-rank p95. Flag any repeatable contact slowdown and any order dependence. Stop for review before accepting or reverting dispatch.
 
 ## P4L-R1d validation
 

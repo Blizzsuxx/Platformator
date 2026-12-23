@@ -32,10 +32,10 @@ class Collider : public Component {
     friend class PhysicsManager;
     friend class Rigidbody;
     friend class Grid;
+    friend class BoxCollider;
+    friend class CircleCollider;
 
    public:
-    Collider(GameObject* gameObject, ComponentType type, ColliderType colliderType);
-    Collider(ComponentType type, ColliderType colliderType);
     ~Collider() override;
 
     ColliderType getColliderType() const {
@@ -157,7 +157,7 @@ class Collider : public Component {
     float fatMaxY = 0.0f;
     Rigidbody* attachedRigidbody = nullptr;
     uint32_t gridQueueIndex = INVALID_INDEX;
-    ColliderType colliderType;
+    const ColliderType colliderType;
     ColliderFlags flags;
     uint8_t dirty = Geometry;
     uint8_t cachedCellCount = 0;
@@ -203,12 +203,10 @@ class Collider : public Component {
     };
 
     void notifyShapeChanged(bool refreshInertia = true);
-    // Save the shape for publication and return its world-axis half extents.
-    virtual Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept = 0;
-    virtual void publishShape(const PreparedShape& shape) noexcept = 0;
     virtual float computeTightExtent() const noexcept = 0;
 
    private:
+    Collider(GameObject* gameObject, ColliderType colliderType);
     void scheduleSync();
 
     bool rotationAffectsGeometry() const noexcept {

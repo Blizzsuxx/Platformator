@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-R1a](#p4l-r1a-validation).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-C1a](#p4l-c1a-validation).
 
 ## Boundaries
 
@@ -63,7 +63,86 @@ prepare_physics_runner() {
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
 
+## P4L-C1a validation
+
+**Baseline.** Follow the [selective R1a removal](implementation.md#current-assignment). Before changing Collider, verify the preserved P4L-1 OFF runner and source hashes in [row A](#p4l-r1d-validation) against the executable and R1a A JSON. Do not rebuild A. Confirm that the engine sources match `257929d6` and keep the accepted GameObject fields. Inspect the actual diff if anything differs. Never overwrite unrelated work.
+
+**Type checks.** Use temporary translation units under `build/` with the applicable compiler includes and `-fsyntax-only`. Before the change, demonstrate that a direct Collider subtype can call the public base constructor and a BoxCollider subtype can assign the circle tag. Afterward test these separately. Adapt the first probe to the new signature and verify failure for private access, and the second for assignment to a const member. A constructor definition in an abstract subclass suffices. Remove obsolete override declarations from the probes. Compile a valid subclass as a positive control. Checking constructibility of the abstract base alone proves nothing.
+
+**Behavior.** Rebuild Debug tests in `build/physics-test` and run the [P4L-1 test labels](#p4l-1-validation). Confirm the grid oracle and the [mixed publication failure and recovery tests](../../engine/tests/raycast_test.cpp) at one and six workers. Add a focused case in an existing fixture that attaches a real BoxCollider subclass via `addComponent(Component*)` alongside a CircleCollider. Verify both published shapes after movement, rotation, offsets and nonuniform scale. Exercise scratch reuse across shape types. Reuse existing rejection coverage. Compile and run the [consumer](../../engine/tests/consumer/main.cpp) against matching headers and library with the fixture assets. The add-subdirectory CTest alone only configures the project.
+
+**Release.** Run the [three Release checks](#release-builds) in fresh `build/physics-p4l-c1a-after` (OFF) and `build/physics-p4l-c1a-diag` (ON) trees. Use a local layout probe for Collider, BoxCollider and CircleCollider (expected 216, 272 and 224 bytes, tag at 116 on this host). Avoid platform-specific assertions in tracked tests. Compare the OFF objects against P4L-1. Check both hot functions for tag branches, removal of shape vptr loads and indirect calls, helper inlining, residual calls and code size. Resolve any correctness failure before timing. If shape dispatch is still indirect, stop and report.
+
+**One timer-off capture.** Use `build/physics-reports/P4L-C1a/` with a shared 50 MiB and 600 second budget. Preflight the wrapper offline against the saved [R1a](#p4l-r1a-validation) A files, adapting repetitions and indices in memory. Stop on first failure, retain partial evidence and diagnose without retrying.
+
+1. Follow [P4L-1 steps 4–5](#p4l-1-validation) for dynamic, clusters and churn. Keep 65,536 bodies, 120 Hz, 144 warmup, 384 measured, six workers and CPUs 0,2,4,6,8,10. Override the schedule to `ABBA BAAB BAAB ABBA` per scene, 16 sequential processes per scene and 48 total. Use `--repetitions 8` and adjacent pair indices 0–7 within each scene. A is P4L-1, B is C1a OFF. Record commands, identities, timestamps, host state, logs and raw JSON. No simultaneous builds.
+2. Require matching boundaries, settings, hardware, dependencies and all 16 counter series against A and the R1a A reference for each scene. Require matching physical states and full, timing-eligible samples. Infer ordinary and refresh groups only with verified schedule alignment. Keep churn unsplit.
+3. Report complete-step means, absolute deltas, p95 and all four [block changes](#p4l-r1d-validation) per scene, including orientation sensitivity. Treat this as screening. A gain that survives both orientations without a material regression elsewhere merits separate mixed-shape and contact controls. Mixed-size clusters use circles throughout. Do not use them as a box/circle dispatch test. No additional captures or phase attribution in this task.
+
+## P4L-C1b design
+
+**Conditional design only.** Wait for review of [C1a](#p4l-c1a-validation). No new workload in its capture. If it advances, use one scratch source for two builds under `build/`, leaving the runner catalog and both production builds alone. Keep the same compiler flags, Release mode, worker cap, no probes and no phase timings. A needs the **pre-dispatch** Collider, BoxCollider and CircleCollider headers at `257929d6` before the current includes and its own generated headers, library and runtime paths. B needs the matching C1a set. Check include traces and hashes. Equal object sizes do not establish ABI compatibility.
+
+1. Use [lanes](../../engine/src/benchmark/broadphaseworkload.h) with 65,536 objects. Start with 32,768 zero bytes for 32 × 32 boxes followed by 32,768 one bytes for circles of radius 16. Use standard SplitMix64 starting at `0x50344c433162` with increment before mixing and unsigned 64-bit wrap. For i descending from 65,535 to 1, swap i with `next() % (i + 1)`. Verify 32,893 changes across adjacent slots, first 16 bits `0110101010000100`, last 16 `1111101000010011`. This fixed mask is local to the fixture.
+2. Match [createBenchmarkBody](../../engine/src/benchmark/benchmark_scenarios.cpp) order. Attach the awake dynamic body without gravity, set the starting pose, velocity and zero angular velocity, friction and restitution, then attach the collider. Keep all orientations and scales at defaults. Initial cell size must be 200. Use a zero-based global step across 144 warmup and 384 measured calls at 120 Hz. Include the reversal callback inside each timed simulation call. Use the layout velocity at each positive multiple of 48. Preallocate timings and write output after the loop.
+3. Validate the measured workload separately from timing. Check actual shapes, grid, awake count, positions and zero contacts and candidates. The 384-step window spans four whole periods, so the final pose alone would also pass if the measured scene froze. In an untimed verification run check interior steps in both directions against `layout.body(i, completedSteps)`, verify the occupied-cell sequence and count actual envelope replacements against the saved P5-profile-65k lane schedule. Avoid full-scene validation scans between timed samples.
+4. Reversals and refreshes differ. For the specified warmup, expected zero-based refresh indices modulo 96 are 0, 6, 12, 18, 24, 30, 36, 42, 53, 59, 65, 71, 77, 83, 89 and 95. Reversals are 0 and 48. Verify alignment before splitting. Report the complete window first. Use balanced four-process blocks as in C1a, retain all samples and compare only like-for-like A and B. Report uncertainty across orders and blocks. Treat small noisy differences as unresolved. A separate [many pyramids](#p4l-r1a-validation) contact control can follow review.
+
+## P4L-R1d validation
+
+[Reviewed](README.md#p4l-r1d-results). Historical protocol follows.
+
+**Smash only.** Reuse the two preserved [R1a](README.md#p4l-r1a-results) Release builds. Check these identities against the original capture and SHA-256 the executables before launch. Each executable is named `platformator_benchmark_runner`.
+
+| Build | Runner SHA-256 | Source SHA-256 |
+|---|---|---|
+| A · `build/physics-p4l-1-after` | `7dca936998256b2ffcd4c6dc829cae3396cd12cfecf2dc843764786fe8dfaa00` | `c521a2cd1549b40c03fb87aaa26361c0af75ba7accb70b1907064547d6d35d93` |
+| B · `build/physics-p4l-r1a-after` | `c7abacc96b6865f82cdcd266f91d054edfb0b2d08032ccd04e9ee1d3323c4975` | `e91b9bdb26361bb595736ab875ee58b85e0d9bb267465e9509d7a78f9b0d8f32` |
+
+1. Preflight the wrapper and analysis offline using synthetic records or copies in memory. Use [read_run](../../engine/benchmarks/benchmark_data.py) with step samples. Check scenario-specific fields against the [runner](../../engine/src/benchmark/benchmark_runner.cpp). Do not run the Box2D comparison tool.
+2. One capture at `build/physics-reports/P4L-R1d/`. Use the [R1c block schedule](#p4l-r1c-validation) and CPUs 0,2,4,6,8,10. Run 32 fresh sequential processes under one 50 MiB and 600 second budget. Record identities, commands, timestamps, affinity, load, governor, logs and raw JSON. Stop at first failure or budget breach, retain partial results and diagnose. No retries.
+3. Pass `--scenario smash --workers 6 --dt 0.016666666666666666 --warmup-frames 70 --measure-frames 60 --repetitions 16 --run-index I --output PATH`. I is the zero-based adjacent pair index (0–15) shared by A and B. Use unique paths. Keep sleeping enabled, rendering off and phase timings and probes off. Require timing eligibility, six effective workers and 60 positive complete-step samples.
+4. Match machine, dependencies, timing boundaries, resolved settings, all 16 per-step counter series and all physical boundary states across runs. Expect 9,601 dynamic bodies, zero static bodies and one awake projectile at `scene_start_state`. The [runner](../../engine/src/benchmark/benchmark_runner.cpp) records `initial_state` after warmup and `physical_invariants` after measurement. Report awake count at these boundaries, measured awake and active contact ranges, and enter and exit totals. These counters do not count solver graph operations.
+5. The primary metric is the mean of 60 complete steps per process. Apply the R1c block comparison to those means. Report all eight changes, absolute differences, median, signs, orientation medians, leave-one-block-out range and descriptive p95. Compare adjacent launch positions. Keep the entire impact window and do not pool with other scenes. Assess whether both orientations support a penalty similar to [R1c](README.md#p4l-r1c-results). Report uncertainty and stop for the layout decision.
+
+## P4L-R1c validation
+
+[Reviewed](README.md#p4l-r1c-results). Historical protocol follows.
+
+The [original capture](README.md#p4l-r1b-results) completed successfully but left a strong launch-order effect. Use one longer comparison with the same two executables from `build/physics-p4l-r1b/`. Verify SHA-256 before launch.
+
+| Role | File | SHA-256 |
+|---|---|---|
+| A · P4L-1 | `sleep-bench-A` | `bc38215413a710437d8d29b0e524658b2f2581b3d35a7565c2d62cac71272787` |
+| B · P4L-R1a | `sleep-bench-B` | `77f0d7579368da93ebb8ec01e090deec4286acbef9fe13225c65bacce177034d` |
+
+1. Keep the [sleep control](#p4l-r1b-validation) geometry, validation, six-worker limit and timing boundaries. Use `--warmup-cycles 32 --measured-cycles 128 --raw-output <unique-path>`. Preflight the wrapper offline with synthetic 4,096-sample data. Update both the JSON expectations and the final log check. Match all 12 verification lines, the final state, run identity and sample count per process.
+2. Use eight four-process blocks in this fixed order, `ABBA BAAB BAAB ABBA BAAB ABBA ABBA BAAB`. Run sequentially on the same CPUs 0,2,4,6,8,10, with no concurrent builds. Each build appears once in each half of each block, balancing a linear drift by launch position. Keep both orientations to check nonlinear drift. Record launch sequence, monotonic start and end times, load and governor. Do not cherry-pick runs or introduce selective pauses.
+3. One capture under `build/physics-reports/P4L-R1c/`, sharing 50 MiB and 600 seconds across all 32 processes. Preserve the earlier capture separately. Stop on any failure including wrapper errors or a budget breach, retain partial output and diagnose. No retries.
+4. Primary metric is mean complete-cycle time per process. Sum each group of 32 consecutive raw step durations, then average the 128 sums. Within each block calculate `100 × (mean of two B means / mean of two A means − 1)`. Report all eight changes, their median, range, direction counts, ABBA and BAAB medians and leave-one-block-out sensitivity. Treat blocks as the replication unit. Also show first versus second position within adjacent pairs and four successive 32-cycle windows per process as drift checks.
+5. Report wake, quiet, sleep and idle as in P4L-R1b. Include absolute changes and descriptive p95s. Check whether any cycle or transition penalty recurs across both orientations. If order still determines the conclusion, mark it unresolved and stop for review. Do not pool captures or launch further runs.
+
+## P4L-R1b validation
+
+[Reviewed](README.md#p4l-r1b-results). Historical protocol follows.
+
+**One standalone sleep control.** The [correctness fixture](README.md#p4l-r1a-results) and compiler argument arrays are in `build/physics-p4l-r-review/{sleep_check.cpp,compile-A.json,compile-B.json}`. The original fixture SHA-256 is `07324a867cf3eccfd81291705da18c083c7add1ec325fe0c43104b25c1398470`. Use a scratch copy in `build/physics-p4l-r1b/`. Each JSON file is an argv list. Change only the fixture source and executable output paths for the two builds. Keep the matching generated includes, flags, library and runtime paths. Verify the following identities first.
+
+| Role | Release library | SHA-256 | Rigidbody header SHA-256 prefix |
+|---|---|---|---|
+| A · P4L-1 | `build/physics-p4l-1-after/libplatformator.a` | `9a0714d46c19a7853e018d6a390e491b125cf20cf7e5719693427883a7c29a07` | `e458f8540ac57126` |
+| B · P4L-R1a | `build/physics-p4l-r1a-after/libplatformator.a` | `7bc5fbee77eef7d9be2298866ab3095ceac902568bc0dddae7b56d975fce4d6f` | `c3defa63342fd1ec` |
+
+A uses the `baseline/include` overlay in the review directory, containing the committed Rigidbody header from `257929d6`. B uses the working header. Both use the accepted GameObject. Verify actual header selection via compiler trace or dependencies. Both Rigidbody sizes are 136, so size alone cannot identify the ABI. Preserve both engine builds.
+
+1. Use a single fixture source for both binaries. Keep the 2,048 independent four-body chains, zero gravity, 16-unit boxes, 1/256 overlap, 120 Hz and six-worker limit. In each process run the three existing untimed verification cycles first. Check exact timers, sleep flags, 6,144 active contacts throughout and solver membership of 6,144 for steps 1–30 and zero for steps 31–32. Finish asleep. Do not reset timers manually.
+2. Run four further warmup cycles then 32 measured cycles of 32 steps each. Every cycle starts asleep. Wake all bodies via the existing pre-physics callback on step 1. Time the complete simulation call including that callback with a steady clock. Use normal simulation for steps 2–32. Preallocate the 1,024 raw nanosecond samples. No logging, validation scans or extra state reads during measured cycles. Verify final sleeping state, reset timers, contact count and zero solver membership after timing.
+3. One capture in `build/physics-reports/P4L-R1b/`, six process pairs AB BA BA AB AB BA on CPUs 0,2,4,6,8,10 if available. Share 50 MiB and 600 seconds across all 12 processes. Preflight the parser on synthetic data. Record commands, identities, affinity, load, verification and raw samples. Stop on any failure including wrapper errors, preserve results and diagnose. No retries.
+4. Compare total cost per 32-step cycle and report wake/re-entry (1), quiet solve (2–30), sleep/removal (31) and sleeping idle (32) separately. Include absolute µs, paired mean and p95 changes, faster counts, ranges and AB/BA sensitivity. Calculate per process first. Tail estimates from 32 transitions are descriptive. Report idle costs in absolute units. These synchronous transitions stress the engine. They cannot estimate typical game frequency or isolate graph coloring from the rest of a step. Stop for review.
+
 ## P4L-R1a validation
+
+[Reviewed](README.md#p4l-r1a-results). Historical protocol follows.
 
 1. A is the accepted GameObject reorder at `build/physics-p4l-1-after/platformator_benchmark_runner` (formerly B in [P4L-2](#p4l-2-validation)). Verify executable SHA-256 `7dca936998256b2ffcd4c6dc829cae3396cd12cfecf2dc843764786fe8dfaa00` and source SHA-256 `c521a2cd1549b40c03fb87aaa26361c0af75ba7accb70b1907064547d6d35d93`. Preserve the tree. The accepted GameObject files may still be uncommitted. Verify `gameobject.h` and `gameobject.cpp` SHA-256 prefixes `34fc113c52dca594` and `aa11e3d146b2d7f0` before and after the trial.
 2. Follow the [exact order](implementation.md#larger-experiments). Rebuild Debug consumers and run [P4L-1 step 3](#p4l-1-validation) using fresh Release directories `build/physics-p4l-r1a-after` (OFF) and `build/physics-p4l-r1a-diag` (ON). Check initializer order, one/six-worker bookkeeping, sleep thresholds, timers, island wake, solver determinism, graph changes, scene and template tests. Run `git diff --check`. Verify the Release layout outside tracked code. Expect size 136, alignment 8 and offsets in declaration order of 60, 64, 68, 76, 80, 88, 92, 93, 94, 95, 96, 104, 108, 112, 116, 120, 124, 128, 132. Inspect optimized `integrateDynamicBody` for whether the empty-index check precedes the load of `activeBodyIndex`. Report any differences from the model.

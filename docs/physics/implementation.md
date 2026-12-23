@@ -2,9 +2,13 @@
 
 ## Current assignment
 
-**P4L-R1a — Test a single Rigidbody reorder.** [P4L-2](README.md#p4l-2-results) accepted the GameObject change. Preserve it in both arms. Compare [the revised layout](README.md#rigidbody-layout-review) with the preserved P4L-1 timer-off runner. Follow the [workflow](../../AGENTS.md#optimization-workflow).
+**P4L-C1a — Direct Collider shape dispatch.** [R1a was rejected](README.md#p4l-r1d-results). Keep the accepted GameObject layout. Use [C1a validation](testing.md#p4l-c1a-validation) for the baseline, targeted checks and one comparison. The [membership review](README.md#collider-membership-research) is complete. Keep the four-pointer cache, range and raycast logic unchanged.
 
-Follow [P4L-R1a validation](testing.md#p4l-r1a-validation). Edit only the private fields and associated layout comments in [rigidbody.h](../../engine/include/platformator/rigidbody.h) and the matching constructor initializer order in [rigidbody.cpp](../../engine/src/physics/rigidbody.cpp). Leave the GameObject files, docs and existing builds intact. Stop after the comparison.
+1. Inspect the staged and unstaged changes. Remove only the R1a field and constructor initializer reorder in `engine/include/platformator/rigidbody.h` and `engine/src/physics/rigidbody.cpp`. The trial files have SHA-256 prefixes `c3defa63342fd1ec` and `d32482841442aab5`. The intended originals at `257929d6` have prefixes `e458f8540ac57126` and `6b9cb62d42526092`. Preserve unrelated edits, documentation, all prior builds and reports. Verify the baseline before starting C1a.
+2. In [Collider](../../engine/include/platformator/collider.h), give BoxCollider and CircleCollider access to one private constructor taking `GameObject*` and `ColliderType`. Pass `ComponentType::COLLIDER` to Component internally. Remove the unused constructor overload. Retain each concrete class's detached default constructor and make `colliderType` const in place. Concrete subclasses must still work. Preserve serialized IDs, virtual destruction, cloning and the virtual `computeTightExtent()` entry point.
+3. Remove the two pure virtual shape methods. Make the concrete prepare and publish methods private nonvirtual helpers visible for inlining, with Collider as a friend. Use the validated `const GameObject&` during preparation. Reuse the box preparation math in `computeTightExtent()` after its detached check. Share the circle's scaled-radius calculation with `getRadius()`, preserving the detached result. Keep arithmetic order, shape storage and all published geometry unchanged.
+4. In [collider.cpp](../../engine/src/physics/collider.cpp), branch on the immutable tag at the two former call sites. Use a const downcast for preparation and a mutable one for publication. Assert the second tag in Debug. Keep the same scratch slot and active union member across the validation barrier. No field reorder, grid range change, membership work, padding change, new public API, forced inlining or hot-loop RTTI.
+5. Record the API and ABI break in the handoff. Direct third-party Collider implementations can no longer construct the base. BoxCollider and CircleCollider subclasses remain supported. Consumers require a matching rebuild. Report the six production files, tests, assembly, measurements and limitations. Stop for review without accepting, reverting C1a, committing or pushing.
 
 ## Shared rules
 
@@ -31,7 +35,7 @@ Later candidates require separate review. Check optimized code before changing r
 
 ## Experiments after profiling
 
-Cached-sync staging is closed. Only P4L-R1a is assigned locally.
+Cached-sync staging and the Rigidbody trial are closed. Only P4L-C1a is assigned locally.
 
 ### P5c — Sleep timer resets
 
@@ -94,7 +98,7 @@ No cell-density heuristics, workload switches, forced inlining, different paddin
 
 **P4L-1.** Use `worldDirty, active, rotation, sinRotation, cosRotation, worldPosition, scale, position, children, parent, transformQueueIndex, components, transformStamp, parentIndex, gameManagerIndex, tag, name`. The P4L-0 mirrors placed name first. The [placement model](README.md#field-layout-candidates) is independent of the final string order. Preserve qualifiers, default initializers, component indices, serialization and behavior. Keep explicit initialization of `components()` and all constructor values. Match declaration order. No padding, platform-specific assertions, API additions or unrelated changes. This changes the ABI. Rebuild consumers with matching headers.
 
-**P4L-R1a.** Use this exact declaration order, retaining types, qualifiers and default member initializers.
+**P4L-R1a.** [Rejected](README.md#p4l-r1d-results). Historical declaration order, retaining types, qualifiers and default member initializers.
 
 ```text
 inverseMass, inverseMomentOfInertia, force, torque,

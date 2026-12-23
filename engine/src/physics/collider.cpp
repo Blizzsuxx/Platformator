@@ -11,6 +11,8 @@
 #include "core/gamemanager.h"
 #include "core/inputvalidation.h"
 #include "core/runtimeaccess.h"
+#include "platformator/boxcollider.h"
+#include "platformator/circlecollider.h"
 #include "platformator/rigidbody.h"
 
 int Collider::computeCellIndex(float projection, float cellSize) {
@@ -39,8 +41,8 @@ Eigen::Vector2f Collider::computeOffsetWorldPosition(
            Eigen::Vector2f(offset.x() * c - offset.y() * s, offset.x() * s + offset.y() * c);
 }
 
-Collider::Collider(GameObject* gameObject, ComponentType type, ColliderType colliderType)
-    : Component(gameObject, type),
+Collider::Collider(GameObject* gameObject, ColliderType colliderType)
+    : Component(gameObject, ComponentType::COLLIDER),
       physicsManagerIndex(INVALID_INDEX),
       attachedRigidbody(gameObject ? gameObject->getComponent<Rigidbody>() : nullptr),
       colliderType(colliderType),
@@ -52,9 +54,6 @@ Collider::Collider(GameObject* gameObject, ComponentType type, ColliderType coll
     setHasNonStaticRigidbody(attachedRigidbody != nullptr &&
                              attachedRigidbody->getBodyType() != BodyType::STATIC);
 }
-
-Collider::Collider(ComponentType type, ColliderType colliderType)
-    : Collider(nullptr, type, colliderType) {}
 
 Collider::~Collider() = default;
 
@@ -127,7 +126,13 @@ void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) 
     assert(object && !object->worldDirty);
     geometry.center = computeOffsetWorldPosition(object, object->worldPosition);
     const auto& center = geometry.center;
-    const auto extent = prepareShape(geometry.shape);
+    Eigen::Vector2f extent;
+    if (colliderType == ColliderType::BoxCollider) {
+        extent = static_cast<const BoxCollider*>(this)->prepareShape(*object, geometry.shape);
+    } else {
+        assert(colliderType == ColliderType::CircleCollider);
+        extent = static_cast<const CircleCollider*>(this)->prepareShape(*object, geometry.shape);
+    }
     geometry.tight = {center.x() - extent.x(), center.x() + extent.x(), center.y() - extent.y(),
                       center.y() + extent.y()};
     const auto [minX, maxX, minY, maxY] = geometry.tight;
@@ -185,7 +190,12 @@ void Collider::publishGeometry(const PreparedGeometry& geometry) noexcept {
         setFlag(FAT_BOUNDS_VALID, true);
         setFlag(BROADPHASE_SYNC_NEEDED, true);
     }
-    publishShape(geometry.shape);
+    if (colliderType == ColliderType::BoxCollider) {
+        static_cast<BoxCollider*>(this)->publishShape(geometry.shape);
+    } else {
+        assert(colliderType == ColliderType::CircleCollider);
+        static_cast<CircleCollider*>(this)->publishShape(geometry.shape);
+    }
 }
 
 void Collider::setCollisionGroup(const uint64_t collisionGroup) {

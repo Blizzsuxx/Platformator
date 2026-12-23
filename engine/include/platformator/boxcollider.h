@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <json.hpp>
 
 #include "platformator/collider.h"
@@ -70,6 +71,8 @@ class BoxCollider : public Collider {
     }
 
    private:
+    friend class Collider;
+
     float width;
     float height;
     float publishedHalfWidth;
@@ -77,8 +80,33 @@ class BoxCollider : public Collider {
     std::array<Eigen::Vector2f, 4> vertices;
     Eigen::Vector2f xAxis;
 
-    Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept final;
-    void publishShape(const PreparedShape& shape) noexcept final;
+    Eigen::Vector2f prepareShape(const GameObject& object, PreparedShape& shape) const noexcept {
+        const Eigen::Vector2f& scale = object.getScale();
+        const float halfWidth = width * scale.x() * 0.5f;
+        const float halfHeight = height * scale.y() * 0.5f;
+        const float c = object.getCosRotation();
+        const float s = object.getSinRotation();
+        const float hxX = c * halfWidth;
+        const float hxY = s * halfWidth;
+        const float hyX = -s * halfHeight;
+        const float hyY = c * halfHeight;
+        shape.box = {halfWidth, halfHeight, c, s, hxX, hxY, hyX, hyY};
+        return {std::abs(hxX) + std::abs(hyX), std::abs(hxY) + std::abs(hyY)};
+    }
+
+    void publishShape(const PreparedShape& shape) noexcept {
+        const auto& center = cachedWorldPosition;
+        const auto& f = shape.box;
+        publishedHalfWidth = f.halfWidth;
+        publishedHalfHeight = f.halfHeight;
+        xAxis = Eigen::Vector2f(f.c, f.s);
+        // top left, top right, bottom right, bottom left
+        vertices[0] = Eigen::Vector2f(center.x() - f.hxX - f.hyX, center.y() - f.hxY - f.hyY);
+        vertices[1] = Eigen::Vector2f(center.x() + f.hxX - f.hyX, center.y() + f.hxY - f.hyY);
+        vertices[2] = Eigen::Vector2f(center.x() + f.hxX + f.hyX, center.y() + f.hxY + f.hyY);
+        vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
+    }
+
     float computeTightExtent() const noexcept final;
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <json.hpp>
 
 #include "platformator/collider.h"
@@ -21,11 +22,24 @@ class CircleCollider : public Collider {
     void setRadius(float radius);
 
    private:
+    friend class Collider;
+
     float radius;
     float publishedRadius;
 
-    Eigen::Vector2f prepareShape(PreparedShape& shape) const noexcept final;
-    void publishShape(const PreparedShape& shape) noexcept final;
+    float scaledRadius(const GameObject& object) const noexcept {
+        return radius * std::max(object.getScale().x(), object.getScale().y());
+    }
+
+    Eigen::Vector2f prepareShape(const GameObject& object, PreparedShape& shape) const noexcept {
+        shape.radius = scaledRadius(object);
+        return Eigen::Vector2f::Constant(shape.radius);
+    }
+
+    void publishShape(const PreparedShape& shape) noexcept {
+        publishedRadius = shape.radius;
+    }
+
     float computeTightExtent() const noexcept final;
 };
 

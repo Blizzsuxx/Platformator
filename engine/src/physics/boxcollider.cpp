@@ -3,7 +3,7 @@
 #include "core/inputvalidation.h"
 
 BoxCollider::BoxCollider(GameObject* gameObject, const float width, const float height)
-    : Collider(gameObject, ComponentType::COLLIDER, ColliderType::BoxCollider),
+    : Collider(gameObject, ColliderType::BoxCollider),
       width(width),
       height(height),
       publishedHalfWidth(width * 0.5f),
@@ -66,39 +66,12 @@ void BoxCollider::setHeight(const float height) {
     notifyShapeChanged(true);
 }
 
-Eigen::Vector2f BoxCollider::prepareShape(PreparedShape& shape) const noexcept {
-    const auto& object = *getGameObject();
-    const Eigen::Vector2f& scale = object.getScale();
-    const float halfWidth = width * scale.x() * 0.5f;
-    const float halfHeight = height * scale.y() * 0.5f;
-    const float c = object.getCosRotation();
-    const float s = object.getSinRotation();
-    const float hxX = c * halfWidth;
-    const float hxY = s * halfWidth;
-    const float hyX = -s * halfHeight;
-    const float hyY = c * halfHeight;
-    shape.box = {halfWidth, halfHeight, c, s, hxX, hxY, hyX, hyY};
-    return {std::abs(hxX) + std::abs(hyX), std::abs(hxY) + std::abs(hyY)};
-}
-
-void BoxCollider::publishShape(const PreparedShape& shape) noexcept {
-    const auto& center = cachedWorldPosition;
-    const auto& f = shape.box;
-    publishedHalfWidth = f.halfWidth;
-    publishedHalfHeight = f.halfHeight;
-    xAxis = Eigen::Vector2f(f.c, f.s);
-    // top left, top right, bottom right, bottom left
-    vertices[0] = Eigen::Vector2f(center.x() - f.hxX - f.hyX, center.y() - f.hxY - f.hyY);
-    vertices[1] = Eigen::Vector2f(center.x() + f.hxX - f.hyX, center.y() + f.hxY - f.hyY);
-    vertices[2] = Eigen::Vector2f(center.x() + f.hxX + f.hyX, center.y() + f.hxY + f.hyY);
-    vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
-}
-
 float BoxCollider::computeTightExtent() const noexcept {
-    if (!getGameObject()) {
+    const GameObject* object = getGameObject();
+    if (!object) {
         return 0.0f;
     }
     PreparedShape shape;
-    const auto extent = prepareShape(shape);
+    const auto extent = prepareShape(*object, shape);
     return 2.0f * std::max(extent.x(), extent.y());
 }

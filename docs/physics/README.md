@@ -1,8 +1,8 @@
 # Physics performance findings and roadmap
 
-23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-2 reviewed
+23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-C1a reviewed
 
-**Keep the GameObject reorder.** [P4L-2](#p4l-2-results) confirms the tradeoffs. The P4L-1 build becomes the baseline for one [Rigidbody field-order trial](implementation.md#current-assignment). Rebuild consumers against matching headers.
+**Direct Collider dispatch is provisional.** [C1a](#p4l-c1a-results) improved 11 of 12 blocks in the three single-shape scenes. Next is a [mixed-shape control](implementation.md#current-assignment). The [GameObject reorder](#p4l-2-results) stays. The [Rigidbody trial](#p4l-r1d-results) was removed. Despite its commit subject, `257929d6` is the baseline with the original Rigidbody layout and virtual shape dispatch.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change. See the [thesis rerun](#thesis-rerun-at-1b92406b) for the current comparison.
 
@@ -138,7 +138,14 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4L-1 | [GameObject field ordering](#p4l-1-results) | Accepted after controls. Median paired mean reductions of 3.04–5.11% across the three 65k scenes. |
 | P4L-H | [Hierarchy fixture](#p4l-h-review) | Use the standalone prototype as a control. No new CTest target. |
 | P4L-2 | [Layout regression controls](#p4l-2-results) | Keep P4L-1. Record slower sibling updates and sprite simulation. |
-| **P4L-R1a** | [Rigidbody field order](#rigidbody-layout-review) | Test a single revision against P4L-1. Check contact costs alongside free movement and sleep. |
+| P4L-R1a | [Rigidbody field order](#p4l-r1a-results) | [Rejected after controls](#p4l-r1d-results). The clearest gain was on churn. |
+| P4L-R1b | [Sleep and wake control](#p4l-r1b-results) | Correctness passed. The second process was slower in all six pairs on complete cycles. |
+| P4L-R1c | [Sleep timing stability](#p4l-r1c-results) | B took 1.56% longer per cycle at the median. Quiet active steps account for most of the average difference. |
+| P4L-R1d | [Smash](#p4l-r1d-results) | B took 1.61% longer per step at the median. Keep the P4L-1 baseline. |
+| P4L-C | [Collider review](#p4l-c-review) | Defer field changes. Keep grid range selection separate. |
+| P4L-C1a | [Direct shape dispatch](#p4l-c1a-results) | Provisional. Median block mean changes of −8.69% on lanes, −4.18% on clusters and −4.26% on churn. |
+| **P4L-C1b** | [Mixed-shape control](testing.md#p4l-c1b-design) | Compare the same shuffled lane fixture on both builds. Review before a separate many-pyramids contact control. |
+| P4L-M / P5e | [Collider membership](#collider-membership-research) | Keep four cached pointers. Defer sparse coverage. Static rotations can change membership without changing bounds. |
 | P4b | Optional type-specific block allocation trial | Deferred pending evidence that separate blocks would improve a measured pass. Preserve identity and order. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -518,6 +525,139 @@ Local Release scratch probes using the actual Component base gave size 136 and a
 R1a places sleeping and active-list state at 94–95 and moves the color mask to 124. [Repeated mapping](../../engine/src/physics/physicssolver_colored.cpp) checks awake state per contact, while [color assignment](../../engine/src/physics/physicscontacts.cpp) occurs on insertion. A dynamic body normally appears at most once in each parallel color. Repeated uses across colors need not find the same lines resident. Check graph turnover separately if existing controls rarely insert contacts. Broad-phase churn has no contacts and many pyramids disables sleeping.
 
 Weighting by the older P4L-0 base histograms gives 1.44–1.52 lines per free movement and 1.22–1.26 per fast sleep visit for R1a. These are estimates for selected fields, with uncertain applicability after the GameObject change. They do not demonstrate actual traffic, allocator stride, false sharing or speedup. A 144-byte distance within a triple cannot establish adjacency between two rigidbodies.
+
+### P4L-R1a results
+
+**Advance to controls.** A is the accepted P4L-1 build. B reorders the 19 Rigidbody fields and matching constructor initializers. Both have size 136 and alignment 8 on local GCC, but the offsets change the ABI. Probes confirmed the intended layout. Both Release builds skip the active index load for an empty solver mapping. The displacement changed from 0x60 to 0x6c. Debug logs recorded 30 passing tests, including bookkeeping and the one/six-worker grid oracle. Each Release configuration passed three benchmark checks.
+
+The [paired capture](testing.md#p4l-r1a-validation) in `build/physics-reports/P4L-R1a/` completed 48 processes in 165.44 seconds. All 16 counter series and physical boundary states matched their accepted references. Recalculation from the timer-off samples gave these results. Percentages are medians of paired changes. The AB and BA columns separate process order.
+
+| Workload | Mean ms A → B | Mean change | Faster pairs | p95 change | AB / BA | Median range omitting one pair |
+|---|---:|---:|---:|---:|---:|---:|
+| Lanes | 5.4714 → 5.2721 | −2.31% | 5/6 | −2.46% | −1.52% / −10.85% | −3.09% to −1.52% |
+| Clusters | 10.0038 → 9.8553 | −1.28% | 3/6 | +1.28% | −4.03% / +0.67% | −3.22% to +0.67% |
+| Churn | 6.7531 → 6.6138 | −3.03% | 5/6 | −4.39% | −3.01% / −3.05% | −3.05% to −3.01% |
+| Many pyramids | 11.8261 → 11.4059 | −2.26% | 3/6 | −3.64% | −8.82% / +0.34% | −4.87% to +0.34% |
+
+Churn improved by about 3% in both orders. Lanes favored B but the magnitude varied substantially, including individual changes from −16.24% to +13.98%. Both 65k schedules matched four diagnostic cycles. Ordinary and refresh changes were −2.40% and −2.23% on lanes and −2.38% and +0.68% on clusters. Keep all pairs. These data cannot establish a cluster or contact speedup.
+
+Many pyramids held 58,000 candidate pairs per step, yet recorded 23,372 [contact enters and 21,653 exits](../../engine/src/physics/physicsmanager.cpp) over 120 steps. The first 30 steps accounted for 15,190 enters. The active contact count changed by enters minus exits at every measured step after the first. These events show changing contacts but do not count graph operations. [This workload disables sleeping](../../engine/src/benchmark/benchmark_scenarios.cpp), and the three broad-phase workloads have zero contacts.
+
+**Sleep fixture verification.** Following the [bookkeeping test](../../engine/tests/physics_bookkeeping_test.cpp), a scratch control built 2,048 four-box chains. Three 32-step cycles passed in candidate Debug and both matched Release builds. All 6,144 contacts remained active. All 8,192 bodies slept on step 31 and solver membership fell from 6,144 to zero. Waking every body restored membership on the next cycle's first step. Every timer and sleep flag matched the expected state after every step. This established correctness only. [P4L-R1b](testing.md#p4l-r1b-validation) measures the cost of these transitions.
+
+### P4L-R1b results
+
+**Inconclusive timing.** The [standalone control](testing.md#p4l-r1b-validation) in `build/physics-reports/P4L-R1b/` used the matching headers and libraries for A (P4L-1) and B (P4L-R1a). All 12 processes passed three untimed verification cycles and the final sleep checks. Each recorded 1,024 positive step samples over 32 measured cycles. The six pairs used AB BA BA AB AB BA order. Negative changes favor B.
+
+| Scope | Mean µs A → B | Median paired change | AB median | BA median |
+|---|---:|---:|---:|---:|
+| Wake and re-entry | 1,851 → 1,833 | +5.06% | +18.09% | −19.33% |
+| Quiet step | 539 → 556 | +1.47% | +11.73% | −2.67% |
+| Sleep and removal | 1,824 → 1,871 | +2.42% | +13.44% | −6.24% |
+| Whole cycle | 19,309 → 19,820 | +1.16% | +11.91% | −2.90% |
+
+Mean idle time changed from 4.08 to 4.20 µs. The second process in every pair took 1.14–24.85% longer on average per cycle. The direction of the median difference by launch order also reversed for each individual phase, though individual pairs varied. No cause was established.
+
+Grouping consecutive pairs after the fact gives ABBA, BAAB and ABBA. Comparing the two B process means with the two A means inside each block yields +0.97%, −3.93% and +10.72% per cycle. All samples were retained. The [follow-up](testing.md#p4l-r1c-validation) balances both block orientations and lengthens the measured window. The layout remains provisional.
+
+### P4L-R1c results
+
+**Small penalty in this fixture.** All 32 processes in [the longer capture](testing.md#p4l-r1c-validation) used the verified R1b binaries. The logs and 131,072 positive durations in `build/physics-reports/P4L-R1c/` passed review. Every process passed three verification cycles and ended with 8,192 bodies asleep, zero timers, 6,144 contacts and no solver members. Each block compares two process means per build. The table uses all eight blocks, separately from R1b.
+
+| Scope | Mean µs A → B | Median block change | B slower | ABBA / BAAB medians |
+|---|---:|---:|---:|---:|
+| Whole cycle | 18,572.91 → 18,848.00 | +1.56% | 6/8 | +0.71% / +2.76% |
+| Wake and re-entry | 1,642.94 → 1,697.04 | +2.49% | 6/8 | +1.56% / +10.11% |
+| Quiet active step | 523.42 → 529.55 | +1.88% | 6/8 | +0.58% / +2.62% |
+| Sleep and removal | 1,746.87 → 1,790.22 | +0.90% | 7/8 | +0.90% / +2.39% |
+| Idle | 3.79 → 3.78 | +0.16% | 4/8 | +1.01% / −0.50% |
+
+The second process was slower in 9/16 adjacent pairs. Cycle changes ranged from −2.90% to +4.98%. Omitting any one block leaves a median between +1.52% and +1.61%. The wake estimate still depends strongly on orientation. The cycle p95 median was +2.45%, with opposite signs by orientation.
+
+The average cycle cost rose 275.09 µs. The 29 quiet steps contributed 177.67 µs (65%), wake 54.09 µs and sleep 43.35 µs. This decomposition uses means because the medians do not add. Quiet steps still solve contacts. These whole-step measurements cannot isolate sleep evaluation, solver graph edits or a cache mechanism. Churn remains the clearest win. Use one different contact workload to decide whether the downside generalizes.
+
+### Contact turnover review
+
+Neon's cloud probe on `257929d6` reported about 581 graph insertions plus removals per step for many pyramids (5 warmup, 60 measured) and 1,760 for smash (70 warmup, 60 measured), both at 60 Hz. These are remote observations. The local pyramid samples above give 323 enters and 293 exits per step over the first 60 measured steps, about 1.25% of active contacts combined. Contact events and graph operations measure different things. A sleeping contact can retain its geometry while losing solver membership.
+
+R1b and R1c test synchronized removal and re-entry with fixed geometry. [Smash](../../engine/src/benchmark/benchmark_scenarios.cpp) starts with 9,600 sleeping blocks and a moving body. [R1d](testing.md#p4l-r1d-validation) measures the impact window with sleeping enabled.
+
+The cloud review's solver estimate used only a subset of fields. Including [endpoint validation](../../engine/src/physics/physicsmanager.h), active index, awake state and [first-map force and material reads](../../engine/src/physics/physicssolvertypes.h), both layouts model 2.25 Rigidbody lines on first cached mapping and 2.00 on repeated lookup under uniform base phases. In [participation reconciliation](../../engine/src/physics/physicsbodyindexes.cpp), a dynamic list change including the owner pointer models 2.00 → 2.25 lines. These counts motivate measuring actual transitions. The proposed sprite cache-warming explanation remains unverified.
+
+### P4L-R1d results
+
+**Reject R1a.** Recalculation from all 1,920 complete-step samples in `build/physics-reports/P4L-R1d/` gave 12.2212 ms for A and 12.4386 ms for B across processes. The median block change was +1.61% (+193 µs). Six of eight blocks were slower. ABBA and BAAB medians were +2.09% and +1.45%. Omitting one block at a time left +1.48% to +1.74%. The descriptive p95 increased 4.34% at the median but differed by orientation (+6.15% and −0.34%).
+
+The 32 runs matched on all 16 counter series and all three boundary states. Awake bodies rose from 1 at creation to 51 after warmup and 9,598 at the end. The measured window had 47,374 contact enters and 46,234 exits. As an exploratory split, the ratio of B to A mean step times increased by 0.42% in the first 30 steps and 2.27% in the last 30. These measurements cannot identify the cause.
+
+The [sleep fixture](#p4l-r1c-results) and smash both favor the original layout in both orders. The [churn gain](#p4l-r1a-results) of 3.03% is worth recording, but the project needs a general default for scenes with contacts. Keep the GameObject changes. Close the Rigidbody experiment without trying another permutation.
+
+### P4L-C review
+
+**Defer a field reorder. Investigate dispatch alone first.** The local P4L-1 Release objects confirm an indirect call in [preparation and an indirect jump in publication](../../engine/src/physics/collider.cpp). The current layout places the shape tag next to the flags. The two changes suggested in the cloud review have very different potential.
+
+| Ordinary moving collider | Current | Skip unused range only | Direct shape calls only | Both |
+|---|---:|---:|---:|---:|
+| Lanes, box | 8.222 | 7.970 | 6.492 | 6.240 |
+| Clusters, circle | 7.757 | 7.514 | 6.000 | 5.757 |
+
+Each number adds distinct 64-byte Collider lines touched during preparation to those touched during publication, weighted by the older [placement histograms](#p4l-0-results). A line may count twice and stay cached. In the box case removing the vptr read saves 0.730 modeled lines in preparation and 1.000 in publication. The latter does not read the owner pointer. The model says nothing about actual misses, code size, branch prediction on mixed shapes or elapsed time. The proposed field permutation also spreads some refresh and membership fields apart. Revisit field order after resolving dispatch.
+
+- **Type safety.** [Collider](../../engine/include/platformator/collider.h) exposes constructors and a protected tag. Only two shape families exist in-tree. Their shape overrides are private and final, and [consumer tests](../../engine/tests/consumer/main.cpp) derive from BoxCollider. A tag check alone cannot establish the dynamic type. Audit construction, copying, assignment, cloning, deserialization and derived consumers before introducing direct downcasts. Keep existing geometry math and the preparation barrier.
+- **Range lifetime.** The current inside-envelope path copies the published range into scratch. Local Release assembly reads scratch after publication even before deciding to emit structural work. A simultaneous filter change and small move can require a [membership rebuild](../../engine/src/physics/broadphase/grid.cpp) with no broad-phase sync flag. Skipping the copy solely on a clear flag can send an old scratch slot's range to the rebuild. If pursued separately, select a range only when emitting structural work. Use the prepared range for additions, pending sync and replaced bounds, and the published range for filter work without a new projection. Cover mixed edits inside the envelope with a deliberately reused slot and compare against the grid oracle.
+
+### P4L-C1 design decision
+
+**Proceed to a trial.** [BaseObject](../../engine/include/platformator/baseobject.h) deletes copying and assignment. The concrete constructors set the shape tag, clones create fresh concrete instances, and [scene loading](../../engine/src/scene/scenecomponentio.cpp) selects a concrete class from the serialized ID. Restrict the base constructor and make the tag immutable. Preserve subclasses of either concrete family. This also strengthens the assumptions already made by [narrow phase](../../engine/src/physics/physicsgeometry.cpp) and [raycasts](../../engine/src/physics/physicsraycast.cpp).
+
+Local GCC accepted both a third Collider subtype claiming the box tag and a BoxCollider subtype assigning the circle tag. The proposed negative `is_constructible` checks on Collider passed simultaneously because Collider is abstract. [Compile the actual misuse cases](testing.md#p4l-c1a-validation) and verify why they fail. Neon's GCC 12.2 prototype removed the two indirect branches but grew publication code. Verify local GCC 16 output. Prediction rates and end-to-end gains remain unknown.
+
+### P4L-C1a results
+
+**Advance to controls.** The [implementation](implementation.md#p4l-c1a-implementation) uses an immutable shape tag for preparation and publication. The grid, validation barrier, shape math, cell ranges and stored corners are unchanged. The rejected Rigidbody files match `257929d6`.
+
+**SDK change.** Direct subclasses of Collider can no longer call the base constructor. Derive from BoxCollider or CircleCollider for the supported shape families. The two virtual shape hooks were removed. Rebuild consumers against the matching library. Local object sizes stayed at 216, 272 and 224 bytes for Collider, BoxCollider and CircleCollider, but the vtables changed. Serialized shape IDs are unchanged.
+
+The [subclass and scratch reuse test](../../engine/tests/physics_geometry_test.cpp) covers a derived box and a circle with offsets, rotations and nonuniform scales. All 30 selected Debug tests and three benchmark checks in each Release mode passed. The consumer and compile probes passed their expected checks. In local GNU 16.2.1 Release objects the indirect shape call and jump became tag comparisons. The two caller symbols grew from 566 to 802 bytes for preparation and 63 to 269 bytes for publication, including inlined work.
+
+Reanalysis of all 48 [timer-off runs](testing.md#p4l-c1a-validation) in `build/physics-reports/P4L-C1a/` verified 18,432 positive complete-step samples, matching physical states and all 16 counter series against the baseline. Each scene used 65,536 awake bodies, six workers, 144 warmup and 384 measured steps. Each block compares two B process means with two A process means. Negative values favor B.
+
+| Scene | Mean ms A → B | Median block change | Faster blocks | ABBA / BAAB | Median p95 change |
+|---|---:|---:|---:|---:|---:|
+| Dynamic lanes | 5.9899 → 5.4581 | −8.69% | 4/4 | −8.71% / −8.69% | −5.07% |
+| Clustered circles | 11.4179 → 10.9358 | −4.18% | 3/4 | −6.55% / −1.54% | −1.90% |
+| Churn | 7.2443 → 6.9161 | −4.26% | 4/4 | −4.26% / −4.78% | −6.55% |
+
+The lane and cluster counters matched four cycles of the earlier diagnostic schedule. Inferred ordinary and refresh median changes were −10.57% and −4.74% for lanes, −5.55% and −1.67% for clusters. One cluster block was 1.43% slower and the cluster refresh medians differed in sign by orientation. These three scenes had zero contacts. Mixed dispatch and contact costs remain open. The measurements do not isolate branch prediction, cache traffic or inlining.
+
+### Mixed-shape dispatch review
+
+**Proceed with the design.** The three C1a scenes each contain one shape family. Mixed-size clusters also use only circles. A [standalone lane control](testing.md#p4l-c1b-design) can vary shape type without changing axis-aligned extents or contact work. Compare A and B on the same mixed population. Shape sizes, allocation addresses and scheduling can differ from homogeneous runs.
+
+[Movement publication](../../engine/src/physics/physicsmanager.cpp) enqueues in active-body order on these lanes. [Geometry preparation and publication](../../engine/src/physics/broadphase/grid.cpp) each use [32 logical chunks](../../engine/src/physics/physicstaskcontext.h) of 2,048 entries at this population. Six workers impose a concurrency limit. They do not divide the array into six fixed streams. The proposed shuffle gives 32,893 adjacent shape changes in slot order and 32,879 within chunks. Neither count measures branch misses. Any timing result covers the whole dispatch and inlining change.
+
+### Collider membership research
+
+**P4L-M — Keep the rectangle and four cached cell pointers.** The pointers occupy 32 bytes per collider, the range 16 and the count one. In seven example scenes an offline estimate put 290 of 308 authored entries in one or two cells at startup. All nine entries spanning more than four cells were axis-aligned. Those frequencies do not measure the cost of refreshing moving bodies.
+
+An offline [trajectory](../../engine/src/benchmark/broadphaseworkload.h) replay in `build/physics-p5e-review/cache_replay.py` reproduced the [P5-profile-65k](#p5-profile-65k-results) occupied cells, dirty cells, fat replacements, adds, removals and syncs at all 96 measured steps per scene (run 0). The table counts old memberships immediately before each of the 16 full refreshes. With the current [all-or-nothing cache](../../engine/src/physics/broadphase/grid.h), losing a four-cell entry means four calls to `cells.find` when visiting the old cells.
+
+| 65,536 bodies | One cell | Two cells | Four cells | Extra finds per refresh with two slots | Extra finds with no slots |
+|---|---:|---:|---:|---:|---:|
+| Dynamic lanes | 55.28% | 38.50% | 6.22% | 16,308 | 102,997 |
+| Clustered circles | 58.85% | 35.89% | 5.25% | 13,766 | 99,384 |
+
+These are modeled lookup calls, rounded to the nearest integer. A hash lookup may probe several slots. Two pointers would save 1 MiB across these bodies. With P4L-0 placement held fixed, the [dispatch model](#p4l-c-review) predicts 6.492 → 6.478 lines for box preparation plus publication and 6.000 → 6.000 for circles. Allocation patterns could change. There is insufficient evidence to spend the extra lookups.
+
+**Raycasts.** For a published grid member, `cachedCellCount == 1` means exactly one cell. A count of zero can mean an uncached large range or a reset collider. [Ray deduplication](../../engine/src/physics/physicsraycast.cpp) could use the count through an internal Grid helper. Avoid exposing cache policy in the SDK. Only consider this separately if ray traversal is measured as a target. Check one, two, four and uncached cells, retirement, migration, failed publication and closest/all-hit agreement.
+
+**P5e — Defer sparse coverage until a workload warrants it.** Independently checking rotated boxes against cells at four center offsets reproduced the geometric savings. A 20 × 0.1 cell box at 45° averages 236.5 rectangular memberships and 40.5 intersected cells. A tip crossing into a second column can need 21 of 40 cells. The suggested strict cutoff of less than half the rectangular count would skip that original case. Measure absolute saved work, including unnecessary candidates and dense-cell promotions, before selecting a threshold.
+
+**Static rotation counterexample.** A scratch fixture (`build/physics-p5e-review/flip.cpp`, accepted P4L-1 Release library) used 200-unit cells, a static 4,000 × 20 box centered at (100, 100), and a radius-4 dynamic trigger at (1,100, −900). The wall rotated +45° → −45° → +45°. A 99-unit ray from (1,100, −950) along positive Y ignored triggers. The fat bounds stayed exactly equal, the rectangle stayed [−7, 7] on both axes, and the existing grid kept one candidate. Active contacts and wall hits each went 0 → 1 → 0. The two geometric footprints each touch 43 cells and share only five. The sensor's cell (5, −5) belongs only to the second footprint.
+
+[Rotation](../../engine/src/core/gameobject.cpp) schedules geometry. [Preparation](../../engine/src/physics/collider.cpp) can reuse the envelope, so [publication](../../engine/src/physics/broadphase/grid.cpp) may emit no structural work. Even scheduling a sync is insufficient if equal rectangles still imply equal memberships. A sparse trial must invalidate on geometry edits, preserve the old footprint through validation, remove old-only cells and add new-only cells even with unchanged bounds. Retain the old representation until removal also during body-type changes, filter rebuilds and retirement. Keep dynamic coverage rectangular unless there is a conservative guarantee between refreshes.
+
+Keep the current [grid oracle](../../engine/tests/grid_pairs_test.cpp) for rectangular coverage. A separate sparse oracle must check actual shared-cell witnesses, contact completeness against brute force and closest/all ray hits, including grazing boundaries and the flip fixture. Neither a fixed epsilon nor an arbitrary count threshold establishes correctness.
 
 ### P8a results
 

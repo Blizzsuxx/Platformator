@@ -551,6 +551,136 @@ void boxCornersEdgesAndDeferredEdits() {
     }
 }
 
+void boxSubclassAndCircleScratchReuse() {
+    struct CustomBox : BoxCollider {
+        explicit CustomBox(float w, float h) : BoxCollider(nullptr, w, h) {}
+        int extraTag = 42;
+    };
+
+    auto nearVec = [](const Eigen::Vector2f& a, const Eigen::Vector2f& b, float eps = 1e-4f) {
+        return (a - b).cwiseAbs().maxCoeff() <= eps;
+    };
+
+    auto verifyBox = [&nearVec](const CustomBox* box, const GameObject* obj, float w, float h,
+                                const Eigen::Vector2f& pos, float rot, const Eigen::Vector2f& scale,
+                                const Eigen::Vector2f& offset) {
+        const float c = std::cos(rot);
+        const float s = std::sin(rot);
+        const Eigen::Vector2f center =
+            pos + Eigen::Vector2f(offset.x() * c - offset.y() * s, offset.x() * s + offset.y() * c);
+        const float hw = w * scale.x() * 0.5f;
+        const float hh = h * scale.y() * 0.5f;
+        const float hxX = c * hw;
+        const float hxY = s * hw;
+        const float hyX = -s * hh;
+        const float hyY = c * hh;
+        const float ex = std::abs(hxX) + std::abs(hyX);
+        const float ey = std::abs(hxY) + std::abs(hyY);
+        const std::array<Eigen::Vector2f, 4> expectedVerts = {{
+            {center.x() - hxX - hyX, center.y() - hxY - hyY},
+            {center.x() + hxX - hyX, center.y() + hxY - hyY},
+            {center.x() + hxX + hyX, center.y() + hxY + hyY},
+            {center.x() - hxX + hyX, center.y() - hxY + hyY},
+        }};
+        require(box->extraTag == 42 && box->getColliderType() == ColliderType::BoxCollider,
+                "BoxCollider subclass identity/tag must be preserved");
+        require(box->getGameObject() == obj, "BoxCollider subclass must attach to GameObject");
+        require(nearVec(box->getCachedWorldPosition(), center, 1e-4f),
+                "BoxCollider subclass cachedWorldPosition mismatch");
+        require(std::fabs(box->getPublishedHalfWidth() - hw) < 1e-5f &&
+                    std::fabs(box->getPublishedHalfHeight() - hh) < 1e-5f,
+                "BoxCollider subclass published half extents mismatch");
+        require(nearVec(box->getPublishedXAxis(), {c, s}, 1e-5f),
+                "BoxCollider subclass published xAxis mismatch");
+        const auto& verts = box->getVertices();
+        for (size_t i = 0; i < 4; ++i) {
+            require(nearVec(verts[i], expectedVerts[i], 1e-4f),
+                    "BoxCollider subclass published vertex mismatch");
+        }
+        require(std::fabs(box->getTightMinX() - (center.x() - ex)) < 1e-4f &&
+                    std::fabs(box->getTightMaxX() - (center.x() + ex)) < 1e-4f &&
+                    std::fabs(box->getTightMinY() - (center.y() - ey)) < 1e-4f &&
+                    std::fabs(box->getTightMaxY() - (center.y() + ey)) < 1e-4f,
+                "BoxCollider subclass tight bounds mismatch");
+    };
+
+    auto verifyCircle = [&nearVec](const CircleCollider* circle, float r,
+                                   const Eigen::Vector2f& pos, float rot,
+                                   const Eigen::Vector2f& scale, const Eigen::Vector2f& offset) {
+        const float c = std::cos(rot);
+        const float s = std::sin(rot);
+        const Eigen::Vector2f center =
+            pos + Eigen::Vector2f(offset.x() * c - offset.y() * s, offset.x() * s + offset.y() * c);
+        const float sr = r * std::max(scale.x(), scale.y());
+        require(circle->getColliderType() == ColliderType::CircleCollider,
+                "CircleCollider tag mismatch");
+        require(nearVec(circle->getCachedWorldPosition(), center, 1e-4f),
+                "CircleCollider cachedWorldPosition mismatch");
+        require(std::fabs(circle->getPublishedRadius() - sr) < 1e-5f &&
+                    std::fabs(circle->getRadius() - sr) < 1e-5f,
+                "CircleCollider scaled/published radius mismatch");
+        require(std::fabs(circle->getTightMinX() - (center.x() - sr)) < 1e-4f &&
+                    std::fabs(circle->getTightMaxX() - (center.x() + sr)) < 1e-4f &&
+                    std::fabs(circle->getTightMinY() - (center.y() - sr)) < 1e-4f &&
+                    std::fabs(circle->getTightMaxY() - (center.y() + sr)) < 1e-4f,
+                "CircleCollider tight bounds mismatch");
+    };
+
+    // Verify detached getters before attaching.
+    CircleCollider detachedCircle;
+    detachedCircle.setRadius(3.5f);
+    require(std::fabs(detachedCircle.getRadius() - 3.5f) < 1e-6f,
+            "Detached CircleCollider::getRadius must return unscaled radius");
+
+    platformator::Runtime runtime(physicsOnly());
+    auto* boxObj = runtime.createGameObject();
+    auto* box = new CustomBox(10.0f, 6.0f);
+    box->setOffset({3.0f, -1.0f});
+    boxObj->setPosition({12.0f, -8.0f})->setRotation(0.5f)->setScale({2.0f, 0.5f});
+    boxObj->addComponent(static_cast<Component*>(box));
+
+    auto* circleObj = runtime.createGameObject();
+    circleObj->setPosition({-10.0f, 14.0f})->setRotation(0.9f)->setScale({1.5f, 3.0f});
+    auto* circle = circleObj->addComponent<CircleCollider>(4.0f)->getComponent<CircleCollider>();
+    circle->setOffset({2.0f, 1.0f});
+
+    runtime.simulateFrame(dt);
+    verifyBox(box, boxObj, 10.0f, 6.0f, {12.0f, -8.0f}, 0.5f, {2.0f, 0.5f}, {3.0f, -1.0f});
+    verifyCircle(circle, 4.0f, {-10.0f, 14.0f}, 0.9f, {1.5f, 3.0f}, {2.0f, 1.0f});
+
+    // Step 2: box only (fills scratch slot 0 with BoxFrame).
+    boxObj->setPosition({20.0f, 5.0f})->setRotation(-0.4f)->setScale({3.0f, 0.75f});
+    box->setOffset({-1.5f, 2.5f});
+    runtime.simulateFrame(dt);
+    verifyBox(box, boxObj, 10.0f, 6.0f, {20.0f, 5.0f}, -0.4f, {3.0f, 0.75f}, {-1.5f, 2.5f});
+    verifyCircle(circle, 4.0f, {-10.0f, 14.0f}, 0.9f, {1.5f, 3.0f}, {2.0f, 1.0f});
+
+    // Step 3: circle only (reuses scratch slot 0 with float radius).
+    circleObj->setPosition({-5.0f, -12.0f})->setRotation(1.3f)->setScale({2.5f, 1.25f});
+    circle->setOffset({-2.0f, 3.0f});
+    runtime.simulateFrame(dt);
+    verifyBox(box, boxObj, 10.0f, 6.0f, {20.0f, 5.0f}, -0.4f, {3.0f, 0.75f}, {-1.5f, 2.5f});
+    verifyCircle(circle, 4.0f, {-5.0f, -12.0f}, 1.3f, {2.5f, 1.25f}, {-2.0f, 3.0f});
+
+    // Step 4: circle then box (reuses slots 0 and 1 in reversed order).
+    circleObj->setPosition({-18.0f, 7.0f})->setRotation(-0.7f)->setScale({0.75f, 2.25f});
+    circle->setOffset({1.0f, -2.5f});
+    boxObj->setPosition({35.0f, -14.0f})->setRotation(1.1f)->setScale({1.25f, 2.5f});
+    box->setOffset({0.5f, -3.0f});
+    runtime.simulateFrame(dt);
+    verifyCircle(circle, 4.0f, {-18.0f, 7.0f}, -0.7f, {0.75f, 2.25f}, {1.0f, -2.5f});
+    verifyBox(box, boxObj, 10.0f, 6.0f, {35.0f, -14.0f}, 1.1f, {1.25f, 2.5f}, {0.5f, -3.0f});
+
+    // Step 5: box then circle (reuses slots 0 and 1 back in original order).
+    boxObj->setPosition({-22.0f, -3.0f})->setRotation(0.25f)->setScale({2.0f, 1.0f});
+    box->setOffset({2.0f, 0.5f});
+    circleObj->setPosition({9.0f, 21.0f})->setRotation(0.4f)->setScale({3.5f, 1.5f});
+    circle->setOffset({-0.5f, 1.5f});
+    runtime.simulateFrame(dt);
+    verifyBox(box, boxObj, 10.0f, 6.0f, {-22.0f, -3.0f}, 0.25f, {2.0f, 1.0f}, {2.0f, 0.5f});
+    verifyCircle(circle, 4.0f, {9.0f, 21.0f}, 0.4f, {3.5f, 1.5f}, {-0.5f, 1.5f});
+}
+
 int main() {
     headlessEnvironment();
     try {
@@ -576,6 +706,7 @@ int main() {
         impulseWakeUsesVelocityDelta();
         rigidbodyAttachRemoveUpdatesFatBounds();
         boxCornersEdgesAndDeferredEdits();
+        boxSubclassAndCircleScratchReuse();
         std::cout << "[PASS] geometry and numeric boundaries\n";
         return 0;
     } catch (const std::exception& error) {

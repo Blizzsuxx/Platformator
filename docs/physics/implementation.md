@@ -1,10 +1,14 @@
-# Implementation handoff for Gemini Helium or Neon
+# Physics experiment handoff
 
 ## Current assignment
 
-**P4b-1 — Time the four allocation orders.** The [placement probe](README.md#p4b-0-results) passed. Follow the [timing protocol](testing.md#p4b-1-allocation-order-timing) in one standalone fixture linked against the preserved C1a Release library. Stop for review after the comparison. No production edits, allocator implementation, mutation batching or geometry experiments.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow). The published baseline is `be85294a` on `branch-for-testing-new-approach`. Check the working tree and report manifests before resuming.
 
-**P5a-R closed.** The [independent control](README.md#p5a-r-results) was inconclusive. The working copies of collider.cpp and grid.cpp match `3476e433` (SHA-256 prefixes `779a990431a3fee7` and `5ed988ae2935e8ce`). All 13 Debug physics tests passed including the retained regression. The Git index still contained the trial at review time. Check the staged diff before a commit.
+- **Helium — P4b-1.** The [placement probe](README.md#p4b-0-results) passed. The first capture in `build/physics-reports/P4b-1/` stopped before measurement because the recorder metadata omitted `repetitions`. Preserve it. The [four-order timing comparison](testing.md#p4b-1-allocation-order-timing) in `build/physics-reports/P4b-1-recovery/` now has a complete manifest and 64 run records. Both attempts share the original time and output budgets. Codex review is pending. Check the handoff, raw samples, counters, state digests and placement variation before deciding. Do not repeat the capture.
+- **Neon Website — P5a-S3.** Pending independent review of whether a registered collider can have valid fat bounds and pending sync while still inside its envelope. Distinguish ordinary operations, recoverable exceptions and unsupported states. Design a parallel stale-slot regression for [the proposed 60+32 split](#p5a-s--geometry-scratch-split). Check for a returned report before assigning this again.
+- **Qwen4** stays idle during timing. Its placement helper passed 67 UBSan checks. No production allocator, mutation batching or geometry implementation is assigned.
+
+**P5a-R closed.** The [independent control](README.md#p5a-r-results) was inconclusive. Commit `be85294a` retains the regression test and C1a production code. The earlier staging issue is resolved. All 13 Debug physics tests passed after restoration.
 
 ## P4L-C1a implementation
 
@@ -63,9 +67,22 @@ Use the dynamic oracle after each B edit. Both rays point right for 40 units wit
 
 ### P5a-S — Geometry scratch split
 
-**Research only.** [P5a-R](README.md#p5a-r-results) left the scratch stride at 92 bytes. At 65,536 entries the array occupies 5.75 MiB. Counting both a write pass and a read pass gives 11.50 MiB of modeled line visits, with cache reuse and actual transfers unknown. Moving the flag to offset 56 at the same stride still leaves no gap wide enough to skip a full interior line in an ordinary chunk.
+**Reviewed design, deferred during P4b-1.** [P5a-R](README.md#p5a-r-results) left the scratch stride at 92 bytes. At 65,536 entries the array occupies 5.75 MiB. Counting both a write pass and a read pass gives 11.50 MiB of modeled line visits, with cache reuse and actual transfers unknown. Moving the flag to offset 56 at the same stride still leaves no gap wide enough to skip a full interior line in an ordinary chunk.
 
 First compare a 60-byte ordinary record (center, existing shape, tight bounds, replacement flag) and a separate indexed 32-byte record (fat bounds and range) with the current code. The ordinary array would occupy 3.75 MiB. Full allocation still totals 5.75 MiB before capacity rounding. Only touch the second array for valid data. Preserve structural selection for pending sync inside the envelope and simultaneous filter edits. Retain the [stale-slot test](#p5a-r-regression), staged validation and every throwing projection before publication.
+
+**First candidate.** Keep the two private records in [Collider](../../engine/include/platformator/collider.h). Use both as stack locals in `syncFromCache` and as parallel vectors in [FlushScratch](../../engine/src/physics/broadphase/grid.h). Grow both to cover the batch before dispatch and clear both on reset. Keep normal vector initialization. In particular, first growth initializes [GridCellRange](../../engine/include/platformator/gridtypes.h). Keep one replacement flag from preparation. Rechecking containment during publication would save only another 256 KiB of ordinary storage at 65,536 entries and repeat the decision for every mover.
+
+| Condition | Preparation writes to structural slot | Publication and range source |
+|---|---|---|
+| New registration or replacement | Fat bounds and projected range | Publish fat bounds and use prepared range |
+| Inside valid envelope, pending sync | Projected range only | Keep fat bounds and use prepared range |
+| Ordinary movement with filter edit or filter alone, no pending sync | Nothing | Use current collider range |
+| Ordinary movement alone, no pending sync | Nothing | No structural item |
+
+In [Grid publication](../../engine/src/physics/broadphase/grid.cpp), sample registration before publishing, then evaluate `!registered || collider->isBroadPhaseSyncNeeded()` after publication. This selects the prepared range even when a filter edit coincides. Otherwise only a filter edit needs an item. Skip geometry publication for filter-only entries. Preserve order and diagnostic counts. Extend the stale-slot case beyond the 512-entry parallel threshold with disjoint seed ranges and check both one and six workers. Reuse [failed-batch raycast and recovery coverage](../../engine/tests/raycast_test.cpp) and [scene validation](../../engine/tests/scene_io_contract_test.cpp). Keep pending-sync projection even if a registered, valid envelope with pending sync cannot be forced through a normal completed flush. Avoid adding an API or mutating private flags to manufacture that state.
+
+**Interpretation.** For both shapes a 2,048-entry chunk spans 2,944–2,945 ordinary scratch lines in C1a versus 1,920–1,921 in the split, depending on alignment. Equal logical size on full refresh gives no timing guarantee. Inspect optimized ordinary paths for actual cold accesses. C1a versus the split measures the combined effect of P5a-R range selection and storage changes. To isolate the incremental layout effect, compare with a matched P5a-R build in the same session. Verify the preserved binary, patch and build inputs first. Keep C1a as the adoption baseline. Never subtract percentages from separate sessions.
 
 An alternative has 56 ordinary bytes and emits final structural work plus a sparse list of fat replacements in preparation. It changes chunk ownership, scratch reuse and the publication loop. Check filter-only slots, deterministic order, pending sync without replacement, failed preparation and retry before considering this design. Only then consider shrinking the ordinary record to 40 or 24 bytes by recomputing shape terms or tight bounds. Those variants also change floating-point work. A combined trial cannot attribute the effect to layout alone.
 

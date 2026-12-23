@@ -37,7 +37,19 @@ See the [decision table](README.md#roadmap) and [archived P0 through P5a-1 tasks
 
 ## Later geometry candidates
 
-Later candidates require separate review. Check optimized code before changing range loads. Filter-only work still needs the published range and a pending broad-phase sync can require a projected range inside the old envelope. For a translation-only trial, consider using already published shape fields before adding caches. Shape edits must win when combined with movement and survive rejected batches. Check direct sync, hierarchy, centered and offset circles, registration and mixed scratch reuse. Devirtualization remains a separate question.
+### P5a-R — Read the range only when emitting structural work
+
+**Candidate after the C1 controls.** Keep C1b and the contact control independent. The preserved local C1a Release objects confirm the [range copy](README.md#p4l-c-review) survived direct dispatch. For an ordinary inside-envelope move, preparation reads 16 bytes from Collider offset 200 and writes them to scratch offset 72. Publication reloads those bytes before testing whether to emit work. At 65,536 such moves this accounts for 2 MiB of scratch loads and stores. Cache misses, memory bandwidth and elapsed savings remain unmeasured.
+
+1. In [preparation](../../engine/src/physics/collider.cpp), skip the copy from `gridCellRange` when inside valid registered fat bounds with no pending sync. Still set `replaceFatBounds = false`. Keep pending-sync projection and every potentially throwing projection before the batch publication barrier. Staged scene validation also uses this path.
+2. In [publication](../../engine/src/physics/broadphase/grid.cpp), decide **after** publishing geometry whether `!registered || collider->isBroadPhaseSyncNeeded()`. Either condition requires the prepared range. Both imply geometry was prepared because [needsGeometryUpdate()](../../engine/include/platformator/collider.h) includes both conditions and publishing replacement bounds sets the sync flag. Otherwise emit only for a dirty filter, using the published range even when the same collider moved. An unused scratch range may belong to a different collider. Preserve order and diagnostic counts.
+3. First isolate the skipped copy and delayed load. Leave the optional move of `PreparedGeometry::replaceFatBounds` from byte 88 to 56 for separate consideration. At a 92-byte stride across all 16 alignments relative to a 64-byte line, the ordinary fields touch an average of 2.375 then 1.875 lines per slot for **both** shapes. Adjacent slots share lines. The whole array still spans about 1.438 lines per slot.
+4. Check [grid oracle coverage](../../engine/tests/grid_pairs_test.cpp) with a mutation that incorrectly selects scratch for every geometry edit. Require a different collider to seed the reused slot with a disjoint range, then combine a small inside-envelope move with a filter change. Check exact membership and pair witnesses. Also verify simultaneous filter and replacement work and failed-batch raycast visibility. Use existing coverage where it catches the defect.
+5. Check the local optimized objects again on the chosen baseline and candidate. Compare timer-off complete steps on lanes and clusters with churn as a control. Use separate diagnostics for attribution. If timings are inconclusive, retain the simpler baseline unless there is an independent reason to change it.
+
+### Translation-only preparation
+
+Consider using already published shape fields before adding caches. Shape edits must win when combined with movement and survive rejected batches. Check direct sync, hierarchy, centered and offset circles, registration and mixed scratch reuse.
 
 ## Experiments after profiling
 

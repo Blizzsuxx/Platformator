@@ -1,8 +1,8 @@
 # Physics performance findings and roadmap
 
-23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-0 reviewed
+23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-2 reviewed
 
-**P5c is restored.** [Object placement](#p4l-0-results) supports testing one [GameObject field reorder](implementation.md#current-assignment). Measure complete steps on lanes, clusters and churn before deciding whether to extend the trial.
+**Keep the GameObject reorder.** [P4L-2](#p4l-2-results) confirms the tradeoffs. The P4L-1 build becomes the baseline for one [Rigidbody field-order trial](implementation.md#current-assignment). Rebuild consumers against matching headers.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change. See the [thesis rerun](#thesis-rerun-at-1b92406b) for the current comparison.
 
@@ -135,7 +135,10 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P5b | Separate adjacency reads from queue consumption | Check both an empty world and movers alongside a persistent pair. |
 | Later P5a | Consider range reads and translation-specific shape work independently | Preserve the validation barrier. |
 | P4L-0 | [Measure object placement](#p4l-0-results) | Reviewed. Both layouts reduce modeled movement and geometry lines. Children before parent costs less on the modeled hierarchy paths. |
-| **P4L-1** | [GameObject field ordering](testing.md#p4l-1-validation) | Trial only. Check three broad-phase workloads first. Reserve hierarchy, contacts and rendering for a separate decision before adoption. |
+| P4L-1 | [GameObject field ordering](#p4l-1-results) | Accepted after controls. Median paired mean reductions of 3.04–5.11% across the three 65k scenes. |
+| P4L-H | [Hierarchy fixture](#p4l-h-review) | Use the standalone prototype as a control. No new CTest target. |
+| P4L-2 | [Layout regression controls](#p4l-2-results) | Keep P4L-1. Record slower sibling updates and sprite simulation. |
+| **P4L-R1a** | [Rigidbody field order](#rigidbody-layout-review) | Test a single revision against P4L-1. Check contact costs alongside free movement and sleep. |
 | P4b | Optional type-specific block allocation trial | Deferred pending evidence that separate blocks would improve a measured pass. Preserve identity and order. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -459,6 +462,62 @@ The placement probe in `build/physics-reports/P4L-0/` sampled 65,536 awake isola
 Each snapshot has 65,535 successive strides. Lanes and clusters followed scenario slot order. Churn matched zero slot indices, yet 29,815 strides still ran forward by 704 B. In slot order 63,460 ran forward by 704 B. The churn snapshot shows mixed directions. It cannot establish the ordering throughout the run. Cluster placement was more dispersed, with 4,036 distinct strides. Shapes and registration work also differ between scenes, so this comparison cannot isolate allocator effects.
 
 Reweighting the [compiled layouts](#field-layout-candidates) by the recorded base histograms reproduces the per-object line counts. Both alternatives save roughly one GameObject line on translation with little change in virtual page coverage at fixed addresses. The children-first order models 2.00 lines per full ancestor visit against 2.23–2.25 for Alt-1 and 1.47–1.50 for P5c. All three scenes are flat. Check the [hierarchy control](testing.md#hierarchy-control-design) before adoption. The snapshots retain aggregate counts only. They establish neither hardware misses nor individual allocations' huge-page backing.
+
+### P4L-1 results
+
+The [two-file trial](implementation.md#larger-experiments) changed private member order and matching constructor initialization. Review confirmed all initializers, including zero initialization of the component array. Compiling against each header verified 264 → 256 bytes with alignment 8 on local GCC. The public API is unchanged. The ABI changes, so consumers need matching headers and libraries. The local logs show 30 Debug passes and three passes per Release configuration.
+
+The 36 timer-off runs under `build/physics-reports/P4L-1/` used 65,536 bodies, six workers, 144 warmup and 384 measured steps, six process pairs per scene in AB BA BA AB AB BA order. A is P5c and B is the trial on `73608f28`. All 16 counter series matched within each scene. Lane and cluster counters matched four cycles of the [diagnostic](#p5-profile-65k-results), supporting inferred splits of 320 ordinary and 64 full refresh steps. Churn remained unsplit.
+
+| Workload | Average of process means, ms A → B | Median paired mean | Faster pairs | Median paired p95 | Ordinary | Refresh |
+|---|---:|---:|---:|---:|---:|---:|
+| Lanes | 5.8394 → 5.5766 | −5.11% | 5/6 | −2.48% | −5.81% | −2.26% |
+| Clusters | 10.5296 → 10.0988 | −3.04% | 6/6 | −2.10% | −3.91% | −2.19% |
+| Churn | 7.4952 → 7.1854 | −3.52% | 6/6 | −2.64% | — | — |
+
+Recomputing from the raw samples, mean changes favored B in both process orders on every scene. Omitting any single pair leaves the median between −5.22% and −4.99% on lanes, −3.12% and −2.95% on clusters, and −3.97% and −3.08% on churn. One lane pair slowed by 1.87%. Tail results are less consistent. Cluster p95 changed by −2.62% in AB and +0.35% in BA. These results describe complete steps on flat, contact-free scenes. They cannot separate field locality from changes in placement or generated code.
+
+### P4L-H review
+
+Neon's [hierarchy control](testing.md#hierarchy-control-design) exercises two branches of [ancestor filtering](../../engine/src/core/gamemanagermutations.cpp). Cloud instrumentation reported 1,024 queued-root hits and zero stamp writes in the root batch. In the sibling batch the first leaf of each tree stamped eight ancestors, with 8,192 writes and 7,168 sibling reuses in total. Those counts agree with the code. Local Debug verification against P4L-1 passed eight pairs covering every leaf index, with 17,408 dirty visits and 16,384 transforms in the root batch and 8,192 of each in the sibling batch. Exact position checks passed. The local work probes do not independently count stamp hits.
+
+Use the fixture for comparison only. Its per-tree construction, small working set, empty physics dispatch and callback bookkeeping limit generalization. The cloud smoke run measured only P5c. Headless execution also skips textured rendering, hence the separate local control.
+
+### P4L-2 results
+
+**Keep P4L-1.** The [control comparison](testing.md#p4l-2-validation) used six balanced process pairs per control in `build/physics-reports/P4L-2/`. Header traces and fixture output confirmed separate 264-byte and 256-byte consumers. Both engine scenarios matched on all 16 counters and boundary states. The contact test had 47,377–49,578 active contacts. Changes below are medians of paired percentages. Times are averages of process means.
+
+| Scope | P5c → P4L-1 (µs) | Mean change | p95 change | Faster means |
+|---|---:|---:|---:|---:|
+| Root and one leaf | 238.08 → 214.05 | −9.84% | −8.15% | 6/6 |
+| Siblings only | 244.72 → 248.98 | +1.76% | +2.54% | 1/6 |
+| Many pyramids | 11,731 → 11,251 | −2.74% | −5.20% | 4/6 |
+| Moving sprites, simulation | 655.06 → 707.68 | +3.93% | +12.05% | 0/6 |
+| Moving sprites, render | 7,046.68 → 6,981.10 | −1.05% | −0.37% | 5/6 |
+| Moving sprites, sum of both scopes | 7,701.74 → 7,688.78 | −0.47% | −0.05% | 4/6 |
+
+The wrapper failed on a doubled asset path after process 25. Helium continued the 11 unstarted processes after fixing the path, despite the instruction to stop. The log records one launch per requested run. Render pair 0 straddled the interruption (+39.37% simulation). Across pairs 1–5 alone, simulation slowed in every pair (+2.92% median, +23.76 µs average), render changed by −0.73% and their sum by −0.62%. The sum uses corresponding samples before aggregation and excludes unmeasured frame work. Software rendering dominated this case. Other backends could expose the simulation penalty more clearly.
+
+The sibling slowdown averaged 4.26 µs per 8,192 leaf updates. Many pyramids changed by −4.58% in AB and +2.24% in BA, so a solver benefit is uncertain. The [broad-phase gains](#p4l-1-results) and consistent root improvement justify keeping the two-file change with these limitations. The ABI change requires matching consumers.
+
+### Rigidbody layout review
+
+P4L-R1a tests a revision of Neon's R1. The recent comparison mislabeled a sleep-first arrangement as the earlier Alt-3b. The original places `activeBodyIndex` at 60, velocity at 80 and the double timer at 96. It keeps solver velocity writeback in one line at every modeled offset. Retain it as an alternative if solved movement dominates.
+
+Local Release scratch probes using the actual Component base gave size 136 and alignment 8 for all orders. Each cell lists distinct Rigidbody lines at base offsets 0, 16, 32 and 48. The [free-body calculation](../../engine/src/physics/rigidbody.cpp) includes force, torque, velocity, angular velocity, both inverse properties, gravity and the owner pointer. The [solver](../../engine/src/physics/physicssolver.cpp) clears local indices when the graph is empty. P4L-1 GCC assembly branches around the active-index load in that case. Recheck the candidate. The [isolated fast-body path](../../engine/src/physics/physicssleep.cpp) reads island ID, linear velocity and timer.
+
+| Access | Current | Original Alt-3b | Neon R1 | P4L-R1a |
+|---|---|---|---|---|
+| Free movement, empty graph | 2222 | 2122 | 2112 | 2112 |
+| Solved movement | 2222 | 2111 | 2122 | 2122 |
+| Fast isolated sleep | 3222 | 1121 | 1121 | 1121 |
+| Repeated dynamic endpoint lookup | 2222 | 2222 | 2322 | 2222 |
+| Existing dynamic contact, type + sleeping + island | 2122 | 1111 | 1221 | 1121 |
+| Graph insertion, type + color mask | 1111 | 1211 | 1111 | 1221 |
+
+R1a places sleeping and active-list state at 94–95 and moves the color mask to 124. [Repeated mapping](../../engine/src/physics/physicssolver_colored.cpp) checks awake state per contact, while [color assignment](../../engine/src/physics/physicscontacts.cpp) occurs on insertion. A dynamic body normally appears at most once in each parallel color. Repeated uses across colors need not find the same lines resident. Check graph turnover separately if existing controls rarely insert contacts. Broad-phase churn has no contacts and many pyramids disables sleeping.
+
+Weighting by the older P4L-0 base histograms gives 1.44–1.52 lines per free movement and 1.22–1.26 per fast sleep visit for R1a. These are estimates for selected fields, with uncertain applicability after the GameObject change. They do not demonstrate actual traffic, allocator stride, false sharing or speedup. A 144-byte distance within a triple cannot establish adjacency between two rigidbodies.
 
 ### P8a results
 

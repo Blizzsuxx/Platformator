@@ -167,25 +167,23 @@ class GameObject : public BaseObject {
 
     using Owned = std::unique_ptr<GameObject, Deleter>;
 
+    mutable bool worldDirty = false;
+    bool active;
     float rotation;
     float sinRotation;
     float cosRotation;
-
-    GameObject* parent;
-    size_t parentIndex = SIZE_MAX;
-    Eigen::Vector2f position;
     mutable Eigen::Vector2f worldPosition = Eigen::Vector2f::Zero();
-    size_t transformQueueIndex = SIZE_MAX;
-    uint64_t transformStamp = 0;
     Eigen::Vector2f scale;
-    std::string name;
-    std::string tag;
-
-    Component* components[COMPONENT_TYPE_COUNT];
+    Eigen::Vector2f position;
     std::vector<GameObject*> children;
+    GameObject* parent;
+    size_t transformQueueIndex = SIZE_MAX;
+    Component* components[COMPONENT_TYPE_COUNT];
+    uint64_t transformStamp = 0;
+    size_t parentIndex = SIZE_MAX;
     size_t gameManagerIndex;
-    bool active;
-    mutable bool worldDirty = false;
+    std::string tag;
+    std::string name;
 
     void validateMutation() const;
     const Eigen::Vector2f& resolveWorldPosition() const noexcept;

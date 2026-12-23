@@ -2,9 +2,9 @@
 
 ## Current assignment
 
-**P4L-1 — Trial one GameObject field order.** [P4L-0](README.md#p4l-0-results) supports testing whether fewer lines touched during movement and geometry preparation improve complete steps. Compare against restored [P5c](README.md#p5c-results) at `1b92406b`. Follow the [workflow](../../AGENTS.md#optimization-workflow).
+**P4L-R1a — Test a single Rigidbody reorder.** [P4L-2](README.md#p4l-2-results) accepted the GameObject change. Preserve it in both arms. Compare [the revised layout](README.md#rigidbody-layout-review) with the preserved P4L-1 timer-off runner. Follow the [workflow](../../AGENTS.md#optimization-workflow).
 
-Change only the private data member order in [gameobject.h](../../engine/include/platformator/gameobject.h) and the constructor initializer order in [gameobject.cpp](../../engine/src/core/gameobject.cpp). Use the [order below](#larger-experiments). Preserve the extended grid tests, documentation, AGENTS.md and existing benchmark runners. Follow [P4L-1 validation](testing.md#p4l-1-validation). Stop after the first comparison. Neon is separately preparing the hierarchy control.
+Follow [P4L-R1a validation](testing.md#p4l-r1a-validation). Edit only the private fields and associated layout comments in [rigidbody.h](../../engine/include/platformator/rigidbody.h) and the matching constructor initializer order in [rigidbody.cpp](../../engine/src/physics/rigidbody.cpp). Leave the GameObject files, docs and existing builds intact. Stop after the comparison.
 
 ## Shared rules
 
@@ -31,7 +31,7 @@ Later candidates require separate review. Check optimized code before changing r
 
 ## Experiments after profiling
 
-Cached-sync staging is closed. Only P4L-1 is assigned locally.
+Cached-sync staging is closed. Only P4L-R1a is assigned locally.
 
 ### P5c — Sleep timer resets
 
@@ -94,7 +94,16 @@ No cell-density heuristics, workload switches, forced inlining, different paddin
 
 **P4L-1.** Use `worldDirty, active, rotation, sinRotation, cosRotation, worldPosition, scale, position, children, parent, transformQueueIndex, components, transformStamp, parentIndex, gameManagerIndex, tag, name`. The P4L-0 mirrors placed name first. The [placement model](README.md#field-layout-candidates) is independent of the final string order. Preserve qualifiers, default initializers, component indices, serialization and behavior. Keep explicit initialization of `components()` and all constructor values. Match declaration order. No padding, platform-specific assertions, API additions or unrelated changes. This changes the ABI. Rebuild consumers with matching headers.
 
-Separately consider bringing Rigidbody velocity, angular velocity, island ID and the double sleep timer together. Check contact graph coloring and participation transitions in addition to isolated movement and sleep. Keep ownership, mirrors, new cached pointers and pass fusion out of field-order trials.
+**P4L-R1a.** Use this exact declaration order, retaining types, qualifiers and default member initializers.
+
+```text
+inverseMass, inverseMomentOfInertia, force, torque,
+velocity, angularVelocity, gravity, bodyType, sleeping, activeBodyList,
+sleepTimer, islandId, activeBodyIndex, islandBodyIndex,
+friction, restitution, solverColorMask, participationQueueIndex, mass
+```
+
+Keep the existing constructor values and `refreshMassProperties()`, including both delegating constructors. Preserve the double timer, invalid indices, mask initialization, existing size bound, physics operations, serialization and participation order. Replace stale cache-line comments with short access-group descriptions. No new padding, alignment, flags, accessors, allocator changes or optimization of other paths. This changes the ABI even though size stays constant. Rebuild consumers with matching headers. Do not automatically switch to a second candidate.
 
 Write a focused design before any storage or ownership change. Keep the [gameplay ECS study](README.md#architecture-decision) separate from physics.
 

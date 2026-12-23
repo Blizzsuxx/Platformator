@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-1](#p4l-1-validation).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-R1a](#p4l-r1a-validation).
 
 ## Boundaries
 
@@ -63,7 +63,43 @@ prepare_physics_runner() {
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
 
+## P4L-R1a validation
+
+1. A is the accepted GameObject reorder at `build/physics-p4l-1-after/platformator_benchmark_runner` (formerly B in [P4L-2](#p4l-2-validation)). Verify executable SHA-256 `7dca936998256b2ffcd4c6dc829cae3396cd12cfecf2dc843764786fe8dfaa00` and source SHA-256 `c521a2cd1549b40c03fb87aaa26361c0af75ba7accb70b1907064547d6d35d93`. Preserve the tree. The accepted GameObject files may still be uncommitted. Verify `gameobject.h` and `gameobject.cpp` SHA-256 prefixes `34fc113c52dca594` and `aa11e3d146b2d7f0` before and after the trial.
+2. Follow the [exact order](implementation.md#larger-experiments). Rebuild Debug consumers and run [P4L-1 step 3](#p4l-1-validation) using fresh Release directories `build/physics-p4l-r1a-after` (OFF) and `build/physics-p4l-r1a-diag` (ON). Check initializer order, one/six-worker bookkeeping, sleep thresholds, timers, island wake, solver determinism, graph changes, scene and template tests. Run `git diff --check`. Verify the Release layout outside tracked code. Expect size 136, alignment 8 and offsets in declaration order of 60, 64, 68, 76, 80, 88, 92, 93, 94, 95, 96, 104, 108, 112, 116, 120, 124, 128, 132. Inspect optimized `integrateDynamicBody` for whether the empty-index check precedes the load of `activeBodyIndex`. Report any differences from the model.
+3. Before capture, test wrapper parsing and checks offline against P4L-1 B JSON for the three broad-phase scenes and P4L-2 B JSON for pyramids. Use explicit file paths. One timer-off capture in `build/physics-reports/P4L-R1a/`, A as above and B the new OFF runner. Use six physical cores (0,2,4,6,8,10 if available), six workers and six pairs per scene in AB BA BA AB AB BA order. All 48 processes share 50 MiB and 600 seconds. A wrapper failure also ends the capture. Retain and diagnose partial results, including any successful runner output. Stop for review even if only unstarted processes remain.
+4. Repeat [P4L-1 steps 4–6](#p4l-1-validation) for the three 65,536-body workloads at 120 Hz, 144 warmup + 384 measured. Include just the [P4L-2 contact control](#p4l-2-validation) at 60 Hz, 5 warmup + 120 measured. Use this task's builds, output directory and shared limits. Match each scene's parameters, counters and boundary state between builds and against its accepted reference. Keep all raw samples and calculate process-level effects. No per-enqueue estimates or phase captures.
+5. Report the paired medians, p95s, absolute differences, individual pairs and order sensitivity. Flag any repeatable contact penalty. A broad-phase win requires separate consideration of graph insertion and sleep transitions before adoption. Stop without rollback or tuning.
+
+## P4L-2 validation
+
+[Reviewed](README.md#p4l-2-results). Historical protocol follows.
+
+Use the preserved timer-off builds from [P4L-1](README.md#p4l-1-results). Verify identities before capture. Do not rebuild either tree. Both use GNU 16.2.1 Release, work probes and phase timings off.
+
+| Build | Runner SHA-256 | libplatformator.a SHA-256 |
+|---|---|---|
+| A · `build/physics-p5c-after` | `6dbd116efcfbc574edfeb5162db24a4a6644ef030bde56a46c08663902b1e98f` | `4c5162170ff6e073c8ff8dacb9a5aee5995d52742ca6628bb10cff30e41894aa` |
+| B · `build/physics-p4l-1-after` | `7dca936998256b2ffcd4c6dc829cae3396cd12cfecf2dc843764786fe8dfaa00` | `9a0714d46c19a7853e018d6a390e491b125cf20cf7e5719693427883a7c29a07` |
+
+**Hierarchy preparation.** The local scratch source is `build/physics-p4l-h-review/hierarchy_regression_control.cpp` (SHA-256 `688b962194692f2e1e5224ff565d94425ae671182085aafebb12b1c1fb0cc7ce`). In a new scratch build directory under `build/`, use one copy for both consumers. Add only raw sample output after measurement, in original order with units and sufficient precision. The two microsecond vectors are available before summary printing. Keep the workload, verification and timer boundaries intact. No CMake, production or tracked file edits.
+
+- Use the matching compile and link settings for each tree's `platformator_benchmark_contract_test` from compile_commands.json and Ninja commands. Add `engine/tests` to the includes. Use C++20, Release, work probes off and the corresponding library paths. Avoid linking the benchmark test object itself.
+- A needs `build/physics-p4l-h-review/p5c/include` **first** on its include path. Its `platformator/gameobject.h` matches `git show 1b92406b:engine/include/platformator/gameobject.h`. B uses the current project include path. Verify actual header selection and sizes (264 and 256 respectively) at compile time in scratch. Use separate outputs. Record source and binary hashes and exact commands.
+
+**One paired capture.** Use `build/physics-reports/P4L-2/` with a shared 600 s and 50 MiB limit across all 36 processes. Pin to physical CPUs 0,2,4,6,8,10 if available, record host state and use six workers on the standard runners. For each row use six fresh process pairs, AB BA BA AB AB BA, where A/B always denote builds. Stop on first failure or budget breach, keep partial evidence and diagnose. No automatic retries.
+
+| Control | Workload per process | Checks and metrics |
+|---|---|---|
+| [Hierarchy](#hierarchy-control-design) | `--warmup-pairs 64 --measured-pairs 512` at 120 Hz | Report root and sibling samples separately. Require 512 of each, successful final position validation and normal exit. The fixture has no worker argument. |
+| Contact | `many_pyramids` at 60 Hz, 5 warmup + 120 measured | Check 22,000 awake dynamic bodies, 20 static bodies, active contacts, matching boundary state and counters. Compare complete steps. This longer window differs from the thesis. |
+| Textured rendering | `render_culling --render-profile moving_sprites --sprite-count 16384` at 120 Hz, 90 warmup + 360 measured | Use [SDL_ENV](../../engine/benchmarks/benchmark_data.py). Check hidden 640 × 360 software renderer, VSync off, same texture hash, linear culling, 90-step sprite period and complete samples. Report simulation and render separately. |
+
+Use the standard runner's `--scenario` argument and [read_run](../../engine/benchmarks/benchmark_data.py) for both engine scenarios. Verify timing eligibility, source identities against P4L-1, parameters, counters across builds and repetitions, and sample counts per scope. Render calls are outside the complete simulation step. For hierarchy record both batches per process before calculating paired changes. Report absolute process means and nearest-rank p95s, paired percentages, medians, faster counts, AB/BA sensitivity and ranges. Treat processes as the replication unit. Flag consistent slowdowns and order-sensitive results separately. Stop for review before adoption or rollback.
+
 ## P4L-1 validation
+
+[Reviewed](README.md#p4l-1-results). Historical protocol follows.
 
 1. Confirm the production files match `1b92406b` and verify the [P5c timer-off runner](#p5c-validation) before edits. Preserve its build tree, including the static library. Use the matching committed header for any later baseline consumer. Never link a consumer built with the new header against the old library or vice versa.
 2. Apply the [field order](implementation.md#larger-experiments). Check the two-file production diff, initializer order, `git diff --check` and the Release layout with a temporary compiler probe outside tracked files. Expect size 256 and alignment 8 on this host, with worldDirty 33, worldPosition 48, position 64, children 72, parent 96, transformQueueIndex 104, components 112, collider slot 136, transformStamp 168, tag 192 and name 224.
@@ -72,7 +108,7 @@ prepare_physics_runner() {
 5. Verify identities, matching settings, complete samples and identical per-step counters across A/B and repetitions within each scene. Expect 65,536 awake bodies and syncs, zero contacts, zero lane and churn candidates, and 655 adds and removals per churn step. Check lanes and clusters against four repetitions of the [65k diagnostic](#large-world-validation) counters before inferring ordinary and refresh steps. Leave churn unsplit.
 6. Report complete-step means and p95s, all paired changes, medians, absolute times, ranges, ratios of means and AB/BA sensitivity. Include the inferred splits separately. Skip per-enqueue normalization. Advance to a separate control comparison only if at least one workload shows a repeatable complete-step gain and none shows a material regression. Flag mixed or order-dependent results for review. Preserve both builds and stop without rollback, diagnostic captures or extra runs.
 
-Before adoption, review [hierarchy](#hierarchy-control-design), contact-heavy motion and textured rendering separately. Neon is preparing the hierarchy prototype. No additional controls are assigned in this capture.
+The separate controls are covered by [P4L-2](#p4l-2-validation).
 
 ## P4L-0 validation
 
@@ -86,7 +122,7 @@ Before adoption, review [hierarchy](#hierarchy-control-design), contact-heavy mo
 
 ## Hierarchy control design
 
-Proposed for P4L-1 only. Use [the existing hierarchy test](../../engine/tests/transform_hierarchy_test.cpp) for collider publication and parenting correctness. For a separate transform control, build 1,024 identical trees of eight nodes in a chain including the root, with eight sibling leaves attached to the last node (16,384 objects). Omit components to isolate transform work. Settle setup, then alternate two batches via `simulateFrameWithCustomCallback`. Use exactly representable local increments and avoid position reads during a batch.
+Use [the existing hierarchy test](../../engine/tests/transform_hierarchy_test.cpp) for collider publication and parenting correctness. For a separate transform control, build 1,024 identical trees of eight nodes in a chain including the root, with eight sibling leaves attached to the last node (16,384 objects). Omit components to isolate transform work. Settle setup, then alternate two batches via `simulateFrameWithCustomCallback`. Use exactly representable local increments and avoid position reads during a batch.
 
 - Edit each root first and then one leaf per tree. Expect 17 dirty visits and 16 synchronized nodes per tree. [Ancestor filtering](../../engine/src/core/gamemanagermutations.cpp) finds the queued root and returns before writing clean stamps.
 - Edit all eight leaves per tree with no queued ancestor. Expect eight dirty visits and eight synchronized nodes per tree. The first sibling walks and stamps the clean chain. Subsequent siblings can reuse the stamp.

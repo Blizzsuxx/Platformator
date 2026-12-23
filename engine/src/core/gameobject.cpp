@@ -24,18 +24,18 @@ void Component::setGameObject(GameObject* gameObject) {
 }
 
 GameObject::GameObject()
-    : rotation(0.0f),
+    : active(true),
+      rotation(0.0f),
       sinRotation(0.0f),
       cosRotation(1.0f),
-      parent(nullptr),
-      position(Eigen::Vector2f::Zero()),
       scale(Eigen::Vector2f::Ones()),
-      name(),
-      tag(),
-      components(),
+      position(Eigen::Vector2f::Zero()),
       children(),
+      parent(nullptr),
+      components(),
       gameManagerIndex(SIZE_MAX),
-      active(true) {}
+      tag(),
+      name() {}
 
 GameObject::~GameObject() {
     for (auto* component : components) {

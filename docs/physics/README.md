@@ -1,10 +1,10 @@
 # Physics performance findings and roadmap
 
-23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P5-profile reviewed
+23 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-0 reviewed
 
-**B1 with stored box corners is restored.** Keep the recovery and geometry tests. Next, compare skipping redundant sleep timer resets with B1. The Swarm Relay grid sizing study remains queued.
+**P5c is restored.** [Object placement](#p4l-0-results) supports testing one [GameObject field reorder](implementation.md#current-assignment). Measure complete steps on lanes, clusters and churn before deciding whether to extend the trial.
 
-Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change.
+Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change. See the [thesis rerun](#thesis-rerun-at-1b92406b) for the current comparison.
 
 ## What the measurements say
 
@@ -86,7 +86,7 @@ The cluster captures have 86,016–92,160 candidates and zero physical contacts 
 
 [Initial sizing](../../engine/src/physics/broadphase/grid.cpp) falls back to 200 units for fewer than 32 colliders. A larger first batch uses a sampled median extent, multiplied by 7.1, rounded up and clamped to at least 13. Both [scene loading](../../engine/src/scene/scenebuilder.cpp) and procedural batches can reach the sampling path. The [fixed-size test](../../engine/tests/physics_bookkeeping_test.cpp) creates 130 eight-unit boxes in one callback and gets a width of 57. Deactivating every collider preserves the chosen width. Clearing the scene resets it.
 
-[Swarm Relay](../../examples/swarm_relay/game.cpp) attaches its active pilot while idle, before the drones and sparks. [Immediate reconciliation](../../engine/src/core/gamemanagermutations.cpp) therefore selects 200 for a [78 × 48 arena](../../examples/swarm_relay/presentation.h). Most colliders should share a cell, though wrapping drones and padded bounds can cross its edges. Only the pilot can form pairs with drones and sparks. Dense interval repair can still cost time even with very few candidates. Actual occupancy and the performance impact remain unmeasured.
+[Swarm Relay](../../examples/swarm_relay/game.cpp) attaches its active pilot while idle, before the drones and sparks. [Immediate reconciliation](../../engine/src/core/gamemanagermutations.cpp) therefore selects 200 for a [78 × 48 arena](../../examples/swarm_relay/presentation.h). Only the pilot can form pairs with drones and sparks. [P8a](#p8a-results) confirmed that almost all colliders shared a cell even though there were few candidates.
 
 The [P8 proposal](implementation.md#p8--check-world-sizing-early) keeps cell width fixed during play. If manual control is useful, expose an optional startup setting. Defer live resizing and mutation batching.
 
@@ -105,7 +105,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 
 ## Roadmap
 
-**Resume at the [current handoff](implementation.md#current-assignment).** Check the user's latest handoff and working tree before assigning work. Preserve the [reviewed B1 runner](testing.md#p4a-2b-fix) and the P4a-2b and P4a-2c captures.
+**Resume at the [current handoff](implementation.md#current-assignment).** Check the user's latest handoff and working tree before assigning work. Preserve the [P5c baseline](testing.md#p5c-validation) and earlier runners and reports.
 
 | Task | Deliverable | Decision after review |
 |---|---|---|
@@ -125,11 +125,18 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4a-2d | Bulk transfer of contiguous collider pointers | Shelved without a trial. No evidence yet that further queue complexity pays. |
 | P5a-1 | Compute box corners and face endpoints from published geometry on demand | [Rejected](#why-keep-stored-box-corners). Preserve B1's reference-returning API and the improved tests. |
 | P5-profile | [Profile B1](testing.md#post-p5a-1-diagnostics) | [Reviewed](#why-try-p5c-first). Sleep accounts for 15.93% of lane time and 19.80% of cluster time. |
-| **P5c** | Avoid redundant isolated-body sleep timer resets | One paired experiment. Preserve quiet and island behavior. |
+| P5c | Avoid redundant isolated-body sleep timer resets | [Accepted](#p5c-results). Retain the isolated sleep transition tests. |
+| P8a | Check Swarm Relay sizing and occupancy | [Reviewed](#p8a-results). A fixed startup override is worth a separate trial. Leave automatic sizing intact. |
+| P5-profile-65k | [Separate ordinary and refresh costs at 65,536 bodies](#p5-profile-65k-results) | Reviewed. Structure accounts for 59% of the additional time on lanes and 30% on clusters. |
+| P5d-1 | [Stage unchanged-range cached syncs during publication](implementation.md#p5d-1--cached-cell-syncs) | [Reject as submitted](#p5d-1-results). Opposite effects on lanes and clusters. |
+| P5d-1 review | [Repair the test and compare existing diagnostic builds](#p5d-1-attribution) | Keep the fixture. Publication cost rose in both scenes. Structural time diverged. |
+| P5d-2 | [Ordered cached syncs](implementation.md#p5d-2--ordered-cached-syncs) | [Rejected](#p5d-2-results). Restored P5c and retained the extended fixture. |
+| P8b | Optional startup width | Deferred. Test the runtime and scene lifecycle separately from tuning the example. |
 | P5b | Separate adjacency reads from queue consumption | Check both an empty world and movers alongside a persistent pair. |
 | Later P5a | Consider range reads and translation-specific shape work independently | Preserve the validation barrier. |
-| P8 | Check Swarm Relay sizing and occupancy | Compare fixed widths before tuning the example. Preserve immediate idle queries. |
-| P4b | Optional type-specific block allocation trial | Revisit after the focused movement and geometry experiments if locality evidence warrants it. Preserve identity and order. |
+| P4L-0 | [Measure object placement](#p4l-0-results) | Reviewed. Both layouts reduce modeled movement and geometry lines. Children before parent costs less on the modeled hierarchy paths. |
+| **P4L-1** | [GameObject field ordering](testing.md#p4l-1-validation) | Trial only. Check three broad-phase workloads first. Reserve hierarchy, contacts and rendering for a separate decision before adoption. |
+| P4b | Optional type-specific block allocation trial | Deferred pending evidence that separate blocks would improve a measured pass. Preserve identity and order. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
@@ -280,6 +287,194 @@ The B1 diagnostic profile in `build/physics-reports/P5-profile/` covers 16,384 b
 Sleep means ranged from 113.10 to 117.80 µs on lanes and 312.49 to 327.63 µs on clusters. The [workload speeds](../../engine/src/benchmark/broadphaseworkload.h) and [velocity conversion](../../engine/src/benchmark/benchmark_scenarios.cpp) imply 600 units/s on lanes and 420 or 540 on clusters. Both exceed the quiet threshold of 5. The timer does not directly count redundant writes. On the local Debug layout velocity starts at byte 64 and the sleep timer at byte 128. A guard still reads the timer. Measure the full-step effect against B1 before keeping it.
 
 Refresh costs deserve separate investigation. Structure averaged 788.62 µs on lane refreshes. Cell processing and reduction averaged 1,163.63 and 660.84 µs on cluster refreshes. The workloads differ in shape, occupancy and adjacency, so their timing gap alone cannot establish an allocation or cache bottleneck.
+
+### P5c results
+
+Commit `1b92406b` keeps quiet accumulation and island handling unchanged. For isolated bodies above a quiet threshold, the [sleep loop](../../engine/src/physics/physicssleep.cpp) skips resetting a timer that is already zero. The timer-off Release code reads the timer and branches around the helper call and store. The measurements cannot separate the effects of calls, validation and memory traffic.
+
+All 24 timer-off processes in `build/physics-reports/P5c/` matched their source and executable identities and all per-step counters within each workload. Six balanced pairs per scene used 16,384 bodies, six physical cores and 192 warmup plus 960 measured steps at 120 Hz. Negative changes favor P5c.
+
+| Workload | B1 → P5c mean (µs) | Median paired mean | Ratio of means change | Median paired p95 | Faster means |
+|---|---:|---:|---:|---:|---:|
+| Dynamic lanes | 615.01 → 594.23 | −3.62% | −3.38% | −0.17% | 6/6 |
+| Clusters | 1,582.49 → 1,363.58 | −12.48% | −13.83% | −7.11% | 6/6 |
+
+Omitting one pair at a time gives ratio-of-means changes of −3.96% to −3.10% on lanes and −15.31% to −11.41% on clusters. All pairs remain in the main comparison. Lane p95 was mixed. The cluster effect persisted despite rising load and an elevated baseline in pair 3.
+
+Ordinary steps showed median paired mean changes of −4.89% on lanes and −17.36% on clusters. Full refreshes showed −1.94% and −5.92%. These splits are inferred from the B1 diagnostic schedule shifted by 48 steps within its 96-step cycle. All per-step counters matched the aligned schedule. Both scenes are contact-free with fast awake bodies, so the result does not establish gains for sleeping or contact-rich worlds.
+
+### Thesis rerun at 1b92406b
+
+The local capture in `build/diplomski-compare-1b92406b/` repeats [thesis](../../diplomski/diplomski.pdf) Tables 5.1–5.3 at six workers. The broad-phase comparison covers four workloads, eight populations and three processes per engine with 48 warmup and 96 measured steps each. All 192 raw file hashes and step means checked against `broad/cross_engine_comparison.json`. The Release build used GCC 16.2.1 and `-O3 -DNDEBUG`. The Box2D v3 runner link used LTO. The Platformator engine compilation and runner link omitted it.
+
+Platformator's mean fell at all 32 points by 5.4% to 65.2% relative to the published values. It beat Box2D at 22 points, up from 10. At 65,536 bodies the Platformator/Box2D ratios went from 1.86 to 1.02 on lanes, 2.00 to 1.05 on mixed widths, 2.38 to 1.15 on churn and 2.33 to 1.62 on clusters. Box2D itself took 8–9% longer at that population. These are cross-session observations across many changes. Use the paired experiments above for individual decisions.
+
+**At 65,536 bodies, synchronized refreshes erase the ordinary-step advantage on lanes and mixed widths.** Each cell below gives Platformator / Box2D complete-step means in ms, except the last column which counts steps longer than one 120 Hz interval out of 288 per engine.
+
+| Workload | Ordinary indices | Refresh indices | All steps | Steps over 8.33 ms |
+|---|---:|---:|---:|---:|
+| Dynamic lanes | 4.736 / 5.681 | 11.247 / 5.830 | 5.821 / 5.706 | 49 / 0 |
+| Mixed widths | 4.621 / 5.623 | 12.299 / 5.661 | 5.901 / 5.629 | 48 / 1 |
+| Clusters | 7.420 / 5.987 | 21.100 / 5.930 | 9.700 / 5.978 | 63 / 1 |
+
+The split is inferred from [motion](../../engine/src/benchmark/broadphaseworkload.h) and [padding](../../engine/src/physics/collider.cpp), independently of elapsed time. Zero-based refresh indices are 0 through 42 and 53 through 95 in strides of six for lanes and mixed widths. Clusters use 5, 11, 17, 23, 24, 30, 36, 42 and the same eight indices plus 48. The 16,384-body lane and cluster schedules match P5-profile replacement counts and the rerun's ordinary counters match that profile. At 65,536 all observed changes in occupied cell count fall on predicted refreshes. Box2D uses the same sample indices for comparison. Churn replaces bodies and is excluded from this split.
+
+Across the three processes, all 48 inferred refreshes per workload exceeded 1/120 s in Platformator. On lanes, weighting the two groups by 80/96 and 16/96 gives −0.788 and +0.903 ms toward the +0.115 ms mean gap. On clusters the refresh indices account for 2.528 ms of the 3.722 ms gap. These are complete steps, including any direction changes. The split alone cannot assign the excess to grid work or predict rendered frame drops.
+
+The 24 raw PMU long/short pairs reproduce the reported medians for lanes. Platformator dTLB load misses per body per step fell from 1.34 to 0.03 at 4,096 and 2.67 to 0.15 at 8,192. At 65,536, Platformator / Box2D recorded 592 / 1,514 instructions, 1,414 / 1,093 cycles and 1.18 / 0.14 dTLB load misses. These process-wide counts motivate a locality investigation. They cannot identify a particular object type, quantify memory stall time or distinguish ordinary from refresh costs. No PMU points cover 16,384 or 32,768.
+
+The five-process `many_pyramids` median of step medians was 11.147 ms versus Box2D's 2.893 ms. Platformator's thesis median was 10.599 ms with a 10.465–11.811 ms range. A matched comparison would be needed to resolve the difference.
+
+### Refresh work before P5-profile-65k
+
+An offline replay of the [workload](../../engine/src/benchmark/broadphaseworkload.h) estimates the maximum reach of skipping retained syncs in single-member small cells. The P5c baseline still uses automatic sizing. P8a's temporary width overrides were confined to Swarm Relay. A 200-unit grid reproduced the occupied counts at all 16 inferred refreshes for both 65,536-body workloads below. The same model at 16,384 lanes matched each P5-profile refresh's dirty-cell, sync, add and removal counts.
+
+Starting at spawn, replay 48 warmup and 96 measured steps with the published padding rule. At a refresh, intersect the old and new sets of (cell, collider) memberships to count retained syncs. Count a sync as potentially skippable when the old cell population was one. Count the entire cell flush as avoidable only when the retained collider also remains alone. These are upper bounds because a cell previously promoted to dense storage can still have one occupant.
+
+| 65,536 bodies, mean per refresh | Dirty cells | Syncs | Adds | Removals | At most this share of syncs skipped | At most this share of flushes avoided |
+|---|---:|---:|---:|---:|---:|---:|
+| Lanes | 43,086.75 | 91,145.25 | 11,851.38 | 11,851.38 | 3.13% | 5.78% |
+| Mixed widths | 48,478.69 | 99,789.63 | 11,754.88 | 11,754.88 | 7.72% | 11.65% |
+
+Shares use totals over the 16 refreshes. They describe operation counts only. [Pending buffers](../../engine/src/physics/broadphase/gridcell.h) retain capacity after each [flush](../../engine/src/physics/broadphase/gridcell.cpp). Three vector objects per scratch slot do not imply three allocations per dirty cell per refresh. A contiguous layout may improve locality but adds counting and scatter work. Evaluate staging and a single-member shortcut independently if the profile warrants either.
+
+In the earlier 16,384-body B1 cluster profile, the 48 refreshes averaged 5,718 raw deltas, 14.65 µs gathering, 144.84 µs sorting and 501.01 µs applying changes. Check the 65,536-body split before proposing parallel sorting. Candidate population alone does not give the number of deltas sorted.
+
+### P5-profile-65k results
+
+The six P5c diagnostic runs in `build/physics-reports/P5-profile-65k/` matched all 16 standard per-step counters in the corresponding [timer-off runs](#thesis-rerun-at-1b92406b). Each process had 80 ordinary steps and 16 full refreshes at exactly the predicted indices. The four lane operation means above matched the diagnostic counts. The table gives means across three processes per workload in milliseconds per step, with timers enabled.
+
+| Phase | Ordinary lanes | Refresh lanes | Ordinary clusters | Refresh clusters |
+|---|---:|---:|---:|---:|
+| Complete step | 4.726 | 11.448 | 8.020 | 22.036 |
+| Movement | 1.819 | 1.831 | 2.956 | 2.899 |
+| Geometry preparation | 1.072 | 1.264 | 1.335 | 2.457 |
+| Geometry publication | 0.663 | 0.740 | 0.677 | 0.804 |
+| Structural changes | <0.001 | 3.975 | <0.001 | 4.145 |
+| Cell work | 0 | 1.199 | 0 | 5.273 |
+| Witness reduction | 0 | 0.001 | 0 | 2.752 |
+| Reclamation | <0.001 | 0.377 | <0.001 | 0.064 |
+| Pair queue | 0.515 | 0.529 | 1.367 | 1.504 |
+| Sleep | 0.636 | 0.641 | 1.020 | 0.939 |
+
+Excluding direction reversals leaves 3.925 ms and 4.167 ms of structural work per refresh. Structure accounts for 11.34% and 6.67% of all measured step time respectively. The table omits some scopes. In particular, broad-phase time outside its measured children averages 0.827 ms and 0.158 ms on refreshes. Diagnostic-only cell scans run outside the cell timer. Use timer-off comparisons for decisions.
+
+Clusters averaged 23,050 raw deltas and 20,131.5 unique pairs per refresh. Gathering, sorting and applying took 0.059, 0.613 and 2.080 ms respectively. Reclamation spikes coincided with empty cells. Neither sorting nor reclamation explains the common 4 ms cost. The 16k to 65k ratios in the local report compare all steps. Restricting both profiles to ordinary steps gives 9.32× / 8.37× for movement, 11.89× / 8.35× for preparation and 13.68× / 11.41× for publication (lanes / clusters). These observations span B1 and P5c.
+
+**Why test cached syncs first?** Lanes and clusters averaged 43,087 and 6,388 dirty cells respectively, yet both staged about 90,000 syncs and processed 65,536 colliders per refresh. The timer covers several operations and cannot locate the cost within this pass. Extending the [offline replay](#refresh-work-before-p5-profile-65k) to 30-unit clustered circles with alternating row speeds and a 24-step half-period reproduced dirty, sync, add and removal counts at every refresh in both workloads. Comparing the old and new cell ranges gives these estimates.
+
+| Mean per full refresh | Colliders keeping their range | Sync operations from those colliders | Share of all syncs |
+|---|---:|---:|---:|
+| Lanes | 45,834.5 (69.94%) | 67,442.5 | 73.99% |
+| Clusters | 50,287 (76.73%) | 72,035.5 | 79.80% |
+
+These ranges cover at most four cells and fit the existing cache. The proposed experiment retains every sync. It tests whether workers can supply the cell pointers more cheaply than the serial pass can reread and update the collider. Additional scratch traffic and publication work may outweigh any saving.
+
+### P5d-1 results
+
+The 36 timer-off processes in `build/physics-reports/P5d-1/` used six workers, 144 warmup and 384 measured steps, six pairs per scene in AB BA BA AB AB BA order. Both 65k workloads matched four repetitions of the diagnostic counter cycle. All standard counters matched between builds. Negative paired changes favor the candidate.
+
+| Workload | Mean ms A → B | Median paired mean | Median paired p95 | Median paired refresh | Faster means |
+|---|---:|---:|---:|---:|---:|
+| Lanes 65,536 | 5.631 → 5.816 | +2.61% | +5.09% | +6.03% | 0/6 |
+| Clusters 65,536 | 10.109 → 9.802 | −2.84% | −8.46% | −7.30% | 6/6 |
+| Mixed clusters 16,384 | 1.200 → 1.232 | +1.33% | −1.10% | — | 1/6 |
+
+The mean refresh difference was +666 µs on lanes and −1,609 µs on clusters. Excluding reversals gives median paired refresh changes of +6.17% and −7.44%. At each of the 16 refresh indices, the median paired time difference had the same sign as the scene's overall refresh result. Mixed means were order-sensitive (AB +9.81%, BA +1.23%). Both 65k results held in both orders.
+
+**The cause remains open.** In the retained timer-off objects, P5c calls `ensureCellPendingOps` from its cached-cell loop in `updateColliderInCurrentCells` (relocation 0x5495). P5d-1 calls it from `applyStructuralChanges` (0x8c38). Both calls are out of line. The replay above predicts about 21,608 extra 24-byte commands per lane refresh and 21,749 per cluster refresh. Similar extra command counts do not establish why the timings diverged. Measure publication, structural work and downstream effects before a redesign. The tagged pointer and fixed 24-byte size assertion are experimental.
+
+**Test gap.** Isolated Debug probes of the submitted `runCachedCellSyncBatchTest` found batches of 494, 34 and 260 changes. None reached the parallel geometry threshold of 512. The test checked stationary A endpoints while the moved B endpoints migrated between 1 and 2 or 2 and 4 cells. Deliberately emitting only the first cached cell still passed that fixture. The [revised geometry](testing.md#p5d-1-review) passed unmodified P5d-1 in a scratch build, exercised parallel publication with six workers and caught the same mutation. The scratch probe and mutation were discarded.
+
+### P5d-1 attribution
+
+The corrected [fixture](../../engine/tests/grid_pairs_test.cpp) now checks the moving endpoints, unchanged ranges, changed fat bounds, 1/2/4 witnesses, two-cell reversal and exact membership and raw order of the 20 pending enter events. The 520 isolated movers alone exceed the geometry threshold. The recorded Debug suite passed 13/13 with the oracle at one and six workers. Keep this test independently of the production decision.
+
+All 12 preserved diagnostic runs in `build/physics-reports/P5d-1-diag/` matched the reference on 16 standard counter arrays and all 56 non-timing diagnostic arrays. Each row below averages three pairs of 16 full refreshes at 65,536 bodies. Times are P5d-1 minus P5c in µs per refresh.
+
+| Scene | Publication | Structure | Combined | Combined excluding reversals | Complete step |
+|---|---:|---:|---:|---:|---:|
+| Lanes | +250.3 | +347.9 | +598.2 | +613.9 | +775.7 |
+| Clusters | +199.6 | −1,777.7 | −1,578.0 | −1,582.4 | −1,713.8 |
+
+Publication plus structure cost more in 43/48 paired lane refreshes and less in 48/48 cluster refreshes. Structure alone cost more in 39/48 lane refreshes. The two stages explain the direction of the split in these diagnostic runs. The timer-off runs establish performance separately. The timings do not distinguish cache traffic from branching or other processor effects.
+
+The [membership replay](#p5-profile-65k-results) predicts one P5d-1 command per eligible cached cell and one per remaining collider. This gives 87,144 commands on lanes and about 87,285 on clusters against 65,536 for P5c, **1.33×** in both scenes. At the observed 24 bytes per command the estimated payload rises from 1,536 KiB to 2,042 and 2,046 KiB. With 16-byte syncs and 32-byte range records, P5d-2 would use about 1,669 and 1,602 KiB respectively. These are live record sizes, excluding retained capacity and vector metadata. A smaller payload alone does not guarantee a faster serial pass.
+
+### P5d-2 results
+
+Reject the split command buffers. The 36 timer-off runs in `build/physics-reports/P5d-2/` repeated the [P5d-1 protocol](#p5d-1-results) against preserved P5c. All counters matched between builds and both 65k workloads matched four diagnostic cycles. The reported changes are medians of six paired percentages. Negative favors P5d-2.
+
+| Workload | Mean ms A → B | Mean change | p95 change | Ordinary | Refresh | Faster means |
+|---|---:|---:|---:|---:|---:|---:|
+| Lanes 65,536 | 5.857 → 6.064 | +4.16% | +6.81% | +2.54% | +6.79% | 1/6 |
+| Clusters 65,536 | 10.330 → 10.004 | −3.40% | −7.65% | −0.55% | −8.49% | 5/6 |
+| Mixed clusters 16,384 | 1.271 → 1.252 | −0.69% | −9.37% | — | — | 3/6 |
+
+All six lane refresh pairs were slower and all six cluster refresh pairs were faster. Omitting direction reversals gives +7.03% and −8.79%. Mixed means depended on order (AB −5.95%, BA +5.77%). The split persisted with smaller records and no tagged pointer. Separate sessions against P5c cannot rank P5d-1 against P5d-2 directly. Keep the mixed-batch and scratch-reuse tests even after removing the implementation.
+
+### Locality review before P4b
+
+**Defer ownership changes.** The [typed attachment path](../../engine/include/platformator/gameobject.h) uses separate allocations. External attachments can be derived objects such as [InspectedBox](../../engine/tests/contact_events_test.cpp). [Staged replacements](../../engine/src/core/gameobject.cpp), [live retirement](../../engine/src/core/gamemanagermutations.cpp), deserialization and cloning follow different lifetime paths. [Template prototypes](../../engine/src/scene/template.cpp) can outlive scene clearing because [shutdown](../../engine/src/core/gamemanagerscene.cpp) releases assets later. A pool would need matching destruction on each route, stable addresses and a lifetime extending past every use. These constraints make an engine-wide pool expensive to trial. They do not rule out private pools for one type.
+
+The [benchmark](../../engine/src/benchmark/benchmark_scenarios.cpp) creates a GameObject, a Rigidbody and then a shape per body. Registration and container growth can intervene. No retained measurement establishes a fixed 704-byte allocation stride, heap fragmentation, actual backing page sizes or cache residency. The local Debug layout gives 264 + 136 + 272 bytes for boxes and 264 + 136 + 224 for circles. At 65,536 bodies, that is 42 MiB of box triples on lanes and 39 MiB of circle triples on clusters. Each pass reads a subset, and scratch and grid storage also compete for cache.
+
+For [isolated sleep evaluation](../../engine/src/physics/physicssleep.cpp), local Debug offsets in bytes are 60 for island ID, 64 for velocity, 72 for angular velocity and 128 for the double timer. With 64-byte lines the fields span three lines for an aligned base and two for bases offset by 16, 32 or 48. This describes potential line touches, not misses. Simply moving the two 32-byte strings in GameObject past the component and child arrays shifts both arrays by one full line. Check overlap with the actual movement reads, including `children.empty()`, before predicting a saving.
+
+Preserve the double timer. Simulating the existing threshold comparison before storing each intermediate sum, a quiet body starting at zero reaches 0.25 seconds on step 31 at 120 Hz with double storage and step 30 with float storage. At 60 Hz the corresponding steps are 16 and 15. Reordering the current fields alone cannot reach 128 bytes on this build. The derived fields start at byte 60 and occupy 74 bytes excluding padding.
+
+The review host reported a 16 MiB L3, THP mode `always` and zero reserved HugeTLB pages. This cannot establish page coverage in a past process. The [glibc manual](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html) distinguishes `glibc.malloc.hugetlb=1` (THP advice) from `=2` (explicit HugeTLB requests). Neither an allocator swap nor a tunable alone isolates TLB cost. A dense sleep mirror would also need to charge population, updates, writeback and membership maintenance to the full step.
+
+### Field layout candidates
+
+Scratch compilation with the preserved P5c Release flags verified the current 264-byte GameObject and two 256-byte alternatives on local GCC, all with alignment 8. Each candidate moves the two flags and transform fields forward and the strings to the tail. The component array retains its serialized order. The second candidate places `children` before `parent` and `transformQueueIndex`. The collider slot stays at offset 136. The following counts model distinct 64-byte lines containing the requested GameObject fields at base offsets 0, 16, 32 and 48, respectively.
+
+| Pass | P5c | Neon Alt-1 | Children before parent |
+|---|---|---|---|
+| [Isolated translation](../../engine/src/physics/physicsmanager.cpp) | 4, 3, 3, 4 | 3, 3, 2, 2 | 3, 3, 2, 2 |
+| [Box geometry](../../engine/src/physics/boxcollider.cpp) | 2, 2, 2, 2 | 1, 2, 1, 1 | 1, 2, 1, 1 |
+| [Centered circle geometry](../../engine/src/physics/circlecollider.cpp) | 1, 1, 2, 2 | 1, 1, 1, 1 | 1, 1, 1, 1 |
+| [Dirty ancestor traversal](../../engine/src/core/gamemanagermutations.cpp) | 2, 1, 1, 2 | 2, 2, 2, 3 | 2, 2, 2, 2 |
+| [Dirty propagation](../../engine/src/core/gameobject.cpp) on first visit | 2, 2, 1, 1 | 2, 2, 2, 2 | 2, 2, 1, 2 |
+| [Textured sprite submission](../../engine/src/rendering/spriterenderer.cpp) with clean position | 3, 3, 3, 3 | 1, 2, 1, 1 | 1, 2, 1, 1 |
+
+These are field spans per object per pass. They do not count misses or memory transfers. Equal weighting assumes uniformly distributed base offsets. The children-first variant retains the modeled isolated benefits while saving one line at offset 48 on the ancestor path relative to Alt-1. Both candidates can lose to P5c for hierarchies. The field order changes binary layout, so rebuild every dependent target for a trial. Do not add platform-specific size assertions to the public header.
+
+The sprite estimate covers only the owner's scale, clean position lookup and rotation fields. Submission returns early for a null texture. Dirty propagation reads the children only on the first visit. A scratch layout placing `children` at 64 and `position` at 88 restores P5c's propagation counts, but [integration with rotation](../../engine/src/physics/rigidbody.cpp) then touches an extra line at base offset 48 before movement preparation. Keep position at 64 for the first trial.
+
+String order leaves these passes unchanged. With the full 32-byte string object and the collider pointer at 136, tag offsets 192 and 224 each average 2.25 lines over the four bases. The [gameplay lookup](../../engine/include/platformator/behaviorquery.h) in [Citadel](../../examples/crystal_citadel/assets/behaviors/citadel_projectile.cpp) instead reads the script slot at 152 before some tag comparisons. This model gives 2.00 and 2.25 lines respectively for that combination. Prefer tag first as a tie-breaker only. Actual string comparisons can read fewer bytes or follow a separate allocation.
+
+### P4L-0 results
+
+Production sources and headers matched `1b92406b` after rollback and removal of the temporary probe. The [grid test](../../engine/tests/grid_pairs_test.cpp) retains the mixed batch and smaller follow-up. All 13 Debug physics tests passed, including the one- and six-worker oracle.
+
+The placement probe in `build/physics-reports/P4L-0/` sampled 65,536 awake isolated bodies per workload after 48 warmup and 96 measured steps on six workers. All 16 counter series matched the corresponding P5c thesis reruns. The analysis wrapper initially selected the Box2D reference after lanes. The log records a corrected reference and one launch per workload. No timing conclusions follow from this capture.
+
+| Snapshot | Largest GameObject stride group in awake order | Three base addresses on one 4 KiB page | Translation pages P5c → proposed | Translation lines per object | Geometry lines per object |
+|---|---|---:|---:|---:|---:|
+| Lanes | +704 B × 65,248 | 89.74% | 11,448 → 11,444 | 3.479 → 2.490 | 2.000 → 1.252 |
+| Clusters | +656 B × 14,442 | 69.50% | 18,777 → 18,756 | 3.502 → 2.531 | 1.469 → 1.000 |
+| Churn | −704 B × 35,098 | 89.58% | 11,465 → 11,462 | 3.472 → 2.480 | 2.000 → 1.255 |
+
+Each snapshot has 65,535 successive strides. Lanes and clusters followed scenario slot order. Churn matched zero slot indices, yet 29,815 strides still ran forward by 704 B. In slot order 63,460 ran forward by 704 B. The churn snapshot shows mixed directions. It cannot establish the ordering throughout the run. Cluster placement was more dispersed, with 4,036 distinct strides. Shapes and registration work also differ between scenes, so this comparison cannot isolate allocator effects.
+
+Reweighting the [compiled layouts](#field-layout-candidates) by the recorded base histograms reproduces the per-object line counts. Both alternatives save roughly one GameObject line on translation with little change in virtual page coverage at fixed addresses. The children-first order models 2.00 lines per full ancestor visit against 2.23–2.25 for Alt-1 and 1.47–1.50 for P5c. All three scenes are flat. Check the [hierarchy control](testing.md#hierarchy-control-design) before adoption. The snapshots retain aggregate counts only. They establish neither hardware misses nor individual allocations' huge-page backing.
+
+### P8a results
+
+All ten retained processes in `build/physics-reports/P8a/` logged a first batch of one and an automatic width of 200. One default Wave 1 run checked startup. Three rounds of synthetic Wave 5 used fresh processes, rotating width order, an idle pilot and 48 warmup plus 144 measured steps each. The table averages process means and individual process p95s. Peak membership is the largest observed cell population.
+
+| Width | Occupied cells (mean) | Peak membership | Cell work (µs) | Physics (µs) | Physics p95 (µs) | Simulation step (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 | 2.0 | 725 | 75.83 | 129.50 | 306.59 | 152.59 |
+| 13 | 31.6 | 55 | 20.13 | 78.97 | 144.04 | 103.75 |
+| 5 | 167.1 | 16 | 17.23 | 71.01 | 128.43 | 93.31 |
+
+The nine Wave 5 runs matched on all recorded gameplay summaries, the three state snapshots including drone and spark hashes, and every standard per-step counter except occupied cells. The per-step summaries contain seven fields, so identical per-step poses remain unverified. The averages were 0.42 candidates and 0.21 active contacts per step at all widths.
+
+Width 5 was fastest in all three rounds. Width 13 saved 50.53 µs of the 58.49 µs available at width 5 with fewer cells and membership changes. Keep both as candidates for a later timer-off comparison. These instrumented results cover 1.2 seconds of measured play per process. Software rendering alone averaged roughly 4 ms per frame. The evidence supports optional startup control for small worlds. It gives no reason to change the engine default globally or add live resizing.
+
+**Capture deviation.** Helium reported a recorder metadata failure before the first sample and deleted the aborted output before retrying, contrary to the stop-on-failure policy. Only the successful ten-process capture could be checked. Retain it as exploratory evidence. The temporary source changes were restored.
 
 ## Evidence and limits
 

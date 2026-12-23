@@ -2,10 +2,9 @@
 
 ## Current assignment
 
-**P5c — Skip redundant isolated-body sleep timer resets.** B1 production code matches `f83785f5`. The P5a-1 rollback, geometry test correction and [B1 diagnostic profile](README.md#why-try-p5c-first) passed review. Preserve the retained tests, docs, AGENTS.md and existing runners and reports. Follow the [workflow](../../AGENTS.md#optimization-workflow).
+**P4L-1 — Trial one GameObject field order.** [P4L-0](README.md#p4l-0-results) supports testing whether fewer lines touched during movement and geometry preparation improve complete steps. Compare against restored [P5c](README.md#p5c-results) at `1b92406b`. Follow the [workflow](../../AGENTS.md#optimization-workflow).
 
-1. Verify the preserved timer-off B1 runner and establish the targeted sleep tests on B1.
-2. Make only the [P5c change](#p5c--sleep-timer-resets). Follow [P5c validation](testing.md#p5c-validation) for one timer-off comparison, then stop for review. Leave P8 queued.
+Change only the private data member order in [gameobject.h](../../engine/include/platformator/gameobject.h) and the constructor initializer order in [gameobject.cpp](../../engine/src/core/gameobject.cpp). Use the [order below](#larger-experiments). Preserve the extended grid tests, documentation, AGENTS.md and existing benchmark runners. Follow [P4L-1 validation](testing.md#p4l-1-validation). Stop after the first comparison. Neon is separately preparing the hierarchy control.
 
 ## Shared rules
 
@@ -32,11 +31,11 @@ Later candidates require separate review. Check optimized code before changing r
 
 ## Experiments after profiling
 
-The [diagnostic checkpoint](testing.md#post-p5a-1-diagnostics) is complete. Only P5c is assigned.
+Cached-sync staging is closed. Only P4L-1 is assigned locally.
 
 ### P5c — Sleep timer resets
 
-In [updateSleepingStates](../../engine/src/physics/physicssleep.cpp), change only the awake dynamic loop for bodies with an invalid island ID. Evaluate isBodyQuiet once. Skip advanceSleepTimer only when the body exceeds a quiet threshold and its current timer is already zero. A slowly moving body may still be quiet. Preserve the existing call for quiet accumulation and genuine resets. Leave the shared helper and island evaluation unchanged. Check generated code for the extra read, branch and avoided calls to advanceSleepTimer and [setSleepTimer](../../engine/src/physics/rigidbody.cpp). Keep the public setter's input validation. Preserve quiet-body accumulation, resets from a positive timer, sleep threshold crossings, wake-up, moving kinematics, islands and deterministic deferred membership updates. Test those transitions at one and six workers. Keep scheduling unchanged. Judge by full-step time including the cost of the check.
+[Accepted](README.md#p5c-results). Keep the isolated fast-body guard in [updateSleepingStates](../../engine/src/physics/physicssleep.cpp). Preserve [transition tests](../../engine/tests/physics_bookkeeping_test.cpp) for quiet thresholds, genuine resets, accumulation, sleeping and wake-up.
 
 ### P5b — Pair queue
 
@@ -48,13 +47,54 @@ If pair queueing remains material, distinguish the serial empty-world path from 
 
 ### P8 — Check world sizing early
 
-**Proposed direction, deferred until selected.** Keep the width fixed during play. If exposing manual control, prefer an optional `RuntimeOptions::gridCellSize` in world units, supplied before constructing the runtime. No live setter, automatic rebuilding or general mutation batching in this trial. Preserve [automatic selection](README.md#4-initial-grid-sizing-depends-on-how-the-world-is-built) when unset. The 13-unit floor belongs to the heuristic. Explicit values below it are meaningful for small worlds.
+**P8b is deferred.** Keep the width fixed during play. If exposing manual control, prefer an optional `RuntimeOptions::gridCellSize` in world units, supplied before constructing the runtime. No live setter, automatic rebuilding or general mutation batching in this trial. Preserve [automatic selection](README.md#4-initial-grid-sizing-depends-on-how-the-world-is-built) when unset. The 13-unit floor belongs to the heuristic. Explicit values below it are meaningful for small worlds.
 
 - Validate a finite positive override once at the options boundary. Keep the configured value for the runtime lifetime and the selected width for the current scene. Use the same selection rule for first procedural publication and [staged scene validation](../../engine/src/scene/scenebuilder.cpp). [Scene commit](../../engine/src/core/gamemanagerscene.cpp) installs the validated width after clearing the old grid. Avoid initializing twice or silently losing the override after a clear. Keep idle attachments queryable immediately.
 - Test automatic and explicit modes, an idle first attachment, negative coordinates, multi-cell queries, first scene via constructor, reload, failed scene preparation preserving the live scene, clear and repopulation. Preserve existing projection errors. Extremely small widths can produce expensive cell spans even when the projected indices fit.
-- For a later diagnostic, check [Swarm Relay](../../examples/swarm_relay/README.md) startup, first batch and selected width. Record actual active counts, occupied cells, maximum and typical cell membership, candidates, structural adds/removes, cell repairs and physics time. Compare the default with fixed 13 and 5 in separate fresh runtimes only if warranted. Use the same deterministic input and seed and verify equivalent contacts and gameplay. Confirm the full wave actually spawned before sampling. The normal reset starts with `WaveSizes.front()`. Keep temporary instrumentation outside the public API and follow the shared capture limits.
+- Keep [Swarm Relay](../../examples/swarm_relay/README.md) tuning separate. The [P8a diagnostic](README.md#p8a-results) supports comparing 13 and 5 with the default in a future timer-off trial.
+
+### Large-world profile
+
+[Reviewed](README.md#p5-profile-65k-results). Historical protocol follows.
+
+The [thesis rerun](README.md#thesis-rerun-at-1b92406b) shows a periodic cost at 65,536 bodies. The earlier sleep shares describe B1 at 16,384 bodies before P5c. Recheck the current costs before choosing P4b, additional sleep work or changes to the grid.
+
+Use a Release diagnostic runner matching the reviewed baseline. Adapt the [focused capture](testing.md#focused-capture) for lanes and clusters at 65,536 bodies, six physical cores, 120 Hz, 48 warmup and 96 measured steps, three processes each. Use one fresh report directory under the shared limits. Verify the actual replacement schedule and compare per-step counters with the matching timer-off rerun where available. Report any partial refreshes separately. Identify direction reversals so their input edits can be distinguished from other refreshes.
+
+Report phase means, process ranges and contributions to whole-step time weighted by step frequency. Separate movement, sleep, preparation, publication, grid structure, cell work, reduction and queueing where supported by existing timers. Avoid double counting nested phases. Use diagnostic times only for attribution. Pick one follow-up based on the largest actionable cost and include a less synchronized workload as a control for any proposed optimization. Preserve timer precision, contact and query visibility, and deterministic ordering.
+
+Check the [offline work estimates](README.md#refresh-work-before-p5-profile-65k) against the lane diagnostics. Report reclamation separately and break reduction down into gathering, sorting and applying deltas. Compare raw and unique deltas with the candidate population. The occupancy bins describe final occupancy and group one through four together. They cannot identify pre-flush singletons. If staging dominates, separate changes to buffer layout from any sync shortcut. No implementation is assigned.
+
+### P5d-1 — Cached cell syncs
+
+[Reviewed](README.md#p5d-1-results). Original experiment follows for reference.
+
+Test one hypothesis from the [65k profile](README.md#p5-profile-65k-results). During a refresh, the serial [structural loop](../../engine/src/physics/broadphase/grid.cpp) revisits each collider after publication. For registered colliders retaining their entire cached range, let the existing publication worker collect the target pointers and finish the collider-local flag update. Keep all shared cell work serial until the existing cell flush.
+
+1. Limit production edits to [grid.h](../../engine/src/physics/broadphase/grid.h) and [grid.cpp](../../engine/src/physics/broadphase/grid.cpp). Keep the all-chunks preparation barrier. In `publishGeometryRange`, classify only work that already requires structural processing, after publishing any geometry. Require existing grid registration, a pending broad-phase sync, no filter edit, an unchanged projected range and a nonempty complete cache. Use the actual projected range even on pending resyncs. Keep the original path for every other case, including uncached ranges, additions, filter rebuilds and migrations.
+2. In the existing ordered chunk output, distinguish normal range work from a cached sync. One possible representation is a tagged choice between the old range operation and a (collider pointer, cell pointer) sync operation per cached cell. Use a simple value type, preserve cache order and avoid per-item allocation. Measure the record size and additional scratch traffic. Never read unused cache slots. Emit all sync operations before clearing the collider's own `BROADPHASE_SYNC_NEEDED` at the end of that branch. Establish that no reader depends on the flag between publication and serial staging. Preserve the existing failure boundary for invalid projections.
+3. Workers may read the target pointers from their own collider. They must leave the cell objects, pending indices, shared queues and map untouched. After the join, stage retirements first as today. Consume the mixed command stream in the original chunk and collider order. A cached sync only calls `ensureCellPendingOps(cell).collidersToSync.push_back(collider)`. Avoid dereferencing that collider again in the Release structural loop. Keep the normal path intact for the other commands. Verify pointer lifetime through retirement, reactivation, map growth and reclamation.
+4. Every retained membership still needs its sync, including singleton cells. Replacing the fat bounds can create or end a candidate inside an unchanged cell range. Preserve cell order, dense repairs, pair witnesses and callbacks. Keep existing pending buffers, sort, sleep, padding, public APIs and diagnostics. Do not combine with a singleton shortcut, buffer redesign or another optimization. Judge the full step including the extra publication work.
+
+### P5d-2 — Ordered cached syncs
+
+[Rejected](README.md#p5d-2-results). Historical design follows.
+
+Test whether compact records and sequential processing of cached syncs retain the cluster gain without the lane regression. Edit only `grid.h` and `grid.cpp` in production. Replace P5d-1's tagged pointer, union and fixed size assertions. Keep the preparation barrier, classification, flag timing, registration checks, migration path and existing pending buffers unchanged.
+
+Each publication chunk owns two reusable vectors. A cached sync holds a collider pointer and cell pointer. A range record holds the collider, projected range and a `size_t syncEnd` equal to the number of sync entries already emitted in that chunk. Clear both vectors before filling the chunk. Emit every eligible cached membership in its original order, then clear the collider-local flag. Record each other structural operation with the current sync count. Store indices so growth cannot invalidate a boundary.
+
+After staging retirements, consume active chunks in order. Start the sync cursor at zero per chunk. Before each range record, append all remaining cached syncs up to its exclusive `syncEnd` to their cells, then run the original range operation. Drain the remaining syncs at the end of each chunk. Consecutive range records may have equal boundaries. A chunk with no ranges can still contain syncs. Never group all syncs ahead of all ranges. Preserve first cell touch, per-cell operation order and the existing worker ownership boundaries.
+
+No cell-density heuristics, workload switches, forced inlining, different padding, skipped syncs, new public API or unrelated tuning. Report observed record sizes, expected live payload and the cost of maintaining two vectors. If the split persists, close this line of experiments and prefer P5c.
 
 ## Larger experiments
+
+**P4L-0.** [Reviewed](README.md#p4l-0-results). The model uses observed P5c addresses for both candidates. Actual allocations could differ.
+
+**P4L-1.** Use `worldDirty, active, rotation, sinRotation, cosRotation, worldPosition, scale, position, children, parent, transformQueueIndex, components, transformStamp, parentIndex, gameManagerIndex, tag, name`. The P4L-0 mirrors placed name first. The [placement model](README.md#field-layout-candidates) is independent of the final string order. Preserve qualifiers, default initializers, component indices, serialization and behavior. Keep explicit initialization of `components()` and all constructor values. Match declaration order. No padding, platform-specific assertions, API additions or unrelated changes. This changes the ABI. Rebuild consumers with matching headers.
+
+Separately consider bringing Rigidbody velocity, angular velocity, island ID and the double sleep timer together. Check contact graph coloring and participation transitions in addition to isolated movement and sleep. Keep ownership, mirrors, new cached pointers and pass fusion out of field-order trials.
 
 Write a focused design before any storage or ownership change. Keep the [gameplay ECS study](README.md#architecture-decision) separate from physics.
 

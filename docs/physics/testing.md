@@ -1,6 +1,6 @@
 # Testing and review guide
 
-Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. The B1 profile is complete. Next is [P5c](#p5c-validation).
+Run from the Platformator root on Linux. Check the [current assignment](implementation.md#current-assignment) first. Next is [P4L-1](#p4l-1-validation).
 
 ## Boundaries
 
@@ -63,7 +63,96 @@ prepare_physics_runner() {
 - **A/B** for an optimization, run `prepare_physics_runner build/physics-before OFF` on the reviewed starting source **before edits**. Record its identity. After edits run `prepare_physics_runner build/physics-after OFF`. Do not invoke a build of the before tree after editing. CMake tracks the checkout and can regenerate its fingerprint and binary. Invoke the already built program directly. Keep both runners paired with their own build outputs.
 - **Tests only** for P1 or P3a. No timed capture. For P3b, measure against the reviewed P3a state. P3c analyzes that capture offline.
 
+## P4L-1 validation
+
+1. Confirm the production files match `1b92406b` and verify the [P5c timer-off runner](#p5c-validation) before edits. Preserve its build tree, including the static library. Use the matching committed header for any later baseline consumer. Never link a consumer built with the new header against the old library or vice versa.
+2. Apply the [field order](implementation.md#larger-experiments). Check the two-file production diff, initializer order, `git diff --check` and the Release layout with a temporary compiler probe outside tracked files. Expect size 256 and alignment 8 on this host, with worldDirty 33, worldPosition 48, position 64, children 72, parent 96, transformQueueIndex 104, components 112, collider slot 136, transformStamp 168, tag 192 and name 224.
+3. Rebuild Debug consumers in `build/physics-test` and run CTest with `-L '^(physics|rendering|scene|template|lifecycle|reference)$' --no-tests=error --output-on-failure`. Confirm the hierarchy test and grid oracle at one and six workers where supported. Run the [Release checks](#release-builds) in fresh `build/physics-p4l-1-after` (OFF) and `build/physics-p4l-1-diag` (ON) trees. Resolve any correctness or ABI mismatch before timing.
+4. One timer-off comparison in `build/physics-reports/P4L-1/`. A is the preserved P5c runner, B is the new OFF runner. Use the [paired method](#one-paired-capture-and-review) with **65,536** bodies each for `broad_phase_dynamic`, `broad_phase_clusters` and `broad_phase_churn`, six physical cores (0,2,4,6,8,10 if available), six workers, 120 Hz, **144 warmup + 384 measured**, six pairs per scene in order AB BA BA AB AB BA. Update every argument and reader expectation. All 36 processes share 50 MiB and 600 seconds. Check the wrapper's inputs before launch. Stop on the first failure or budget breach, preserving partial results.
+5. Verify identities, matching settings, complete samples and identical per-step counters across A/B and repetitions within each scene. Expect 65,536 awake bodies and syncs, zero contacts, zero lane and churn candidates, and 655 adds and removals per churn step. Check lanes and clusters against four repetitions of the [65k diagnostic](#large-world-validation) counters before inferring ordinary and refresh steps. Leave churn unsplit.
+6. Report complete-step means and p95s, all paired changes, medians, absolute times, ranges, ratios of means and AB/BA sensitivity. Include the inferred splits separately. Skip per-enqueue normalization. Advance to a separate control comparison only if at least one workload shows a repeatable complete-step gain and none shows a material regression. Flag mixed or order-dependent results for review. Preserve both builds and stop without rollback, diagnostic captures or extra runs.
+
+Before adoption, review [hierarchy](#hierarchy-control-design), contact-heavy motion and textured rendering separately. Neon is preparing the hierarchy prototype. No additional controls are assigned in this capture.
+
+## P4L-0 validation
+
+[Reviewed](README.md#p4l-0-results). Historical protocol follows.
+
+1. Review the grid diff against `1b92406b`. The reviewed trial has Git blob prefixes `dded2eff` for grid.h and `3485e06a` for grid.cpp. Remove only the staging changes. Preserve any other edits. Keep `runCachedCellSyncBatchTest` including steps 4–5, updating comments that refer to the removed command representation. Rebuild all affected Debug physics targets on P5c and run the physics suite, including the one/six-worker oracle. Stop on unresolved failure.
+2. Use a dedicated Release build under `build/`. Reuse the [runner](../../engine/src/benchmark/benchmark_runner.cpp) and real scenario creation path. Collect one snapshot after the last step, outside timed regions, before teardown. A temporary local hook is fine. Keep all public headers, benchmark schema, allocator and prior runners intact. Remove temporary edits afterward.
+3. One capture at `build/physics-reports/P4L-0/`, three fresh processes total, one each for lanes, clusters and churn, 65,536 bodies, six physical cores, 120 Hz, 48 warmup and 96 measured steps. Use the shared 50 MiB and 600 second limits. Record configuration, identities, commands, standard run samples and compact summaries. No additional performance or PMU runs. Validate awake body counts and standard counters against the corresponding P5c thesis runs. Check churn's logical slot order separately from actual traversal order.
+4. Report base addresses modulo 64 as histograms for GameObject, Rigidbody and the concrete collider, plus stride distributions and the fraction of object triples sharing a 4 KiB virtual page. Use integer addresses for deltas between unrelated allocations. Inspect awake-body order where accessible. Label scenario-slot order explicitly if used as a proxy. Count distinct 64-byte lines and 4 KiB virtual pages covering each modeled field span, including fields crossing boundaries. Give both per-object means and unique totals per pass. Avoid retaining raw addresses. Process-wide huge-page totals cannot establish object-specific backing.
+5. Compare current GameObject with [both candidate layouts](README.md#field-layout-candidates). For translated isolated roots model position, world position, worldDirty, parent, queue index, children begin/end and the collider slot. Geometry uses world position and scale plus sine and cosine for boxes. For hypothetical ancestor traversal model parent, queue index and transform stamp. Keep this separate from actual flat workload activity. Report limitations, recommend one layout and stop for review. Check `git diff --check` and restoration of temporary files.
+
+## Hierarchy control design
+
+Proposed for P4L-1 only. Use [the existing hierarchy test](../../engine/tests/transform_hierarchy_test.cpp) for collider publication and parenting correctness. For a separate transform control, build 1,024 identical trees of eight nodes in a chain including the root, with eight sibling leaves attached to the last node (16,384 objects). Omit components to isolate transform work. Settle setup, then alternate two batches via `simulateFrameWithCustomCallback`. Use exactly representable local increments and avoid position reads during a batch.
+
+- Edit each root first and then one leaf per tree. Expect 17 dirty visits and 16 synchronized nodes per tree. [Ancestor filtering](../../engine/src/core/gamemanagermutations.cpp) finds the queued root and returns before writing clean stamps.
+- Edit all eight leaves per tree with no queued ancestor. Expect eight dirty visits and eight synchronized nodes per tree. The first sibling walks and stamps the clean chain. Subsequent siblings can reuse the stamp.
+
+Verify counts with work probes in a correctness build, plus independent expected world positions. Public position reads can resolve dirty caches. Visit totals alone cannot prove stamp reuse. Check that path separately in a scratch fixture if needed. Any later timing should cover the entire callback and simulation step with probes off, reporting each batch separately. Keep the control outside standard benchmark schemas.
+
+## P5d-2 validation
+
+[Rejected](README.md#p5d-2-results). Historical protocol follows.
+
+1. Verify the [preserved P5c timer-off runner](#p5c-validation) before editing. Retain the corrected [cached-cell fixture](#p5d-1-review). Check interleaved cached syncs and range changes, consecutive range records, trailing syncs, all-sync and empty chunks, and reuse after a larger batch. Extend the existing test only where needed. Cover one and six workers, unchanged-range witnesses, exact ordered events, filter edits, retirement, reactivation and invalid projection recovery.
+2. Rebuild affected Debug targets and run the full physics suite. Use the [Release checks](#release-builds) in fresh `build/physics-p5d-2-diag` and `build/physics-p5d-2-after` trees. Run `git diff --check`. Confirm the optimized sync loop reads the staged pointers without rereading collider state. Stop before timing on unresolved failure.
+3. Repeat [P5d-1 validation steps 3–4](#p5d-1-validation) once with A = preserved P5c and B = P5d-2. Use only `build/physics-reports/P5d-2/`, with all 36 processes sharing 50 MiB and 600 seconds. No additional diagnostic capture. Stop on the first failure or budget breach and retain partial output.
+4. Compare complete-step mean and p95, ordinary and refresh splits, both process orders and the mixed control. Keep the revision only if the cluster improvement repeats without material lane or mixed regression. If inconclusive, prefer P5c. Preserve the uncommitted trial and corrected test for review.
+
+## P5d-1 review
+
+[Completed](README.md#p5d-1-attribution). Historical protocol follows.
+
+Correct only `runCachedCellSyncBatchTest` in [grid_pairs_test.cpp](../../engine/tests/grid_pairs_test.cpp). Keep the oracle and ordered comparison at one and six workers. The following geometry exercised the intended paths in an isolated Debug check.
+
+| Fixture | Box dimensions | Shared center X | Fixed A center Y | B center Y before → after |
+|---|---|---:|---:|---|
+| Two-cell create | 10 × 10 | 200 | 50 | 66 → 58 |
+| Two-cell drop | 10 × 10 | 200 | 90 | 98 → 106 |
+| Four-cell create | 500 × 10 | 400 | 130 | 146 → 138 |
+| Four-cell drop | 500 × 10 | 400 | 170 | 178 → 186 |
+
+- Move along Y while spanning multiple columns. Restore both two-cell B endpoints to their initial positions in step 2. Check **moving** endpoints before and after for unchanged exact ranges, expected cell counts and changed fat bounds. Verify the expected 1, 2 and 4 witnesses on creation and before removal, absence afterward, and reversal in step 2. Keep the single-cell fixtures.
+- Use 520 singletons starting at x = 1100 + 400i, y = 50. Keep the other groups. Place step 3 event pairs at x = 2100 + 400i and x + 13, y = 2700. Preserve the motion. Ensure the singleton count alone crosses `GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD`. Scratch runs saw 774, 34 and 540 changes. Check step 3 moved ranges and verify exactly the expected 20 distinct `COLLISION_ENTER` pairs, reject unknown endpoints, and retain raw sequence order across worker counts. Follow `runParallelPairOwnershipOrderTest`. No permanent instrumentation. Rebuild Debug physics targets, run the physics suite and `git diff --check`. Stop on unresolved failure.
+- After correctness passes, compare existing Release diagnostic binaries. A is the [P5c diagnostic runner](#large-world-validation). B is `build/physics-p5d-1-diag/platformator_benchmark_runner`, executable SHA-256 `816b6b43db6343b5eefce56134c76b6bba552573c5af17385bbb84e9e13b2345`, source SHA-256 `1b51a07354d23752c2d7999c8b2ef85a9d7ec46525b10ae94ba1b5be2cf101f3`. Verify both identities. Preserve all runner builds. Adapt the [focused capture](#focused-capture) to allow two phase-enabled diagnostic runners. Use one `build/physics-reports/P5d-1-diag/` directory, 65,536 bodies, lanes and clusters only, six physical cores, 120 Hz, 48 warmup and 96 measured, three pairs per scene (AB BA AB for lanes, BA AB BA for clusters). All 12 processes share 50 MiB and 600 seconds. Stop on first failure or breach and retain partial output.
+- Match standard counters against each other and P5-profile-65k. Verify replacement schedules, dirty cells, membership operations, promotions and witness counts. Use actual refresh indices. Report paired absolute phase differences on ordinary and refresh steps, including publication, structure, their sum, cell processing, reduction, reclamation, pair queue, sleep and unaccounted broad-phase time. Include process ranges and reversal sensitivity. Keep nested scopes separate. Attribute only repeatable differences. Timer-off results govern acceptance. Stop for review.
+
+## P5d-1 validation
+
+[Reviewed](README.md#p5d-1-results). Historical protocol follows.
+
+1. Before edits verify the [preserved timer-off P5c runner](#p5c-validation). Keep all previous builds intact. Start with focused Debug grid coverage on P5c. Reuse existing tests where sufficient. Exercise fat-bound replacements creating and removing witnesses while the cached cell range stays fixed, including multiple cells. Mix with migrations, additions, filter changes, uncached ranges and retirement or reactivation. Check ordered events, oracle results, stale scratch reuse and recovery after invalid projection. Use one and six workers where available and cross the parallel geometry threshold.
+2. After [P5d-1](implementation.md#p5d-1--cached-cell-syncs), rebuild affected Debug targets, run the full physics suite including raycasts and P1, run [Release checks](#release-builds) in fresh `build/physics-p5d-1-diag` and `build/physics-p5d-1-after` and run `git diff --check`. Verify the cached branch in optimized code. Stop on correctness failure before measuring.
+3. One timer-off comparison in `build/physics-reports/P5d-1/` with A = preserved P5c and B = P5d-1. Use the [paired method](#one-paired-capture-and-review) with these overrides. Run lanes and clusters at **65,536** bodies and `broad_phase_clusters_mixed` at **16,384** as the partial-refresh control. Six physical cores, six workers, 120 Hz, **144 warmup + 384 measured**, six pairs per scene in order AB BA BA AB AB BA. Update every argument and expectation per scene. All 36 processes share one 50 MiB and 600 second budget. Stop on the first failure, retain output and do not retry.
+4. Validate identical standard counters per step across A/B and repetitions, full awake and sync counts, zero contacts and zero lane candidates. Check the 65k counters against the diagnostic schedules (144 warmup advances one extra 96-step cycle). Only infer ordinary and full-refresh groups if the alignment holds. Keep the mixed control separate. Report every paired mean and p95 change, absolute times, medians, ratios of means, ranges and order sensitivity. Give the 65k refresh and ordinary splits and complete-step results. Do not subtract diagnostic times from timer-off measurements. Prefer P5c if refresh improvements fail to repeat, the whole-step tradeoff is poor, or any workload regresses materially. Stop for review without additional captures or rollback.
+
+## Large-world validation
+
+[Reviewed](README.md#p5-profile-65k-results). Historical protocol follows.
+
+1. Verify the preserved Release runner `build/physics-p5c-diag/platformator_benchmark_runner` before capturing. Executable SHA-256 `bfbe853a1e3471dce73fd1adc094ff94210d8ad07ffcba293493cc97c0d7c138`. The precommit build records dirty `f83785f5` with source SHA-256 `1d13297be8200524753e8472a4cafe9bedc8530d1ecbb42c85e7c247589da177`, matching the accepted P5c source. Leave the build untouched.
+2. Adapt the [focused capture](#focused-capture) with `MODE=diagnostic`, `trees = {"D": "p5c-diag"}`, report `build/physics-reports/P5-profile-65k/` and **65,536** in every count argument and expectation. Use six physical cores (0,2,4,6,8,10 if available), six workers, 120 Hz, 48 warmup and 96 measured steps, three processes each for lanes and clusters. One shared 50 MiB and 600 second limit. Record load, affinity and governor. Preserve partial output and stop even on a failure before the first sample.
+3. Compare per-step counters against the corresponding Platformator runs in `build/diplomski-compare-1b92406b/broad/raw/<scenario>/65536/`. Check phase timings enabled, 65,536 awake bodies, zero contacts, zero lane candidates and consistent counters. Use actual replacement counts to verify the [inferred schedules](README.md#thesis-rerun-at-1b92406b). Explain discrepancies before interpreting timings.
+4. Report the [requested phase breakdown](implementation.md#large-world-profile) and one proposed next experiment. Keep timing conclusions separate from the timer-off rerun. No source changes, additional captures or rebuilds.
+
+## P8a validation
+
+[Reviewed](README.md#p8a-results). Historical protocol follows.
+
+Use the [Swarm Relay smoke path](../../examples/swarm_relay/README.md) and the accepted local P5c sources. The [example build](../../examples/swarm_relay/CMakeLists.txt) can choose an installed SDK. Verify the actual engine input, using `-DCMAKE_DISABLE_FIND_PACKAGE_Platformator=ON` for a dedicated source build if appropriate. Keep temporary instrumentation in a dedicated build or restore only your own edits. No permanent API, CLI or benchmark schema change.
+
+1. Use one Release diagnostic binary. Select widths before pilot attachment, leaving the default path untouched. Log the first automatic sizing batch and actual selected width. Use fresh processes, the same CPU affinity, hidden software renderer, fixed input and existing seed `0xb11d5u`. Keep the game in Playing mode. No live resizing.
+2. Run default Wave 1 once to check startup. For a synthetic Wave 5 start, set the wave index after HUD reset and use it for initial drone activation. Verify 640 active drones, 84 sparks and one pilot immediately after reset. Preserve normal movement, contacts and respawns. This is a controlled late-wave setup, not a complete playthrough.
+3. Compare Wave 5 in three rounds with width orders `default / 13 / 5`, `13 / 5 / default`, `5 / default / 13`. Use 192 fixed steps per process at 120 Hz, 48 warmup and 144 measured. The short window avoids a long inactive tail after game over. Check mode and activity. One capture in `build/physics-reports/P8a/`, ten processes total under one 50 MiB and 600 second budget. Stop on failure or breach.
+4. Record active counts, occupied cells and typical and peak membership, dirty cells, cell adds, removals and syncs, candidates and contacts. Sample expensive occupancy statistics outside timed regions. Time physics separately from rendering, including structural processing and cell work where feasible. Preserve compact raw timings and report per-process means, p95s and absolute differences. Treat timings as exploratory.
+5. Compare equivalent gameplay across widths using deterministic event and state summaries (logical IDs, poses, active flags, score, hull, charge and wave). Grid memberships and witness counts may legitimately differ. Investigate divergence before interpreting timings. Recommend whether to trial a startup option and which width merits a separate test. Stop for review.
+
 ## P5c validation
+
+Accepted [P5c](README.md#p5c-results) timer-off baseline at `build/physics-p5c-after/platformator_benchmark_runner`. Source SHA-256 `1d13297be8200524753e8472a4cafe9bedc8530d1ecbb42c85e7c247589da177`, executable SHA-256 `6dbd116efcfbc574edfeb5162db24a4a6644ef030bde56a46c08663902b1e98f`. Historical protocol follows.
 
 1. Before production edits, verify the [B1 timer-off runner](#p4a-2b-fix). Never rebuild its tree. Add focused coverage in [physics bookkeeping](../../engine/tests/physics_bookkeeping_test.cpp) and run it on B1. Use isolated gravity-free dynamic bodies at one and six workers where available. Verify an already-zero timer during repeated fast motion, a positive timer immediately before a linear or angular reset, exact quiet thresholds, renewed quiet accumulation through sleep and subsequent wake. Include a moving body below the threshold. Keep existing island, moving kinematic and membership tests.
 2. Apply [P5c](implementation.md#p5c--sleep-timer-resets). Rebuild and run Debug physics and rendering and the [Release checks](#release-builds) in fresh `build/physics-p5c-diag` and `build/physics-p5c-after` trees. Run `git diff --check`. Inspect optimized code for the avoided call and store and any added loads or branches. No new counter or diagnostic capture.

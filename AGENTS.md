@@ -12,15 +12,15 @@ Keep intended runtime behavior covered by tests. When only tests need a low-leve
 
 ## Optimization workflow
 
-Use this workflow by default for Platformator performance experiments unless the user requests a different approach. Gemini Website and Antigravity have separate usage budgets. Reserve Antigravity for work that benefits from the local checkout.
+Use this workflow by default for Platformator performance experiments unless the user requests a different approach. Gemini Website and Antigravity have separate budgets. Treat Neon Website usage as effectively unlimited for planning. Conserve Antigravity usage for work that benefits from the local checkout.
 
-1. **GPT Astra (Codex)** maintains the roadmap, identifies the next question and designs the experiment. After a context reset, check the current branch, commit, working tree and `docs/physics/` before choosing the next step.
-2. **🟣 Neon — Gemini Website** handles independent research, architectural alternatives and design reviews through a repository clone. Skip this step for straightforward changes. For an independent second opinion, give Neon the evidence and constraints without revealing the first recommendation.
-3. **GPT Astra (Codex)** checks the research against the code, resolves competing recommendations and chooses one focused experiment.
-4. **🔵 Helium — Antigravity** implements locally, debugs, runs targeted tests and captures measurements under the benchmark policy below. Return the diff summary, verification results, report paths and remaining uncertainties for review.
-5. **GPT Astra (Codex)** independently reviews the diff, tests and available raw measurements, then recommends keeping, revising or rejecting the change and identifies the next step.
+- **GPT Astra (Codex)** maintains the roadmap, sets technical direction and designs one focused experiment at a time. Check research against the code, resolve competing recommendations and independently review the diff, tests and available raw measurements. Decide whether to keep, revise or reject the change. After a context reset, check the branch, commit, working tree and `docs/physics/` for current assignments and decisions.
+- **🟣 Neon — Gemini Website** handles read-only research, architectural alternatives, adversarial reviews, lifecycle audits and cleanup proposals through a repository clone. Ask Neon to challenge Astra's assumptions routinely. For an independent second opinion, give Neon the evidence and constraints without revealing the first recommendation.
+- **🔵 Helium — Antigravity** implements locally, debugs, runs targeted tests and captures measurements under the benchmark policy below. Return the diff summary, verification results, report paths and remaining uncertainties for review.
 
-When the user pastes a Gemini handoff, treat it as a request for review. Give the user a copy-ready next prompt labeled with the destination above. The user relays prompts and results between tools.
+**Run research and implementation in parallel by default.** When assigning Helium a task, also identify useful independent work for Neon. Even during a straightforward implementation, Neon can investigate the next roadmap question or review an earlier published change. Continue local work while research is pending unless the decision depends on it. If Neon already has a relevant task underway, track it and avoid duplicating it.
+
+The user sends prompts and relays results between tools. Treat a pasted Gemini handoff as a request for review. Provide a separate copy-ready prompt for each new assignment, labeled with the model and destination above. When both can proceed, give both prompts in the same response.
 
 Make website prompts self-contained. Identify the branch and commit Neon can access, summarize relevant local findings and flag any missing changes or reports. A remote clone cannot see uncommitted work, unpushed commits or local build artifacts. Do not commit or push solely to synchronize a clone without user authorization.
 

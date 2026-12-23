@@ -2094,6 +2094,357 @@ PairOrderResult runParallelPairOwnershipOrderTest(size_t workers) {
     return result;
 }
 
+std::vector<std::pair<int, int>> runCachedCellSyncBatchTest(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics->getGrid();
+    const std::string tag = "cached-sync-batch(w=" + std::to_string(workers) + "): ";
+
+    std::vector<TrackedFixture> fixtures;
+    std::unordered_map<const Collider*, int> idByCollider;
+    int nextId = 1;
+    auto track = [&](Collider* col) -> Collider* {
+        const int id = nextId++;
+        fixtures.push_back({id, col});
+        idByCollider.emplace(col, id);
+        return col;
+    };
+    auto makeTrigger = [&](platformator::Runtime& rt, float x, float y, float w, float h,
+                           uint64_t group = 1ULL, uint64_t mask = 1ULL) -> Collider* {
+        auto* obj = rt.createGameObject()
+                        ->setPosition({x, y})
+                        ->addComponent<BoxCollider>(w, h);
+        auto* col = obj->getComponent<BoxCollider>();
+        col->setIsTrigger(true);
+        col->setCollisionGroup(group);
+        col->setCollisionMask(mask);
+        return col;
+    };
+    auto rangeCellCount = [](const GridCellRange& r) -> int64_t {
+        return static_cast<int64_t>(r.maxX - r.minX + 1) *
+               static_cast<int64_t>(r.maxY - r.minY + 1);
+    };
+
+    // 1. Multi-cell unchanged-range pairs creating and removing witnesses (2-cell and 4-cell).
+    // Move along Y while straddling multiple columns so moving B endpoints keep exact ranges.
+    auto* mc2CreateA = track(makeTrigger(runtime, 200.0f, 50.0f, 10.0f, 10.0f));
+    auto* mc2CreateB = track(makeTrigger(runtime, 200.0f, 66.0f, 10.0f, 10.0f));
+    auto* mc2DropA = track(makeTrigger(runtime, 200.0f, 90.0f, 10.0f, 10.0f));
+    auto* mc2DropB = track(makeTrigger(runtime, 200.0f, 98.0f, 10.0f, 10.0f));
+    // Four cells (4x1) spanning x=400 with width 500 across columns 0..3 and row 0 (y=130..186).
+    auto* mc4CreateA = track(makeTrigger(runtime, 400.0f, 130.0f, 500.0f, 10.0f));
+    auto* mc4CreateB = track(makeTrigger(runtime, 400.0f, 146.0f, 500.0f, 10.0f));
+    auto* mc4DropA = track(makeTrigger(runtime, 400.0f, 170.0f, 500.0f, 10.0f));
+    auto* mc4DropB = track(makeTrigger(runtime, 400.0f, 178.0f, 500.0f, 10.0f));
+
+    // 2. Single-cell unchanged-range pairs creating/removing witnesses + 520 singletons (> 512).
+    auto* scCreateA = track(makeTrigger(runtime, 40.0f, 50.0f, 10.0f, 10.0f));
+    auto* scCreateB = track(makeTrigger(runtime, 56.0f, 50.0f, 10.0f, 10.0f));
+    auto* scDropA = track(makeTrigger(runtime, 40.0f, 100.0f, 10.0f, 10.0f));
+    auto* scDropB = track(makeTrigger(runtime, 48.0f, 100.0f, 10.0f, 10.0f));
+
+    std::vector<Collider*> singletons;
+    for (int i = 0; i < 520; ++i) {
+        const float x = 1100.0f + float(i) * 400.0f;
+        singletons.push_back(track(makeTrigger(runtime, x, 50.0f, 8.0f, 8.0f)));
+    }
+    std::vector<Collider*> migrators;
+    for (int i = 0; i < 140; ++i) {
+        const float x = 1000.0f + float(i) * 400.0f;
+        migrators.push_back(track(makeTrigger(runtime, x, 450.0f, 8.0f, 8.0f)));
+    }
+    std::vector<Collider*> filterEdited;
+    for (int i = 0; i < 80; ++i) {
+        const float x = 1000.0f + float(i) * 400.0f;
+        filterEdited.push_back(
+            track(makeTrigger(runtime, x, 850.0f, 8.0f, 8.0f, 1ULL, 1ULL)));
+    }
+    // Uncached ranges (> MAX_CACHED_GRID_CELLS = 4): span 3x3 = 9 cells.
+    std::vector<Collider*> uncached;
+    for (int i = 0; i < 4; ++i) {
+        const float x = 1200.0f + float(i) * 1000.0f;
+        uncached.push_back(track(makeTrigger(runtime, x, 1200.0f, 450.0f, 450.0f)));
+    }
+    // Colliders to retire/deactivate in the big mixed batch.
+    std::vector<Collider*> retired;
+    for (int i = 0; i < 24; ++i) {
+        const float x = 1000.0f + float(i) * 400.0f;
+        retired.push_back(track(makeTrigger(runtime, x, 1800.0f, 8.0f, 8.0f)));
+    }
+    for (const auto& f : fixtures) {
+        f.collider->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+    }
+
+    auto captureFat = [](const Collider* c) -> std::array<float, 4> {
+        return {c->getFatMinX(), c->getFatMaxX(), c->getFatMinY(), c->getFatMaxY()};
+    };
+
+    runtime.simulateFrame(dt);
+    // Confirm expected initial cell ranges, counts, and witness counts before the mixed batch.
+    require(grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB) == nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB) != nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB)->getWitnessCount() == 2 &&
+                grid.getCandidatePairPool().find(mc4CreateA, mc4CreateB) == nullptr &&
+                grid.getCandidatePairPool().find(mc4DropA, mc4DropB) != nullptr &&
+                grid.getCandidatePairPool().find(mc4DropA, mc4DropB)->getWitnessCount() == 4 &&
+                grid.getCandidatePairPool().find(scCreateA, scCreateB) == nullptr &&
+                grid.getCandidatePairPool().find(scDropA, scDropB) != nullptr &&
+                grid.getCandidatePairPool().find(scDropA, scDropB)->getWitnessCount() == 1,
+            tag + "unexpected initial witness state");
+    const GridCellRange mc2CreateRangeA = mc2CreateA->getGridCellRange();
+    const GridCellRange mc2CreateRangeB = mc2CreateB->getGridCellRange();
+    const GridCellRange mc2DropRangeA = mc2DropA->getGridCellRange();
+    const GridCellRange mc2DropRangeB = mc2DropB->getGridCellRange();
+    const GridCellRange mc4CreateRangeA = mc4CreateA->getGridCellRange();
+    const GridCellRange mc4CreateRangeB = mc4CreateB->getGridCellRange();
+    const GridCellRange mc4DropRangeA = mc4DropA->getGridCellRange();
+    const GridCellRange mc4DropRangeB = mc4DropB->getGridCellRange();
+    const GridCellRange scCreateRangeA = scCreateA->getGridCellRange();
+    const GridCellRange scCreateRangeB = scCreateB->getGridCellRange();
+    const GridCellRange scDropRangeA = scDropA->getGridCellRange();
+    const GridCellRange scDropRangeB = scDropB->getGridCellRange();
+    const auto mc2CreateFatB0 = captureFat(mc2CreateB);
+    const auto mc2DropFatB0 = captureFat(mc2DropB);
+    const auto mc4CreateFatB0 = captureFat(mc4CreateB);
+    const auto mc4DropFatB0 = captureFat(mc4DropB);
+    const auto scCreateFatB0 = captureFat(scCreateB);
+    const auto scDropFatB0 = captureFat(scDropB);
+    for (auto* c : uncached) {
+        require(rangeCellCount(c->getGridCellRange()) > 4,
+                tag + "expected uncached >4-cell collider");
+    }
+    require(rangeCellCount(mc2CreateRangeA) == 2 && rangeCellCount(mc2CreateRangeB) == 2 &&
+                rangeCellCount(mc2DropRangeA) == 2 && rangeCellCount(mc2DropRangeB) == 2 &&
+                rangeCellCount(mc4CreateRangeA) == 4 && rangeCellCount(mc4CreateRangeB) == 4 &&
+                rangeCellCount(mc4DropRangeA) == 4 && rangeCellCount(mc4DropRangeB) == 4 &&
+                rangeCellCount(scCreateRangeA) == 1 && rangeCellCount(scCreateRangeB) == 1 &&
+                rangeCellCount(scDropRangeA) == 1 && rangeCellCount(scDropRangeB) == 1,
+            tag + "unexpected cell-range span before mixed batch");
+
+    // Step 1: large mixed parallel batch (> 512 immediate changes).
+    std::vector<Collider*> added;
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        mc2CreateB->getGameObject()->setPosition({200.0f, 58.0f});
+        mc2DropB->getGameObject()->setPosition({200.0f, 106.0f});
+        mc4CreateB->getGameObject()->setPosition({400.0f, 138.0f});
+        mc4DropB->getGameObject()->setPosition({400.0f, 186.0f});
+        scCreateB->getGameObject()->setPosition({44.0f, 50.0f});
+        scDropB->getGameObject()->setPosition({58.0f, 100.0f});
+        for (auto* c : singletons) {
+            c->getGameObject()->setPosition({c->getGameObject()->getX() + 10.0f, 50.0f});
+        }
+        for (auto* c : migrators) {
+            c->getGameObject()->setPosition({c->getGameObject()->getX() + 260.0f, 450.0f});
+        }
+        for (auto* c : filterEdited) {
+            c->setCollisionMask(0ULL);
+        }
+        for (auto* c : uncached) {
+            c->getGameObject()->setPosition({c->getGameObject()->getX() + 8.0f, 1200.0f});
+        }
+        for (size_t i = 0; i < retired.size(); ++i) {
+            retired[i]->getGameObject()->setActive(false);
+        }
+        for (int i = 0; i < 24; ++i) {
+            const float x = 1000.0f + float(i) * 400.0f;
+            auto* c = track(makeTrigger(runtime, x, 2200.0f, 8.0f, 8.0f));
+            c->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+            added.push_back(c);
+        }
+    });
+
+    // Confirm BOTH fixed A and moving B endpoints kept exact ranges while B fat bounds changed.
+    require(mc2CreateA->getGridCellRange() == mc2CreateRangeA &&
+                mc2CreateB->getGridCellRange() == mc2CreateRangeB &&
+                mc2DropA->getGridCellRange() == mc2DropRangeA &&
+                mc2DropB->getGridCellRange() == mc2DropRangeB &&
+                mc4CreateA->getGridCellRange() == mc4CreateRangeA &&
+                mc4CreateB->getGridCellRange() == mc4CreateRangeB &&
+                mc4DropA->getGridCellRange() == mc4DropRangeA &&
+                mc4DropB->getGridCellRange() == mc4DropRangeB &&
+                scCreateA->getGridCellRange() == scCreateRangeA &&
+                scCreateB->getGridCellRange() == scCreateRangeB &&
+                scDropA->getGridCellRange() == scDropRangeA &&
+                scDropB->getGridCellRange() == scDropRangeB,
+            tag + "unchanged-range endpoint unexpectedly migrated in step 1");
+    const auto mc2CreateFatB1 = captureFat(mc2CreateB);
+    const auto mc2DropFatB1 = captureFat(mc2DropB);
+    const auto mc4CreateFatB1 = captureFat(mc4CreateB);
+    const auto mc4DropFatB1 = captureFat(mc4DropB);
+    const auto scCreateFatB1 = captureFat(scCreateB);
+    const auto scDropFatB1 = captureFat(scDropB);
+    require(mc2CreateFatB1 != mc2CreateFatB0 && mc2DropFatB1 != mc2DropFatB0 &&
+                mc4CreateFatB1 != mc4CreateFatB0 && mc4DropFatB1 != mc4DropFatB0 &&
+                scCreateFatB1 != scCreateFatB0 && scDropFatB1 != scDropFatB0,
+            tag + "expected fat bounds to change on moving B endpoints in step 1");
+    require(grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB) != nullptr &&
+                grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB)->getWitnessCount() == 2 &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB) == nullptr &&
+                grid.getCandidatePairPool().find(mc4CreateA, mc4CreateB) != nullptr &&
+                grid.getCandidatePairPool().find(mc4CreateA, mc4CreateB)->getWitnessCount() == 4 &&
+                grid.getCandidatePairPool().find(mc4DropA, mc4DropB) == nullptr &&
+                grid.getCandidatePairPool().find(scCreateA, scCreateB) != nullptr &&
+                grid.getCandidatePairPool().find(scCreateA, scCreateB)->getWitnessCount() == 1 &&
+                grid.getCandidatePairPool().find(scDropA, scDropB) == nullptr,
+            tag + "same-range witness creation/removal failed in step 1");
+
+    std::vector<TrackedFixture> activeFixtures;
+    for (const auto& f : fixtures) {
+        if (f.collider->getGameObject()->getActive()) {
+            activeFixtures.push_back(f);
+        }
+    }
+    verifyDynamicOracle(grid, activeFixtures, tag + "after-mixed-batch");
+
+    // Step 2: reuse scratch with a smaller batch + reactivation + reverse two-cell witnesses.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        mc2CreateB->getGameObject()->setPosition({200.0f, 66.0f});
+        mc2DropB->getGameObject()->setPosition({200.0f, 98.0f});
+        for (auto* c : retired) {
+            c->getGameObject()->setActive(true);
+        }
+        for (size_t i = 0; i < 8; ++i) {
+            filterEdited[i]->setCollisionMask(1ULL);
+        }
+    });
+    require(mc2CreateB->getGridCellRange() == mc2CreateRangeB &&
+                mc2DropB->getGridCellRange() == mc2DropRangeB &&
+                captureFat(mc2CreateB) != mc2CreateFatB1 &&
+                captureFat(mc2DropB) != mc2DropFatB1,
+            tag + "expected moving two-cell B endpoints to keep ranges and update fat bounds in step 2");
+    require(grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB) == nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB) != nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB)->getWitnessCount() == 2,
+            tag + "two-cell witness reversal failed in step 2");
+    verifyDynamicOracle(grid, fixtures, tag + "after-scratch-reuse-and-reactivate");
+
+    // Step 3: deterministic ordered events snapshot on a third parallel mixed closing step.
+    struct NoopListener final : test_support::Behavior {};
+    std::vector<Collider*> pairA, pairB;
+    std::vector<GridCellRange> pairBInitialRanges;
+    std::unordered_map<int, size_t> expectedPairIndexByLowId;
+    for (int i = 0; i < 20; ++i) {
+        const float x = 2100.0f + float(i) * 400.0f;
+        auto* a = track(makeTrigger(runtime, x, 2700.0f, 10.0f, 10.0f));
+        auto* b = track(makeTrigger(runtime, x + 13.0f, 2700.0f, 10.0f, 10.0f));
+        a->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+        a->getGameObject()
+            ->addComponent<ScriptComponent>()
+            ->getComponent<ScriptComponent>()
+            ->addBehavior(new NoopListener());
+        b->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+        pairA.push_back(a);
+        pairB.push_back(b);
+        expectedPairIndexByLowId.emplace(std::min(idByCollider.at(a), idByCollider.at(b)),
+                                         static_cast<size_t>(i));
+    }
+    runtime.simulateFrame(dt);
+    pairBInitialRanges.reserve(pairB.size());
+    for (Collider* b : pairB) {
+        pairBInitialRanges.push_back(b->getGridCellRange());
+    }
+    for (size_t i = 0; i < pairB.size(); ++i) {
+        pairB[i]->getGameObject()->getComponent<Rigidbody>()->setVelocity({-720.0f, 0.0f});
+    }
+    for (auto* c : singletons) {
+        c->getGameObject()->getComponent<Rigidbody>()->setVelocity({1200.0f, 0.0f});
+    }
+    physics->step(dt);
+    for (size_t i = 0; i < pairB.size(); ++i) {
+        require(pairB[i]->getGridCellRange() == pairBInitialRanges[i],
+                tag + "step 3 pairB endpoint unexpectedly migrated");
+    }
+    const auto& pendingEvents = physics->getPendingPhysicsEvents();
+    require(pendingEvents.size() == 20,
+            tag + "expected 20 pending Enter events, got=" + std::to_string(pendingEvents.size()));
+    std::vector<bool> seen(20, false);
+    std::vector<std::pair<int, int>> orderedEvents;
+    orderedEvents.reserve(20);
+    for (const PhysicsEvent& ev : pendingEvents) {
+        require(ev.type == PhysicsEvent::COLLISION_ENTER,
+                tag + "expected COLLISION_ENTER event in step 3");
+        const auto itA = idByCollider.find(ev.colliderA);
+        const auto itB = idByCollider.find(ev.colliderB);
+        require(itA != idByCollider.end() && itB != idByCollider.end(),
+                tag + "pending event referenced an unknown collider");
+        const int low = std::min(itA->second, itB->second);
+        const int high = std::max(itA->second, itB->second);
+        const auto pit = expectedPairIndexByLowId.find(low);
+        require(pit != expectedPairIndexByLowId.end() && high == low + 1,
+                tag + "unexpected pair (" + std::to_string(low) + "," + std::to_string(high) +
+                    ")");
+        require(!seen[pit->second],
+                tag + "duplicate pending Enter event for pair (" + std::to_string(low) + "," +
+                    std::to_string(high) + ")");
+        seen[pit->second] = true;
+        orderedEvents.emplace_back(low, high);
+    }
+    physics->handlePendingPhysicsEvents(dt);
+    verifyDynamicOracle(grid, fixtures, tag + "after-ordered-events");
+
+    // Step 4: interleaved same-range refreshes, consecutive migrations/filter edits,
+    // tight-only moves (no structural work), and trailing multi-cell same-range refreshes.
+    for (auto* c : singletons) {
+        c->getGameObject()->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+    }
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        // First 256: small move inside existing fat bounds (no structural work).
+        for (size_t i = 0; i < 256; ++i) {
+            singletons[i]->getGameObject()->setPosition(
+                {singletons[i]->getGameObject()->getX() + 0.5f, 50.0f});
+        }
+        // Next 128: fat-bound refresh keeping the same cell range.
+        for (size_t i = 256; i < 384; ++i) {
+            singletons[i]->getGameObject()->setPosition(
+                {singletons[i]->getGameObject()->getX() + 10.0f, 50.0f});
+        }
+        // Final 136: interleave same-range refresh, consecutive migration/filter edit, and refresh.
+        for (size_t k = 0; k < 136; ++k) {
+            auto* c = singletons[384 + k];
+            const float x = c->getGameObject()->getX();
+            switch (k % 4) {
+                case 0:
+                case 3:
+                    c->getGameObject()->setPosition({x + 10.0f, 50.0f});
+                    break;
+                case 1:
+                    c->getGameObject()->setPosition({x + 260.0f, 50.0f});
+                    break;
+                case 2:
+                    c->setCollisionMask(c->getCollisionMask() ^ 1ULL);
+                    break;
+            }
+        }
+        // Trailing two-cell same-range refreshes bracketed around consecutive filter edits.
+        mc2CreateB->getGameObject()->setPosition({200.0f, 58.0f});
+        filterEdited[0]->setCollisionMask(0ULL);
+        filterEdited[1]->setCollisionMask(0ULL);
+        mc2DropB->getGameObject()->setPosition({200.0f, 106.0f});
+    });
+    require(mc2CreateB->getGridCellRange() == mc2CreateRangeB &&
+                mc2DropB->getGridCellRange() == mc2DropRangeB &&
+                grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB) != nullptr &&
+                grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB)->getWitnessCount() == 2 &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB) == nullptr,
+            tag + "interleaved/trailing same-range witness update failed in step 4");
+    verifyDynamicOracle(grid, fixtures, tag + "after-interleaved-chunks");
+
+    // Step 5: smaller follow-up batch reusing scratch storage after Step 4.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        mc2CreateB->getGameObject()->setPosition({200.0f, 66.0f});
+        mc2DropB->getGameObject()->setPosition({200.0f, 98.0f});
+    });
+    require(mc2CreateB->getGridCellRange() == mc2CreateRangeB &&
+                mc2DropB->getGridCellRange() == mc2DropRangeB &&
+                grid.getCandidatePairPool().find(mc2CreateA, mc2CreateB) == nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB) != nullptr &&
+                grid.getCandidatePairPool().find(mc2DropA, mc2DropB)->getWitnessCount() == 2,
+            tag + "small reuse batch failed in step 5");
+    verifyDynamicOracle(grid, fixtures, tag + "after-step5-reuse");
+    return orderedEvents;
+}
+
 }  // namespace
 
 int main() {
@@ -2150,6 +2501,7 @@ int main() {
         runDenseRepairEndSuppressionTests(1);
         checkMixedClusterDynamicOracle(1);
         const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
+        const auto cachedSyncOrder1 = runCachedCellSyncBatchTest(1);
         if (hasSixWorkers) {
             runGeometryAndSyncEdgeCases(6);
             runSmallCellTests(6);
@@ -2158,12 +2510,15 @@ int main() {
             runDenseRepairEndSuppressionTests(6);
             checkMixedClusterDynamicOracle(6);
             const auto pairOrder6 = runParallelPairOwnershipOrderTest(6);
+            const auto cachedSyncOrder6 = runCachedCellSyncBatchTest(6);
             require(pairOrder1.rawPendingEnters == pairOrder6.rawPendingEnters,
                     "1-worker and 6-worker raw pending Enter event order diverged above "
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
             require(pairOrder1.callbackEnters == pairOrder6.callbackEnters,
                     "1-worker and 6-worker ordered pair enter callbacks diverged above "
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
+            require(cachedSyncOrder1 == cachedSyncOrder6,
+                    "1-worker and 6-worker cached-cell sync batch event order diverged");
         }
         std::cout << "[PASS] dynamic grid oracle tests (effective workers="
                   << (hasSixWorkers ? "1,6" : "1") << ")\n";

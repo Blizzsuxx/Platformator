@@ -2,10 +2,10 @@
 
 ## Current assignment
 
-Follow the [agent workflow](../../AGENTS.md#optimization-workflow). The published baseline is `903ec717` on `branch-for-testing-new-approach`. Production is unchanged from C1a. Check the working tree and report manifests before resuming.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [Drive handoff](../../AGENTS.md#google-drive-handoff). The published snapshot at `b0ce26a7` on `branch-for-testing-new-approach` has the same engine as the `903ec717` prototype base. Check the working tree and report manifests before resuming.
 
-- **Helium — P4b-3k.** G passed the [contact control](README.md#p4b-3h-results) and [contact-free confirmation](README.md#p4b-3j-results). Measure [load time and peak memory](testing.md#p4b-3k-loading-and-peak-rss) directly against A. Stop for review.
-- **Neon Website — P4b-3i revision.** Fix the [three demonstrated test gaps](README.md#p4b-3i-results) in the disposable clone. Verify both tests on A and G and demonstrate the revised assertions catch the mutations. Return a replacement test-only patch against `903ec717`. Keep the original download.
+- **Helium — P4b-3k delivered, awaiting Astra review.** Check `build/physics-reports/P4b-3k/` against the [load time and peak memory protocol](testing.md#p4b-3k-loading-and-peak-rss). G passed the [contact control](README.md#p4b-3h-results) and [contact-free confirmation](README.md#p4b-3j-results).
+- **Neon Website — P4b-3i revision delivered, awaiting Astra review.** The report and replacement test patch are in `neon_gdrive/from_gemini/p4b-3i-rev2/`. Verify both tests on A and G and check the [three demonstrated test gaps](README.md#p4b-3i-results). Preserve both revisions.
 - **Qwen4** has no pending assignment. Its placement helper passed 67 UBSan checks. Keep local inference idle during timing.
 
 **P4b-3g local handoff.** Use `build/physics-handoffs/P4b-3g/p4b3b_option3_variant_c_simplified.patch` against `903ec717` (SHA-256 `f2f548c6fe37dc5b4204a6f34d902cb59052f2ca8a11f76a3cc5826e0dba415d`). The incremental patch starts from C. Both produced the same four files under `build/physics-p4b-3g-review/`. The scratch verification script rebuilt scenebuilder, scenecomponentio, template, gamemanagerscene and assetstore in Release. Only scenebuilder.cpp.o, scenecomponentio.cpp.o and the archive index differ from A. The event logger was linked separately into the correctness executables. Preserve this directory and the original C sources and measurements.

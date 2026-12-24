@@ -12,28 +12,41 @@ Keep intended runtime behavior covered by tests. When only tests need a low-leve
 
 ## Optimization workflow
 
-Use this workflow by default for Platformator performance experiments unless the user requests a different approach. Gemini Website and Antigravity have separate budgets. The user reported that the entire investigation so far used only 4% of Neon's weekly Website allowance. Treat **Neon Website as effectively unlimited** for useful research, prototyping and verification. Conserve Antigravity usage for work that benefits from the local checkout or hardware.
+Use this workflow by default for Platformator performance work. The user reported about 6% weekly usage after extensive Gemini Website work. Treat **Neon Website as effectively unlimited** for useful independent work. Antigravity has a separate, tighter budget. Model availability and quotas can change.
 
-- **GPT Astra (Codex)** maintains the roadmap, sets technical direction and designs one focused experiment at a time. Check research against the code, resolve competing recommendations and independently review the diff, tests and available raw measurements. Decide whether to keep, revise or reject the change. After a context reset, check the branch, commit, working tree and `docs/physics/` for current assignments and decisions.
-- **🟣 Neon — Gemini Website** uses a cloud clone for architectural alternatives, lifecycle audits, adversarial reviews and cleanup proposals. Routinely ask Neon to challenge Astra's assumptions, revisit accepted changes or investigate upcoming roadmap questions. For an independent second opinion, give Neon the evidence and constraints without revealing the first recommendation.
-- Give Neon executable work when it can settle a question. Examples include isolated prototypes in its disposable clone, regression reproducers, mutation tests, correctness experiments, layout probes and assembly comparisons. Respect read-only assignments. For prototypes, request the exact revision, patch or reproducer, commands, toolchain, results and limitations. Keep changes in the clone without committing or pushing. Codex independently verifies the conclusions. Use controlled measurements on the user's hardware for performance decisions.
-- **🔵 Helium — Antigravity** implements locally, debugs, runs targeted tests and captures measurements under the benchmark policy below. Return the diff summary, verification results, report paths and remaining uncertainties for review.
-- **🟢 Qwen4 — Local (Pi)** handles small, clearly bounded implementation or test tasks. Give it a short standalone prompt with exact files, expected behavior and verification commands. Its context limit is 111,072 tokens. Keep local inference and competing builds idle during timing captures.
+- **GPT Astra (Codex)** owns technical direction, experiments, integration decisions and the roadmap. After a reset check the branch, upstream, working tree and [current assignments](docs/physics/implementation.md#current-assignment). Verify conclusions against code, tests and available raw evidence. Decide what to keep, revise or reject. Record durable findings in [docs/physics/](docs/physics/README.md).
+- **🟣 Neon — Gemini Website** works in disposable cloud clones. Delegate substantial implementation patches, competing prototypes, lifecycle audits, mutation tests, cleanup, assembly and layout probes, and reproducible local harnesses. Cloud runs establish feasibility and correctness. Base performance decisions on controlled local measurements.
+- **🔵 Helium — Antigravity** handles local integration, debugging, targeted tests and hardware measurements. If the user substitutes another model such as DeepSeek, give it the same local role and verification requirements. Request a diff summary, commands, test results, report paths and uncertainties.
+- **🟢 Qwen4 — Local (Pi)** handles small bounded tasks. Give exact files, behavior and verification commands. Its context limit is 111,072 tokens. Keep local inference and competing builds idle during timing captures.
 
-**Run research and implementation in parallel by default.** When assigning Helium a task, also identify useful independent work for Neon. Even during a straightforward implementation, Neon can investigate the next roadmap question or review an earlier published change. Continue local work while research is pending unless the decision depends on it. If Neon already has a relevant task underway, track it and avoid duplicating it.
+Run useful research in parallel with local work. When assigning local work, identify a useful Neon task or track the one underway. Give independent Neon chats distinct task IDs and isolated clones. For a blind review, provide evidence and constraints without the other verdict. Keep each local timing experiment focused. Review results as they arrive. If a decision needs another result, say which one and continue independent work.
 
-The user sends prompts and relays results between tools. Treat a pasted agent handoff as a request for review. Provide a separate copy-ready prompt for each new assignment, labeled with the model and destination above. When several agents can proceed, give their prompts in the same response.
+### Google Drive handoff
 
-Review each result as soon as it arrives. By default the user can report each agent's completion separately. If a decision needs multiple results, say which ones are needed and which work can continue independently.
+The user starts each external chat. Astra prepares the files and supplies one copy-ready launch message per assignment, labeled with the model and destination. Give concurrent assignments together. Respect the user's scope and applicable permissions for transfers. A file upload alone does not start a Gemini task.
 
-Use `build/physics-handoffs/<task-id>/` for downloaded patches, harnesses and other review inputs. Preserve the originals and put revisions in a separate file or subdirectory. Check patches against the intended revision with `git apply --check` before use. Keep scratch builds and benchmark reports separate. This directory is Git-ignored and can disappear during a build cleanup, so record accepted findings in `docs/physics/`.
+The Git-ignored `neon_gdrive/` mirrors `localgdrive:Platformator-Sync`. Use one writer per folder. Use lowercase task IDs such as `p4b-4a` and a fresh suffix such as `-rev2` for each revision. Preserve originals. Never put credentials, private correspondence, build trees or bulk measurements in Drive.
 
-Make website prompts self-contained. Identify the branch and commit Neon can access, summarize relevant local findings and flag any missing changes or reports. A remote clone cannot see uncommitted work, unpushed commits or local build artifacts. Do not commit or push solely to synchronize a clone without user authorization.
+| Path relative to the mirror | Writer | Contents |
+|---|---|---|
+| `context/` | Astra | Start at `project.md`. Keep `current-research.md` current after decisions. Other chats propose corrections in reports. |
+| `from_astra/<task-id>/` | Astra | `brief.md`, ordered prerequisite patches and minimal evidence needed outside Git |
+| `from_gemini/<task-id>/` | Assigned Neon chat | Raw `report.md`, separate production and test patches, requested sources or reproducers |
 
-For Gemini Website tasks, name the relevant Neon skill in the prompt when useful. Both are optional.
+1. **Prepare.** Use `from_astra/brief_template.md` when available. Give the accessible branch and exact base commit, goal, scope, invariants, verification, deliverables and relevant skills. List prerequisite paths relative to the Drive root in application order. Explain missing local changes and evidence. Never commit or push Git changes solely to synchronize a clone without authorization.
+2. **Send.** From the local checkout, use `scripts/dpush.sh astra <task-id>`. Use `scripts/dpush.sh context` when the shared notes change. Confirm the transfer before calling a task ready. Give the user a short prompt such as “Execute task p4b-4a from Platformator-Sync/from_astra/p4b-4a/brief.md using platformator-handoff and the listed skills. Return results to from_gemini/p4b-4a/.” Respect read-only scope. No cloud commits or pushes.
+3. **Receive.** Treat “Neon finished <task-id>” or a pasted handoff as a review request. Use `scripts/dpull.sh gemini <task-id>` when retrieval is needed. Read the report, check the exact revision and expected deliverables, inspect the diff and use `git apply --check` against the intended base with prerequisites applied. Verify in scratch before integration. Keep builds and reports separate. Report mismatches or missing files explicitly.
+4. **Recover.** On a fresh checkout use `scripts/dpull.sh context` for notes and `scripts/dpull.sh gemini` for the skills catalog and past results as needed. Both scripts accept a whole folder and a trailing `--dry-run`. They use `rclone copy --update`, which preserves destination-only files and skips newer destination files. Check task IDs, contents and hashes if stale. If Drive is unavailable, supply a self-contained prompt and use `build/physics-handoffs/<task-id>/` for manual downloads. Both local mirrors and build artifacts are disposable.
 
-- Use `review-swarm` for independent review of a risky plan, subsystem or published diff. Ask for a single verdict, ranked findings with code references and the smallest checks that could change the decision. Separate measured results from hypotheses about their cause.
-- Use `cleanup-pass` after an experiment has been accepted or rejected. Ask Neon to map the lifecycle and invariants, then propose small refactors with a verification step for each. Keep the website review read-only and hand selected changes to Helium separately from performance experiments.
+### Gemini Website skills
+
+Consult `neon_gdrive/from_gemini/gemini_skills.md` for the current catalog. Use `platformator-handoff` for Drive tasks. Add only relevant skills.
+
+- `perf-prototype-protocol` for isolated variants, correctness evidence and reproducible harnesses.
+- `mutation-test-pass` for regression tests with targeted negative controls.
+- `review-swarm` for adversarial review, ranked findings, code references and a single verdict.
+- `cleanup-pass` for lifecycle mapping and scoped simplification after a decision. Keep review-only assignments read-only.
+- `get-more-perspectives` for strategic trade-offs when different stakeholder perspectives matter.
 
 # Benchmark artifact policy
 

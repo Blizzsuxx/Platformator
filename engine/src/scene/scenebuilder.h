@@ -13,6 +13,8 @@ class GameManager;
 class GameObject;
 
 namespace platformator_detail {
+struct PreallocatedComponents;
+
 void validateObjectSubtreeIds(const nlohmann::json& record, std::unordered_set<int>& ids,
                               int64_t& nextFileId);
 
@@ -22,6 +24,11 @@ class SubtreeBuilder : public RuntimeReferenceResolver {
         : RuntimeReferenceResolver(manager, &assets) {}
 
     void build(const nlohmann::json& record, GameObject* parent = nullptr);
+
+   protected:
+    template <typename AllocateFn>
+    void buildWith(const nlohmann::json& record, GameObject* parent, AllocateFn& allocateObject,
+                   PreallocatedComponents* preallocated);
 
    private:
     virtual GameObject* allocateStagedObject() = 0;

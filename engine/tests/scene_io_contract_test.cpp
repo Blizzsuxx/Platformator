@@ -1,6 +1,7 @@
 #include <platformator/animator.h>
 #include <platformator/assets.h>
 #include <platformator/boxcollider.h>
+#include <platformator/circlecollider.h>
 #include <platformator/camera.h>
 #include <platformator/objectreference.h>
 #include <platformator/rigidbody.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <tuple>
 #include <limits>
 #include <string_view>
 
@@ -598,6 +600,130 @@ int main() {
             animator->resume();
             require(animator->getIsPlaying() && animator->getCurrentFrameIndex() == 0,
                     "Resuming a finished non-looping animator must restart at frame 0");
+        }
+
+        // Regression test: pre-allocation validation failures and mid-load malformed component
+        // failures after partial pool consumption must report the right diagnostics, preserve the
+        // live scene and references, and allow subsequent valid loads to succeed.
+        {
+            runtime.clearScene();
+            const auto validMixedPath = directory / "valid-mixed-prealloc.scene";
+            auto* holder = runtime.createGameObject()
+                               ->setName("prealloc-holder")
+                               ->setPosition({0.0f, 0.0f})
+                               ->addComponent<Rigidbody>(DYNAMIC, false)
+                               ->addComponent<BoxCollider>(16.0f, 16.0f)
+                               ->addComponent<ScriptComponent>();
+            auto* target = runtime.createGameObject()
+                               ->setName("prealloc-target")
+                               ->setPosition({40.0f, 0.0f})
+                               ->addComponent<Rigidbody>(DYNAMIC, false)
+                               ->addComponent<CircleCollider>(8.0f);
+            auto* holderScript = holder->getComponent<ScriptComponent>();
+            require(holderScript != nullptr, "Fixture holder must have ScriptComponent");
+            auto* refScript = new RequiredTarget();
+            refScript->target = ObjectReference<GameObject>(target);
+            holderScript->addBehavior(refScript);
+            runtime.saveScene(validMixedPath.string());
+
+            auto resolveLiveTriplet = [&](const std::string& context) {
+                auto* h = runtime.getGameObject("prealloc-holder");
+                auto* t = runtime.getGameObject("prealloc-target");
+                require(h != nullptr && t != nullptr, context + ": missing live objects");
+                auto* script = h->getComponent<ScriptComponent>();
+                require(script != nullptr, context + ": missing ScriptComponent");
+                auto* ref = script->getBehavior<RequiredTarget>();
+                require(ref != nullptr && ref->target.get() == t,
+                        context + ": broken RequiredTarget reference");
+                return std::tuple{h, t, ref};
+            };
+
+            runtime.loadScene(validMixedPath.string());
+            const auto [liveHolder, liveTarget, liveRef] =
+                resolveLiveTriplet("Baseline mixed scene load");
+
+            const Json validDoc = Json::parse(read(validMixedPath));
+            auto findComponentByType = [&](ComponentType type) -> Json {
+                for (const auto& comp : validDoc.at(0).at("components")) {
+                    if (comp.at("type").get<int>() == static_cast<int>(type)) {
+                        return comp;
+                    }
+                }
+                require(false, "Expected serialized component type in valid mixed scene");
+                return Json{};
+            };
+            Json validBox = findComponentByType(ComponentType::COLLIDER);
+            validBox["id"] = 901;
+            Json validRb = findComponentByType(ComponentType::RIGID_BODY);
+            validRb["id"] = 901;
+
+            auto makeBadNode = [](Json components) {
+                return Json{{"id", 900},
+                            {"name", "malformed-mid-scene"},
+                            {"tag", ""},
+                            {"active", true},
+                            {"position", {{"x", 80.0}, {"y", 0.0}}},
+                            {"scale", {{"x", 1.0}, {"y", 1.0}}},
+                            {"rotation", 0.0},
+                            {"children", Json::array()},
+                            {"components", std::move(components)}};
+            };
+            auto corruptBox = [&](auto&& mutator) {
+                Json c = validBox;
+                mutator(c);
+                return Json::array({std::move(c)});
+            };
+
+            struct MalformedCase {
+                const char* name;
+                const char* expectedDiagnostic;
+                Json components;
+            };
+            Json dupRb2 = validRb;
+            dupRb2["id"] = 902;
+
+            // Pre-allocation validation failure (duplicate slot) + partial-consumption failures
+            // (each starts from a complete valid BoxCollider and corrupts exactly one field).
+            const std::vector<MalformedCase> cases = {
+                {"prealloc-duplicate-slot", "Unknown or duplicate component slot",
+                 Json::array({validRb, std::move(dupRb2)})},
+                {"partial-missing-colliderType", "colliderType",
+                 corruptBox([](Json& c) { c.erase("colliderType"); })},
+                {"partial-string-colliderType", "colliderType",
+                 corruptBox([](Json& c) { c["colliderType"] = "box"; })},
+                {"partial-float-colliderType", "colliderType",
+                 corruptBox([](Json& c) { c["colliderType"] = 1.5; })},
+                {"partial-oob-colliderType", "colliderType",
+                 corruptBox([](Json& c) { c["colliderType"] = int64_t{1} << 40; })},
+                {"partial-unknown-colliderType", "Unknown collider shape",
+                 corruptBox([](Json& c) { c["colliderType"] = 99; })},
+                {"partial-consumed-box-collisionGroup", "collider.collisionGroup",
+                 corruptBox([](Json& c) { c["collisionGroup"] = -1; })},
+            };
+
+            for (const auto& tc : cases) {
+                // Insert between holder and target so partial-consumption failures occur with both
+                // already-consumed staged objects and unconsumed preallocated pool entries.
+                Json doc = Json::array();
+                doc.push_back(validDoc.at(0));
+                doc.push_back(makeBadNode(tc.components));
+                for (size_t i = 1; i < validDoc.size(); ++i) {
+                    doc.push_back(validDoc.at(i));
+                }
+                const auto badPath = directory / "invalid-component.scene";
+                write(badPath, doc);
+                const std::string err = failure([&] { runtime.loadScene(badPath.string()); });
+                require(err.find(tc.expectedDiagnostic) != std::string::npos,
+                        std::string("Unexpected diagnostic for ") + tc.name + ": " + err);
+                const auto [h, t, ref] = resolveLiveTriplet(tc.name);
+                require(h == liveHolder && t == liveTarget && ref == liveRef,
+                        std::string("Failed load must preserve live scene identity: ") + tc.name);
+                runtime.simulateFrame(dt);
+            }
+
+            runtime.loadScene(validMixedPath.string());
+            resolveLiveTriplet("Recovery valid load after rollbacks");
+            runtime.simulateFrame(dt);
         }
 
         std::filesystem::remove_all(directory);

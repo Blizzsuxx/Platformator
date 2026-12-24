@@ -2,7 +2,7 @@
 
 24 December 2026 · Initial review at `a7ded760` on `branch-for-testing-new-approach` · P4L-C1 accepted
 
-**Retain C1a and the new grid regression.** [P5a-R](#p5a-r-results) improved lanes and clusters but the independent churn control was inconclusive. The working tree matches C1a for [P4b](#p4b-allocation-order-probe). The accepted baseline keeps the [GameObject reorder](#p4l-2-results) and [direct Collider dispatch](#p4l-c1c-results). The [Rigidbody trial](#p4l-r1d-results) was removed. Despite its commit subject, `257929d6` is the baseline with the original Rigidbody layout and virtual shape dispatch.
+**Retain C1a and the new grid regression.** [P5a-R](#p5a-r-results) improved lanes and clusters but the independent churn control was inconclusive. [P4b-3l](#p4b-3l-results) adds grouped allocation for serialized scene loads to C1a. The accepted baseline keeps the [GameObject reorder](#p4l-2-results) and [direct Collider dispatch](#p4l-c1c-results). The [Rigidbody trial](#p4l-r1d-results) was removed. Despite its commit subject, `257929d6` is the baseline with the original Rigidbody layout and virtual shape dispatch.
 
 Start with the [roadmap](#roadmap), [implementation handoff](implementation.md) and [test and measurement guide](testing.md). The initial measurements and memory model below predate the small-cell change. See the [thesis rerun](#thesis-rerun-at-1b92406b) for the current comparison.
 
@@ -168,7 +168,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3i | [Regression tests](#p4b-3i-results) | Accept revision 2 with the neutral filename fix. |
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
 | P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
-| **P4b-3l** | [Local integration](implementation.md#current-assignment) | Apply the measured G loader and corrected tests, then verify the combined tree. |
+| P4b-3l | [Local integration](#p4b-3l-results) | Accepted G and the corrected scene tests. All 37 Debug tests passed. |
 | **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | Independent cloud prototypes for stable typed storage and explicit batch construction. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
@@ -760,7 +760,7 @@ With 16,384 clustered bodies and a primed file cache there was no observed upfro
 
 Both downloaded patches produced identical sources locally. Against A, G matched camera and capacity checks, all six mixed-trigger histories including raw events and mutating callback winners, nested references, template instantiation, seven malformed inputs, rollback and recovery. At 4,096 bodies and 120 Hz, all 582 checkpoints matched across lanes and clusters, initial load and two replacements (97 per history). Neon separately reported eight passing engine tests, sanitizer checks and similar grouped placement to C at 65,536 bodies on the cloud host.
 
-G still preconstructs every scene object, including those in scenes without physics. Temporary owner vectors cost about 24 bytes per object with one body and one collider on this host. A late deserialization failure can incur the whole allocation cost. Before adoption, confirm the contact-free benefit and loading cost on G itself and review the regression tests. Production remains unchanged.
+G still preconstructs every scene object, including those in scenes without physics. Temporary owner vectors cost about 24 bytes per object with one body and one collider on this host. A late deserialization failure can incur the whole allocation cost. See the [integration decision](#p4b-3l-results) for the completed review.
 
 ### P4b-3h results
 
@@ -815,6 +815,12 @@ Independent review of `build/physics-reports/P4b-3j/` checked nine hashes, share
 The first replacement was split. The second was slower at the median in both orders, with a larger difference in the first half. Keep this regression visible. Summing the three calls per process before comparing blocks yields −0.35 ms (−0.06%, 4/8 faster), a descriptive check for this exact sequence. VmHWM measures the process high-water mark through each call. The simulation gains on [fresh clusters and lanes](#p4b-3j-results) and [active contacts](#p4b-3h-results) justify integration given the initial load savings and modest peak increase. Simulation after replacement and scenes without physics remain unmeasured.
 
 Independent review of `build/physics-reports/P4b-3k/` checked eight hashes, shared fixture linkage, the schedule, 32 processes and 96 loads. Optimized verification and VmHWM readers had no direct allocation calls on the normal path. The per-history identities, registration, scene counts and final geometry and pair checkpoint matched P4b-3f-1. After the second replacement Rigidbody coverage fell from 2,624–2,627 to 576–578 pages. The capture took 17.99 s and used 225,634 bytes. Keep C and G sessions separate.
+
+### P4b-3l results
+
+**Keep G as the new local reference.** The four scene implementation files matched the measured G sources byte for byte. Both contract tests matched the [corrected patch](#p4b-3i-results). There is no public API or file format change. Only serialized scene loading groups allocations. Individual creation and template instantiation remain open research questions.
+
+The Debug CTest log in `build/physics-test/` recorded 37/37 passes, including package smoke. Astra independently reran eight executables covering scene I/O, transitions, transition stress, script round trips, templates, callback mutation, object references and destruction. All eight passed. The [contact](#p4b-3h-results), [contact-free](#p4b-3j-results) and [loading](#p4b-3k-results) measurements still describe the accepted code. No new capture was run during integration.
 
 ### Conditional Rigidbody pool design
 

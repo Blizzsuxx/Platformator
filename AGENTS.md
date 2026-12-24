@@ -23,24 +23,22 @@ Run useful research in parallel with local work. When assigning local work, iden
 
 ### Google Drive handoff
 
-The user starts each external chat. Astra prepares the files and supplies one copy-ready launch message per assignment, labeled with the model and destination. Give concurrent assignments together. Respect the user's scope and applicable permissions for transfers. A file upload alone does not start a Gemini task.
+**Git is the source of shared instructions and briefs. Drive is the return channel for Gemini.** The user launches each external chat. Provide a separate copy-ready prompt per assignment, labeled with the model and destination. Give concurrent prompts together.
 
-The Git-ignored `neon_gdrive/` mirrors `localgdrive:Platformator-Sync`. Use one writer per folder. Use lowercase task IDs such as `p4b-4a` and a fresh suffix such as `-rev2` for each revision. Preserve originals. Never put credentials, private correspondence, build trees or bulk measurements in Drive.
+1. **Maintain in Git.** Start at [docs/neon/context/project.md](docs/neon/context/project.md). Keep [current research](docs/neon/context/current-research.md) aligned with decisions in [docs/physics/](docs/physics/README.md). Write reusable or substantial briefs as `docs/neon/tasks/<task-id>.md` using the [template](docs/neon/brief_template.md). Use lowercase IDs and a fresh suffix such as `-rev2` for revisions. Preserve issued briefs.
+2. **Launch from published work.** Check that the brief is available on the remote branch. Give Neon the branch, brief path and output folder. Read the brief and relevant context at the published revision before switching to its specified code base. If a brief or change is still local, supply the missing instructions inline. Never assume Neon sees staged or unpushed work. Do not commit or push solely to synchronize a clone without authorization.
+3. **Return through Drive.** Neon works in a disposable clone without commits or pushes. Use `platformator-handoff` for delivery. Each chat writes raw `report.md`, separate implementation and test patches, and requested reproducers to `Platformator-Sync/from_gemini/<task-id>/`. Check patch application in the clone first. Include the tested base, commands, toolchain, results and limitations. Keep credentials, private correspondence, build trees and bulk measurements out of handoffs.
+4. **Review locally.** Treat “Neon finished <task-id>” or a pasted handoff as a review request. Check `neon_gdrive/from_gemini/<task-id>/` first. When retrieval is needed, run `scripts/dpull.sh gemini <task-id>`. Inspect the diff, verify the base and ordered prerequisites, then use `git apply --check` and test in scratch. Preserve originals. Record decisions in Git. If Drive is unavailable, use `build/physics-handoffs/<task-id>/` for manual downloads.
 
-| Path relative to the mirror | Writer | Contents |
-|---|---|---|
-| `context/` | Astra | Start at `project.md`. Keep `current-research.md` current after decisions. Other chats propose corrections in reports. |
-| `from_astra/<task-id>/` | Astra | `brief.md`, ordered prerequisite patches and minimal evidence needed outside Git |
-| `from_gemini/<task-id>/` | Assigned Neon chat | Raw `report.md`, separate production and test patches, requested sources or reproducers |
+Keep `neon_gdrive/` Git-ignored. Leave historical Drive context and issued tasks intact. Do not sync shared context or routinely upload briefs. Reserve `scripts/dpush.sh astra <task-id>` for a specifically requested transfer of files unavailable through Git. Use simple script calls and rely on exit status. Skip remote listings and verification downloads unless diagnosing a specific problem.
 
-1. **Prepare.** Use `from_astra/brief_template.md` when available. Give the accessible branch and exact base commit, goal, scope, invariants, verification, deliverables and relevant skills. List prerequisite paths relative to the Drive root in application order. Explain missing local changes and evidence. Never commit or push Git changes solely to synchronize a clone without authorization.
-2. **Send.** Use a simple `scripts/dpush.sh astra <task-id>` per new assignment and `scripts/dpush.sh context` only when the shared notes change. Use the script's exit status to confirm success. Conserve Drive API calls on both push and pull. Skip extra remote listings, dry runs, checks and verification downloads unless diagnosing a specific issue. Give the user a short prompt such as “Execute task p4b-4a from Platformator-Sync/from_astra/p4b-4a/brief.md using platformator-handoff and the listed skills. Return results to from_gemini/p4b-4a/.” Respect read-only scope. No cloud commits or pushes.
-3. **Receive.** Treat “Neon finished <task-id>” or a pasted handoff as a review request. Use `scripts/dpull.sh gemini <task-id>` when retrieval is needed. Read the report, check the exact revision and expected deliverables, inspect the diff and use `git apply --check` against the intended base with prerequisites applied. Verify in scratch before integration. Keep builds and reports separate. Report mismatches or missing files explicitly.
-4. **Recover.** On a fresh checkout use `scripts/dpull.sh context` for notes and `scripts/dpull.sh gemini` for the skills catalog and past results as needed. Both scripts accept a whole folder and a trailing `--dry-run`. They use `rclone copy --update`, which preserves destination-only files and skips newer destination files. Check task IDs, contents and hashes if stale. If Drive is unavailable, supply a self-contained prompt and use `build/physics-handoffs/<task-id>/` for manual downloads. Both local mirrors and build artifacts are disposable.
+Example launch message for a published brief, replacing the placeholders for each chat.
+
+> Read `docs/neon/tasks/<task-id>.md` on `branch-for-testing-new-approach` at `<brief-revision>` before checking out its code base. Follow the brief and use platformator-handoff to return files to `Platformator-Sync/from_gemini/<task-id>/`. No commits or pushes.
 
 ### Gemini Website skills
 
-Consult `neon_gdrive/from_gemini/gemini_skills.md` for the current catalog. Use `platformator-handoff` for Drive tasks. Add only relevant skills.
+Use the [tracked skill reference](docs/neon/gemini_skills.md). Incorporate Gemini’s reported skill changes there after review. Add only relevant skills.
 
 - `perf-prototype-protocol` for isolated variants, correctness evidence and reproducible harnesses.
 - `mutation-test-pass` for regression tests with targeted negative controls.

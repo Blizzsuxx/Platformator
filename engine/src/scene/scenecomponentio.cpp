@@ -95,8 +95,18 @@ void deserializeWithActiveRuntime(const nlohmann::json& j, T& target) {
 }
 
 template <typename T>
-std::unique_ptr<Component> readComponent(const nlohmann::json& entry) {
-    auto component = std::make_unique<T>();
+void fillPool(platformator_detail::PreallocatedPool<std::unique_ptr<T>>& pool, size_t count) {
+    pool.items.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        pool.items.push_back(std::make_unique<T>());
+    }
+}
+
+template <typename T>
+std::unique_ptr<Component> readComponent(
+    const nlohmann::json& entry,
+    platformator_detail::PreallocatedPool<std::unique_ptr<T>>* pool = nullptr) {
+    auto component = pool != nullptr ? pool->take() : std::make_unique<T>();
     from_json(entry, *component);
     return component;
 }
@@ -424,8 +434,19 @@ void from_json(const nlohmann::json& j, Sprite& sprite) {
     deserializeWithActiveRuntime(j, sprite);
 }
 
+platformator_detail::PreallocatedComponents::PreallocatedComponents(size_t rigidbodyCount,
+                                                                    size_t boxColliderCount,
+                                                                    size_t circleColliderCount) {
+    fillPool(rigidbodies, rigidbodyCount);
+    fillPool(boxColliders, boxColliderCount);
+    fillPool(circleColliders, circleColliderCount);
+}
+
+platformator_detail::PreallocatedComponents::~PreallocatedComponents() = default;
+
 std::unique_ptr<Component> platformator_detail::deserializeComponent(
-    const nlohmann::json& entry, platformator::ReferenceResolver& resolver) {
+    const nlohmann::json& entry, platformator::ReferenceResolver& resolver,
+    PreallocatedComponents* preallocated) {
     switch (parseCheckedJsonInt<int>(entry.at("type"), "component.type", intRange)) {
         case ANIMATOR:
             return readComponent<Animator>(entry, resolver);
@@ -436,14 +457,17 @@ std::unique_ptr<Component> platformator_detail::deserializeComponent(
         case COLLIDER:
             switch (parseCheckedJsonInt<int>(entry.at("colliderType"), "colliderType", intRange)) {
                 case static_cast<int>(ColliderType::BoxCollider):
-                    return readComponent<BoxCollider>(entry);
+                    return readComponent<BoxCollider>(
+                        entry, preallocated ? &preallocated->boxColliders : nullptr);
                 case static_cast<int>(ColliderType::CircleCollider):
-                    return readComponent<CircleCollider>(entry);
+                    return readComponent<CircleCollider>(
+                        entry, preallocated ? &preallocated->circleColliders : nullptr);
                 default:
                     throw std::invalid_argument("Unknown collider shape");
             }
         case RIGID_BODY:
-            return readComponent<Rigidbody>(entry);
+            return readComponent<Rigidbody>(
+                entry, preallocated ? &preallocated->rigidbodies : nullptr);
         case SCRIPT:
             return readComponent<ScriptComponent>(entry);
         case SPRITE:

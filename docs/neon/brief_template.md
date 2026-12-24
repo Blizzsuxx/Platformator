@@ -1,0 +1,28 @@
+# <Task title>
+
+```yaml
+task_id: <lowercase-id>
+branch: branch-for-testing-new-approach
+base_commit: <published code revision>
+prerequisite_patches: []
+skills: [platformator-handoff]
+deliverables: [report.md]
+```
+
+Read the project notes in `docs/neon/context/project.md` and `docs/neon/context/current-research.md` at the brief revision before switching to the code base. Use an isolated clone. Only apply prerequisites explicitly listed in the brief, in order.
+
+## Goal and evidence
+
+State the question, known evidence and decision this task should inform. Link relevant code and Git documents. Identify unavailable local work or measurements.
+
+## Scope and constraints
+
+Specify read-only or prototype scope, intended behavior, permitted API changes, invariants and exclusions. Select any additional Gemini skills from `docs/neon/gemini_skills.md`. Keep independent reviews separate.
+
+## Verification
+
+List the relevant tests, controls or disposable mutations. Specify which failures should stop the experiment. Distinguish cloud correctness evidence from performance measurements on the local machine.
+
+## Delivery
+
+Return raw files to `Platformator-Sync/from_gemini/<task-id>/` via Google Drive. Include the actual revision, toolchain, commands, results, limitations and recommendation in `report.md`. When requested, separate implementation and test patches, state their application order and verify them against the specified base. No commits or pushes.

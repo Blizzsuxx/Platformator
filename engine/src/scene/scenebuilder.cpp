@@ -13,6 +13,7 @@
 #include "physics/broadphase/grid.h"
 #include "platformator/behavior.h"
 #include "platformator/camera.h"
+#include "platformator/collider.h"
 #include "platformator/scriptcomponent.h"
 #include "platformator/scriptregistration.h"
 #include "scene/referenceserialization.h"
@@ -22,8 +23,15 @@ namespace {
 using Json = nlohmann::json;
 using Kind = platformator_detail::ObjectKind;
 
+struct ScenePreallocCounts {
+    size_t gameObjects = 0;
+    size_t rigidbodies = 0;
+    size_t boxColliders = 0;
+    size_t circleColliders = 0;
+};
+
 void validateObjectSubtreeIdsImpl(const Json& record, std::unordered_set<int>& ids, int64_t& next,
-                                  size_t depth) {
+                                  size_t depth, ScenePreallocCounts* counts = nullptr) {
     platformator_detail::validateSceneDepth(depth);
     auto add = [&](const Json& value) {
         const int id = platformator_detail::parseCheckedJsonInt<int>(value.at("id"), "object.id",
@@ -38,6 +46,9 @@ void validateObjectSubtreeIdsImpl(const Json& record, std::unordered_set<int>& i
     if (!record.at("components").is_array() || !record.at("children").is_array()) {
         throw std::invalid_argument("components/children must be arrays");
     }
+    if (counts != nullptr) {
+        ++counts->gameObjects;
+    }
     for (const auto& component : record.at("components")) {
         add(component);
         const int type = platformator_detail::parseCheckedJsonInt<int>(
@@ -46,9 +57,25 @@ void validateObjectSubtreeIdsImpl(const Json& record, std::unordered_set<int>& i
             throw std::invalid_argument("Unknown or duplicate component slot");
         }
         slots |= 1u << type;
+        if (counts != nullptr) {
+            if (type == RIGID_BODY) {
+                ++counts->rigidbodies;
+            } else if (type == COLLIDER) {
+                const auto colliderIt = component.find("colliderType");
+                int colliderType = -1;
+                if (colliderIt != component.end() &&
+                    platformator_detail::tryParseJsonInt<int>(*colliderIt, colliderType)) {
+                    if (colliderType == static_cast<int>(ColliderType::BoxCollider)) {
+                        ++counts->boxColliders;
+                    } else if (colliderType == static_cast<int>(ColliderType::CircleCollider)) {
+                        ++counts->circleColliders;
+                    }
+                }
+            }
+        }
     }
     for (const auto& child : record.at("children")) {
-        validateObjectSubtreeIdsImpl(child, ids, next, depth + 1);
+        validateObjectSubtreeIdsImpl(child, ids, next, depth + 1, counts);
     }
 }
 
@@ -60,8 +87,10 @@ void validateObjectSubtreeIds(const Json& record, std::unordered_set<int>& ids, 
 }
 
 // Both loaders validate IDs, depth and component slots before allocating any objects.
-void SubtreeBuilder::build(const Json& record, GameObject* parent) {
-    auto* object = allocateStagedObject();
+template <typename AllocateFn>
+void SubtreeBuilder::buildWith(const Json& record, GameObject* parent, AllocateFn& allocateObject,
+                               PreallocatedComponents* preallocated) {
+    auto* object = allocateObject();
     object->setId(record.at("id").get<int>());
     object->setName(record.at("name").get<std::string>());
     object->setTag(record.at("tag").get<std::string>());
@@ -77,14 +106,19 @@ void SubtreeBuilder::build(const Json& record, GameObject* parent) {
     object->setScale(scale);
     object->setActive(record.at("active").get<bool>());
     for (const auto& entry : record.at("components")) {
-        auto component = platformator_detail::deserializeComponent(entry, *this);
+        auto component = platformator_detail::deserializeComponent(entry, *this, preallocated);
         object->addComponent(component.get());
         auto* raw = component.release();
         addIdentity(*raw, platformator_detail::componentObjectKind(*raw));
     }
     for (const auto& child : record.at("children")) {
-        build(child, object);
+        buildWith(child, object, allocateObject, preallocated);
     }
+}
+
+void SubtreeBuilder::build(const Json& record, GameObject* parent) {
+    auto allocate = [this]() { return allocateStagedObject(); };
+    buildWith(record, parent, allocate, nullptr);
 }
 }  // namespace platformator_detail
 
@@ -139,13 +173,28 @@ void SceneBuildContext::prepare(const std::string& sceneFilePath) {
             throw std::invalid_argument("Scene root must be an array");
         }
         std::unordered_set<int> fileIds;
+        ScenePreallocCounts counts;
         for (const auto& record : document) {
-            platformator_detail::validateObjectSubtreeIds(record, fileIds, nextFileId);
+            validateObjectSubtreeIdsImpl(record, fileIds, nextFileId, 0, &counts);
         }
         ids.reserve(fileIds.size() + 2);
         objects.reserve(fileIds.size());
-        for (const auto& record : document) {
-            build(record);
+        {
+            platformator_detail::PreallocatedPool<GameObject::Owned> preallocatedObjects;
+            preallocatedObjects.items.reserve(counts.gameObjects);
+            for (size_t i = 0; i < counts.gameObjects; ++i) {
+                preallocatedObjects.items.emplace_back(new GameObject());
+            }
+            platformator_detail::PreallocatedComponents preallocatedComponents(
+                counts.rigidbodies, counts.boxColliders, counts.circleColliders);
+            auto allocate = [&]() {
+                auto object = preallocatedObjects.take();
+                objects.push_back(object.get());
+                return object.release();
+            };
+            for (const auto& record : document) {
+                buildWith(record, nullptr, allocate, &preallocatedComponents);
+            }
         }
         for (auto* object : objects) {
             if (auto* script = object->getComponent<ScriptComponent>()) {

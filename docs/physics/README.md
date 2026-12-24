@@ -165,10 +165,11 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3f-1 | [Replacement control](#p4b-3f-1-results) | C improved initial loading and first replacement. The second replacement was less consistent. |
 | P4b-3g | [Scene builder simplification](#p4b-3g-results) | G passed local parity checks. Use this version for further trials. |
 | P4b-3h | [Serialized contact control](#p4b-3h-results) | G reduced mean step time by 9.46% at the block median. All eight blocks favored G. |
-| **P4b-3i** | [Regression tests](#p4b-3i-results) | Revise the patch. Three injected faults passed the first version. |
+| P4b-3i | [Regression tests](#p4b-3i-results) | Accept revision 2 with the neutral filename fix. |
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
-| **P4b-3k** | [Loading and peak RSS](testing.md#p4b-3k-loading-and-peak-rss) | Compare A and G through two replacements with allocation-free checks. |
-| P4b-4 | [Ownership across creation paths](implementation.md#larger-refactor-direction) | Investigate type-specific storage for procedural creation and template clones after the loader review. |
+| P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
+| **P4b-3l** | [Local integration](implementation.md#current-assignment) | Apply the measured G loader and corrected tests, then verify the combined tree. |
+| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | Independent cloud prototypes for stable typed storage and explicit batch construction. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -778,13 +779,13 @@ Rigidbody coverage fell from 3,786 to 775 pages. The three-type union rose from 
 
 ### P4b-3i results
 
-**Revise the test patch.** The original download in `build/physics-handoffs/P4b-3i/` applied cleanly in scratch. Both extended contract tests passed locally against A and G. The [rejected grouped identity assignment](#p4b-2f-results) failed the fresh passive trigger check as intended. Three negative controls under `build/physics-p4b-3i-review/` exposed gaps.
+**First review.** The original download in `build/physics-handoffs/P4b-3i/` applied cleanly in scratch. Both extended contract tests passed locally against A and G. The [rejected grouped identity assignment](#p4b-2f-results) failed the fresh passive trigger check as intended. Three negative controls under `build/physics-p4b-3i-review/` exposed gaps.
 
 - Reactivating one losing endpoint after the second replacement still passed. Comparing two pairwise ANDs only requires one incomplete pair. Check each of the four active flags on every history.
 - Duplicating the third passive callback in place of the fourth on the second replacement still passed. Check the exact directed callback multiset before comparing the mutating prefix. Allow either pair to lead on the second replacement.
 - Changing the original loader to decode unknown shapes as boxes still passed. The handcrafted invalid shape record also lacked box dimensions, and any exception satisfied the test. Start with a complete valid record, corrupt one field at a time and check the expected diagnostic. Distinguish duplicate slots rejected before allocation from a bad width rejected after partial construction.
 
-Keep both test files in the next revision. Reuse a single history runner and validate lookups before dereferencing them. Keep the disposable mutations out of the patch.
+**Accept revision 2 with one correction.** Local scratch verification in `build/physics-p4b-3i-rev2-review/` passed both contract tests on A and G. Revision 2 caught all four faults including grouped identities. A fifth mutation replaced the missing collider type diagnostic with an unrelated exception. The test still passed because the scene path included the expected text `colliderType`. Using `invalid-component.scene` for every malformed case removed the false match. The corrected I/O test passed A and G and rejected that mutation. The [integration handoff](implementation.md#current-assignment) preserves both original submissions.
 
 ### P4b-3j results
 
@@ -800,6 +801,20 @@ Keep both test files in the next revision. Reuse a single history runner and val
 Mean savings at the block median were 157.1 µs in clusters and 57.6 µs in lanes. Excluding reversals gave −17.03% and −11.03%. Lane block 5 regressed 3.50% in mean and 20.35% in p95. Keep it in the results. Both orders favored G overall. Separate captures cannot rank G against C.
 
 Independent review of `build/physics-reports/P4b-3j/` checked nine hashes, shared fixture linkage, schedule, recorded host settings, 64 runs and 24,576 samples. All 16 counter series, identities, registration, fallback camera and final digests matched P4b-3e for each workload. Rigidbody coverage was 577 pages in both G scenes, down from 2,625 and 2,817. The capture took 44.31 s and used 1,836,310 bytes. Loading and teardown were excluded.
+
+### P4b-3k results
+
+**Accept G for integration.** The [loading control](testing.md#p4b-3k-loading-and-peak-rss) compared original A and simplified G on one cache-primed serialized file with 16,384 clustered bodies. Each fresh process loaded it three times without intervening simulation. Arm columns average 16 process values. Changes are medians of eight within-block comparisons.
+
+| Load | A (ms) | G (ms) | Median Δ (ms) | Median Δ | Faster blocks | Cumulative peak RSS Δ |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial | 191.47 | 183.20 | −6.10 | −3.15% | 6/8 | +680 KiB |
+| First replacement | 164.39 | 164.54 | −1.53 | −0.89% | 4/8 | +172 KiB |
+| Second replacement | 148.19 | 152.35 | +4.63 | +3.12% | 3/8 | +419 KiB |
+
+The first replacement was split. The second was slower at the median in both orders, with a larger difference in the first half. Keep this regression visible. Summing the three calls per process before comparing blocks yields −0.35 ms (−0.06%, 4/8 faster), a descriptive check for this exact sequence. VmHWM measures the process high-water mark through each call. The simulation gains on [fresh clusters and lanes](#p4b-3j-results) and [active contacts](#p4b-3h-results) justify integration given the initial load savings and modest peak increase. Simulation after replacement and scenes without physics remain unmeasured.
+
+Independent review of `build/physics-reports/P4b-3k/` checked eight hashes, shared fixture linkage, the schedule, 32 processes and 96 loads. Optimized verification and VmHWM readers had no direct allocation calls on the normal path. The per-history identities, registration, scene counts and final geometry and pair checkpoint matched P4b-3f-1. After the second replacement Rigidbody coverage fell from 2,624–2,627 to 576–578 pages. The capture took 17.99 s and used 225,634 bytes. Keep C and G sessions separate.
 
 ### Conditional Rigidbody pool design
 

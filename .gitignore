@@ -68,3 +68,4 @@ Thumbs.db
 *.samples.csv
 /benchmark_scaling.*
 .vscode/
+neon_gdrive

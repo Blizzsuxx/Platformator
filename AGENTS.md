@@ -24,6 +24,10 @@ Use this workflow by default for Platformator performance experiments unless the
 
 The user sends prompts and relays results between tools. Treat a pasted agent handoff as a request for review. Provide a separate copy-ready prompt for each new assignment, labeled with the model and destination above. When several agents can proceed, give their prompts in the same response.
 
+Review each result as soon as it arrives. By default the user can report each agent's completion separately. If a decision needs multiple results, say which ones are needed and which work can continue independently.
+
+Use `build/physics-handoffs/<task-id>/` for downloaded patches, harnesses and other review inputs. Preserve the originals and put revisions in a separate file or subdirectory. Check patches against the intended revision with `git apply --check` before use. Keep scratch builds and benchmark reports separate. This directory is Git-ignored and can disappear during a build cleanup, so record accepted findings in `docs/physics/`.
+
 Make website prompts self-contained. Identify the branch and commit Neon can access, summarize relevant local findings and flag any missing changes or reports. A remote clone cannot see uncommitted work, unpushed commits or local build artifacts. Do not commit or push solely to synchronize a clone without user authorization.
 
 For Gemini Website tasks, name the relevant Neon skill in the prompt when useful. Both are optional.

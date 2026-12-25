@@ -20,7 +20,7 @@ Specify read-only or prototype scope, intended behavior, permitted API changes, 
 
 ## Verification
 
-List the relevant tests, controls or disposable mutations. Specify which failures should stop the experiment. Distinguish cloud correctness evidence from performance measurements on the local machine.
+List the relevant Debug/Release tests, controls or disposable mutations. Do not request ASan/UBSan/TSan builds on Web Neon (run sanitizers locally instead). Specify which failures should stop the experiment. Distinguish cloud correctness evidence from performance measurements on the local machine.
 
 ## Delivery
 

@@ -15,4 +15,4 @@ Platformator is a C++ game engine. Current work explores the cost of physics, ob
 
 Astra maintains these notes, the [brief template](../brief_template.md), [skill reference](../gemini_skills.md) and task briefs in Git. Use Google Drive for results. Each Gemini chat writes only its own raw files to `Platformator-Sync/from_gemini/<task-id>/`. Use `platformator-handoff` for delivery. Include corrections to the shared notes in `report.md` or a separate patch. Preserve prior submissions. No commits or pushes in cloud clones.
 
-The already issued P4b-4a and P4b-4b briefs use pinned prerequisite patches on Drive. New tasks should use published Git content whenever possible.
+Use published Git revisions for all task inputs. The launch message identifies the brief. Google Drive only receives Gemini submissions.

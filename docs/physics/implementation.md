@@ -2,10 +2,13 @@
 
 ## Current assignment
 
-Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [Drive handoff](../../AGENTS.md#google-drive-handoff). The [P4b-3l integration](README.md#p4b-3l-results) is accepted locally on `branch-for-testing-new-approach`. Check the working tree and commit before resuming. The two cloud experiments use `24e6751d` plus `loader-g.patch` and `contracts.patch`, which match the integrated sources. Do not apply the prerequisites twice.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline `9f2d677e` on `branch-for-testing-new-approach` contains the [accepted grouped loader](README.md#p4b-3l-results) and corrected tests. Start there without extra patches. Check Git status before resuming.
 
-- **Neon Website — P4b-4a and P4b-4b in progress.** Review each [ownership prototype](#larger-refactor-direction) as it arrives. Read the tracked [P4b-4a](../neon/tasks/p4b-4a.md) and [P4b-4b](../neon/tasks/p4b-4b.md) briefs. Their original prerequisite patches remain in `neon_gdrive/from_astra/<task-id>/` for these two ongoing tasks. Verify the submitted deltas in isolation. Compare both designs before selecting a local hardware experiment.
-- **Helium and Qwen4** have no pending assignments. Keep local inference and competing builds idle during timing.
+[Both first prototypes were reviewed](README.md#p4b-4-results). Hold integration and timing. Two independent Gemini Website briefs are ready for publication.
+
+- **P4b-4a-rev2** is the priority. [Isolate procedural pools](../neon/tasks/p4b-4a-rev2.md) from changes to physics storage, preserve retirement behavior and compare heap and pool paths under identical conditions.
+- **P4b-4b-rev2** explores [internal batch construction](../neon/tasks/p4b-4b-rev2.md). Eliminate foreign ownership and reject invalid projections before publication. The first version can leave a live child tied to a discardable parent and expose an invalid collider after a failed commit.
+- **Astra** reviews each replacement independently. Verify patches and lifecycle controls locally before authorizing a timing experiment. Helium and Qwen4 have no pending assignments.
 
 **P4b-3l integration record.** At review the local changes against `1218d518` matched the six files prepared in `build/physics-p4b-3i-rev2-review/preflight/`. The corrected test patch (SHA-256 `82c1343ca1f773950492b00189586ecb00df2fd19491247fcb9a3a498508af89`) differs from Neon's revision 2 only by a neutral malformed-scene filename and Git blob ID. See the [test review](README.md#p4b-3i-results) for the mutation evidence.
 
@@ -27,7 +30,7 @@ Test against the original with identical scene histories. Compare file IDs, hand
 
 The user is open to a larger refactor and breaking changes. The next architectural question is how to preserve locality when objects are created individually, cloned from templates or frequently destroyed and replaced. G only groups allocations during scene loading. Use it as a measured reference.
 
-P4b-4a tests stable storage per concrete type for ordinary individual creation. P4b-4b tests explicit batches where callers know their population, separating grouped allocations from deferred registration. Both compare against G and the corrected tests at `24e6751d`. Account for raw component attachment, external subclasses, template ownership, failed construction, queued retirement and callback identity. Keep allocation order independent of registry assignment and publication order. The [Rigidbody-only trial](README.md#conditional-rigidbody-pool-design) left a deallocation hazard and missed the timing gate. Compare actual per-type and union placement, memory overhead, lifecycle safety, API complexity and churn before selecting any local timing trial.
+P4b-4a tests stable storage per concrete type for ordinary individual creation. P4b-4b tests explicit batches where callers know their population, separating grouped allocations from deferred registration. Both use the same engine as `9f2d677e`. Prioritize typed storage because it reaches ordinary creation without changing when objects become visible. Keep batch construction as a narrower option for callers with a known population. Account for raw component attachment, external subclasses, template ownership, failed construction, queued retirement and callback identity. Keep allocation order independent of registry assignment and publication order. The [Rigidbody-only trial](README.md#conditional-rigidbody-pool-design) left a deallocation hazard and missed the timing gate. Compare actual per-type and union placement, memory overhead, lifecycle safety, API complexity and churn before selecting any local timing trial.
 
 ## P4L-C1a implementation
 

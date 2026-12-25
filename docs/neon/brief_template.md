@@ -4,12 +4,11 @@
 task_id: <lowercase-id>
 branch: branch-for-testing-new-approach
 base_commit: <published code revision>
-prerequisite_patches: []
 skills: [platformator-handoff]
 deliverables: [report.md]
 ```
 
-Read the project notes in `docs/neon/context/project.md` and `docs/neon/context/current-research.md` at the brief revision before switching to the code base. Use an isolated clone. Only apply prerequisites explicitly listed in the brief, in order.
+Read the project notes in `docs/neon/context/project.md` and `docs/neon/context/current-research.md` at the brief revision before switching to the code base. Use an isolated clone. Pin a Git commit that includes the prerequisites. Reference any additional inputs by Git path and revision.
 
 ## Goal and evidence
 

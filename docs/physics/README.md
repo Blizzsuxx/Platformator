@@ -169,7 +169,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
 | P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
 | P4b-3l | [Local integration](#p4b-3l-results) | Accepted G and the corrected scene tests. All 37 Debug tests passed. |
-| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | Independent cloud prototypes for stable typed storage and explicit batch construction. |
+| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [First review](#p4b-4-results) requests isolated typed pools and safe batch publication before timing. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -821,6 +821,36 @@ Independent review of `build/physics-reports/P4b-3k/` checked eight hashes, shar
 **Keep G as the new local reference.** The four scene implementation files matched the measured G sources byte for byte. Both contract tests matched the [corrected patch](#p4b-3i-results). There is no public API or file format change. Only serialized scene loading groups allocations. Individual creation and template instantiation remain open research questions.
 
 The Debug CTest log in `build/physics-test/` recorded 37/37 passes, including package smoke. Astra independently reran eight executables covering scene I/O, transitions, transition stress, script round trips, templates, callback mutation, object references and destruction. All eight passed. The [contact](#p4b-3h-results), [contact-free](#p4b-3j-results) and [loading](#p4b-3k-results) measurements still describe the accepted code. No new capture was run during integration.
+
+### P4b-4 results
+
+**Revise typed storage first. Hold the batch API.** Both Neon submissions recommended local timing. Independent review found an uncontrolled grid change in one and two publication failures in the other. Neither entered the engine. These are placement and correctness observations only.
+
+The original experiments used `24e6751d` plus G and the corrected tests. All six affected files matched `9f2d677e` byte for byte. Both sets of `prototype.patch` and `verification.patch` under `neon_gdrive/from_gemini/p4b-4{a,b}/` applied in order to that Git base. Each isolated engine passed its new probe, `scene_io_contract_test` and `scene_transition_contract_test` locally. See `build/physics-p4b-4-review/` for the GCC 16.2 C++20 scratch build script, probe logs and `b/boundaries.cpp`. Local test builds used assertions, -O0 and disabled work probes. No local sanitizer run or benchmark capture.
+
+#### P4b-4a procedural storage
+
+The [typed pool experiment](../neon/tasks/p4b-4a.md) tracks allocation origin and pools procedural GameObjects and selected exact component types. Raw attachment and scene creation retain heap ownership. The local mixed probe counted distinct 4 KiB virtual pages occupied by whole objects.
+
+| Population | GameObject | Rigidbody | Box | Circle | Union |
+|---|---:|---:|---:|---:|---:|
+| Fresh 1,024 | 71 | 41 | 39 | 33 | 173 |
+| Remove 75%, add 512, leaving 768 | 70 | 40 | 39 | 33 | 172 |
+
+Fresh forward strides matched object size for 99.4% of GameObjects and Rigidbodies and 99.2% of each collider type. After churn, 128 of 767 Rigidbody strides were forward by one slot and 426 were backward by one slot. In a separate 1,024-box test one survivor retained six empty blocks out of seven for each of GameObject, Rigidbody and BoxCollider (1,248 slots each). Removing the last survivor released all blocks.
+
+The local release layout check kept GameObject, Rigidbody, BoxCollider and CircleCollider at 256, 136, 272 and 224 bytes. However, changing `src/core/slotpool.h` also changes storage used by grid maps and regular-cell bindings. AABB grew from 216 to 224 bytes, Grid from 720 to 736 and GameManager from 1,352 to 1,608. Keep shared physics pool code unchanged for the [next comparison](../neon/tasks/p4b-4a-rev2.md). Verify that component destructors see the original registry invalidation order.
+
+#### P4b-4b explicit batches
+
+The [batch experiment](../neon/tasks/p4b-4b.md) separated deferred registration from grouping. For 512 mixed objects, immediate creation occupied 140 union pages and 134 Rigidbody pages. Deferred interleaved creation used 110 and 109. Deferred grouped creation used 129 and 55, rising to 138 and 72 after 50% replacement. Grouping improves per-type concentration while touching more union pages than the interleaved batch. Immediate registration latches grid width 200 on the first collider. A sufficiently large first batch uses automatic sizing. Compare the two deferred paths to isolate grouping.
+
+Two extra local probes exposed failures outside the supplied contract tests.
+
+1. Create a parent in batch A and a child in B. A accepts `addRigidbody(child)` because `validateBatchTarget` checks staged state without proving membership. After `parent->addChild(child)` and `B.commit()`, the live child's parent still belongs to discardable A. The probe confirmed both lifecycles without dereferencing a freed pointer.
+2. Create a named object at `(1e12f, 0)` with a 16 × 16 box. Commit registers the subtree, marks it committed and releases staging before `flushIfIdle()` rejects the grid projection. Lookup still returns the object and the next simulation frame throws again.
+
+The [next batch experiment](../neon/tasks/p4b-4b-rev2.md) should keep staging private, validate against the actual grid before publication and demonstrate recovery. A production ownership redesign remains open.
 
 ### Conditional Rigidbody pool design
 

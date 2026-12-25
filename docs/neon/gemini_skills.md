@@ -11,5 +11,5 @@ This is the Git reference for preparing [task briefs](brief_template.md). The sk
 
 ## Delivery and decisions
 
-- **`platformator-handoff`** handles delivery of results. Read the task and shared notes from Git or the launch message. Use Drive inputs only if the brief explicitly lists them. Verify patches in order with `git apply --check`. Send raw `report.md`, separate implementation and test patches and requested source files to `Platformator-Sync/from_gemini/<task-id>/`. Preserve raw file formats and prior revisions. Never commit or push in a cloud clone.
+- **`platformator-handoff`** handles delivery of results. Read briefs, shared notes and all prerequisites from Git. Use Drive only to return results. Verify patches in order with `git apply --check`. Send raw `report.md`, separate implementation and test patches and requested source files to `Platformator-Sync/from_gemini/<task-id>/`. Preserve raw file formats and prior revisions. Never commit or push in a cloud clone.
 - **`get-more-perspectives`** explores strategic decisions from operator, skeptic, visionary, customer and financial perspectives. Ask for key disagreements, conditions that would change the recommendation and the most relevant perspective. Treat the outcome as advice for planning.

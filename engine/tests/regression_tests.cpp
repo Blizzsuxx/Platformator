@@ -719,6 +719,87 @@ void testLocalSortArrayFullChunkPolarity() {
     check(left, removals, MAX_CHUNK_SIZE);
 }
 
+void testLocalSortArraySplitMergeCheckpoints() {
+    static_assert(MAX_CHUNK_SIZE % 2 == 0, "Expected even MAX_CHUNK_SIZE");
+    // Build MAX_CHUNK_SIZE / 2 distinct colliders (MAX_CHUNK_SIZE endpoints) where several wide
+    // intervals start before the split boundary and end after it.
+    constexpr size_t colliderCount = MAX_CHUNK_SIZE / 2;
+    std::vector<BoxCollider> colliders(colliderCount);
+    std::deque<AABB::ColliderBinding> bindings;
+    for (size_t i = 0; i < colliderCount; ++i) {
+        bindings.emplace_back(&colliders[i]);
+    }
+
+    LocalSortArray left;
+    std::vector<Collider*> spanning;
+    const size_t half = MAX_CHUNK_SIZE / 2;
+    // Place 4 wide intervals starting in [0, 3] and ending in [MAX_CHUNK_SIZE-4, MAX_CHUNK_SIZE-1].
+    constexpr size_t kSpanning = 4;
+    for (size_t i = 0; i < kSpanning; ++i) {
+        left.add({&bindings[i].xBinding.minProxy, static_cast<float>(i), false});
+        spanning.push_back(&colliders[i]);
+    }
+    // Fill left half completely with short intervals inside [kSpanning, half).
+    size_t nextId = kSpanning;
+    float pos = static_cast<float>(kSpanning);
+    while (left.getSize() < half) {
+        left.add({&bindings[nextId].xBinding.minProxy, pos, false});
+        left.add({&bindings[nextId].xBinding.maxProxy, pos + 0.5f, true});
+        ++nextId;
+        pos += 1.0f;
+    }
+    // Fill right half with short intervals followed by the closing max endpoints of spanning intervals.
+    while (nextId < colliderCount) {
+        left.add({&bindings[nextId].xBinding.minProxy, pos, false});
+        left.add({&bindings[nextId].xBinding.maxProxy, pos + 0.5f, true});
+        ++nextId;
+        pos += 1.0f;
+    }
+    for (size_t i = 0; i < kSpanning; ++i) {
+        left.add({&bindings[i].xBinding.maxProxy, pos + static_cast<float>(i), true});
+    }
+    require(left.getSize() == MAX_CHUNK_SIZE, "Expected full chunk before split");
+
+    // Verify split checkpoint: left.getCheckpoints() holds every spanning collider crossing
+    // the split boundary once, while right.getCheckpoints() keeps the original end boundary.
+    LocalSortArray right;
+    right.initFromSplit(&left, AxisRole::Primary);
+    require(left.getSize() == half && right.getSize() == half, "Unexpected split sizes");
+    auto checkLeftCrossing = [&](const std::string& label) {
+        const auto& crossing = left.getCheckpoints();
+        require(crossing.size() == spanning.size(),
+                label + " crossing count mismatch: got=" + std::to_string(crossing.size()) +
+                    " expected=" + std::to_string(spanning.size()));
+        for (Collider* c : spanning) {
+            require(crossing.contains(c),
+                    label + " missing spanning collider in left checkpoint");
+        }
+        require(right.getCheckpoints().empty(),
+                label + " right chunk must keep empty end checkpoint");
+        // Verify min/max proxies for spanning colliders live in left/right respectively.
+        for (size_t i = 0; i < kSpanning; ++i) {
+            require(bindings[i].xBinding.minProxy.getChunk() == &left &&
+                        bindings[i].xBinding.maxProxy.getChunk() == &right,
+                    label + " spanning proxy chunk ownership mismatch");
+        }
+    };
+    checkLeftCrossing("post-split");
+
+    // Remove left-side non-spanning entries down to merge threshold, then merge right back into left.
+    // Note: keep total <= CHUNK_MERGE_THRESHOLD so tryMergeWith succeeds.
+    while (left.getSize() + right.getSize() > CHUNK_MERGE_THRESHOLD && left.getSize() > kSpanning) {
+        left.remove(kSpanning);
+    }
+    require(left.tryMergeWith(right, AxisRole::Primary), "Underfull chunks with spanning intervals must merge");
+    for (size_t i = 0; i < kSpanning; ++i) {
+        require(bindings[i].xBinding.minProxy.getChunk() == &left &&
+                    bindings[i].xBinding.maxProxy.getChunk() == &left,
+                "post-merge spanning endpoints must both belong to merged left chunk");
+    }
+    require(left.getCheckpoints().empty(),
+            "merged left chunk must not gain bogus checkpoint entries");
+}
+
 void testSegmentedIntervalListEndpointTieOrdering() {
     Runtime& runtime = Runtime::current();
     SceneScope sceneScope(runtime);
@@ -2521,6 +2602,7 @@ int main() {
          testSegmentedIntervalListFastMotionCheckpoints},
         {"segmented_interval_list_against_brute_force", testSegmentedIntervalListAgainstBruteForce},
         {"local_sort_array_full_chunk_polarity", testLocalSortArrayFullChunkPolarity},
+        {"local_sort_array_split_merge_checkpoints", testLocalSortArraySplitMergeCheckpoints},
         {"segmented_interval_list_endpoint_tie_ordering",
          testSegmentedIntervalListEndpointTieOrdering},
         {"parallel_broad_and_narrow_phase_stress", testParallelBroadAndNarrowPhaseStress},

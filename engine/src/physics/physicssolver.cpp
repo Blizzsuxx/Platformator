@@ -97,12 +97,15 @@ void PhysicsManager::integrateSolverPositions(SolverBodyState* states, size_t be
 
 void PhysicsManager::solveDynamics(double timeDelta) {
     PLATFORMATOR_BENCH_PHASE(ResolveCollisions);
-    // Kinematic resolution can change velocity without moving either endpoint.
-    // Settle those memberships before inspecting islands, then include newly woken bodies.
-    reconcileBodyParticipationChanges();
-    splitDirtyIslands();
-    wakeIslandEndpoints();
-    reconcileBodyParticipationChanges();
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SolverIslandsNs);
+        // Kinematic resolution can change velocity without moving either endpoint.
+        // Settle those memberships before inspecting islands, then include newly woken bodies.
+        reconcileBodyParticipationChanges();
+        splitDirtyIslands();
+        wakeIslandEndpoints();
+        reconcileBodyParticipationChanges();
+    }
 
     PLATFORMATOR_WORK_ADD(forceBodies, awakeDynamicBodies.size());
     if (scratch->graph.contactCount == 0) {
@@ -123,6 +126,7 @@ PhysicsManager::KinematicResolution PhysicsManager::resolveKinematicPairs() {
         return result;
     }
     PLATFORMATOR_BENCH_PHASE(ResolveCollisions);
+    PLATFORMATOR_GRID_DIAG_SCOPE(SolverKinematicNs);
     for (ColliderPair* pair : kinematicSolverPairs) {
         SolverContactPair contact;
         if (!extractSolverContactPair(pair, contact)) {

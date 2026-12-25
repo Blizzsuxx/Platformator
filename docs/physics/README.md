@@ -181,10 +181,11 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | **P6-BP1** | [Proxy & candidate pair SoA (`rev2`)](#p6-bp1-results) | **Rejected after local timing.** Unconditional 1.06 MiB dual-write/flag-clear tax in `publishGeometryRange()` + proxy swap-and-pop scatter regressed lanes **+5.79% (+225 µs, 0/4 blocks)** and churn **+7.81% (+398 µs, 0/4 blocks, 0/8 pairs)** while only netting −1.93% (4/8 pairs) on clusters. Empirically confirms `P6-MG2` verdict against shadow-copied SoA. |
 | **P5d-1DSAP** | [1D-X-only `SegmentedIntervalList`](#p5d-and-p6-bp1-prototype-reviews) | Prototype passed review (−22 LOC, 176 B `AABB`, 48 B `ColliderBinding`, 2/2 mutation kills). **Held pending `broad_phase_dense`** (`>32` members/cell benchmark) so `Dense`-tier behavior can be measured directly. |
 | **P5d-SG** | [Parallel `ShardedCellMap<K=32>`](#p5d-sg-results) | **Integrated (with 4 pre-merge fixes + UBSan shift fix, verified 6/6 byte parity + ASan/UBSan).** 12/12 blocks & 24/24 pairs faster: lanes **−10.75% (`3.947 ms`) / −24.44% refresh / −26.62% p95**, clusters **−2.60% (`5.405 ms`) / −8.27% refresh / −8.39% p95**, churn **−9.03% (`5.344 ms` → `5.168 ms` with fixes) / −9.95% p95**. |
-| **P5d-Dense-Bench** | [`broad_phase_dense` (`>32` members/cell) workload](../neon/tasks/p5d-dense-benchmark.md) | **Launching on Web Neon (Build #1).** Adds a `Dense`-tier (`>32` members/cell, 2D motion, 0 contacts) workload shared with Box2D to cover the tier bypassed by `P5d-MC-fix2`. |
-| **P10** | [Solver sub-phase attribution profile (`rev2`)](#p10-rev2-review) | **Passed review.** Byte-identical `PHASE_TIMINGS=OFF` solver `.o` files, 97 `grid_diagnostics` keys (+11 child timers, +7 counts), 2/2 mutation kills, applies cleanly onto `P5d-SG`. **Next local Helium task** (integrate & capture `many_pyramids` profile). |
-| **P6-MG1** | [Zero-RFO publish, fused empty-clear & translation-only geometry (`rev2`)](../neon/tasks/p6-mg1-rev2.md) | Blind [review-swarm](#p6-mg1-review-swarm-findings) returned **Revise** (caught P0 non-isolated rotation drop, P0 float32 ULP drift/UB, P1 `MovePublishChunk` false sharing & dead Release counters). `p6-mg1-rev2` queued for next Neon build slot. |
+| **P6-MG1** | [Zero-RFO publish, fused empty-clear & translation-only geometry (`rev2`)](#p6-mg1-rev2-review) | **Passed review.** All 4 `review-swarm` findings fixed (P0 non-isolated rotation, P0 bit-exact `0.0f` translation-only path, `alignas(64) MovePublishChunk`, 0 dead Release counters/scratch writes, 0 B growth, 3/3 mutation kills). **Next local timing on Helium.** |
 | **P6-MG2** | [SoA authority strategy (`get-more-perspectives`)](#p6-mg2-strategic-perspectives-decision) | **Reviewed (confirmed by rev2).** Unanimously retired eager writeback (B1) & lazy `mutable aosStale` (B2); stop movement/geom work at `P6-MG1`, unpark `P10` solver profiling; pre-commit to value-returning `P6-CleanSoA` (Option C) for unified `P6-MG3`. |
+| **P5d-Dense-Bench** | [`broad_phase_dense` (`>32` members/cell) workload](../neon/tasks/p5d-dense-benchmark.md) | **Underway on Web Neon (Build #1).** Adds a `Dense`-tier (`>32` members/cell, 2D motion, 0 contacts) workload shared with Box2D to cover the tier bypassed by `P5d-MC-fix2`. |
+| **P10** | [Solver sub-phase attribution profile (`rev2`)](#p10-local-solver-profile) | **Integrated & profiled locally.** `many_pyramids` (`11.848 ms`): `resolve_collisions = 9.540 ms` (80.53%, `0.02%` residual) is dominated by serial **`solver_map_ns = 5.703 ms` (59.78%)**, imbalanced **`solver_prepare_ns = 1.929 ms` (20.22%)**, and **`solver_writeback_ns = 0.404 ms` (4.23%)** — while all AVX2 constraint iterations total only `1.463 ms`! |
+| **P10-1** | [Parallel solver map, within-color prepare & writeback](../neon/tasks/p10-1-parallel-solver-map-prep.md) | **Launching on Web Neon (Build #2).** Targets the `8.036 ms` (`67.8%` of `many_pyramids`) setup/teardown bottleneck identified by `P10`. |
 | **P10** | [Solver sub-phase profile (`rev2`)](../neon/tasks/p10-solver-profile-rev2.md) | Unparked per `p6-mg2-perspectives` consensus; Build #2 on Web Neon (`ac551141`, 97 keys with P5b-2 + timer-off parity + tests). |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
 
@@ -1197,9 +1198,31 @@ Web Neon's blind read-only `review-swarm` audit (`neon_gdrive/from_gemini/p6-bp1
 
 **Takeaway:** Empirically confirms the [P6-MG2 strategic decision](#p6-mg2-strategic-perspectives-decision) — mirrored shadow-copy SoA loses to dual-write bandwidth; SoA must be single-source-of-truth (`P6-CleanSoA` Option C). Notice also that Arm A (`P5d-SG+fixes`) confirmed `5.168 ms` churn and `3.86–4.00 ms` lanes (improving further over pre-fix `P5d-SG`). Preserve `build/physics-p6-bp1/` and `build/physics-reports/P6-BP1/`.
 
-### P10 rev2 review
+### P10 local solver profile
 
-**Passed review — ready for local integration and `many_pyramids` attribution capture.** Web Neon's `p10-solver-profile-rev2` (`neon_gdrive/from_gemini/p10-solver-profile-rev2/`, +147/−52 impl across 4 files, +319/−2 tests across 2 files) applies cleanly (`git apply --check --whitespace=error`) directly onto the current `P5d-SG+fixes` tree, preserves schema version `7`, all 16 standard counters, and all 79 existing `grid_diagnostics` keys (bringing total keys to **97**: `+11` non-overlapping caller-thread solver child timers + `+7` deterministic counts), proved **byte-identical** `physicssolver.cpp.o` and `physicssolver_colored.cpp.o` under `PHASE_TIMINGS=OFF`, passed all 3 build/test configs, and killed 2/2 negative-control mutations.
+**Integrated `P10` instrumentation cleanly onto `71fbc0f0` and captured local `many_pyramids` solver attribution (`build/physics-reports/P10-profile/report.md`, 22,000 bodies, 120 Hz, 144 warmup + 384 measured × 3 runs, 6 workers on CPUs `0,2,4,6,8,10`, `performance` governor, `20.35 s`; `broad_phase_clusters` sanity run confirmed all 7 `solver_*` counts `== 0`):**
+
+| Stage | Mean (ms) | p95 (ms) | % of `resolve_collisions` | % of `complete_step` |
+|---|---:|---:|---:|---:|
+| `complete_step` | 11.848 | 15.464 | — | 100.00% |
+| `scope.resolve_collisions` | 9.540 | 12.669 | 100.00% | 80.53% |
+| **`solver_map_ns`** | **5.703** | **7.689** | **59.78%** | **48.14%** |
+| **`solver_prepare_ns`** | **1.929** | **2.897** | **20.22%** | **16.28%** |
+| `solver_bias_ns` | 0.490 | 0.724 | 5.14% | 4.14% |
+| `solver_warm_start_ns` | 0.471 | 0.683 | 4.94% | 3.98% |
+| `solver_relax_ns` | 0.419 | 0.602 | 4.39% | 3.54% |
+| **`solver_writeback_ns`** | **0.404** | **0.594** | **4.23%** | **3.41%** |
+| `solver_integrate_vel_ns` + `solver_integrate_pos_ns` | 0.083 | 0.123 | 0.86% | 0.69% |
+| `solver_islands_ns` | 0.039 | 0.078 | 0.41% | 0.33% |
+| Unattributed residual | 0.003 | 0.004 | 0.03% | 0.02% |
+
+Counters: `22,000` mapped bodies (100% of awake bodies), `9` active colors, `108` color passes, `6,574.9` AVX2 wide blocks (~52,612 contacts), `12.9` scalar constraints, `0` overflow contacts, `0` restitution batches.
+
+**Breakthrough finding:** All 4 substeps of actual AVX2 constraint solving total only **`1.463 ms`** (`12.3%` of step), while **`8.036 ms` (`84.2%` of solver / `67.8%` of the entire step)** is spent in serial `solver_map_ns` (`5.703 ms`), 1-thread-per-color imbalanced `solver_prepare_ns` (`1.929 ms`), and imbalanced/serial `solver_writeback_ns` (`0.404 ms`). Launching [P10-1](../neon/tasks/p10-1-parallel-solver-map-prep.md) on Web Neon (Build #2) to parallelize all three.
+
+### P6-MG1 rev2 review
+
+**Passed review — cleared for local hardware timing on Helium.** Web Neon's `p6-mg1-rev2` (`neon_gdrive/from_gemini/p6-mg1-rev2/`, `implementation.patch` +372/−47 across 11 files, SHA-256 `c9767af0...`; `tests.patch` +323, SHA-256 `823fdb3e...`) resolved all four `review-swarm` findings cleanly: independent `if (rotated)` for non-isolated bodies (P0-1), bit-exact `0.0f` `prepareTranslationOnly`/`publishTranslationOnly` with `<emmintrin.h>`/`translateShape` deleted and GCC auto-vectorized SSE2 verified in `objdump` (P0-2), `alignas(64) MovePublishChunk` (`128 B`, `alignof == 64`) with zero dead Release counters and zero dead 585 KiB scratch writes via `chunk.fallbackBodies` (P1-1), and `MoveVisAlreadyDirty`/`MoveVisSpriteLookups` parity (P1-2). Zero struct growth across all 7 core types, 3/3 build configs green, and 3/3 mutation kills verified. Requires only trivial composition onto `P5d-SG+fixes` (`&& !hasShardPendingEmpty` in `fuseEmptyClear` and preserving `P5d-SG`'s `applyImmediateChanges` call).
 
 ### P6-MG movement and geometry AVX2 SoA design review
 

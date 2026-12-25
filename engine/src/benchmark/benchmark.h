@@ -63,6 +63,17 @@ enum class BenchmarkGridDiagTimeId : uint8_t {
     PairQueueParallelCollectNs,
     PairQueueParallelPublishNs,
     SleepNs,
+    SolverKinematicNs,
+    SolverIslandsNs,
+    SolverMapNs,
+    SolverPrepareNs,
+    SolverIntegrateVelNs,
+    SolverWarmStartNs,
+    SolverBiasNs,
+    SolverIntegratePosNs,
+    SolverRelaxNs,
+    SolverRestitutionNs,
+    SolverWritebackNs,
     COUNT
 };
 enum class BenchmarkGridDiagCountId : uint8_t {
@@ -128,6 +139,13 @@ enum class BenchmarkGridDiagCountId : uint8_t {
     PairQueueSerialEntries,
     PairQueueParallelEntries,
     PairQueueParallelAppendedPairs,
+    SolverMappedBodies,
+    SolverActiveColors,
+    SolverColorPasses,
+    SolverWideBlocks,
+    SolverScalarConstraints,
+    SolverOverflowContacts,
+    SolverRestitutionBatches,
     COUNT
 };
 constexpr size_t BENCHMARK_GRID_DIAG_TIME_COUNT = static_cast<size_t>(BenchmarkGridDiagTimeId::COUNT);

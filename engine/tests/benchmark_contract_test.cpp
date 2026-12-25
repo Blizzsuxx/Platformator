@@ -185,7 +185,7 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 #else
-    const std::array<const char*, 79> expectedKeys = {
+    const std::array<const char*, 97> expectedKeys = {
         "move_ns",
         "move_parallel_ns",
         "move_publish_ns",
@@ -264,7 +264,25 @@ void gridDiagnosticsContract() {
         "pair_queue_empty_entries",
         "pair_queue_serial_entries",
         "pair_queue_parallel_entries",
-        "pair_queue_parallel_appended_pairs"};
+        "pair_queue_parallel_appended_pairs",
+        "solver_kinematic_ns",
+        "solver_islands_ns",
+        "solver_map_ns",
+        "solver_prepare_ns",
+        "solver_integrate_vel_ns",
+        "solver_warm_start_ns",
+        "solver_bias_ns",
+        "solver_integrate_pos_ns",
+        "solver_relax_ns",
+        "solver_restitution_ns",
+        "solver_writeback_ns",
+        "solver_mapped_bodies",
+        "solver_active_colors",
+        "solver_color_passes",
+        "solver_wide_blocks",
+        "solver_scalar_constraints",
+        "solver_overflow_contacts",
+        "solver_restitution_batches"};
     const auto checkJsonShape = [&](const nlohmann::json& runJson, size_t expectedLen) {
         require(runJson.contains("grid_diagnostics"),
                 "grid_diagnostics must be present when phase timings are enabled");
@@ -365,6 +383,33 @@ void gridDiagnosticsContract() {
                             g("pair_queue_parallel_publish_ns") == 0 &&
                             g("pair_queue_parallel_appended_pairs") == 0,
                         "Zero parallel pair-queue entries must have zero parallel times/appends");
+            }
+            constexpr uint64_t kSolverRoundingSlackNs = 64;
+            const uint64_t solverChildrenNs =
+                g("solver_kinematic_ns") + g("solver_islands_ns") + g("solver_map_ns") +
+                g("solver_prepare_ns") + g("solver_integrate_vel_ns") + g("solver_warm_start_ns") +
+                g("solver_bias_ns") + g("solver_integrate_pos_ns") + g("solver_relax_ns") +
+                g("solver_restitution_ns") + g("solver_writeback_ns");
+            const uint64_t resolveCollisionsNs =
+                runJson.at("scopes_ns").at("resolve_collisions")[i].get<uint64_t>();
+            require(solverChildrenNs <= resolveCollisionsNs + kSolverRoundingSlackNs,
+                    "Nested solver child timings must fit within resolve_collisions: children=" +
+                        std::to_string(solverChildrenNs) +
+                        " resolve_collisions=" + std::to_string(resolveCollisionsNs));
+            if (g("solver_active_colors") == 0) {
+                require(g("solver_mapped_bodies") == 0 && g("solver_color_passes") == 0 &&
+                            g("solver_wide_blocks") == 0 && g("solver_scalar_constraints") == 0 &&
+                            g("solver_overflow_contacts") == 0 &&
+                            g("solver_restitution_batches") == 0 && g("solver_prepare_ns") == 0 &&
+                            g("solver_integrate_vel_ns") == 0 && g("solver_warm_start_ns") == 0 &&
+                            g("solver_bias_ns") == 0 && g("solver_integrate_pos_ns") == 0 &&
+                            g("solver_relax_ns") == 0 && g("solver_restitution_ns") == 0 &&
+                            g("solver_writeback_ns") == 0,
+                        "Zero active colors must have zero post-map solver times and counts");
+            }
+            if (g("solver_restitution_batches") == 0) {
+                require(g("solver_restitution_ns") == 0,
+                        "Zero restitution batches must have zero solver_restitution_ns");
             }
         }
     };
@@ -1369,6 +1414,257 @@ void gridDiagnosticsContract() {
                   << " empty=" << ranEmptyPath << " serial=" << ranSerialPath
                   << " parallel=" << ranParallelPath
                   << " multi_flush_preexisting=" << ranMultiFlushPreExisting << '\n';
+    }
+
+    // P10 Rev2: Solver sub-phase attribution profile contracts.
+    {
+        // 1. Ring-buffer wrap preserves chronological order for all 18 new solver keys.
+        {
+            constexpr size_t cap = 3;
+            constexpr size_t totalSteps = 5;
+            recorder.configure(cap, {{"scenario", "p10-solver-ring-wrap"},
+                                     {"workers", 1},
+                                     {"dt", dt},
+                                     {"warmup_steps", 0},
+                                     {"measured_steps", cap},
+                                     {"repetitions", 1},
+                                     {"rendering", false}});
+            constexpr std::array<BenchmarkGridDiagTimeId, 11> solverTimeIds = {
+                BenchmarkGridDiagTimeId::SolverKinematicNs,
+                BenchmarkGridDiagTimeId::SolverIslandsNs,
+                BenchmarkGridDiagTimeId::SolverMapNs,
+                BenchmarkGridDiagTimeId::SolverPrepareNs,
+                BenchmarkGridDiagTimeId::SolverIntegrateVelNs,
+                BenchmarkGridDiagTimeId::SolverWarmStartNs,
+                BenchmarkGridDiagTimeId::SolverBiasNs,
+                BenchmarkGridDiagTimeId::SolverIntegratePosNs,
+                BenchmarkGridDiagTimeId::SolverRelaxNs,
+                BenchmarkGridDiagTimeId::SolverRestitutionNs,
+                BenchmarkGridDiagTimeId::SolverWritebackNs};
+            constexpr std::array<const char*, 11> solverTimeNames = {
+                "solver_kinematic_ns",      "solver_islands_ns",    "solver_map_ns",
+                "solver_prepare_ns",        "solver_integrate_vel_ns", "solver_warm_start_ns",
+                "solver_bias_ns",           "solver_integrate_pos_ns", "solver_relax_ns",
+                "solver_restitution_ns",    "solver_writeback_ns"};
+            constexpr std::array<BenchmarkGridDiagCountId, 7> solverCountIds = {
+                BenchmarkGridDiagCountId::SolverMappedBodies,
+                BenchmarkGridDiagCountId::SolverActiveColors,
+                BenchmarkGridDiagCountId::SolverColorPasses,
+                BenchmarkGridDiagCountId::SolverWideBlocks,
+                BenchmarkGridDiagCountId::SolverScalarConstraints,
+                BenchmarkGridDiagCountId::SolverOverflowContacts,
+                BenchmarkGridDiagCountId::SolverRestitutionBatches};
+            constexpr std::array<const char*, 7> solverCountNames = {
+                "solver_mapped_bodies",      "solver_active_colors",    "solver_color_passes",
+                "solver_wide_blocks",        "solver_scalar_constraints",
+                "solver_overflow_contacts",  "solver_restitution_batches"};
+
+            for (size_t step = 0; step < totalSteps; ++step) {
+                recorder.beginFrame();
+                recorder.enterScope(BenchmarkScopeId::ResolveCollisions);
+                uint64_t timeSum = 0;
+                for (size_t k = 0; k < solverTimeIds.size(); ++k) {
+                    const uint64_t val = static_cast<uint64_t>((step + 1) * 100 + k + 1);
+                    recorder.addGridDiagTime(solverTimeIds[k], val);
+                    timeSum += val;
+                }
+                for (size_t k = 0; k < solverCountIds.size(); ++k) {
+                    const uint64_t val = static_cast<uint64_t>((step + 1) * 10 + k + 1);
+                    recorder.addGridDiagCount(solverCountIds[k], val);
+                }
+                recorder.leaveScope(BenchmarkScopeId::ResolveCollisions, timeSum);
+                recorder.endFrame();
+            }
+
+            const auto path = std::filesystem::absolute("benchmark-p10-ring-wrap.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, cap);
+            require(runJson.at("complete_capture") == false,
+                    "Overwritten solver ring buffer must report complete_capture=false");
+            const auto& diag = runJson.at("grid_diagnostics");
+            for (size_t i = 0; i < cap; ++i) {
+                const size_t step = i + (totalSteps - cap);
+                for (size_t k = 0; k < solverTimeNames.size(); ++k) {
+                    const uint64_t expected = static_cast<uint64_t>((step + 1) * 100 + k + 1);
+                    require(diag.at(solverTimeNames[k])[i].get<uint64_t>() == expected,
+                            std::string("Ring-buffer chronological order mismatch for ") +
+                                solverTimeNames[k]);
+                }
+                for (size_t k = 0; k < solverCountNames.size(); ++k) {
+                    const uint64_t expected = static_cast<uint64_t>((step + 1) * 10 + k + 1);
+                    require(diag.at(solverCountNames[k])[i].get<uint64_t>() == expected,
+                            std::string("Ring-buffer chronological order mismatch for ") +
+                                solverCountNames[k]);
+                }
+            }
+            std::filesystem::remove(path);
+        }
+
+        // 2. Contact-free step: all solver_map_ns..solver_writeback_ns and all 7 counts == 0.
+        {
+            platformator::Runtime runtime(physicsOnly());
+            for (int i = 0; i < 4; ++i) {
+                auto* obj = runtime.createGameObject()
+                                ->setPosition({float(i) * 100.f, 0.f})
+                                ->addComponent<BoxCollider>(10.f, 10.f)
+                                ->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+                obj->getComponent<Rigidbody>()->setVelocity({60.f, 0.f});
+            }
+            measureStep(runtime);
+            recorder.configure(1, {{"scenario", "p10-contact-free"},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 1},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime);
+            const auto path = std::filesystem::absolute("benchmark-p10-contact-free.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 1);
+            const auto& diag = runJson.at("grid_diagnostics");
+            const auto g0 = [&](const char* k) { return diag.at(k)[0].get<uint64_t>(); };
+            require(g0("solver_kinematic_ns") == 0 && g0("solver_map_ns") == 0 &&
+                        g0("solver_prepare_ns") == 0 && g0("solver_integrate_vel_ns") == 0 &&
+                        g0("solver_warm_start_ns") == 0 && g0("solver_bias_ns") == 0 &&
+                        g0("solver_integrate_pos_ns") == 0 && g0("solver_relax_ns") == 0 &&
+                        g0("solver_restitution_ns") == 0 && g0("solver_writeback_ns") == 0 &&
+                        g0("solver_mapped_bodies") == 0 && g0("solver_active_colors") == 0 &&
+                        g0("solver_color_passes") == 0 && g0("solver_wide_blocks") == 0 &&
+                        g0("solver_scalar_constraints") == 0 &&
+                        g0("solver_overflow_contacts") == 0 &&
+                        g0("solver_restitution_batches") == 0,
+                    "Contact-free step must record zero for solver_map_ns..solver_writeback_ns and "
+                    "all 7 solver counts");
+            std::filesystem::remove(path);
+        }
+
+        // 3. Contact-rich stacked-box step: dynamic contacts with restitution == 0 and > 0.
+        //    8 identical 2-box stacks on a static floor yield 16 two-point contacts (8 per color),
+        //    so AVX2 wide blocks pack without partial-lane padding and
+        //    solver_wide_blocks * 8 + solver_scalar_constraints == mapped constraint count.
+        for (bool withRestitution : {false, true}) {
+            platformator::Runtime runtime(physicsOnly());
+            runtime.createGameObject()
+                ->setPosition({0.f, 0.f})
+                ->addComponent<BoxCollider>(2000.f, 20.f)
+                ->addComponent<Rigidbody>(BodyType::STATIC, false);
+            constexpr size_t stackCount = 8;
+            constexpr size_t expectedBodies = stackCount * 2;
+            constexpr size_t expectedConstraints = stackCount * 2;
+            for (size_t i = 0; i < stackCount; ++i) {
+                const float x = -280.f + float(i) * 80.f;
+                for (size_t level = 0; level < 2; ++level) {
+                    const float y = (level == 0) ? -19.5f : -39.0f;
+                    auto* box = runtime.createGameObject()
+                                    ->setPosition({x, y})
+                                    ->addComponent<BoxCollider>(20.f, 20.f)
+                                    ->addComponent<Rigidbody>(BodyType::DYNAMIC, true);
+                    auto* rb = box->getComponent<Rigidbody>();
+                    rb->setRestitution(withRestitution ? 0.8f : 0.0f);
+                    rb->setVelocity({0.f, withRestitution ? 240.f : 20.f});
+                }
+            }
+            recorder.configure(1, {{"scenario", withRestitution ? "p10-stacked-restitution"
+                                                                : "p10-stacked-no-restitution"},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 0},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime);
+            const auto path = std::filesystem::absolute(
+                withRestitution ? "benchmark-p10-stacked-rest.json"
+                                : "benchmark-p10-stacked-norest.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 1);
+            const auto& diag = runJson.at("grid_diagnostics");
+            const auto g0 = [&](const char* k) { return diag.at(k)[0].get<uint64_t>(); };
+            const int64_t activeCollisions =
+                runJson.at("counters").at("active_collision_count")[0].get<int64_t>();
+            require(activeCollisions == int64_t(expectedConstraints),
+                    "Stacked-box fixture must produce 16 active contacts, got " +
+                        std::to_string(activeCollisions));
+            require(g0("solver_mapped_bodies") == expectedBodies,
+                    "Expected 16 mapped solver bodies, got " +
+                        std::to_string(g0("solver_mapped_bodies")));
+            require(g0("solver_active_colors") > 0,
+                    "Contact-rich step must have solver_active_colors > 0");
+            const uint64_t expectedPasses =
+                3 * COLLISION_SOLVER_SUBSTEPS * g0("solver_active_colors") +
+                g0("solver_restitution_batches");
+            require(g0("solver_color_passes") == expectedPasses && g0("solver_color_passes") > 0,
+                    "solver_color_passes mismatch: got=" + std::to_string(g0("solver_color_passes")) +
+                        " expected=" + std::to_string(expectedPasses));
+            require(g0("solver_wide_blocks") * 8 + g0("solver_scalar_constraints") ==
+                        expectedConstraints,
+                    "solver_wide_blocks * 8 + solver_scalar_constraints must equal mapped "
+                    "constraint count: wide=" +
+                        std::to_string(g0("solver_wide_blocks")) +
+                        " scalar=" + std::to_string(g0("solver_scalar_constraints")));
+            if (withRestitution) {
+                require(g0("solver_restitution_batches") > 0,
+                        "Restitution-enabled impact must have solver_restitution_batches > 0");
+            } else {
+                require(g0("solver_restitution_batches") == 0 && g0("solver_restitution_ns") == 0,
+                        "Zero-restitution stack must have solver_restitution_batches == 0 and "
+                        "solver_restitution_ns == 0");
+            }
+            std::filesystem::remove(path);
+        }
+
+        // 4. Kinematic contact step exercises solver_kinematic_ns inside resolve_collisions.
+        {
+            platformator::Runtime runtime(physicsOnly());
+            for (int i = 0; i < 16; ++i) {
+                const float x = float(i) * 80.f;
+                runtime.createGameObject()
+                    ->setPosition({x, 0.f})
+                    ->addComponent<BoxCollider>(20.f, 20.f)
+                    ->addComponent<Rigidbody>(BodyType::STATIC, false);
+                auto* kin = runtime.createGameObject()
+                                ->setPosition({x, -18.f})
+                                ->addComponent<BoxCollider>(20.f, 20.f)
+                                ->addComponent<Rigidbody>(BodyType::KINEMATIC, false);
+                kin->getComponent<Rigidbody>()->setVelocity({0.f, 120.f});
+            }
+            recorder.configure(1, {{"scenario", "p10-kinematic-contact"},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 0},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime);
+            const auto path = std::filesystem::absolute("benchmark-p10-kinematic.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 1);
+            const auto& diag = runJson.at("grid_diagnostics");
+            require(diag.at("solver_kinematic_ns")[0].get<uint64_t>() > 0,
+                    "Kinematic contact step must exercise solver_kinematic_ns > 0");
+            std::filesystem::remove(path);
+        }
     }
 #endif
 }

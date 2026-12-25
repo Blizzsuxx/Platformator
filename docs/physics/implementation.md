@@ -4,19 +4,21 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). **Operational limit:** keep at most **2 concurrent build/compile Web Neon tasks** running at once (read-only design audits do not count against the compile limit). The published baseline on `branch-for-testing-new-approach` is `ac551141`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), [P5a-S](README.md#p5a-s-results), [P5c-2](README.md#p5c-2-results), [P5b-2](README.md#post-p5c-2-diagnostic-profile), and [P4b-5](README.md#p4b-5-review). Check Git status before resuming.
 
-- **Local Helium assignment — Integrate `P10` (`p10-solver-profile-rev2`) and capture local `many_pyramids` solver sub-phase attribution (`build/physics-reports/P10-profile/`).**
-  1. On top of the committed `P5d-SG+fixes` tree, apply `neon_gdrive/from_gemini/p10-solver-profile-rev2/implementation.patch` and `neon_gdrive/from_gemini/p10-solver-profile-rev2/tests.patch` unchanged. Verify clean `git diff --check`.
-  2. Independently verify **byte-identical** Release `PHASE_TIMINGS=OFF` object files (`physicssolver.cpp.o` and `physicssolver_colored.cpp.o`) against the pre-patch tree (e.g., `build/physics-p6-bp1/release-A` or a clean Release OFF build).
-  3. Run Debug (`PHASE_TIMINGS=ON`) and Release (`PHASE_TIMINGS=OFF` and `ON`) verification: all 13 `ctest -L '^physics$'`, `platformator_benchmark_contract_test`, `platformator_benchmark_sweep_test`, and `platformator_benchmark_broad_phase`.
-  4. Using the Release `PHASE_TIMINGS=ON` runner (`WORK_PROBES=OFF`), capture a compact local solver attribution profile into `build/physics-reports/P10-profile/` on `many_pyramids` (22,000 bodies, 120 Hz, 144 warmup + 384 measured steps, 6 workers on CPUs `0,2,4,6,8,10`, `performance` governor, 3 runs) AND 1 sanity run on `broad_phase_clusters` (65,536 bodies, confirming all 7 solver counts `== 0`). Summarize mean/p95 ms for `resolve_collisions` and all 11 `solver_*_ns` child timers, unattributed residual, and all 7 `solver_*` counts (`solver_mapped_bodies`, `solver_active_colors`, `solver_color_passes`, `solver_wide_blocks`, `solver_scalar_constraints`, `solver_overflow_contacts`, `solver_restitution_batches`) in `build/physics-reports/P10-profile/report.md`. Stop for review. No commits or pushes.
-- **Local timing queue (after `P10` profile):**
-  1. `P6-MG1-rev2` (currently building on Web Neon — Build #2)
-  2. `broad_phase_dense` (`p5d-dense-benchmark`, launching now on Web Neon — Build #1) → then time `P5d-1DSAP` directly on `broad_phase_dense`!
-  3. First `P10` solver optimization chosen directly from the local `many_pyramids` sub-phase profile!
+- **Local Helium assignment — Compose & time `P6-MG1-rev2` (`build/physics-p6-mg1/`, `build/physics-reports/P6-MG1/`).**
+  1. Starting from the committed `P5d-SG+fixes + P10` working tree, compose `neon_gdrive/from_gemini/p6-mg1-rev2/implementation.patch` cleanly in isolated scratch `build/physics-p6-mg1/src-B/`:
+     - Rebase the two `grid.h`/`grid.cpp` hunks onto `P5d-SG+fixes`:
+       - **Critical `P5d-SG` invariant:** In `Grid::updateColliderGeometry()`, include **`&& !hasShardPendingEmpty`** in `const bool fuseEmptyClear = ...;` so `fuseEmptyClear` never bypasses pending parallel-shard empty reclamation!
+       - In `Grid::applyImmediateChanges()`, do **not** re-introduce a separate `stageColliderRemovals();` call before `applyStructuralChanges(geoResult.chunkCount);` (`P5d-SG` handles retirements inside `applyStructuralChanges`).
+     - Export the clean rebased patch to `build/physics-p6-mg1/p6-mg1-composed.patch`.
+  2. Build Debug scratch (`build/physics-p6-mg1/debug-build` with `neon_gdrive/from_gemini/p6-mg1-rev2/tests.patch`) and verify all 13 `ctest -L '^physics$'`, `platformator_render_culling_worker_test`, and `platformator_benchmark_contract_test` pass; also verify Release contracts (`PHASE_TIMINGS=OFF` and `ON`).
+  3. Build timer-off Release runners (`PHASE_TIMINGS=OFF`, `WORK_PROBES=OFF`) for Arm A (`build/physics-p6-mg1/release-A`, committed `P5d-SG+fixes + P10` — or reuse `build/physics-p6-bp1/release-A` ONLY if every production `.o` matches byte-for-byte!) and Arm B (`build/physics-p6-mg1/release-B`, `+ p6-mg1-composed.patch`). Run a 48-process timer-off Release comparison into `build/physics-reports/P6-MG1/` across `broad_phase_dynamic`, `broad_phase_clusters`, and `broad_phase_churn` (65,536 bodies, 120 Hz, 144 warmup + 384 measured steps, 4 rotated blocks ABBA/BAAB/BAAB/ABBA, 6 workers on CPUs `0,2,4,6,8,10`, `performance` governor, 600 s / 50 MiB budget; verify all 16 counters and boundary states against `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`). Stop for review before integrating `P6-MG1-rev2`. No commits or pushes.
+- **Local timing queue (after `P6-MG1-rev2`):**
+  1. `P10-1` (`p10-1-parallel-solver-map-prep`, launching now on Web Neon — Build #2) — high-priority `many_pyramids` timing!
+  2. `broad_phase_dense` (`p5d-dense-benchmark`, currently building on Web Neon — Build #1) → then time `P5d-1DSAP` directly on `broad_phase_dense`!
 - **Concurrent Neon Website queue (max 2 build/compile):**
-  1. *(Build/compile #1, launch after push)* [P5d-Dense-Bench (`broad_phase_dense` `>32` members/cell benchmark)](../neon/tasks/p5d-dense-benchmark.md)
-  2. *(Build/compile #2, underway)* [P6-MG1 rev2](../neon/tasks/p6-mg1-rev2.md) (fixes P0/P1 findings from `p6-mg1-review-swarm`)
-  3. *(Completed — Passed Review)* [P10 solver sub-phase profile rev2](../neon/tasks/p10-solver-profile-rev2.md)
+  1. *(Build/compile #1, underway)* [P5d-Dense-Bench (`broad_phase_dense` `>32` members/cell benchmark)](../neon/tasks/p5d-dense-benchmark.md)
+  2. *(Build/compile #2, launch after push)* [P10-1 (parallel solver map, within-color prepare & writeback)](../neon/tasks/p10-1-parallel-solver-map-prep.md)
+  3. *(Completed — Passed Review)* [P6-MG1 rev2](../neon/tasks/p6-mg1-rev2.md)
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

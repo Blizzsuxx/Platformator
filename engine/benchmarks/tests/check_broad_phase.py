@@ -25,6 +25,19 @@ GRID_DIAG_TIMES = (
     "cells_ns", "reduce_ns", "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
     "reclaim_ns", "pair_queue_ns", "pair_queue_empty_ns", "pair_queue_serial_ns",
     "pair_queue_parallel_collect_ns", "pair_queue_parallel_publish_ns", "sleep_ns",
+    "solver_kinematic_ns", "solver_islands_ns", "solver_map_ns", "solver_prepare_ns",
+    "solver_integrate_vel_ns", "solver_warm_start_ns", "solver_bias_ns",
+    "solver_integrate_pos_ns", "solver_relax_ns", "solver_restitution_ns", "solver_writeback_ns",
+)
+SOLVER_DIAG_TIMES = (
+    "solver_kinematic_ns", "solver_islands_ns", "solver_map_ns", "solver_prepare_ns",
+    "solver_integrate_vel_ns", "solver_warm_start_ns", "solver_bias_ns",
+    "solver_integrate_pos_ns", "solver_relax_ns", "solver_restitution_ns", "solver_writeback_ns",
+)
+SOLVER_DIAG_COUNTS = (
+    "solver_mapped_bodies", "solver_active_colors", "solver_color_passes",
+    "solver_wide_blocks", "solver_scalar_constraints", "solver_overflow_contacts",
+    "solver_restitution_batches",
 )
 GRID_DIAG_COUNTS = (
     "fat_bound_replacements", "additions", "dirty_cells", "cell_sync_ops",
@@ -49,6 +62,7 @@ GRID_DIAG_COUNTS = (
     "move_vis_already_dirty", "move_vis_sprite_lookups", "move_vis_invalidations",
     "pair_queue_empty_entries", "pair_queue_serial_entries",
     "pair_queue_parallel_entries", "pair_queue_parallel_appended_pairs",
+    *SOLVER_DIAG_COUNTS,
 )
 
 
@@ -137,6 +151,13 @@ class BroadPhaseTest(unittest.TestCase):
                     self.assertEqual(diag["pair_queue_parallel_collect_ns"][i], 0)
                     self.assertEqual(diag["pair_queue_parallel_publish_ns"][i], 0)
                     self.assertEqual(diag["pair_queue_parallel_appended_pairs"][i], 0)
+                solver_children_ns = sum(diag[k][i] for k in SOLVER_DIAG_TIMES)
+                self.assertLessEqual(solver_children_ns,
+                                     payload["scopes_ns"]["resolve_collisions"][i] + 64)
+                for key in SOLVER_DIAG_TIMES[2:]:
+                    self.assertEqual(diag[key][i], 0, key)
+                for key in SOLVER_DIAG_COUNTS:
+                    self.assertEqual(diag[key][i], 0, key)
             if not render:
                 self.assertEqual(sum(diag["move_vis_sprite_lookups"]), 0)
                 self.assertEqual(sum(diag["move_vis_invalidations"]), 0)

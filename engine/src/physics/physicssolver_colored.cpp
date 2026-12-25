@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
@@ -74,30 +75,33 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     const auto preparation = graph.contactCount >= 4 && cpuSupportsAVX2()
                                  ? SolverPreparation::WithCache
                                  : SolverPreparation::WithoutCache;
-    buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), preparation);
-    PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
-
     // Map only endpoints with a usable contact. Other awake bodies keep the free integration path.
     std::array<size_t, ConstraintGraph::TOTAL_BUCKETS> colors;
     size_t count = 0;
-    for (size_t c = 0; c < graph.buckets.size(); ++c) {
-        const auto& pairs = graph.buckets[c];
-        if (pairs.empty()) {
-            continue;
-        }
-        auto& batch = batches[c];
-        batch.clear();
-        batch.jobs.reserve(pairs.size());
-        for (auto* pair : pairs) {
-            SolverContactPair contact;
-            if (extractSolverContactPair(pair, contact)) {
-                batch.jobs.push_back({contact.collision, contact.refBody, contact.incBody,
-                                      mapSolverBody(contact.refBody),
-                                      mapSolverBody(contact.incBody)});
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SolverMapNs);
+        buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), preparation);
+        PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
+
+        for (size_t c = 0; c < graph.buckets.size(); ++c) {
+            const auto& pairs = graph.buckets[c];
+            if (pairs.empty()) {
+                continue;
             }
-        }
-        if (!batch.jobs.empty()) {
-            colors[count++] = c;
+            auto& batch = batches[c];
+            batch.clear();
+            batch.jobs.reserve(pairs.size());
+            for (auto* pair : pairs) {
+                SolverContactPair contact;
+                if (extractSolverContactPair(pair, contact)) {
+                    batch.jobs.push_back({contact.collision, contact.refBody, contact.incBody,
+                                          mapSolverBody(contact.refBody),
+                                          mapSolverBody(contact.incBody)});
+                }
+            }
+            if (!batch.jobs.empty()) {
+                colors[count++] = c;
+            }
         }
     }
     if (count == 0) {
@@ -112,19 +116,46 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             }
         });
     };
-    forEachBatch([&](SolverBatch& batch, size_t color) {
-        const auto mode = buf.hasPrepCache() && color != ConstraintGraph::OVERFLOW_COLOR
-                              ? BatchMode::AllowWide
-                              : BatchMode::Scalar;
-        prepareSolverBatch(batch, params, mode);
-    });
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SolverPrepareNs);
+        forEachBatch([&](SolverBatch& batch, size_t color) {
+            const auto mode = buf.hasPrepCache() && color != ConstraintGraph::OVERFLOW_COLOR
+                                  ? BatchMode::AllowWide
+                                  : BatchMode::Scalar;
+            prepareSolverBatch(batch, params, mode);
+        });
+    }
     bool restitution = false;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t solverWideBlocks = 0;
+    uint64_t solverScalarConstraints = 0;
+    uint64_t solverOverflowContacts = 0;
+    uint64_t solverRestitutionBatches = 0;
+#endif
     for (size_t i = 0; i < count; ++i) {
         const auto& batch = batches[colors[i]];
         restitution |= batch.restitution;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        solverWideBlocks += batch.wide.size();
+        solverScalarConstraints += batch.scalar.size();
+        if (colors[i] == ConstraintGraph::OVERFLOW_COLOR) {
+            solverOverflowContacts = batch.jobs.size();
+        }
+        if (batch.restitution) {
+            ++solverRestitutionBatches;
+        }
+#endif
         PLATFORMATOR_WORK_ADD(solverConstraints, batch.jobs.size());
         PLATFORMATOR_WORK_ADD(solverWideBlocks, batch.wide.size());
     }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    PLATFORMATOR_GRID_DIAG_ADD(SolverMappedBodies, buf.states.size() - 1);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverActiveColors, count);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverWideBlocks, solverWideBlocks);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverScalarConstraints, solverScalarConstraints);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverOverflowContacts, solverOverflowContacts);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverRestitutionBatches, solverRestitutionBatches);
+#endif
     PLATFORMATOR_WORK_ADD(solverGraphDispatches, 1);
     PLATFORMATOR_WORK_ADD(solverOverflowContacts,
                           graph.buckets[ConstraintGraph::OVERFLOW_COLOR].size());
@@ -132,6 +163,9 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     auto* states = buf.states.data();
     // Each color must finish before the next reads the updated velocities. Overflow is serial.
     enum class PassScope { All, RestitutionOnly };
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t solverColorPasses = 0;
+#endif
     const auto pass = [&](auto&& scalar, auto&& wide, PassScope scope = PassScope::All) {
         for (size_t i = 0; i < count; ++i) {
             const size_t color = colors[i];
@@ -139,6 +173,9 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             if (scope == PassScope::RestitutionOnly && !batch.restitution) {
                 continue;
             }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            ++solverColorPasses;
+#endif
             if (!batch.wide.empty()) {
                 const size_t n = batch.wide.size();
                 parallelOrSerialRange(0, n, 32, std::max<size_t>(8, n / 16), allowParallel,
@@ -173,30 +210,40 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     constexpr std::false_type withoutBias{};
     for (size_t substep = 0; substep < params.subSteps; ++substep) {
         if (advance) {
+            PLATFORMATOR_GRID_DIAG_SCOPE(SolverIntegrateVelNs);
             parallelOrSerialRange(
                 1, buf.states.size(), 512, 256, allowParallel, [&](size_t first, size_t last) {
                     integrateSolverVelocities(states, buf.forces.data(), first, last, params.h);
                 });
         }
         if (advance || substep == 0) {
+            PLATFORMATOR_GRID_DIAG_SCOPE(SolverWarmStartNs);
             pass(applyWarmStart, [&](SolverBatch& batch, size_t first, size_t last) {
 #if PLATFORMATOR_HAS_RUNTIME_AVX2
                 applyWarmStartWide8RangeAVX2(batch.wide.data(), first, last, states);
 #endif
             });
         }
-        solve(withBias);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(SolverBiasNs);
+            solve(withBias);
+        }
         if (advance) {
+            PLATFORMATOR_GRID_DIAG_SCOPE(SolverIntegratePosNs);
             parallelOrSerialRange(1, buf.states.size(), 512, 256, allowParallel,
                                   [&](size_t first, size_t last) {
                                       integrateSolverPositions(states, first, last, params.h);
                                   });
         }
         // Relax velocities after the position correction.
-        solve(withoutBias);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(SolverRelaxNs);
+            solve(withoutBias);
+        }
     }
 
     if (restitution) {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SolverRestitutionNs);
         pass([&](SolverConstraint& sc, SolverBodyState& a,
                  SolverBodyState& b) { applyRestitutionSoft(sc, a, b, params); },
              [&](SolverBatch& batch, size_t first, size_t last) {
@@ -207,22 +254,28 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
              },
              PassScope::RestitutionOnly);
     }
-    forEachBatch([](SolverBatch& batch, size_t) {
-        for (size_t i = 0; i < batch.wide.size(); ++i) {
-            storeWideImpulses(batch.wide[i], batch.cold[i]);
-        }
-        for (const auto& sc : batch.scalar) {
-            storeConstraintImpulses(sc);
-        }
-    });
-    // Publish velocities even for a standalone solve. Movement reads the same states
-    // before active body membership can change.
-    for (size_t i = 0; i < awakeDynamicBodies.size(); ++i) {
-        if (const auto* state = buf.stateFor(i)) {
-            auto* body = awakeDynamicBodies[i];
-            assert(body->isInAwakeDynamicList() && body->activeBodyIndex == i);
-            body->velocity = Eigen::Vector2f(state->vx, state->vy);
-            body->angularVelocity = state->w;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    PLATFORMATOR_GRID_DIAG_ADD(SolverColorPasses, solverColorPasses);
+#endif
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(SolverWritebackNs);
+        forEachBatch([](SolverBatch& batch, size_t) {
+            for (size_t i = 0; i < batch.wide.size(); ++i) {
+                storeWideImpulses(batch.wide[i], batch.cold[i]);
+            }
+            for (const auto& sc : batch.scalar) {
+                storeConstraintImpulses(sc);
+            }
+        });
+        // Publish velocities even for a standalone solve. Movement reads the same states
+        // before active body membership can change.
+        for (size_t i = 0; i < awakeDynamicBodies.size(); ++i) {
+            if (const auto* state = buf.stateFor(i)) {
+                auto* body = awakeDynamicBodies[i];
+                assert(body->isInAwakeDynamicList() && body->activeBodyIndex == i);
+                body->velocity = Eigen::Vector2f(state->vx, state->vy);
+                body->angularVelocity = state->w;
+            }
         }
     }
 }

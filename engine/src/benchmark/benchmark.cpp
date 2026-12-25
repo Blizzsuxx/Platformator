@@ -48,7 +48,20 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNa
     "prepare_ns",       "publish_ns",       "structure_ns",    "cells_ns",
     "reduce_ns",        "reduce_gather_ns", "reduce_sort_ns",  "reduce_apply_ns",
     "reclaim_ns",       "pair_queue_ns",    "pair_queue_empty_ns", "pair_queue_serial_ns",
-    "pair_queue_parallel_collect_ns", "pair_queue_parallel_publish_ns", "sleep_ns"};
+    "pair_queue_parallel_collect_ns",
+    "pair_queue_parallel_publish_ns",
+    "sleep_ns",
+    "solver_kinematic_ns",
+    "solver_islands_ns",
+    "solver_map_ns",
+    "solver_prepare_ns",
+    "solver_integrate_vel_ns",
+    "solver_warm_start_ns",
+    "solver_bias_ns",
+    "solver_integrate_pos_ns",
+    "solver_relax_ns",
+    "solver_restitution_ns",
+    "solver_writeback_ns"};
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCountNames = {
     "fat_bound_replacements",
     "additions",
@@ -109,7 +122,14 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCount
     "pair_queue_empty_entries",
     "pair_queue_serial_entries",
     "pair_queue_parallel_entries",
-    "pair_queue_parallel_appended_pairs"};
+    "pair_queue_parallel_appended_pairs",
+    "solver_mapped_bodies",
+    "solver_active_colors",
+    "solver_color_passes",
+    "solver_wide_blocks",
+    "solver_scalar_constraints",
+    "solver_overflow_contacts",
+    "solver_restitution_batches"};
 #endif
 
 template <typename T>

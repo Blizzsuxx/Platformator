@@ -18,9 +18,20 @@ class FlatHashMap {
                   "FlatHashMap requires a pointer value type because nullptr marks empty slots.");
 
    public:
+    static constexpr size_t INVALID_SLOT = SIZE_MAX;
+
     struct Entry {
         Key key{};
         ValuePtr value = nullptr;
+    };
+
+    struct SlotLookup {
+        size_t slot = INVALID_SLOT;
+        ValuePtr value = nullptr;
+
+        explicit operator bool() const noexcept {
+            return value != nullptr;
+        }
     };
 
     bool empty() const noexcept {
@@ -34,6 +45,31 @@ class FlatHashMap {
     ValuePtr find(const Key& key) const noexcept {
         const Entry* entry = table.find(key);
         return entry != nullptr ? entry->value : nullptr;
+    }
+
+    SlotLookup findSlot(const Key& key) const noexcept {
+        const size_t slot = table.findSlotIndex(key);
+        if (slot == INVALID_SLOT) {
+            return {};
+        }
+        return {slot, table.slotAt(slot).value};
+    }
+
+    void eraseSlot(size_t slot) noexcept {
+        table.eraseSlot(slot);
+    }
+
+    ValuePtr extractSlot(size_t slot) noexcept {
+        ValuePtr extracted = table.slotAt(slot).value;
+        table.eraseSlot(slot);
+        return extracted;
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
+    inline void prefetch(const Key& key) const noexcept {
+        table.prefetch(key);
     }
 
     void insertOrAssign(const Key& key, ValuePtr value) {

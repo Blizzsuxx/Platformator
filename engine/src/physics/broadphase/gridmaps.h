@@ -121,8 +121,29 @@ class FlatCandidatePairPool {
         return size() == 0;
     }
 
+    struct SlotLookup {
+        size_t slot = SIZE_MAX;
+        ColliderPair* pair = nullptr;
+
+        explicit operator bool() const noexcept {
+            return pair != nullptr;
+        }
+    };
+
     ColliderPair* find(Collider* a, Collider* b) const noexcept {
         return table.find(PairKey(a, b));
+    }
+
+    SlotLookup findSlot(Collider* a, Collider* b) const noexcept {
+        const auto found = table.findSlot(PairKey(a, b));
+        return {found.slot, found.value};
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
+    inline void prefetch(Collider* a, Collider* b) const noexcept {
+        table.prefetch(PairKey(a, b));
     }
 
     ColliderPair* findOrEmplace(Collider* origA, Collider* origB) {
@@ -137,6 +158,11 @@ class FlatCandidatePairPool {
         }
         pairPool.destroy(pair);
         return true;
+    }
+
+    void eraseSlot(size_t slot) noexcept {
+        ColliderPair* pair = table.extractSlot(slot);
+        pairPool.destroy(pair);
     }
 
     template <typename Fn>

@@ -19,6 +19,7 @@ class FlatHashTable {
 
    public:
     using Key = typename Traits::KeyType;
+    static constexpr size_t INVALID_SLOT = SIZE_MAX;
 
     FlatHashTable() = default;
     ~FlatHashTable() = default;
@@ -57,6 +58,39 @@ class FlatHashTable {
         }
         const Slot& slot = slots[findSlot(key)];
         return Traits::isEmpty(slot) ? nullptr : &slot;
+    }
+
+    size_t findSlotIndex(const Key& key) const noexcept {
+        if (count == 0) {
+            return INVALID_SLOT;
+        }
+        const size_t idx = findSlot(key);
+        return Traits::isEmpty(slots[idx]) ? INVALID_SLOT : idx;
+    }
+
+    const Slot& slotAt(size_t index) const noexcept {
+        assert(index < slots.size() && !Traits::isEmpty(slots[index]));
+        return slots[index];
+    }
+
+    void eraseSlot(size_t index) noexcept {
+        assert(index < slots.size() && !Traits::isEmpty(slots[index]));
+        eraseAt(index);
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
+    inline void prefetch(const Key& key) const noexcept {
+        if (slots.empty()) {
+            return;
+        }
+        const size_t idx = Traits::hash(key) & (slots.size() - 1);
+#if defined(__GNUC__) || defined(__clang__)
+        __builtin_prefetch(&slots[idx], 0, 3);
+#else
+        (void)idx;
+#endif
     }
 
     template <typename MakeSlot, typename OnExisting>

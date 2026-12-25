@@ -109,9 +109,15 @@ void PhysicsManager::reconcileContactResponses() {
 
 void PhysicsManager::onCandidatePairRemoved(ColliderPair* pair) {
     // This is the explicit end boundary for contacts lost with their final cell witness.
-    if (pair->getCollision()) {
-        recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);
+    if (!pair->getCollision()) {
+        assert(!pair->isActiveContact);
+        assert(!pair->hasDynamicResponse);
+        assert(!pair->isInSolver());
+        assert(pair->solverColor == ColliderPair::UNCOLORED);
+        assert(pair->cachedRbA == nullptr && pair->cachedRbB == nullptr);
+        return;
     }
+    recordContactTransition(PhysicsEvent::COLLISION_EXIT, pair, nullptr);
     refreshContactParticipation(pair, {});
 }
 

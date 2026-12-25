@@ -446,12 +446,13 @@ void Grid::applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int d
         return;
     }
 
-    if (ColliderPair* pair = candidateCollisions.find(colliderA, colliderB)) {
+    if (const auto found = candidateCollisions.findSlot(colliderA, colliderB)) {
+        ColliderPair* pair = found.pair;
         pair->addToWitnessCount(delta);
         if (pair->getWitnessCount() <= 0) {
             PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsRemoved, 1);
             unregisterCandidatePair(pair);
-            candidateCollisions.erase(colliderA, colliderB);
+            candidateCollisions.eraseSlot(found.slot);
         } else {
             PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsWitnessChanged, 1);
         }
@@ -511,7 +512,12 @@ void Grid::mergePairWitnessDeltas() {
 #endif
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(ReduceApplyNs);
+        constexpr size_t PREFETCH_DIST = 8;
         for (size_t i = 0; i < deltas.size();) {
+            if (i + PREFETCH_DIST < deltas.size()) {
+                const auto& ahead = deltas[i + PREFETCH_DIST];
+                candidateCollisions.prefetch(ahead.colliderA, ahead.colliderB);
+            }
             const auto& first = deltas[i];
             int sum = 0;
             do {

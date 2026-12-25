@@ -10,7 +10,10 @@
 #include <string>
 #include <vector>
 
+#include <array>
+
 #include "core/constants.h"
+#include "core/flatmap.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicsmanager.h"
 #include "platformator/boxcollider.h"
@@ -386,6 +389,294 @@ void runMultiWitnessTransitions() {
     }
     require(counter->exitCount == 4, "Collider removal closes only its own contact lifetime");
 }
+
+void runFlatHashMapSingleProbeEraseAndPrefetch() {
+    struct ConstantWrapHash {
+        size_t operator()(int) const noexcept {
+            return 7u;
+        }
+    };
+    struct CollidingBucketHash {
+        size_t operator()(int key) const noexcept {
+            return static_cast<size_t>(key & 3);
+        }
+    };
+
+    // 1. Empty-map prefetch safety (capacity == 0) and after clearAndRelease().
+    {
+        FlatHashMap<int, int*, ConstantWrapHash, std::equal_to<int>, 8> emptyMap;
+        emptyMap.prefetch(0);
+        emptyMap.prefetch(42);
+        const auto missing = emptyMap.findSlot(42);
+        require(!missing && missing.slot == decltype(emptyMap)::INVALID_SLOT &&
+                    missing.value == nullptr && emptyMap.empty(),
+                "Empty FlatHashMap prefetch and findSlot must be safe and return empty.");
+
+        int v = 99;
+        emptyMap.insertOrAssign(42, &v);
+        emptyMap.prefetch(42);
+        emptyMap.clearAndRelease();
+        emptyMap.prefetch(42);
+        require(emptyMap.empty() && !emptyMap.findSlot(42),
+                "FlatHashMap prefetch after clearAndRelease must be safe.");
+    }
+
+    // 2. Wrap-around collision chain: erase middle, head, and tail via findSlot + eraseSlot /
+    // extractSlot and verify backward-shift preserves every remaining key.
+    {
+        FlatHashMap<int, int*, ConstantWrapHash, std::equal_to<int>, 8> map;
+        std::array<int, 5> values = {10, 20, 30, 40, 50};
+        for (int i = 0; i < 5; ++i) {
+            map.insertOrAssign(values[static_cast<size_t>(i)], &values[static_cast<size_t>(i)]);
+        }
+
+        const auto verifyState = [&](const std::vector<int>& present,
+                                     const std::vector<int>& absent, const std::string& label) {
+            require(map.size() == present.size(), label + " size mismatch");
+            for (int key : present) {
+                const int* found = map.find(key);
+                const auto slot = map.findSlot(key);
+                require(found != nullptr && *found == key && slot && slot.value == found,
+                        label + " missing or corrupted live key " + std::to_string(key));
+            }
+            for (int key : absent) {
+                require(map.find(key) == nullptr && !map.findSlot(key),
+                        label + " erased key still present " + std::to_string(key));
+            }
+        };
+
+        // Erase middle (30), then head (10), then tail (50), then reinsert and drain.
+        auto slot30 = map.findSlot(30);
+        require(slot30 && *slot30.value == 30, "Expected key 30 before middle erase");
+        int* extracted30 = map.extractSlot(slot30.slot);
+        require(extracted30 == &values[2], "extractSlot returned wrong pointer for middle key");
+        verifyState({10, 20, 40, 50}, {30}, "After middle erase:");
+
+        auto slot10 = map.findSlot(10);
+        require(slot10 && *slot10.value == 10, "Expected key 10 before head erase");
+        map.eraseSlot(slot10.slot);
+        verifyState({20, 40, 50}, {10, 30}, "After head erase:");
+
+        auto slot50 = map.findSlot(50);
+        require(slot50 && *slot50.value == 50, "Expected key 50 before tail erase");
+        map.eraseSlot(slot50.slot);
+        verifyState({20, 40}, {10, 30, 50}, "After tail erase:");
+
+        // Reinsert erased keys and drain all via findSlot + eraseSlot.
+        map.insertOrAssign(30, &values[2]);
+        map.insertOrAssign(10, &values[0]);
+        verifyState({10, 20, 30, 40}, {50}, "After reinsertion:");
+        for (int key : {20, 10, 40, 30}) {
+            auto s = map.findSlot(key);
+            require(s && *s.value == key, "Expected key during drain");
+            map.eraseSlot(s.slot);
+        }
+        require(map.empty() && map.size() == 0, "Drained map must be empty");
+    }
+
+    // 3. Heavy multi-bucket collision stress with 64 keys sharing 4 buckets.
+    {
+        FlatHashMap<int, int*, CollidingBucketHash, std::equal_to<int>, 8> map;
+        constexpr int kCount = 64;
+        std::array<int, kCount> values{};
+        std::vector<bool> alive(kCount, true);
+        for (int i = 0; i < kCount; ++i) {
+            values[static_cast<size_t>(i)] = i;
+            map.insertOrAssign(i, &values[static_cast<size_t>(i)]);
+        }
+
+        // Erase in interleaved order (evens from middle outward, then odds) to stress backward
+        // shifts across overlapping probe chains.
+        std::vector<int> eraseOrder;
+        for (int i = 0; i < kCount; i += 2) {
+            eraseOrder.push_back((i + 16) % kCount);
+        }
+        for (int i = 1; i < kCount; i += 2) {
+            eraseOrder.push_back((kCount - i) % kCount);
+        }
+
+        size_t expectedSize = kCount;
+        for (int key : eraseOrder) {
+            map.prefetch(key);
+            const auto slot = map.findSlot(key);
+            require(slot && slot.value == &values[static_cast<size_t>(key)],
+                    "Heavy collision lookup failed before erase for key " + std::to_string(key));
+            map.eraseSlot(slot.slot);
+            alive[static_cast<size_t>(key)] = false;
+            --expectedSize;
+            require(map.size() == expectedSize, "Heavy collision size mismatch after erase");
+            require(map.find(key) == nullptr && !map.findSlot(key),
+                    "Heavy collision erased key still findable: " + std::to_string(key));
+            for (int check = 0; check < kCount; ++check) {
+                int* found = map.find(check);
+                if (alive[static_cast<size_t>(check)]) {
+                    require(found == &values[static_cast<size_t>(check)],
+                            "Heavy collision backward-shift broke live key " +
+                                std::to_string(check));
+                } else {
+                    require(found == nullptr,
+                            "Heavy collision dead key resurrected " + std::to_string(check));
+                }
+            }
+        }
+        require(map.empty(), "Heavy collision map must be empty after full drain");
+    }
+}
+
+void runCandidatePairRemovedFastAndSlowPaths() {
+    // 1. !hasCollision fast path: overlapping fat AABBs in the same cell, zero tight contact.
+    {
+        Runtime runtime(test_support::physicsOnly());
+        auto* a = createDynamicCircle(runtime, "FastPath A", 0.0f, 0.0f, 10.0f)
+                      ->addComponent<ScriptComponent>();
+        auto* b = createDynamicCircle(runtime, "FastPath B", 20.5f, 0.0f, 10.0f);
+        auto* counter = new CollisionCounterBehavior();
+        a->getComponent<ScriptComponent>()->addBehavior(counter);
+        auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        const auto& grid = physics->getGrid();
+        auto* colA = a->getComponent<CircleCollider>();
+        auto* colB = b->getComponent<CircleCollider>();
+
+        runtime.simulateFrame(kTimeStep);
+        const ColliderPair* pair = grid.getCandidatePairPool().find(colA, colB);
+        require(pair != nullptr && pair->getCollision() == nullptr && !pair->isInSolver() &&
+                    grid.getCandidatePairCount() == 1 && physics->getActiveContactCount() == 0,
+                "Fast-path setup expected one non-colliding candidate pair.");
+
+        b->setPosition({5000.0f, 0.0f});
+        runtime.simulateFrame(kTimeStep);
+        require(grid.getCandidatePairCount() == 0 && physics->getActiveContactCount() == 0 &&
+                    counter->enterCount == 0 && counter->exitCount == 0,
+                "Non-colliding candidate pair removal must stay clean with zero events.");
+    }
+
+    // 2. hasCollision == true (dynamic-dynamic): exit event, island/solver removal, and partner
+    // wake-up when final cell witness disappears directly.
+    {
+        Runtime runtime(test_support::physicsOnly());
+        auto* sleeperObj = runtime.createGameObject()
+                               ->setName("DynSleeper")
+                               ->addComponent<Rigidbody>(DYNAMIC, false)
+                               ->addComponent<BoxCollider>(20.0f, 20.0f)
+                               ->addComponent<ScriptComponent>()
+                               ->setPosition({0.0f, 0.0f});
+        auto* moverObj = runtime.createGameObject()
+                             ->setName("DynMover")
+                             ->addComponent<Rigidbody>(DYNAMIC, false)
+                             ->addComponent<BoxCollider>(20.0f, 20.0f)
+                             ->setPosition({5.0f, 0.0f});
+        auto* counter = new CollisionCounterBehavior();
+        sleeperObj->getComponent<ScriptComponent>()->addBehavior(counter);
+        auto* sleeperRb = sleeperObj->getComponent<Rigidbody>();
+        auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        const auto& grid = physics->getGrid();
+
+        runtime.simulateFrame(kTimeStep);
+        const ColliderPair* pair = grid.getCandidatePairPool().find(
+            sleeperObj->getComponent<BoxCollider>(), moverObj->getComponent<BoxCollider>());
+        require(pair != nullptr && pair->getCollision() != nullptr && pair->isInSolver() &&
+                    physics->getActiveContactCount() == 1 && counter->enterCount == 1 &&
+                    counter->exitCount == 0,
+                "Dynamic-dynamic setup expected an active solver contact.");
+
+        sleeperRb->setIsSleeping(true);
+        require(sleeperRb->getIsSleeping(), "Expected dynamic partner to be sleeping before exit.");
+
+        // Move mover far away in one step so pair removal runs onCandidatePairRemoved directly
+        // while hasCollision is still true.
+        moverObj->setPosition({5000.0f, 0.0f});
+        runtime.simulateFrame(kTimeStep);
+        require(counter->exitCount == 1 && physics->getActiveContactCount() == 0 &&
+                    grid.getCandidatePairCount() == 0 && !sleeperRb->getIsSleeping(),
+                "Dynamic-dynamic pair removal must emit exit, clear solver contact, and wake "
+                "sleeping partner.");
+
+        // Step once more to confirm no stale island/graph entries remain.
+        runtime.simulateFrame(kTimeStep);
+        require(physics->getActiveContactCount() == 0,
+                "Post-removal step must keep zero active contacts for dynamic-dynamic pair.");
+    }
+
+    // 3. hasCollision == true (kinematic-dynamic): exit event, solver removal, and dynamic partner
+    // wake-up.
+    {
+        Runtime runtime(test_support::physicsOnly());
+        auto* dynObj = runtime.createGameObject()
+                           ->setName("KinDynPartner")
+                           ->addComponent<Rigidbody>(DYNAMIC, false)
+                           ->addComponent<BoxCollider>(20.0f, 20.0f)
+                           ->addComponent<ScriptComponent>()
+                           ->setPosition({0.0f, 0.0f});
+        auto* kinObj = runtime.createGameObject()
+                           ->setName("KinMover")
+                           ->addComponent<Rigidbody>(KINEMATIC, false)
+                           ->addComponent<BoxCollider>(20.0f, 20.0f)
+                           ->setPosition({5.0f, 0.0f});
+        auto* counter = new CollisionCounterBehavior();
+        dynObj->getComponent<ScriptComponent>()->addBehavior(counter);
+        auto* dynRb = dynObj->getComponent<Rigidbody>();
+        auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        const auto& grid = physics->getGrid();
+
+        runtime.simulateFrame(kTimeStep);
+        const ColliderPair* pair = grid.getCandidatePairPool().find(
+            dynObj->getComponent<BoxCollider>(), kinObj->getComponent<BoxCollider>());
+        require(pair != nullptr && pair->getCollision() != nullptr && pair->isInSolver() &&
+                    physics->getActiveContactCount() == 1 && counter->enterCount == 1 &&
+                    counter->exitCount == 0,
+                "Kinematic-dynamic setup expected an active solver contact.");
+
+        dynRb->setIsSleeping(true);
+        require(dynRb->getIsSleeping(),
+                "Expected dynamic partner to be sleeping before kinematic removal.");
+
+        kinObj->setPosition({5000.0f, 0.0f});
+        runtime.simulateFrame(kTimeStep);
+        require(counter->exitCount == 1 && physics->getActiveContactCount() == 0 &&
+                    grid.getCandidatePairCount() == 0 && !dynRb->getIsSleeping(),
+                "Kinematic-dynamic pair removal must emit exit, clear solver contact, and wake "
+                "sleeping dynamic partner.");
+
+        runtime.simulateFrame(kTimeStep);
+        require(physics->getActiveContactCount() == 0,
+                "Post-removal step must keep zero active contacts for kinematic-dynamic pair.");
+    }
+
+    // 4. hasCollision == true (kinematic-static): kinematicSolverPairs cleanup and exit event.
+    {
+        Runtime runtime(test_support::physicsOnly());
+        auto* staticObj = createStaticBox(runtime, "KinStaticFloor", 0.0f, 0.0f, 20.0f, 20.0f)
+                              ->addComponent<ScriptComponent>();
+        auto* kinObj = runtime.createGameObject()
+                           ->setName("KinStaticMover")
+                           ->addComponent<Rigidbody>(KINEMATIC, false)
+                           ->addComponent<BoxCollider>(20.0f, 20.0f)
+                           ->setPosition({5.0f, 0.0f});
+        auto* counter = new CollisionCounterBehavior();
+        staticObj->getComponent<ScriptComponent>()->addBehavior(counter);
+        auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+        const auto& grid = physics->getGrid();
+
+        runtime.simulateFrame(kTimeStep);
+        const ColliderPair* pair = grid.getCandidatePairPool().find(
+            staticObj->getComponent<BoxCollider>(), kinObj->getComponent<BoxCollider>());
+        require(pair != nullptr && pair->getCollision() != nullptr && pair->isInSolver() &&
+                    physics->getActiveContactCount() == 1 && counter->enterCount == 1 &&
+                    counter->exitCount == 0,
+                "Kinematic-static setup expected an active kinematic solver contact.");
+
+        kinObj->setPosition({5000.0f, 0.0f});
+        runtime.simulateFrame(kTimeStep);
+        require(counter->exitCount == 1 && physics->getActiveContactCount() == 0 &&
+                    grid.getCandidatePairCount() == 0,
+                "Kinematic-static pair removal must emit exit and clear kinematic solver contact.");
+
+        runtime.simulateFrame(kTimeStep);
+        require(physics->getActiveContactCount() == 0,
+                "Post-removal step must keep zero active contacts for kinematic-static pair.");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -397,6 +688,8 @@ int main() {
         runDirectAabbDeltaFlush();
         runGridBatchRemoval();
         runColliderParticipationBoundary();
+        runFlatHashMapSingleProbeEraseAndPrefetch();
+        runCandidatePairRemovedFastAndSlowPaths();
         for (size_t workers : {size_t(1), size_t(6)}) {
             tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
             runMultiWitnessTransitions();

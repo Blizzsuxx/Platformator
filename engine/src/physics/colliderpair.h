@@ -109,18 +109,18 @@ class ColliderPair {
     uint32_t narrowPhaseQueueIndex = INVALID_INDEX;
     int32_t islandId = INVALID_ISLAND_ID;
     uint32_t kinematicSolverIndex = INVALID_INDEX;
-    uint32_t islandContactIndex = INVALID_INDEX;
+    int32_t witnessCount = 0;
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
     bool isActiveContact = false;
     bool hasDynamicResponse = false;
     uint8_t geometryChangedMask = 0;
 
-    // Cache Line 1+ (collision + cold broadphase bookkeeping).
+    // Cache Line 1+ (collision + cold broadphase/island bookkeeping).
     Collision collisionStorage;
     uint32_t adjacencyIndexA = INVALID_INDEX;
     uint32_t adjacencyIndexB = INVALID_INDEX;
-    int32_t witnessCount = 0;
+    uint32_t islandContactIndex = INVALID_INDEX;
     uint32_t solverColorSlot = INVALID_INDEX;
     uint8_t solverColoredMask = 0;
 };

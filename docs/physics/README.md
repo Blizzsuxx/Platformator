@@ -1273,6 +1273,33 @@ A compact diagnostic breakdown of `broad_phase_dense` (`65,536` bodies, 6 worker
 
 **Follow-on decisions (per Astra audit):** Permanently close this scan-and-reconcile 1D-X SAP design and keep two-axis `AABB` for `Dense` (33+) cells. Salvage the four standalone regression fixtures from `build/physics-p5d-1dsap-v2/p5d-1dsap-v2-final.patch` onto the two-axis baseline (Dense deferred-filter Y shift, 32-filler dual-mover matrix, 64-body vertical stack, and distinct-collider `LocalSortArray` split/merge checkpoint fixture — excluding the 1D pure-Y zero-suppression check). For future broad-phase work after `P5d-SG-unwind-fix` and `P10`: (1) run a `P5d-Reduce-P` diagnostic prerequisite first — `broad_phase_dense` has a minimum of `46,866` candidate lifecycle changes/refresh (vs. `1,536` on clusters), so surviving-pair witness updates vs. first-add/final-remove/adjacency costs must be attributed separately; and (2) evaluate `P5d-MC64` (a separate 33–64 member AVX2 bitset tier, ~`1,032 B`, retaining two-axis SAP for 65+ cells) if occupancy and residual `cells_ns` justify it.
 
+### P10-1-rev2 results
+
+**Accept `P10-1-rev2` for integration (folding in the 3 small `review-swarm` polish/test fixes during merge, right after `p5d-sg-unwind-fix-rev2`).** Web Neon's revised zero-copy direct-placement patch (`DefaultInitAllocator<T>` / `DefaultInitVector<T>`, 1-byte `batch.jobKinds` pre-count, single-barrier within-color parallel `solver_prepare_ns`, flat parallel `solver_map_ns` with relaxed read-before-write `std::atomic_ref<uint8_t>`, and flat parallel `solver_writeback_ns`) passed Debug (13/13 physics + 6/6 benchmark), Release OFF/ON, ASan/UBSan (`2/2`), 0 timer symbols in `PHASE_TIMINGS=OFF` `physicssolver_colored.cpp.o`, and blind Web Neon `review-swarm` (`0` P0 blockers; 3 small P1/P2 items queued for merge: RAII `buf.localIndices.clear()` rollback guard, hoist `solverPrepareTasks` into `PhysicsScratch` + drop dead `hasKinds` branch, and strengthen `InvalidCompaction` / `LifecycleRemap` / restitution / hybrid-path tests).
+
+**Genuine identity-verified 6-core timer-off Release comparison (`build/physics-reports/P10-1-rev2/`):** Arm A (`8116d848`, `.text e478ef70...`, `source_sha256 76f4e7ea...`) vs. Arm B (`+ p10-1-rev2-impl.patch`, `.text 8893fb53...`, `source_sha256 26e4df99...`, `physicssolver_colored.cpp.o` distinct, `phase_timings=false`, `work_probes=false`, `timing_eligible=true` verified on all 48 JSONs; `154.68 s`, `2.19 MiB`, `loadavg 5.04 → 6.96`, 6 workers on CPUs `0,2,4,6,8,10`, 120 Hz, 144/384):
+
+| Workload | Mean A → B (ms) | Mean Δ | Blocks / Pairs | ABBA / BAAB | p95 A → B (ms) | p95 Δ |
+|---|---:|---:|---:|---:|---:|---:|
+| **`many_pyramids` (22k)** | 9.782 → **5.325** | **−45.56% (−4.457 ms)** | **4/4 · 8/8** | **−45.69% / −45.34%** | 11.914 → **6.295** | **−47.16%** (4/4) |
+| **`broad_phase_dynamic` (65k)** | 3.062 → 3.102 | +1.32% (+40 µs) | 1/4 · 2/8 | +2.44% / +0.33% | 6.447 → 6.524 | +1.21% (1/4) |
+| **`broad_phase_clusters` (65k)** | 4.712 → **4.672** | −0.85% (−40 µs) | 2/4 · 6/8 | −3.32% / +1.80% | 9.252 → 9.234 | −0.19% (2/4) |
+
+**Zero-contact control check (`broad_phase_dynamic` +40 µs / `broad_phase_clusters` −40 µs):** Both 65k zero-contact controls matched all 16 counters/boundaries/invariants identically vs. `P4b-4e` and never execute `solveConstraintIterations()`. Object diff confirmed `grid.cpp.o`, `collider.cpp.o`, and `boxcollider.cpp.o` are byte-identical; only 7/64 `.o` files changed due to `PhysicsScratch` member offset shifts (+48 B), with `broad_phase_dynamic` BAAB at `+0.33%` (+10 µs) and clusters at `−0.85%` (−40 µs) — consistent with layout/host noise.
+
+**`many_pyramids` clean `PHASE_TIMINGS=ON` (`WORK_PROBES=OFF`) sub-phase breakdown (`build/physics-reports/P10-1-rev2/diag-subphases.md`, 2 runs/arm):**
+
+| Sub-phase | Arm A mean (ms) | Arm B mean (ms) | Δ (ms) | Δ % |
+|---|---:|---:|---:|---:|
+| **`complete_step`** | 10.389 | **5.296** | **−5.094** | **−49.03%** |
+| **`resolve_collisions`** | 8.426 | **3.342** | **−5.083** | **−60.33%** |
+| **`solver_map_ns`** | 4.935 | **0.949** | **−3.986** | **−80.77% (5.2×)** |
+| **`solver_prepare_ns`** | 1.790 | **0.978** | **−0.812** | **−45.38%** |
+| **`solver_writeback_ns`** | 0.347 | **0.210** | **−0.137** | **−39.54%** |
+| `solver_warm_start + bias + relax + integrate` | 1.317 | **1.170** | −0.147 | −11.2% |
+
+All 22,020 bodies maintained exact `boundaries` and `physical_invariants` parity (`finite=True`, `support_total=40000`, `maximum_supports=2`). With `many_pyramids` now evenly balanced across `solver_map` (`0.95 ms`), `solver_prepare` (`0.98 ms`), iterations (`1.17 ms`), and non-solver (`1.95 ms`), `P10-1-rev2` delivers the headline solver win and brings all core benchmarks into the `3.1–5.3 ms` range.
+
 ### P10-1 v1 review
 
 **Revise → [`p10-1-parallel-solver-map-prep-rev2.md`](../neon/tasks/p10-1-parallel-solver-map-prep-rev2.md) before local timing / `review-swarm`.** Web Neon's `p10-1-parallel-solver-map-prep` (`neon_gdrive/from_gemini/p10-1-parallel-solver-map-prep/`, tested on `a398bcfd`) passed all 13 physics + 6 benchmark tests across Debug/Release, produced 0 timer symbols in `PHASE_TIMINGS=OFF` `objdump`, killed 3/3 mutations, and scaled `solver_map_ns` (`3.196 → 1.793 ms`, −43.9%) and `solver_writeback_ns` (`0.553 → 0.333 ms`, −39.8%) on 2 vCPUs. However, code audit + cloud sanity timings revealed three issues: (1) **`solver_prepare_ns` regressed (`3.273 → 3.332 ms` on 2 vCPUs)** because packing ~6.6 MiB of wide blocks into temporary per-chunk vectors, running a **serial** `batch.wide.resize()` / `batch.cold.resize()` zero-init, and running a second `scatterChunk` parallel copy produced ~26.4 MiB traffic + 2 barriers (alongside ~3.2 MiB of serial `resize()` zero-init in `SolverMapNs`, ~9.8 MiB total serial `memset`/step); (2) unconditional relaxed `.store(1u)` on `participating` causes unnecessary cache-line invalidation across the ~4.8× body visits; (3) rebase onto `7d383741` and expand test coverage for Astra Gates 2–3 (`mapped → unmapped → remapped`, active-list swap-removal, contact-free following frame, mixed 1-pt/2-pt `< 4` scalar tails + `OVERFLOW_COLOR`, mutation M4, and exact max state diff on `many_pyramids`). `rev2` replaces temporary chunk vectors + serial zero-init with `DefaultInitAllocator<T>` + 1-byte `batch.jobKinds` pre-count and single-barrier direct placement into `batch.wide`/`batch.cold`.

@@ -4,27 +4,16 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). **Operational limit:** keep at most **2 concurrent build/compile Web Neon tasks** running at once (read-only design audits do not count against the compile limit). The published baseline on `branch-for-testing-new-approach` is `ac551141`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), [P5a-S](README.md#p5a-s-results), [P5c-2](README.md#p5c-2-results), [P5b-2](README.md#post-p5c-2-diagnostic-profile), and [P4b-5](README.md#p4b-5-review). Check Git status before resuming.
 
-- **Local Helium assignment — Verify and time `P10-1-rev2` in isolated scratch (`build/physics-p10-1-rev2/`, `build/physics-reports/P10-1-rev2/`).**
-  1. Starting from the committed tree containing the 4 salvaged Dense/checkpoint tests, create isolated scratch copies `build/physics-p10-1-rev2/src-A` (clean baseline) and `build/physics-p10-1-rev2/src-B` (baseline + `neon_gdrive/from_gemini/p10-1-parallel-solver-map-prep-rev2/implementation.patch`, cleanly applied with `--whitespace=error`). Also prepare a test scratch copy `src-B-test` with `tests.patch` cleanly rebased onto `engine/tests/grid_pairs_test.cpp` (preserving the 4 salvaged Dense/checkpoint tests!).
-  2. **Correctness & Sanitizers (on `src-B-test`):**
-     - Debug (`PHASE_TIMINGS=ON`): all 13 `ctest -L '^physics$'` + all 6 `ctest -L '^benchmark$'`.
-     - Release (`PHASE_TIMINGS=OFF` and `ON`): `ctest -L '^physics$'` + `ctest -L '^benchmark$'`; verify `PHASE_TIMINGS=OFF` `physicssolver_colored.cpp.o` has 0 diagnostic/timer symbols.
-     - **ASan + UBSan:** run `platformator_grid_pairs_test` and `platformator_physics_bookkeeping_test` (verifying zero uninitialized reads or bounds bugs with `DefaultInitAllocator`).
-     - **TSan** (`setarch "$(uname -m)" -R` if needed for ASLR): run `platformator_grid_pairs_test` (verifying zero data races on `std::atomic_ref<uint8_t>` and direct-placement prepare/writeback).
-  3. **Genuine Identity-Verified Timer-Off Timing (`build/physics-reports/P10-1-rev2/`):**
-     - Build clean timer-off Release runners (`-DBUILD_TESTING=OFF -DPLATFORMATOR_BUILD_BENCHMARKS=ON -DPLATFORMATOR_BENCHMARK_PHASE_TIMINGS=OFF`) for **Arm A** (`release-A`, from `src-A`) and **Arm B** (`release-B`, from `src-B`, production patch only).
-     - **Mandatory pre-capture identity check (abort if any check fails):** verify `build_a.source_sha256 != build_b.source_sha256`, distinct `.text` SHA-256, `physicssolver_colored.cpp.o` hash differs (and `DefaultInitAllocator` / `prepareDirect` symbols present in B, absent in A), and `"phase_timings": false, "work_probes": false, "timing_eligible": true`.
-     - Check host `loadavg` is quiet, then run a 48-process rotated timer-off Release comparison (`ABBA, BAAB, BAAB, ABBA`, 6 workers pinned to CPUs `0,2,4,6,8,10`, `performance` governor, 120 Hz, 144 warmup + 384 measured, 600 s / 50 MiB budget):
-       - **Primary:** `many_pyramids` (22,000 bodies — also report exact max final-state position/velocity diff & confirm `0` invariant/support/sleeping mismatches).
-       - **Controls (zero-contact regression check):** `broad_phase_dynamic` (65,536 bodies) and `broad_phase_clusters` (65,536 bodies; verify exact counter/boundary parity vs `P4b-4e` reference).
-     - Also capture a compact 2-run `PHASE_TIMINGS=ON` (`-DBUILD_TESTING=OFF` so `work_probes=false`!) `many_pyramids` sub-phase breakdown comparing A vs B (`solver_map_ns`, `solver_prepare_ns`, `solver_writeback_ns`, all 11 solver timers + 7 counters) in `build/physics-reports/P10-1-rev2/diag-subphases.md` (strictly separate from timer-off runners!).
-  4. Leave working tree untouched. Return diff/rebase summary, runner identity hashes/symbols, sanitizer outcomes, and timing report path. No integration, commits, or pushes.
-- **Parallel audit queue (read-only, 0 build slots):**
-  1. **🟣 Web Neon (`review-swarm`):** [p10-1-rev2-review-swarm.md](../neon/tasks/p10-1-rev2-review-swarm.md) — blind adversarial audit of `docs/neon/inputs/p10-1-rev2-{impl,tests}.patch`.
-  2. **🧠 GPT Astra (read-only audit):** Independent verification of `neon_gdrive/from_gemini/p5d-sg-unwind-fix/` against Astra's own design spec (`U1–U7b`, `NC1–NC7`, `GameManager` interlock, `Grid::abortFlush()`, zero successful-path overhead) prior to local integration.
-- **Next integration order (once audits + timing clear):**
-  1. Integrate `p5d-sg-unwind-fix` (P0/P1 correctness baseline).
-  2. Integrate `P10-1-rev2` (primary solver win) → launch `P10-2a` diagnostic split & `P5d-Reduce-P` diagnostic prerequisite.
+- **Local Helium status — Idle (awaiting `cmake-fast-test-builds` and `p5d-sg-unwind-fix-rev2` from Web Neon).**
+  - `P10-1-rev2` passed local Debug, Release (OFF/ON), ASan/UBSan (`2/2`), 0 timer symbols in `PHASE_TIMINGS=OFF`, and genuine identity-verified 6-core timer-off timing (`build/physics-reports/P10-1-rev2/`): **`many_pyramids` `9.782 → 5.325 ms` (−45.56% / −4.457 ms, 4/4 blocks, 8/8 pairs, p95 −47.16%)**, `resolve_collisions` `8.426 → 3.342 ms` (−60.33%), `solver_map_ns` `4.935 → 0.949 ms` (−80.77%), `solver_prepare_ns` `1.790 → 0.978 ms` (−45.38%), `solver_writeback_ns` `0.347 → 0.210 ms` (−39.54%); 65k controls noise-neutral (`lanes +1.32% / +40 µs`, `clusters −0.85% / −40 µs`).
+  - Blind `review-swarm` (`neon_gdrive/from_gemini/p10-1-rev2-review-swarm/report.md`) confirmed **0 P0 blockers** and flagged 3 tiny polish/test fixes (RAII `localIndices.clear()` guard, hoist `solverPrepareTasks` into `PhysicsScratch` + assert `jobKinds.size()`, strengthen `InvalidCompaction` / `LifecycleRemap` / restitution / hybrid tests) to fold in during local integration.
+- **Active Web Neon builds (2/2 cap):**
+  1. *(Build #1, underway)* [p5d-sg-unwind-fix-rev2.md](../neon/tasks/p5d-sg-unwind-fix-rev2.md) — closing Astra's interactive-loop interlock blocker + U4/U7b/U7a/NC1/NC5 fixes.
+  2. *(Build #2, underway)* [cmake-fast-test-builds.md](../neon/tasks/cmake-fast-test-builds.md) — `PLATFORMATOR_DEPS_PREFIX` prebuilt offline vendored deps (`scripts/build_deps.sh`), scoped sanitizers after SDL3, `RelWithDebInfo` `asan`/`tsan` presets, and `grid_pairs_test` `--filter`.
+- **Integration order (clean stopping-point sequence):**
+  1. Integrate `cmake-fast-test-builds` & run `scripts/build_deps.sh` once (makes all remaining local builds ~10 s).
+  2. Integrate `p5d-sg-unwind-fix-rev2` (after Astra read-only sign-off on the rev2 fixes).
+  3. Integrate `P10-1-rev2` + the 3 `review-swarm` polish/test fixes (with local ASan/UBSan + TSan verification).
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

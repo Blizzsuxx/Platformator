@@ -3,7 +3,7 @@
 ```yaml
 task_id: p5d-sharded-grid
 branch: branch-for-testing-new-approach
-base_commit: ac551141e3c4c475f9f94f0463752467c4694923
+base_commit: ac55114145b920d95a1a82c3ffff11441f91f40a
 skills: [platformator-handoff, perf-prototype-protocol, mutation-test-pass]
 deliverables: [report.md, implementation.patch, tests.patch]
 ```

@@ -132,7 +132,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P5d-1 review | [Repair the test and compare existing diagnostic builds](#p5d-1-attribution) | Keep the fixture. Publication cost rose in both scenes. Structural time diverged. |
 | P5d-2 | [Ordered cached syncs](implementation.md#p5d-2--ordered-cached-syncs) | [Rejected](#p5d-2-results). Restored P5c and retained the extended fixture. |
 | P8b | Optional startup width | Deferred. Test the runtime and scene lifecycle separately from tuning the example. |
-| P5b | Separate adjacency reads from queue consumption | [P5b-1](implementation.md#p5b--pair-queue) will test serial consumption with zero candidates. One unrelated candidate disables this shortcut. |
+| P5b-1 | [Serial consumption with zero candidates](#p5b-1-results) | Accept the implementation with the corrected test. One unrelated candidate disables the shortcut. |
 | Later P5a | Consider range reads and translation-specific shape work independently | Preserve the validation barrier. |
 | P4L-0 | [Measure object placement](#p4l-0-results) | Reviewed. Both layouts reduce modeled movement and geometry lines. Children before parent costs less on the modeled hierarchy paths. |
 | P4L-1 | [GameObject field ordering](#p4l-1-results) | Accepted after controls. Median paired mean reductions of 3.04–5.11% across the three 65k scenes. |
@@ -990,6 +990,22 @@ Astra rebuilt both tests against the preserved P4b-4e libraries. Storage and des
 **Throughput.** In each lane and cluster process, 80 ordinary steps averaged 4.002 and 5.157 ms respectively. Geometry took 35.45% and 21.50% of those steps. Pair queueing took 0.519 and 1.206 ms. The [zero-candidate shortcut](implementation.md#p5b--pair-queue) applies to lanes and churn. Their queue timers include mandatory consumption of the immediate entries. The timer-off E assembly calls `Grid::adjacentPairs` for geometry edits and clears the queue index and dirty byte at offsets 112 and 118. The profile cannot separate the cost of these operations. Clusters had 86,016–92,160 candidates despite zero contacts. Many pyramids had 58,000 candidates. Their queue costs require separate study. Collision resolution took 77.67% of many pyramids and includes [island and participation work](../../engine/src/physics/physicssolver.cpp).
 
 **Refresh spikes.** The 16 full refreshes per process averaged 10.854 ms in lanes and 15.893 ms in clusters. Structural work accounted for 4.101 ms of the 6.852 ms lane increase. Cluster cell work and witness reduction together accounted for 7.855 ms of the 10.735 ms increase. Pair queueing rose by just 0.053 and 0.033 ms respectively. Treat P5b-1 as a throughput experiment. Verify p95 separately.
+
+### P5b-1 results
+
+**Accept the serial shortcut with the [revised test](implementation.md#p5b--pair-queue).** In the runtime grid, first and last witnesses install and remove both adjacency entries. After cell changes commit, an empty candidate set permits skipping adjacency traversal. The shortcut still clears the index and dirty byte on every immediate collider, leaves the deferred prefix alone and returns to the usual queue truncation. The Release loop has both stores and no adjacency call. Keep the registration assertion. The segmented interval regression also inserts live colliders into a second local grid, so that fixture can have adjacency from a different grid.
+
+The timer-off comparison in `build/physics-reports/P5b-1/` used `fcfabb3b` and the same code with only `grid.cpp` changed. The table shows the average of eight process means per arm and median changes across four balanced blocks. Each process measured 384 steps after 144 warmup steps at 120 Hz with 65,536 bodies and six workers.
+
+| Scene | Stock → shortcut (ms) | Mean change | p95 change | Faster blocks by mean | Faster adjacent pairs by mean |
+|---|---:|---:|---:|---:|---:|
+| Lanes | 5.276 → 4.978 | −6.13% | −2.37% | 4/4 | 6/8 |
+| Churn | 6.722 → 6.239 | −7.54% | −8.94% | 4/4 | 7/8 |
+| Clusters | 7.020 → 6.950 | −0.79% | −0.81% | 2/4 | 6/8 |
+
+The independent review verified both executables and source manifests, the rotated ABBA/BAAB/BAAB/ABBA schedule, affinity commands and all 18,432 samples across 48 runs. All 16 counter series and recorded boundary states matched the [pooled reference](#p4b-4e-results). Capture took 165.23 s and the final directory held 1,572,885 bytes. Load average rose from 6.14 to 8.79. Both block orientations favored the shortcut in lanes and churn. The cluster control kept candidates and split by order, so it establishes no speedup. Inferred ordinary lane means improved 8.21% and refresh means 2.05%. The lane p95 improved in three blocks. The remaining cost of clearing is unknown. Subtracting complete-step savings from a different session's queue timer cannot establish a parallelization budget.
+
+**Test review.** The submitted fixture used 600 movers below the 1,024-entry pair threshold. Its 9-unit separation also exceeded the stationary 10-unit box's 1.25-unit padding. The replacement checks unchanged fat bounds across exit and reentry, repeated empty movement, first and final witnesses, callback counts and each mover's published position. The grid oracle passed on stock and the candidate at one and six workers. A scratch trace confirmed two 1,026-entry parallel passes and two 1,025-entry empty passes at six workers. Skipping consumption specifically at 1,025 entries failed on the first mover. Preserve the original patches and logs.
 
 ### Conditional Rigidbody pool design
 

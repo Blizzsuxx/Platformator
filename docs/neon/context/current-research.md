@@ -28,4 +28,6 @@ The accepted implementation detaches all seven component slots before C++ compon
 
 ## Post-P4b-4e experiments
 
-The [diagnostic profile](../../physics/README.md#post-p4b-4e-profile) found geometry preparation and publication at 35.45% of ordinary lane time and 21.50% of ordinary cluster time. The [P5a-S prototype](../tasks/p5a-s.md) tests a split scratch layout on `fcfabb3b`. The separate local [P5b-1 trial](../../physics/implementation.md#p5b--pair-queue) skips adjacency reads only when the candidate set is empty. That applies to lanes and churn. Clusters have no contacts but retain many candidates. Keep both changes independent. Local timer-off comparisons govern adoption.
+The [diagnostic profile](../../physics/README.md#post-p4b-4e-profile) found geometry preparation and publication at 35.45% of ordinary lane time and 21.50% of ordinary cluster time. The [P5a-S prototype](../tasks/p5a-s.md) tests a split scratch layout on `fcfabb3b`. Keep its pinned base unchanged.
+
+The independent [P5b-1 trial](../../physics/README.md#p5b-1-results) passed local review with a corrected test. Skipping adjacency reads with zero candidates reduced median block mean step times by 6.13% in lanes and 7.54% in churn. Clusters retained candidates and showed no consistent gain. The implementation remains in scratch. Measure any incremental geometry benefit against a common baseline with the same queue path in both arms.

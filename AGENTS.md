@@ -19,7 +19,12 @@ Use this workflow by default for Platformator performance work. The user reporte
 - **🔵 Helium — Antigravity** handles local integration, debugging, targeted tests and hardware measurements. If the user substitutes another model such as DeepSeek, give it the same local role and verification requirements. Request a diff summary, commands, test results, report paths and uncertainties.
 - **🟢 Qwen4 — Local (Pi)** handles small bounded tasks. Give exact files, behavior and verification commands. Its context limit is 111,072 tokens. Keep local inference and competing builds idle during timing captures.
 
-Run useful research in parallel with local work. When assigning local work, identify a useful Neon task or track the one underway. Give independent Neon chats distinct task IDs and isolated clones. For a blind review, provide evidence and constraints without the other verdict. Keep each local timing experiment focused. Review results as they arrive. If a decision needs another result, say which one and continue independent work.
+Run useful research in parallel with local work. When assigning local work, identify a useful Neon task or track the one underway. Give independent Neon chats distinct task IDs and isolated clones. Limit concurrent Web Neon tasks that build or compile to **at most 2** at a time (read-only design, `review-swarm` and `get-more-perspectives` chats do not count toward this cap). For a blind review, provide evidence and constraints without the other verdict. Keep each local timing experiment focused. Review results as they arrive. If a decision needs another result, say which one and continue independent work.
+
+### Regression investigation and integration gates
+
+- **Explain every regression before integrating.** If a candidate regresses any workload, ordinary/refresh split or p95 — even alongside a large win on the primary target — inspect raw per-pair timings, host load, differing object files, struct layouts and `objdump` disassembly to establish whether the cause is host noise or a concrete code/codegen issue. Fix avoidable regressions (or explicitly justify an irreducible trade-off) before accepting.
+- **Double-check every integration.** Before merging non-trivial lifetime, concurrency or layout changes, run a blind read-only `review-swarm` audit when warranted. After integrating any accepted patch, independently verify byte-for-byte parity with the reviewed/timed sources, clean `git diff --check`, and the relevant Debug, Release and sanitizer checks before signing off.
 
 ### Google Drive handoff
 

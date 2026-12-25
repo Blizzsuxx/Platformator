@@ -4,25 +4,19 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). **Operational limit:** keep at most **2 concurrent build/compile Web Neon tasks** running at once (read-only design audits do not count against the compile limit). The published baseline on `branch-for-testing-new-approach` is `ac551141`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), [P5a-S](README.md#p5a-s-results), [P5c-2](README.md#p5c-2-results), [P5b-2](README.md#post-p5c-2-diagnostic-profile), and [P4b-5](README.md#p4b-5-review). Check Git status before resuming.
 
-- **Local Helium assignment — Fix & re-time `P5d-MC-fix` (`build/physics-p5d-mc-fix/`, `build/physics-reports/P5d-MC-fix/`).**
-  1. `P5d-MC` crushed 65k clusters (**−21.09% mean / −34.45% p95 / −6.03 ms**, `5.572 ms`), but regressed churn (+5.71%) and lane refreshes (+3.09%) because `Grid::updateDirtyCells()` ran unconditional serial loops over all 40k dirty cells AND forgot `- pending[i].collidersToRemove.size()` in its `MediumCell` pre-allocation check (falsely allocating+freeing `MediumCell`s on swapping 3–4 member cells).
-  2. In scratch on `ac551141`, apply `neon_gdrive/from_gemini/p5d-medium-cell/implementation.patch` plus the surgical zero-overhead small-cell fast path:
-     - Track `size_t activeMediumCellCount = 0;` on `Grid` (incremented/decremented serially in `createMediumCell`/`destroyMediumCell` or during cell creation/destruction — note `mediumCellPool` already tracks live count or increment on `createMediumCell`, decrement on `destroyMediumCell`, reset to `0` in `clearAll()`).
-     - Track `std::vector<uint32_t> mediumPreallocIndices;` (or `mediumCheckIndices`) in `Grid::FlushScratch` (cleared on reset). When staging an add (`collidersToAdd.push_back`) on a `Small` cell in `Grid`, if `static_cast<size_t>(cell->smallCount) + ops.collidersToAdd.size() == GridCell::SMALL_CAPACITY + 1`, push `cell->pendingOpIndex` into `scratch.mediumCheckIndices` (pushed at most once per dirty cell!).
-     - In `Grid::updateDirtyCells()`:
-       - If `activeMediumCellCount == 0 && scratch.mediumCheckIndices.empty()`: **skip BOTH serial loops completely** and pass a local `MediumCell* nullTransfer = nullptr` into `flushPendingOperations` (zero extra instructions and zero scattered `GridCell*` reads on small-only worlds like lanes and churn!).
-       - Otherwise, pre-allocate ONLY for `idx` in `scratch.mediumCheckIndices` where `const size_t total = static_cast<size_t>(cell->smallCount) + pending[idx].collidersToAdd.size(); const size_t rem = pending[idx].collidersToRemove.size();` satisfies `total > GridCell::SMALL_CAPACITY + rem && total <= MediumCell::CAPACITY + rem`! Ensure `scratch.mediumCellTransfer` is only resized/zeroed when needed (or only touch `mediumPreallocIndices` + active medium cells), and clear `scratch.mediumCheckIndices` after the flush.
-  3. Export `build/physics-p5d-mc-fix/p5d-mc-fix.patch` (full clean diff from `ac551141`), run all 13 Debug physics tests + `raycast_test` (with `tests.patch` applied in Debug scratch) + 3 Release benchmark contracts, and run a 48-process timer-off Release comparison into `build/physics-reports/P5d-MC-fix/` reusing `build/physics-p5d-mc/release-A/platformator_benchmark_runner` (`35633b87...`) as Arm A across `broad_phase_clusters`, `broad_phase_dynamic`, and `broad_phase_churn` (same 65k / 6-worker / 4-block ABBA-BAAB protocol, 600 s / 50 MiB budget, verifying all 16 counters and states against `P4b-4e`). Stop for review before integration. No commits or pushes.
-- **Local timing queue (after `P5d-MC-fix`):**
-  1. `P5d-RA` (`neon_gdrive/from_gemini/p5d-reduce-tier-a/`)
-  2. `P6-BP1-rev2` (once Web Neon completes `p6-bp1-rev2`)
+- **Local Helium assignment — Integrate `P5d-MC-fix2` and time `P5d-RA` (`build/physics-p5d-ra/`, `build/physics-reports/P5d-RA/`).**
+  1. On top of `ac551141` (preserving uncommitted doc edits, `AGENTS.md`, `scripts/dpull.sh`, and `docs/neon/inputs/p6-mg1.patch`), apply `build/physics-p5d-mc-fix2/p5d-mc-fix2.patch` and `neon_gdrive/from_gemini/p5d-medium-cell/tests.patch` unchanged. Verify byte-for-byte parity of all 4 production files (`grid.h`, `grid.cpp`, `gridcell.h`, `gridcell.cpp`) against `build/physics-p5d-mc-fix2/src-B/`, clean `git diff --check`, all 13 Debug physics tests (`-L '^physics$'`) in `build/physics-test`, and Release `platformator_benchmark_contract_test` (OFF & ON) + `platformator_benchmark_broad_phase`.
+  2. In isolated scratch under `build/physics-p5d-ra/` starting from the integrated `P5d-MC-fix2` working tree, prepare Arm A (integrated `P5d-MC-fix2` — or reuse `build/physics-p5d-mc-fix2/release-B/platformator_benchmark_runner` `0576216e...` after verifying byte-for-byte production-file parity!) and Arm B (integrated `P5d-MC-fix2` + `neon_gdrive/from_gemini/p5d-reduce-tier-a/implementation.patch` unchanged), plus a Debug scratch build with `neon_gdrive/from_gemini/p5d-reduce-tier-a/tests.patch`. Verify all 13 Debug physics tests and 3 Release benchmark contracts pass.
+  3. Run a 48-process timer-off Release comparison into `build/physics-reports/P5d-RA/` across `broad_phase_clusters`, `broad_phase_dynamic`, and `broad_phase_churn` (65,536 bodies, 120 Hz, 144 warmup + 384 measured steps, 4 rotated blocks ABBA/BAAB/BAAB/ABBA, 6 workers on CPUs `0,2,4,6,8,10`, `performance` governor, 600 s / 50 MiB budget; verify all 16 counters and boundary states against `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`). Stop for review before integrating `P5d-RA`. No commits or pushes.
+- **Local timing queue (after `P5d-RA`):**
+  1. `P5d-SG` (`neon_gdrive/from_gemini/p5d-sharded-grid/`)
+  2. `P6-BP1-rev2` (underway on Web Neon)
   3. `P5d-1DSAP` (`neon_gdrive/from_gemini/p5d-1d-sap/`)
+  4. `P6-MG1` (after `p6-mg1-review-swarm`)
 - **Concurrent Neon Website queue (max 2 build/compile + read-only):**
-  1. *(Build/compile #1, underway)* [P5d-SG parallel `ShardedCellMap<K=32>`](../neon/tasks/p5d-sharded-grid.md)
-  2. *(Build/compile #2)* [P6-BP1 rev2 (incorporating `review-swarm` fixes)](../neon/tasks/p6-bp1-rev2.md)
-  3. *(Read-only `get-more-perspectives`)* [P6-MG2 SoA authority strategy](../neon/tasks/p6-mg2-perspectives.md)
-  - Queued next build slot (once #1 or #2 finishes): [P6-MG1 zero-RFO parallel publish & translation-only geometry](../neon/tasks/p6-mg1-zero-rfo-translation.md).
-  - Parked secondary track: [P10 solver profiling](../neon/tasks/p10-solver-profile.md).
+  1. *(Build/compile #1, underway)* [P6-BP1 rev2](../neon/tasks/p6-bp1-rev2.md)
+  2. *(Build/compile #2, launch after push)* [P10 solver sub-phase profile rev2](../neon/tasks/p10-solver-profile-rev2.md)
+  3. *(Read-only `review-swarm`, launch after push)* [P6-MG1 adversarial review](../neon/tasks/p6-mg1-review-swarm.md) (input staged at `docs/neon/inputs/p6-mg1.patch`)
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

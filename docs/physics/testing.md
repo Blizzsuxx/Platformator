@@ -43,12 +43,14 @@ For the new tests, set `tbb::global_control::max_allowed_parallelism` in separat
 
 ### Fast local sanitizer and test builds
 
-Because `cmake/PlatformatorSanitizers.cmake` applies sanitizer flags globally before `add_subdirectory(vendored/...)`, fresh sanitizer build trees recompile all of SDL3, SDL3_image, SDL3_mixer, and oneTBB with instrumentation. Keep local runs fast:
+`cmake/PlatformatorSanitizers.cmake` scopes sanitizer flags *after* `PlatformatorDependencies.cmake` by default (`PLATFORMATOR_SANITIZE_VENDORED=OFF`), and `PLATFORMATOR_DEPS_PREFIX` lets every local/scratch build reuse one-time prebuilt offline vendored dependencies:
 
+- Prebuild vendored dependencies once locally: `./scripts/build_deps.sh` (`build/deps-release`) and `./scripts/build_deps.sh --tsan` (`build/deps-tsan`, which builds `oneTBB` with `TBB_SANITIZE=thread` and writes a `.tsan` marker).
+- Pass `-DPLATFORMATOR_DEPS_PREFIX="$PWD/build/deps-release"` for Debug, Release, benchmark, and `asan` preset builds, and `-DPLATFORMATOR_DEPS_PREFIX="$PWD/build/deps-tsan"` for `tsan` preset builds (CMake fails fast if `.tsan` mismatches).
 - Always pass `-DPLATFORMATOR_BUILD_EDITOR=OFF` for physics builds.
-- Use `-DCMAKE_BUILD_TYPE=RelWithDebInfo` (not `-O0` Debug) for local ASan/UBSan and TSan builds — same bug/race detection and stack traces with 5–10× faster runtime.
-- Reuse persistent build directories (`build/physics-test`, `build/local-asan`, `build/local-tsan`) or `ccache` (`-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` if installed) so vendored dependencies compile once instead of per experiment.
-- Put new multi-case regression suites in dedicated test executables (like `grid_unwind_test.cpp`) instead of growing `grid_pairs_test.cpp`.
+- Use the `asan` and `tsan` presets in `CMakePresets.json` (`RelWithDebInfo`, `build/local-asan` and `build/local-tsan`) — same bug/race detection and stack traces with 5–10× faster runtime than `-O0` Debug.
+- Under ASan/LSan on audio-enabled tests (such as `platformator_collider_pair_cleanup_test`), the known external FluidSynth dependency leak reports under `leak:SDL_LoadObject_REAL` when linking uninstrumented `build/deps-release` (and `leak:LoadModule_fluidsynth` when SDL3 is instrumented); include both lines in the temporary LSAN suppression file when running audio-enabled tests. Physics-only tests (`grid_pairs_test`, etc.) must pass unsuppressed.
+- Use `platformator_grid_pairs_test --list` and `--filter <substring>` for fast targeted iteration, and put new multi-case regression suites in dedicated test executables (like `grid_unwind_test.cpp`) instead of growing `grid_pairs_test.cpp`.
 - Under Linux kernels with high ASLR entropy where `libtsan` aborts on startup, launch TSan tests with `setarch "$(uname -m)" -R`.
 
 ## Release builds

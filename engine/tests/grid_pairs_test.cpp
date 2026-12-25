@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cctype>
+#include <functional>
 #include <iostream>
+#include <string_view>
 #include <map>
 #include <random>
 #include <set>
@@ -4487,31 +4490,101 @@ void runSingleAxisSapTests(size_t workers) {
     }
 }
 
-int main() {
-    headlessEnvironment();
-    try {
-        checkCellFlushThresholds();
+namespace {
+
+struct GridPairsTestCase {
+    std::string name;
+    std::function<void()> run;
+};
+
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) {
+    if (needle.empty()) {
+        return true;
+    }
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
+            const unsigned char b = static_cast<unsigned char>(needle[j]);
+            if (std::tolower(a) != std::tolower(b)) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool matchesAnyFilter(std::string_view name, const std::vector<std::string>& filters) {
+    if (filters.empty()) {
+        return true;
+    }
+    for (const auto& filter : filters) {
+        if (containsCaseInsensitive(name, filter)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    bool listOnly = false;
+    std::vector<std::string> filters;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--list") {
+            listOnly = true;
+        } else if (arg == "--filter") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --filter requires a substring argument\n";
+                return 2;
+            }
+            filters.emplace_back(argv[++i]);
+        } else if (arg.starts_with("--filter=")) {
+            filters.emplace_back(arg.substr(std::string_view("--filter=").size()));
+        } else if (arg == "-h" || arg == "--help") {
+            std::cout << "Usage: platformator_grid_pairs_test [--list] [--filter <substring>]...\n";
+            return 0;
+        } else {
+            std::cerr << "error: unknown argument: " << arg << '\n';
+            std::cerr << "Usage: platformator_grid_pairs_test [--list] [--filter <substring>]...\n";
+            return 2;
+        }
+    }
+
+    const size_t available = static_cast<size_t>(tbb::this_task_arena::max_concurrency());
+    const bool hasSixWorkers = available >= 6;
+
+    std::vector<GridPairsTestCase> tests;
+    tests.push_back({"CellFlushThresholds", []() { checkCellFlushThresholds(); }});
+    tests.push_back({"GridPairsWorkloads", []() {
         for (auto scene : {broad_workload::lanes, broad_workload::clusters,
                            broad_workload::clustersMixed, broad_workload::sizes,
                            broad_workload::churn, broad_workload::dense}) {
             checkGridPairs(scene);
         }
-
-        const size_t available = static_cast<size_t>(tbb::this_task_arena::max_concurrency());
-        std::cout << "[INFO] tbb::this_task_arena::max_concurrency()=" << available << '\n';
-        const bool hasSixWorkers = available >= 6;
-        if (!hasSixWorkers) {
-            std::cout << "[INFO] fewer than 6 workers available (" << available
-                      << "); running serial coverage only\n";
-        }
+    }});
+    tests.push_back({"TargetedDynamicEdgeCases", [hasSixWorkers]() {
         runTargetedDynamicEdgeCases(1);
         if (hasSixWorkers) {
             runTargetedDynamicEdgeCases(6);
         }
+    }});
+    tests.push_back({"ParallelScratchSplitRegression", [available]() {
         runParallelScratchSplitRegression(1);
         if (available > 1) {
             runParallelScratchSplitRegression(6);
         }
+    }});
+    tests.push_back({"RandomDynamicOracle", [hasSixWorkers]() {
         for (uint32_t seed : {1337u, 4242u, 9001u}) {
             const auto s1 = runRandomDynamicOracle(1, seed);
             if (hasSixWorkers) {
@@ -4527,6 +4600,8 @@ int main() {
                 }
             }
         }
+    }});
+    tests.push_back({"ParallelThresholdDynamicOracle", [hasSixWorkers]() {
         const auto t1 = runParallelThresholdDynamicOracle(1);
         if (hasSixWorkers) {
             const auto t6 = runParallelThresholdDynamicOracle(6);
@@ -4538,65 +4613,152 @@ int main() {
                             std::to_string(i));
             }
         }
+    }});
+    tests.push_back({"GeometryAndSyncEdgeCases", [hasSixWorkers]() {
         runGeometryAndSyncEdgeCases(1);
+        if (hasSixWorkers) {
+            runGeometryAndSyncEdgeCases(6);
+        }
+    }});
+    tests.push_back({"SmallCellTests", [hasSixWorkers]() {
         runSmallCellTests(1);
+        if (hasSixWorkers) {
+            runSmallCellTests(6);
+        }
+    }});
+    tests.push_back({"MediumCellTests", [available]() {
         runMediumCellTests(1);
         if (available > 1) {
             runMediumCellTests(std::min<size_t>(available, 6));
         }
+    }});
+    tests.push_back({"PromotionDeferredFilterTests", [hasSixWorkers]() {
         runPromotionDeferredFilterTests(1);
-        runPromotionDeferredGeometryTests(1);
-        runDenseRepairEndSuppressionTests(1);
-        runSingleAxisSapTests(1);
-        checkMixedClusterDynamicOracle(1);
-        checkDenseDynamicOracle(1);
-        const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
-        const auto cachedSyncOrder1 = runCachedCellSyncBatchTest(1);
-        runEmptyCandidateQueueEdgeCases(1);
         if (hasSixWorkers) {
-            runGeometryAndSyncEdgeCases(6);
-            runSmallCellTests(6);
             runPromotionDeferredFilterTests(6);
+        }
+    }});
+    tests.push_back({"PromotionDeferredGeometryTests", [hasSixWorkers]() {
+        runPromotionDeferredGeometryTests(1);
+        if (hasSixWorkers) {
             runPromotionDeferredGeometryTests(6);
+        }
+    }});
+    tests.push_back({"DenseRepairEndSuppressionTests", [hasSixWorkers]() {
+        runDenseRepairEndSuppressionTests(1);
+        if (hasSixWorkers) {
             runDenseRepairEndSuppressionTests(6);
+        }
+    }});
+    tests.push_back({"SingleAxisSapTests", [hasSixWorkers]() {
+        runSingleAxisSapTests(1);
+        if (hasSixWorkers) {
             runSingleAxisSapTests(6);
+        }
+    }});
+    tests.push_back({"MixedClusterDynamicOracle", [hasSixWorkers]() {
+        checkMixedClusterDynamicOracle(1);
+        if (hasSixWorkers) {
             checkMixedClusterDynamicOracle(6);
+        }
+    }});
+    tests.push_back({"DenseDynamicOracle", [hasSixWorkers]() {
+        checkDenseDynamicOracle(1);
+        if (hasSixWorkers) {
             checkDenseDynamicOracle(6);
+        }
+    }});
+    tests.push_back({"ParallelPairOwnershipOrder", [hasSixWorkers]() {
+        const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
+        if (hasSixWorkers) {
             const auto pairOrder6 = runParallelPairOwnershipOrderTest(6);
-            const auto cachedSyncOrder6 = runCachedCellSyncBatchTest(6);
-            runEmptyCandidateQueueEdgeCases(6);
             require(pairOrder1.rawPendingEnters == pairOrder6.rawPendingEnters,
                     "1-worker and 6-worker raw pending Enter event order diverged above "
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
             require(pairOrder1.callbackEnters == pairOrder6.callbackEnters,
                     "1-worker and 6-worker ordered pair enter callbacks diverged above "
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
+        }
+    }});
+    tests.push_back({"CachedCellSyncBatch", [hasSixWorkers]() {
+        const auto cachedSyncOrder1 = runCachedCellSyncBatchTest(1);
+        if (hasSixWorkers) {
+            const auto cachedSyncOrder6 = runCachedCellSyncBatchTest(6);
             require(cachedSyncOrder1 == cachedSyncOrder6,
                     "1-worker and 6-worker cached-cell sync batch event order diverged");
         }
-        runShardedGridTests(available);
+    }});
+    tests.push_back({"EmptyCandidateQueueEdgeCases", [hasSixWorkers]() {
+        runEmptyCandidateQueueEdgeCases(1);
         if (hasSixWorkers) {
-            runShardedMediumEmptyReclaimStress(6);
-            runShardedSizeAndPendingChangesParity(6);
-        } else {
-            runShardedMediumEmptyReclaimStress(1);
-            runShardedSizeAndPendingChangesParity(1);
+            runEmptyCandidateQueueEdgeCases(6);
         }
+    }});
+    tests.push_back({"ShardedGridTests", [available]() { runShardedGridTests(available); }});
+    tests.push_back({"ShardedMediumEmptyReclaimStress", [hasSixWorkers]() {
+        runShardedMediumEmptyReclaimStress(hasSixWorkers ? 6 : 1);
+    }});
+    tests.push_back({"ShardedSizeAndPendingChangesParity", [hasSixWorkers]() {
+        runShardedSizeAndPendingChangesParity(hasSixWorkers ? 6 : 1);
+    }});
+    tests.push_back({"P6Mg1NonIsolatedRotateAndTranslate", [available]() {
         runP6Mg1NonIsolatedRotateAndTranslateTest(1);
+        if (available > 1) {
+            runP6Mg1NonIsolatedRotateAndTranslateTest(std::min<size_t>(available, 6));
+        }
+    }});
+    tests.push_back({"P6Mg1TranslationBitExact", [available]() {
         runP6Mg1TranslationBitExactTest(1);
+        if (available > 1) {
+            runP6Mg1TranslationBitExactTest(std::min<size_t>(available, 6));
+        }
+    }});
+    tests.push_back({"P6Mg1ScaleAndFusedEmptyClear", [available]() {
         runP6Mg1ScaleAndFusedEmptyClearTest(1);
+        if (available > 1) {
+            runP6Mg1ScaleAndFusedEmptyClearTest(std::min<size_t>(available, 6));
+        }
+    }});
+    tests.push_back({"P6Mg1ZeroSpriteRenderDiagnostics", [available]() {
         const auto zeroSprite1 = runP6Mg1ZeroSpriteRenderDiagnosticsTest(1);
         if (available > 1) {
-            const size_t multiWorkers = std::min<size_t>(available, 6);
-            runP6Mg1NonIsolatedRotateAndTranslateTest(multiWorkers);
-            runP6Mg1TranslationBitExactTest(multiWorkers);
-            runP6Mg1ScaleAndFusedEmptyClearTest(multiWorkers);
-            const auto zeroSpriteN = runP6Mg1ZeroSpriteRenderDiagnosticsTest(multiWorkers);
+            const auto zeroSpriteN =
+                runP6Mg1ZeroSpriteRenderDiagnosticsTest(std::min<size_t>(available, 6));
             require(zeroSprite1 == zeroSpriteN,
                     "1-worker and multi-worker zero-sprite render diagnostics diverged");
         }
-        std::cout << "[PASS] dynamic grid oracle tests (effective workers="
-                  << (hasSixWorkers ? "1,6" : "1") << ")\n";
+    }});
+
+    if (listOnly) {
+        for (const auto& tc : tests) {
+            if (matchesAnyFilter(tc.name, filters)) {
+                std::cout << tc.name << '\n';
+            }
+        }
+        return 0;
+    }
+
+    headlessEnvironment();
+    try {
+        std::cout << "[INFO] tbb::this_task_arena::max_concurrency()=" << available << '\n';
+        if (!hasSixWorkers) {
+            std::cout << "[INFO] fewer than 6 workers available (" << available
+                      << "); running serial coverage only\n";
+        }
+        size_t executed = 0;
+        for (const auto& tc : tests) {
+            if (!matchesAnyFilter(tc.name, filters)) {
+                continue;
+            }
+            tc.run();
+            ++executed;
+        }
+        if (executed == 0) {
+            std::cerr << "error: no grid_pairs_test cases matched filter(s)\n";
+            return 1;
+        }
+        std::cout << "[PASS] dynamic grid oracle tests (" << executed << "/" << tests.size()
+                  << " cases, effective workers=" << (hasSixWorkers ? "1,6" : "1") << ")\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

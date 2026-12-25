@@ -1,6 +1,12 @@
 set(PLATFORMATOR_SANITIZER "none" CACHE STRING "none, address-undefined or thread")
 mark_as_advanced(PLATFORMATOR_SANITIZER)
 set_property(CACHE PLATFORMATOR_SANITIZER PROPERTY STRINGS none address-undefined thread)
+
+option(PLATFORMATOR_SANITIZE_VENDORED "Instrument vendored SDL3 libraries with sanitizers" OFF)
+mark_as_advanced(PLATFORMATOR_SANITIZE_VENDORED)
+
+set(platformator_sanitizer_flags)
+
 if(NOT PLATFORMATOR_SANITIZER MATCHES "^(none|address-undefined|thread)$")
     message(FATAL_ERROR "Unknown PLATFORMATOR_SANITIZER: ${PLATFORMATOR_SANITIZER}")
 endif()
@@ -23,8 +29,11 @@ if(NOT PLATFORMATOR_SANITIZER STREQUAL "none")
         endif()
         set(platformator_sanitizer_flags -fsanitize=address,undefined)
     endif()
-    # Apply before adding dependencies: concurrency diagnostics need instrumented
-    # TBB, and resource lifetime tests also cross the SDL boundary.
-    add_compile_options(${platformator_sanitizer_flags} -fno-omit-frame-pointer)
-    add_link_options(${platformator_sanitizer_flags})
 endif()
+
+macro(platformator_apply_sanitizer_flags)
+    if(platformator_sanitizer_flags)
+        add_compile_options(${platformator_sanitizer_flags} -fno-omit-frame-pointer)
+        add_link_options(${platformator_sanitizer_flags})
+    endif()
+endmacro()

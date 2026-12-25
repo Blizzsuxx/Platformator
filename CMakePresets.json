@@ -41,6 +41,34 @@
       }
     },
     {
+      "name": "asan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/local-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "ON",
+        "PLATFORMATOR_BUILD_EDITOR": "OFF",
+        "PLATFORMATOR_BUILD_BENCHMARKS": "OFF",
+        "PLATFORMATOR_SANITIZER": "address-undefined",
+        "PLATFORMATOR_INSTALL": "OFF"
+      }
+    },
+    {
+      "name": "tsan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/local-tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "ON",
+        "PLATFORMATOR_BUILD_EDITOR": "OFF",
+        "PLATFORMATOR_BUILD_BENCHMARKS": "OFF",
+        "PLATFORMATOR_SANITIZER": "thread",
+        "PLATFORMATOR_INSTALL": "OFF"
+      }
+    },
+    {
       "name": "benchmark",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/benchmark",
@@ -84,6 +112,14 @@
       "configurePreset": "test"
     },
     {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    },
+    {
       "name": "benchmark",
       "configurePreset": "benchmark"
     },
@@ -96,6 +132,30 @@
     {
       "name": "test",
       "configurePreset": "test",
+      "filter": {
+        "exclude": {
+          "name": "platformator_package_smoke"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "filter": {
+        "exclude": {
+          "name": "platformator_package_smoke"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "filter": {
         "exclude": {
           "name": "platformator_package_smoke"

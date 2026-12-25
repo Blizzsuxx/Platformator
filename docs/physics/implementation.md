@@ -2,10 +2,20 @@
 
 ## Current assignment
 
-Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `fe2e7cf7`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), and [P5a-S](README.md#p5a-s-results). Check Git status before resuming.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `6fab3704` (code identical to `fe2e7cf7`, including [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), and [P5a-S](README.md#p5a-s-results)). Check Git status before resuming.
 
-- **Local Helium assignment — [P5c-2](#p5c-2--parallel-isolated-body-sleep).** Implement and time parallel isolated-body sleep in scratch on `fe2e7cf7`, reusing `build/physics-p5a-s/release-B/platformator_benchmark_runner` (`3973cf27...`) as Arm A after verifying its hash and production-file parity against `fe2e7cf7`. Stop for review before integration.
-- **Concurrent Neon Website queue.** [P5b-2](../neon/tasks/p5b-2.md) (pair queue diagnostics), [P6 broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [P5d 65k refresh spikes](../neon/tasks/p5d-refresh-spike.md), and [P4b-5 pooled template instantiation](../neon/tasks/p4b-5-template-storage.md) are underway. [P6 movement/sleep design](README.md#p6-movement-and-sleep-design-review) is complete. [P10 solver profiling](../neon/tasks/p10-solver-profile.md) remains secondary behind broad-phase SoA exploration.
+- **Local Helium assignment — Integrate P5c-2 + P5b-2 and capture post-P5c-2 diagnostics.**
+  1. On top of `6fab3704`, apply `build/physics-p5c-2/p5c-2-impl.patch` and `build/physics-p5c-2/p5c-2-test.patch` unchanged (accepted in [P5c-2 results](README.md#p5c-2-results)). Verify byte-for-byte parity of `constants.h`, `physicssolvertypes.h`, and `physicssleep.cpp` against `build/physics-p5c-2/src-B-release/`.
+  2. Apply `neon_gdrive/from_gemini/p5b-2/implementation.patch` and `neon_gdrive/from_gemini/p5b-2/tests.patch` unchanged (accepted in [P5b-2 review](README.md#p5b-2-review)).
+  3. Verify all 13 Debug physics tests (`-L '^physics$'`), `platformator_benchmark_contract_test` (both `PHASE_TIMINGS=OFF` and `ON`), `platformator_benchmark_sweep_test`, and `platformator_benchmark_broad_phase`. Verify timer-off Release `grid.cpp.o` matches `6fab3704` byte for byte.
+  4. Using the integrated `PHASE_TIMINGS=ON` (`WORK_PROBES=OFF`) Release runner in `build/physics-p5c2-diag/`, run a compact 12-process diagnostic capture (`build/physics-reports/P5c2-p5b2-profile/`, 3 runs × 4 workloads: 65k `broad_phase_dynamic`, `broad_phase_clusters`, `broad_phase_churn` at 48/96 120 Hz, and 22k `many_pyramids` at 5/120 60 Hz; 6 workers pinned to CPUs `0,2,4,6,8,10`, `performance` governor, shared 600 s / 50 MiB budget) and report full phase breakdowns including the new `pair_queue_parallel_collect_ns` vs. `pair_queue_parallel_publish_ns` split and `sleep_ns`. Preserve all earlier builds, patches, and reports. No commits or pushes.
+- **Concurrent Neon Website prototype wave (all disjoint; launch after docs push):**
+  1. [P6-BP1 proxy & candidate pair SoA](../neon/tasks/p6-bp1-proxy-pair-soa.md)
+  2. [P5d-MC pooled `MediumCell` (5–32 members)](../neon/tasks/p5d-medium-cell.md)
+  3. [P5d-RA `reduce_apply_ns` Tier A](../neon/tasks/p5d-reduce-tier-a.md)
+  4. [P5d-1DSAP 1D-X-only `SegmentedIntervalList`](../neon/tasks/p5d-1d-sap.md)
+  5. [P4b-5 pooled template instantiation](../neon/tasks/p4b-5-template-storage.md) (already underway)
+  - Queued after `P5d-MC`: `P5d-SG` (`ShardedCellMap<K=32>` for parallel `structure_ns`). Parked secondary track: [P10 solver profiling](../neon/tasks/p10-solver-profile.md).
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

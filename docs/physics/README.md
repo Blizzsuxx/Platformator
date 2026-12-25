@@ -173,11 +173,11 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | **P4b-4e–4f** | [Combined candidate](#p4b-4e-results) and [audit review](#p4b-4e-audit-review-and-local-integration) | Published in `fcfabb3b`. Performance passed all four controls, [pooled replacement regression accepted](#p4b-4f-results), both audits passed, and 38/38 Debug tests passed. |
 | P5-profile-p4b4e | [Profile the pooled baseline](#post-p4b-4e-profile) | Reviewed. Split ordinary throughput from refresh spikes. Queue consumption and geometry are independent experiments. |
 | P5a-S | [Geometry scratch split](#p5a-s-results) | Published in `fe2e7cf7` (−5.62% lanes, −2.45% clusters, 4/4 blocks each; 14/14 Debug tests passed). |
-| **P5c-2** | [Parallel isolated sleep](#p5c-2-results) | Accepted (−5.60% lanes, −3.77% churn, 4/4 blocks each; −4.29% median clusters with clean B0–B2 −5.07%). Ready for local integration. |
-| **P5b-2** | [Pair queue diagnostics](#p5b-2-review) | Reviewed (byte-identical timer-off `grid.cpp.o`). Ready for local integration + diagnostic capture alongside P5c-2. |
-| **P6-BP1** | [Proxy & candidate pair SoA](../neon/tasks/p6-bp1-proxy-pair-soa.md) | Active Web Neon prototype from [p6-broadphase-soa](#p6-broad-phase-soa-and-p5d-refresh-spike-design-reviews). |
+| **P5c-2** | [Parallel isolated sleep](#p5c-2-results) | Published in `75a226f3` (−5.60% lanes, −3.77% churn, 4/4 blocks each; −4.29% median clusters with clean B0–B2 −5.07%). |
+| **P5b-2** | [Pair queue diagnostics](#p5b-2-review) | Published in `75a226f3` (byte-identical timer-off `grid.cpp.o`). [Local profile](#post-p5c-2-diagnostic-profile) confirmed 80–83% of `pair_queue_ns` is collection (`1.100 ms` clusters, `0.655 ms` `many_pyramids`). |
+| **P4b-5** | [Pooled template instantiation](#p4b-5-review) | Integrated & verified (zero API/ABI change; Debug CTest + local ASan/UBSan/LSan passed, `procedural_storage_design_test` unsuppressed). |
+| **P6-BP1** | [Proxy & candidate pair SoA](../neon/tasks/p6-bp1-proxy-pair-soa.md) | Active Web Neon prototype (with branchless SSE2 `Bounds4` overlap) directly targeting the measured `1.100 ms` / `0.655 ms` collection cost. |
 | **P5d-MC / P5d-RA / P5d-1DSAP** | [MediumCell](../neon/tasks/p5d-medium-cell.md), [reduce Tier A](../neon/tasks/p5d-reduce-tier-a.md), [1D-X SAP](../neon/tasks/p5d-1d-sap.md) | Active Web Neon prototypes from [p5d-refresh-spike](#p6-broad-phase-soa-and-p5d-refresh-spike-design-reviews); `ShardedCellMap` (`P5d-SG`) queued next. |
-| P4b-5 | [Pooled template instantiation](../neon/tasks/p4b-5-template-storage.md) | In progress on Web Neon. |
 | P7 | Separate candidate and contact storage | Follow-up (`P6-BP2`) after `P6-BP1` and local `P5b-2` attribution. |
 | P10 | [Solver sub-phase profile](../neon/tasks/p10-solver-profile.md) | Parked secondary track (`implementation.patch` only; `report.md` and `tests.patch` missing from Drive handoff). |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
@@ -1061,7 +1061,29 @@ Independent audit verified both executables, `src-B-release` diff parity against
 
 ### P5b-2 review
 
-**Accept for local integration and attribution capture.** Web Neon's diagnostic-only handoff (`neon_gdrive/from_gemini/p5b-2/`) splits `pair_queue_ns` into four nonoverlapping caller-thread child timers (`pair_queue_empty_ns`, `pair_queue_serial_ns`, `pair_queue_parallel_collect_ns`, `pair_queue_parallel_publish_ns`) and four deterministic counts (`pair_queue_empty_entries`, `pair_queue_serial_entries`, `pair_queue_parallel_entries`, `pair_queue_parallel_appended_pairs`), growing `grid_diagnostics` from 71 to 79 keys with schema version 7 and all 16 standard counters unchanged. Both `implementation.patch` and `tests.patch` apply cleanly (`--whitespace=error`) to `3ee3b126` and `6fab3704`, guard `pendingBefore` behind `#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS`, and preserve byte-identical timer-off Release `grid.cpp.o` (SHA-256 `1f11cfb2...`). Integrate alongside P5c-2 and run a short local diagnostic capture to confirm `collect` vs. `publish` shares on 65k clusters and 22k `many_pyramids` before evaluating `P6-BP1`.
+**Published in `75a226f3` alongside P5c-2.** Web Neon's diagnostic-only handoff (`neon_gdrive/from_gemini/p5b-2/`) splits `pair_queue_ns` into four nonoverlapping caller-thread child timers (`pair_queue_empty_ns`, `pair_queue_serial_ns`, `pair_queue_parallel_collect_ns`, `pair_queue_parallel_publish_ns`) and four deterministic counts (`pair_queue_empty_entries`, `pair_queue_serial_entries`, `pair_queue_parallel_entries`, `pair_queue_parallel_appended_pairs`), growing `grid_diagnostics` from 71 to 79 keys with schema version 7 and all 16 standard counters unchanged. Both `implementation.patch` and `tests.patch` applied cleanly (`--whitespace=error`) and preserved byte-identical timer-off Release `grid.cpp.o`.
+
+### Post-P5c-2 diagnostic profile
+
+Helium's integrated 12-process diagnostic capture (`build/physics-reports/P5c2-p5b2-profile/`, `0.55 MiB`, 6 workers, `PHASE_TIMINGS=ON`, `WORK_PROBES=OFF`; P5c-2 production files verified byte-identical to `build/physics-p5c-2/src-B-release/`) confirmed two decisive numbers:
+
+| Workload | Step (ms) | Ordinary / Refresh (ms) | `sleep_ns` | `pair_queue_ns` | `empty_ns` | `parallel_collect_ns` | `parallel_publish_ns` | `cells_ns` (REF) | `structure_ns` (REF) | `reduce_apply_ns` (REF) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Lanes (65k) | 4.885 | 3.598 / 11.320 | 0.285 | 0.307 | 0.306 | 0 | 0 | 1.352 | 4.452 | 0 |
+| Clusters (65k) | 7.004 | 5.079 / 16.625 | 0.278 | 1.322 | 0 | **1.100 (83.2%)** | 0.221 (16.7%) | **5.170** | 2.520 | **2.307** |
+| Churn (65k) | 6.520 | — | 0.314 | 0.340 | 0.339 | 0 | 0 | 0.306 (all) | 1.096 (all) | 0 |
+| Many pyramids (22k) | 11.385 | — | 0 | 0.816 | 0 | **0.655 (80.3%)** | 0.160 (19.6%) | 0 | 0 | 0 |
+
+- **80–83% of `pair_queue_ns` is parallel collection (`collectNarrowPhasePairs`), not publication** (`1.100 ms` vs. `0.221 ms` in clusters; `0.655 ms` vs. `0.160 ms` in `many_pyramids`). This directly validates `P6-BP1` (`GridProxySoA` + `CandidatePairSoA` direct scan).
+- `sleep_ns` dropped by ~45% (`0.515 → 0.285 ms` in lanes, `0.504 → 0.278 ms` in clusters), matching the timer-off P5c-2 speedup.
+- `pair_queue_empty_ns` still consumes `0.306 ms` in lanes and `0.339 ms` in churn (serial clearing of 65,536 `gridQueueIndex`/`dirty` bytes), noted for future follow-up.
+
+### P4b-5 review
+
+**Accept for local integration and sanitizer verification.** Web Neon's [pooled template instantiation](../neon/tasks/p4b-5-template-storage.md) handoff (`neon_gdrive/from_gemini/p4b-5-template-storage/`) pools `Template::instantiate()` clones of `GameObject`, exact `Rigidbody`, `BoxCollider`, and `CircleCollider` through `GameManager::proceduralStorage` while keeping cached `TemplateResource::objects` prototypes Heap-owned so `AssetStore` never pins pool blocks across `clearScene()`.
+
+- **Production diff (5 internal files, +82/−10 lines, zero public header or ABI changes):** exposes `ProceduralStorage::Deleter` and `Owned<T>` (`proceduralstorage.h`), updates internal `GameManager::registerGameObjectSubtree` to take `std::span<ProceduralStorage::Owned<GameObject>>`, adds `cloneComponentIntoStorage` + `CloneContext` RAII `releaseEmptyPools()` in `template.cpp`, and routes non-heap staged component replacement/removal in `gameobject.cpp` through `proceduralStorage.destroy(comp)` while keeping detached/heap objects on raw `delete`. (Minor prose note: `report.md` stated `proceduralstorage.h` added `destroy(Component*)`, which already existed.)
+- **Verification:** Both `implementation.patch` and `tests.patch` applied cleanly (`--whitespace=error`) to `75a226f3`. Cloned field order matches `Rigidbody::clone()`, `BoxCollider::clone()`, and `CircleCollider::clone()` (`*WithoutScale()` preserved). Passed cloud 6/6 Debug and 6/6 ASan+UBSan+LSan (killing all 3 negative mutations), plus local integration verification: `platformator_procedural_storage_design_test` passed unsuppressed under local ASan+UBSan+LSan (`build/physics-p4b-5-asan/`), `platformator_destruction_contract_test` and `platformator_runtime_template_test` passed with only the external `leak:LoadModule_fluidsynth` suppression, and Debug tests passed after tidying the pre-existing discarded `compClone.release()` warning in `template.cpp`.
 
 ### P6 broad-phase SoA and P5d refresh spike design reviews
 

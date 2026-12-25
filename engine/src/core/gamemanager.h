@@ -208,7 +208,8 @@ class GameManager {
     void createMainCameraIfNoMainCameraExists();
     [[noreturn]] void throwCannotMutate() const;
     void registerGameObject(GameObject& object);
-    void registerGameObjectSubtree(std::span<GameObject::Owned> subtree);
+    void registerGameObjectSubtree(
+        std::span<platformator_detail::ProceduralStorage::Owned<GameObject>> subtree);
     void removeGameObject(GameObject* gameObject);
     void retireGameObjectNode(GameObject* node);
     void clearAllSceneObjects(std::exception_ptr& error);

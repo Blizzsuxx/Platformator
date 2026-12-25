@@ -83,7 +83,8 @@ void GameManager::destroyGameObject(GameObject* gameObject) {
     flushIfIdle();
 }
 
-void GameManager::registerGameObjectSubtree(std::span<GameObject::Owned> subtree) {
+void GameManager::registerGameObjectSubtree(
+    std::span<platformator_detail::ProceduralStorage::Owned<GameObject>> subtree) {
     // No callbacks run during registration. The new identities and queues form a suffix
     // that can be discarded without retiring or calling onDestroy on partial clones.
     const auto firstObject = gameObjects.size();

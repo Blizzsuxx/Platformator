@@ -276,7 +276,13 @@ void GameObject::attachComponent(Component* component) {
     } else {
         component->setGameObject(this);
         components[type] = component;
-        delete old;
+        if (old) {
+            if (platformator_detail::ProceduralStorage::isHeapOwned(*old)) {
+                delete old;
+            } else {
+                platformator_detail::RuntimeAccess::gameManager().proceduralStorage.destroy(old);
+            }
+        }
     }
 }
 
@@ -332,7 +338,11 @@ bool GameObject::removeComponent(ComponentType componentType) {
     }
     components[componentType] = nullptr;
     if (!isLive()) {
-        delete component;
+        if (platformator_detail::ProceduralStorage::isHeapOwned(*component)) {
+            delete component;
+        } else {
+            platformator_detail::RuntimeAccess::gameManager().proceduralStorage.destroy(component);
+        }
     }
     if (componentType == ComponentType::COLLIDER) {
         if (auto* body = getComponent<Rigidbody>()) {

@@ -1,6 +1,8 @@
 #include "platformator/template.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -9,6 +11,9 @@
 #include "core/jsonvalidation.h"
 #include "core/runtimeaccess.h"
 #include "platformator/behavior.h"
+#include "platformator/boxcollider.h"
+#include "platformator/circlecollider.h"
+#include "platformator/rigidbody.h"
 #include "platformator/scriptcomponent.h"
 #include "scene/referenceresolver.h"
 #include "scene/scenebuilder.h"
@@ -97,10 +102,62 @@ class CloneReferenceResolver final : public platformator_detail::RuntimeReferenc
    private:
     const platformator_detail::FlatIdMap& protoIdToClone;
 };
+
+platformator_detail::ProceduralStorage::Owned<Component> cloneComponentIntoStorage(
+    const Component& comp, platformator_detail::ProceduralStorage& storage) {
+    if (typeid(comp) == typeid(Rigidbody)) {
+        const auto& src = static_cast<const Rigidbody&>(comp);
+        auto cloned = storage.construct<Rigidbody>();
+        cloned->setBodyType(src.getBodyType());
+        cloned->setGravity(src.getGravity());
+        cloned->setVelocity(src.getVelocity());
+        cloned->setForce(src.getForce());
+        cloned->setMass(src.getMass());
+        cloned->setAngularVelocity(src.getAngularVelocity());
+        cloned->setTorque(src.getTorque());
+        cloned->setFriction(src.getFriction());
+        cloned->setRestitution(src.getRestitution());
+        return cloned;
+    }
+    if (typeid(comp) == typeid(BoxCollider)) {
+        const auto& src = static_cast<const BoxCollider&>(comp);
+        auto cloned = storage.construct<BoxCollider>();
+        cloned->setWidth(src.getWidthWithoutScale());
+        cloned->setHeight(src.getHeightWithoutScale());
+        cloned->setOffset(src.getOffset());
+        cloned->setIsTrigger(src.getIsTrigger());
+        cloned->setCollisionGroup(src.getCollisionGroup());
+        cloned->setCollisionMask(src.getCollisionMask());
+        return cloned;
+    }
+    if (typeid(comp) == typeid(CircleCollider)) {
+        const auto& src = static_cast<const CircleCollider&>(comp);
+        auto cloned = storage.construct<CircleCollider>();
+        cloned->setRadius(src.getRadiusWithoutScale());
+        cloned->setOffset(src.getOffset());
+        cloned->setIsTrigger(src.getIsTrigger());
+        cloned->setCollisionGroup(src.getCollisionGroup());
+        cloned->setCollisionMask(src.getCollisionMask());
+        return cloned;
+    }
+    return {comp.clone(), platformator_detail::ProceduralStorage::Deleter{&storage}};
+}
 }  // namespace
 
 struct TemplateResource::CloneContext {
-    std::vector<GameObject::Owned> clones;
+    explicit CloneContext(platformator_detail::ProceduralStorage& storage) : storage(storage) {}
+
+    ~CloneContext() noexcept {
+        const bool needsRelease =
+            std::ranges::any_of(clones, [](const auto& clone) { return clone != nullptr; });
+        clones.clear();
+        if (needsRelease) {
+            storage.releaseEmptyPools();
+        }
+    }
+
+    platformator_detail::ProceduralStorage& storage;
+    std::vector<platformator_detail::ProceduralStorage::Owned<GameObject>> clones;
     platformator_detail::FlatIdMap protoIdToClone;
     std::vector<ScriptComponent*> clonedScripts;
     bool trackIds = false;
@@ -109,7 +166,7 @@ struct TemplateResource::CloneContext {
 GameObject* TemplateResource::cloneSubtree(const GameObject& proto, GameObject* clonedParent,
                                            const Eigen::Vector2f& localPosition, float rotation,
                                            CloneContext& context) {
-    context.clones.push_back(GameObject::Owned(new GameObject()));
+    context.clones.push_back(context.storage.construct<GameObject>());
     auto* rawClone = context.clones.back().get();
 
     rawClone->setName(proto.getName());
@@ -131,10 +188,9 @@ GameObject* TemplateResource::cloneSubtree(const GameObject& proto, GameObject* 
 
     for (size_t i = 0; i < COMPONENT_TYPE_COUNT; ++i) {
         if (const Component* comp = proto.getComponents()[i]) {
-            std::unique_ptr<Component> compClone(comp->clone());
-            Component* rawComp = compClone.get();
-            rawClone->addComponent(rawComp);
-            compClone.release();
+            auto compClone = cloneComponentIntoStorage(*comp, context.storage);
+            rawClone->addComponent(compClone.get());
+            Component* rawComp = compClone.release();
             if (context.trackIds) {
                 context.protoIdToClone.insertOrAssign(comp->getId(), rawComp);
             }
@@ -246,7 +302,7 @@ GameObject* TemplateResource::instantiateImpl(std::optional<Eigen::Vector2f> wor
                                  : protoRoot.getLocalPosition());
     const float initialRootRot = worldRotation.value_or(protoRoot.getRotation());
 
-    CloneContext context;
+    CloneContext context(manager.proceduralStorage);
     context.clones.reserve(objects.size());
     context.trackIds = hasScripts;
     if (hasScripts) {

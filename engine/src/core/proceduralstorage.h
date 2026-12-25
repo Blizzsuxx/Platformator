@@ -60,6 +60,7 @@ class ProceduralStorage {
         }
     };
 
+   public:
     struct Deleter {
         ProceduralStorage* storage;
 
@@ -69,13 +70,15 @@ class ProceduralStorage {
         }
     };
 
-   public:
+    template <typename T>
+    using Owned = std::unique_ptr<T, Deleter>;
+
     ProceduralStorage() = default;
     ProceduralStorage(const ProceduralStorage&) = delete;
     ProceduralStorage& operator=(const ProceduralStorage&) = delete;
 
     template <typename T, typename... Args>
-    std::unique_ptr<T, Deleter> construct(Args&&... args) {
+    Owned<T> construct(Args&&... args) {
         auto* ptr = poolFor<T>().create(std::forward<Args>(args)...);
         ptr->storageOrigin = originFor<T>();
         return {ptr, Deleter{this}};

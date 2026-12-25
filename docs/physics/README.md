@@ -172,7 +172,8 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-4a–4d | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Stock controls](#p4b-4d-results) favor typed storage on all four workloads. Park the idle batch helper. |
 | **P4b-4e–4f** | [Combined candidate](#p4b-4e-results) and [audit review](#p4b-4e-audit-review-and-local-integration) | Published in `fcfabb3b`. Performance passed all four controls, [pooled replacement regression accepted](#p4b-4f-results), both audits passed, and 38/38 Debug tests passed. |
 | P5-profile-p4b4e | [Profile the pooled baseline](#post-p4b-4e-profile) | Reviewed. Split ordinary throughput from refresh spikes. Queue consumption and geometry are independent experiments. |
-| P5a-S | [Geometry scratch split](#p5a-s-results) | Accepted on `3ee3b126` (−5.62% lanes, −2.45% clusters, 4/4 blocks each; no repeatable churn or contact penalty). Local integration underway. |
+| P5a-S | [Geometry scratch split](#p5a-s-results) | Published in `fe2e7cf7` (−5.62% lanes, −2.45% clusters, 4/4 blocks each; 14/14 Debug tests passed). |
+| **P5c-2** | [Parallel isolated sleep](implementation.md#p5c-2--parallel-isolated-body-sleep) | Cleared from [p6-movement-design](#p6-movement-design-review). Local scratch prototype & timing assigned to Helium on `fe2e7cf7`. |
 | P5b-2 | [Pair queue diagnostics](../neon/tasks/p5b-2.md) | In progress on Web Neon. Separate collection from publication before evaluating candidate storage changes. |
 | P6 / P5d / P4b-5 | [Broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [refresh spike](../neon/tasks/p5d-refresh-spike.md), [movement/sleep](../neon/tasks/p6-movement-design.md), [template pooling](../neon/tasks/p4b-5-template-storage.md) | Next priority queue: broad-phase SoA & refresh spikes plus pooling `Template::instantiate()` clones. |
 | P7 | Separate candidate and contact storage | Evaluated alongside broad-phase SoA and P5b-2 queue diagnostics. |
@@ -1033,6 +1034,16 @@ The cloud host allowed two workers. The returned test prints its expected parall
 | Many pyramids | 10.324 → 10.514 | +0.47% (+52.7 µs) | 0/4 · 4/8 | 12.574 → 12.767 | +0.79% | +0.33% / +3.32% | [+0.29%, +0.65%] |
 
 Independent audit verified both executables, four changed production files (`collider.h`, `collider.cpp`, `grid.h`, `grid.cpp`), affinity, governors, budget (181.84 s, 1,849,677 bytes), and all 20,352 positive samples across 64 runs. All 16 counter series, resolved parameters, boundary states and `scene_start_state` matched `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`. All four cycles in lanes and clusters matched `P5-profile-p4b4e`, giving inferred ordinary/refresh medians of **−7.12% / −2.89%** in lanes and **−4.27% / +0.46%** in clusters. Host load rose `4.67 → 7.84` with a Block 1 transient (`many_pyramids` +14.05% pair, `churn` +8.01% block); in the calm second half (Blocks 2–3), `many_pyramids` was flat (+0.29%, +0.01%) and `churn` favored B in 4/4 adjacent pairs (−6.65%, −1.83%). Cluster p95 leaned slightly slower (+1.78%, 1/4 blocks faster). Consistent 4/4-block gains across both orientations on lanes and clusters without a repeatable refresh, churn or contact penalty justify adoption.
+
+**Integration.** Published in `fe2e7cf7`. All four production files match `build/physics-p5a-s/src-B/` byte for byte. All 13 Debug physics tests and `platformator_scene_io_contract_test` (14/14) passed in `build/physics-test`.
+
+### P6 movement and sleep design review
+
+**Prototype Option A (`P5c-2`: parallel isolated-body sleep) first; defer `MovePublishNs` batching and `P6-Lite`.** Web Neon's [design audit](../neon/tasks/p6-movement-design.md) (`neon_gdrive/from_gemini/p6-movement-design/report.md`) verified exact `3ee3b126` layouts and modeled cache-line traffic across pooled 256-slot blocks:
+
+- **Option A — Parallel isolated-body sleep (`P5c-2`, Go).** `SleepNs` (~0.50–0.52 ms serial) streams 100% of the 8.50 MiB `Rigidbody` pool (`islandId` 60, `velocity` 64, `sleepTimer` 128 -> 2.125 lines/body) on one core after `PostSolve` evicts it from L1/L2. Parallelizing the isolated scan (`awakeDynamicBodies >= 1024`, `timeDelta >= 0.0`) with chunk-local sleeper lists merged into the existing `handle.slot` sort touches ~30 LOC across three internal files (`constants.h`, `physicssolvertypes.h`, `physicssleep.cpp`) with zero API/ABI change and a modeled ~0.33–0.40 ms ceiling on 65k lanes, clusters and churn. Guard `timeDelta >= 0.0` for parallel dispatch so negative/NaN direct calls keep serial `setSleepTimer` throw semantics.
+- **Option B — `MovePublishNs` parallel index store (Defer).** `Collider::gridQueueIndex` (112) and `dirty` (118) share one 64 B line in 100% of pooled slots, so `MovePublishNs` (~0.55–0.63 ms) pays 65,536 cross-core RFOs. Keep deferred behind `P5c-2` and broad-phase SoA due to TBB barrier and cache-affinity variance.
+- **Option C — P6 movement proxies (Defer partial proxies; evaluate alongside broad-phase SoA).** Partial movement proxies (`P6-Lite`) still pay ~4 lines/body of `GameObject` and `Collider` scatter unless broad-phase (`prepareGeometryRange`, `Grid`, `Raycast`) also reads dense proxies (`P6-Full`). Hand that broader question to [p6-broadphase-soa](../neon/tasks/p6-broadphase-soa.md).
 
 ### Conditional Rigidbody pool design
 

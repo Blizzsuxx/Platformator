@@ -2,10 +2,10 @@
 
 ## Current assignment
 
-Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `3ee3b126`. It includes [P5b-1](README.md#p5b-1-results) and the corrected regression. Check Git status before resuming.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `fe2e7cf7`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), and [P5a-S](README.md#p5a-s-results). Check Git status before resuming.
 
-**Local P5a-S integration.** [P5a-S timing](README.md#p5a-s-results) passed on `3ee3b126` (4/4 blocks faster on lanes −5.62% and clusters −2.45%, no repeatable churn/contact penalty) and is accepted for local integration by Helium.
-**Concurrent Neon Website queue.** [P5b-2](../neon/tasks/p5b-2.md) (pair queue diagnostics) is underway. Next priority briefs prepared for publication and launch: [P6 broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [P5d 65k refresh spikes](../neon/tasks/p5d-refresh-spike.md), [P4b-5 pooled template instantiation](../neon/tasks/p4b-5-template-storage.md), and [P6 movement/sleep design](../neon/tasks/p6-movement-design.md). [P10 solver profiling](../neon/tasks/p10-solver-profile.md) is prepared as a secondary track behind broad-phase SoA exploration.
+- **Local Helium assignment — [P5c-2](#p5c-2--parallel-isolated-body-sleep).** Implement and time parallel isolated-body sleep in scratch on `fe2e7cf7`, reusing `build/physics-p5a-s/release-B/platformator_benchmark_runner` (`3973cf27...`) as Arm A after verifying its hash and production-file parity against `fe2e7cf7`. Stop for review before integration.
+- **Concurrent Neon Website queue.** [P5b-2](../neon/tasks/p5b-2.md) (pair queue diagnostics), [P6 broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [P5d 65k refresh spikes](../neon/tasks/p5d-refresh-spike.md), and [P4b-5 pooled template instantiation](../neon/tasks/p4b-5-template-storage.md) are underway. [P6 movement/sleep design](README.md#p6-movement-and-sleep-design-review) is complete. [P10 solver profiling](../neon/tasks/p10-solver-profile.md) remains secondary behind broad-phase SoA exploration.
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 
@@ -130,6 +130,21 @@ Cached-sync staging, the Rigidbody field trial and the churn control are closed.
 ### P5c — Sleep timer resets
 
 [Accepted](README.md#p5c-results). Keep the isolated fast-body guard in [updateSleepingStates](../../engine/src/physics/physicssleep.cpp). Preserve [transition tests](../../engine/tests/physics_bookkeeping_test.cpp) for quiet thresholds, genuine resets, accumulation, sleeping and wake-up.
+
+### P5c-2 — Parallel isolated-body sleep
+
+**Local trial on `fe2e7cf7` (isolated scratch under `build/physics-p5c-2/`).** From the [movement/sleep design review](README.md#p6-movement-and-sleep-design-review):
+
+1. **Production scope (3 internal files only, zero API/ABI change):**
+   - [constants.h](../../engine/src/core/constants.h): add `constexpr size_t SLEEP_PARALLEL_THRESHOLD = 1024;`.
+   - [physicssolvertypes.h](../../engine/src/physics/physicssolvertypes.h): add reusable `std::vector<std::vector<Rigidbody*>> sleepToSleepChunks;` to `PhysicsScratch` and clear it in `PhysicsScratch::clear()`.
+   - [physicssleep.cpp](../../engine/src/physics/physicssleep.cpp): keep `benchmarkSleepingDisabled`, `PLATFORMATOR_WORK_ADD(sleepBodies, ...)`, empty check, and serial `activeIslandIds` evaluation unchanged. When `awakeDynamicBodies.size() >= SLEEP_PARALLEL_THRESHOLD && hasParallelPhysicsWorkers() && timeDelta >= 0.0`, evaluate isolated bodies (`body->islandId == ColliderPair::INVALID_ISLAND_ID`) in parallel using `balancedChunkCount(awakeDynamicBodies.size(), 256)` and `balancedChunkRange`, clearing `sleepToSleepChunks[chunk]` per chunk, preserving the P5c `else if (body->getSleepTimer() != 0.0)` guard, and appending chunks to `bodiesToSleep` after the join before the existing `handle.slot` sort. Keep the serial loop for small worlds, single-worker runs, or invalid (`!(timeDelta >= 0.0)`) direct calls.
+2. **Correctness & negative controls:** Extend [physics_bookkeeping_test.cpp](../../engine/tests/physics_bookkeeping_test.cpp) with a `>= 1,280`-body mixed population (isolated staggered quiet bodies, fast zero-timer bodies, fast nonzero-timer bodies, contact-island pairs both quiet and moving-partner, wake/re-sleep cycle, and negative `timeDelta` throw control) asserting exact 1-worker vs. 6-worker parity on sleep flags, timers, and remaining `awakeDynamicBodies` order. Run all 13 Debug physics tests (`-L '^physics$'`), plus two disposable mutations (dropping the `islandId == INVALID_ISLAND_ID` guard; skipping `handle.slot` sort with reversed chunk merge) confirming the new test catches both.
+3. **Timer-off Release comparison (`build/physics-reports/P5c-2/`):**
+   - **Arm A**: Reuse preserved `build/physics-p5a-s/release-B/platformator_benchmark_runner` (`3973cf279ff804e272cfbef287a190f6aafa8e8f1bdcbda146c2b512055d42b3`) after verifying its hash and confirming its production files match `fe2e7cf7` byte for byte. Leave that build untouched.
+   - **Arm B**: Build clean Release (`fe2e7cf7` + `p5c-2-impl.patch` only, phase timings and work probes OFF) and pass the 3 Release benchmark contract tests.
+   - Run 4 rotated blocks of `ABBA, BAAB, BAAB, ABBA` across **lanes (`broad_phase_dynamic`)**, **clusters (`broad_phase_clusters`)**, and **churn (`broad_phase_churn`)** — 65,536 bodies, 120 Hz, 144 warmup + 384 measured steps, 6 workers on CPUs `0,2,4,6,8,10` (`performance`), 48 fresh sequential processes under one 600 s / 50 MiB budget. Validate all 16 counters and boundary states against `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`.
+   - Export separate `build/physics-p5c-2/p5c-2-impl.patch` and `build/physics-p5c-2/p5c-2-test.patch`. Stop for review before integration. No commits or pushes.
 
 ### P5b — Pair queue
 

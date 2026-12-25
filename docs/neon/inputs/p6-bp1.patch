@@ -1,0 +1,549 @@
+diff --git a/engine/include/platformator/collider.h b/engine/include/platformator/collider.h
+index aa6a0a9b..10597917 100644
+--- a/engine/include/platformator/collider.h
++++ b/engine/include/platformator/collider.h
+@@ -170,6 +170,7 @@ class Collider : public Component {
+     uint64_t collisionGroup;
+     uint64_t collisionMask;
+     GridCellRange gridCellRange;
++    uint32_t gridProxyIndex = INVALID_INDEX;
+ 
+     void setTightBounds(float minX, float maxX, float minY, float maxY) noexcept {
+         tightMinX = minX;
+diff --git a/engine/src/physics/broadphase/grid.cpp b/engine/src/physics/broadphase/grid.cpp
+index 9cdf9c37..ec79058e 100644
+--- a/engine/src/physics/broadphase/grid.cpp
++++ b/engine/src/physics/broadphase/grid.cpp
+@@ -379,6 +379,68 @@ void Grid::applyPairWitnessDelta(Collider* colliderA, Collider* colliderB, int d
+     }
+ }
+ 
++uint32_t Grid::ensureProxy(Collider* collider) {
++    assert(collider != nullptr);
++    if (collider->gridProxyIndex != Collider::INVALID_INDEX) {
++        assert(collider->gridProxyIndex < proxySoa.colliders.size());
++        assert(proxySoa.colliders[collider->gridProxyIndex] == collider);
++        return collider->gridProxyIndex;
++    }
++    assert(proxySoa.colliders.size() < Collider::INVALID_INDEX);
++    const uint32_t index = static_cast<uint32_t>(proxySoa.colliders.size());
++    proxySoa.tightBounds.push_back({collider->getTightMinX(), collider->getTightMaxX(),
++                                    collider->getTightMinY(), collider->getTightMaxY()});
++    proxySoa.colliders.push_back(collider);
++    proxySoa.immediateGeomFlag.push_back(0u);
++    collider->gridProxyIndex = index;
++    return index;
++}
++
++void Grid::unregisterProxy(Collider* collider) noexcept {
++    const uint32_t deadIndex = collider->gridProxyIndex;
++    if (deadIndex == Collider::INVALID_INDEX) {
++        return;
++    }
++    assert(deadIndex < proxySoa.colliders.size());
++    assert(proxySoa.colliders[deadIndex] == collider);
++    assert(collider->adjacentPairs.empty());
++
++    const uint32_t lastIndex = static_cast<uint32_t>(proxySoa.colliders.size() - 1);
++    if (deadIndex != lastIndex) {
++        Collider* moved = proxySoa.colliders[lastIndex];
++        proxySoa.tightBounds[deadIndex] = proxySoa.tightBounds[lastIndex];
++        proxySoa.colliders[deadIndex] = moved;
++        proxySoa.immediateGeomFlag[deadIndex] = proxySoa.immediateGeomFlag[lastIndex];
++        moved->gridProxyIndex = deadIndex;
++        for (ColliderPair* pair : moved->adjacentPairs) {
++            const uint32_t pairIdx = pair->denseIndex;
++            assert(pairIdx < candidatePairSoa.pairs.size());
++            if (pair->getObjectA() == moved) {
++                assert(candidatePairSoa.proxyA[pairIdx] == lastIndex);
++                candidatePairSoa.proxyA[pairIdx] = deadIndex;
++            } else {
++                assert(pair->getObjectB() == moved);
++                assert(candidatePairSoa.proxyB[pairIdx] == lastIndex);
++                candidatePairSoa.proxyB[pairIdx] = deadIndex;
++            }
++        }
++    }
++    proxySoa.tightBounds.pop_back();
++    proxySoa.colliders.pop_back();
++    proxySoa.immediateGeomFlag.pop_back();
++    collider->gridProxyIndex = Collider::INVALID_INDEX;
++}
++
++void Grid::setCandidatePairHasCollision(const ColliderPair* pair, bool hasContact) noexcept {
++    assert(pair != nullptr);
++    const uint32_t idx = pair->denseIndex;
++    if (idx != ColliderPair::INVALID_INDEX) {
++        assert(idx < candidatePairSoa.hasCollision.size());
++        assert(candidatePairSoa.pairs[idx] == pair);
++        candidatePairSoa.hasCollision[idx] = hasContact ? 1u : 0u;
++    }
++}
++
+ void Grid::registerCandidatePair(ColliderPair* pair) {
+     for (Collider* endpoint : {pair->getObjectA(), pair->getObjectB()}) {
+         auto& adjacency = endpoint->adjacentPairs;
+@@ -386,11 +448,46 @@ void Grid::registerCandidatePair(ColliderPair* pair) {
+         pair->setAdjacencyIndex(endpoint, adjacency.size() - 1);
+     }
+ 
++    Collider* objectA = pair->getObjectA();
++    Collider* objectB = pair->getObjectB();
++    const uint32_t pA = objectA->gridProxyIndex;
++    const uint32_t pB = objectB->gridProxyIndex;
++    const bool hasProxyA = pA < proxySoa.colliders.size() && proxySoa.colliders[pA] == objectA;
++    const bool hasProxyB = pB < proxySoa.colliders.size() && proxySoa.colliders[pB] == objectB;
++    assert(owner == nullptr || (hasProxyA && hasProxyB));
++    if (hasProxyA && hasProxyB) {
++        assert(candidatePairSoa.pairs.size() < ColliderPair::INVALID_INDEX);
++        pair->denseIndex = static_cast<uint32_t>(candidatePairSoa.pairs.size());
++        candidatePairSoa.proxyA.push_back(pA);
++        candidatePairSoa.proxyB.push_back(pB);
++        candidatePairSoa.hasCollision.push_back(pair->getCollision() != nullptr ? 1u : 0u);
++        candidatePairSoa.pairs.push_back(pair);
++    }
++
+     queuePairIfNeeded(pair);
+ }
+ 
+ void Grid::unregisterCandidatePair(ColliderPair* pair) {
+     indexedRemove(pendingNarrowPhasePairs, pair, &ColliderPair::narrowPhaseQueueIndex);
++    const uint32_t deadIdx = pair->denseIndex;
++    if (deadIdx != ColliderPair::INVALID_INDEX) {
++        assert(deadIdx < candidatePairSoa.pairs.size());
++        assert(candidatePairSoa.pairs[deadIdx] == pair);
++        const uint32_t lastIdx = static_cast<uint32_t>(candidatePairSoa.pairs.size() - 1);
++        if (deadIdx != lastIdx) {
++            ColliderPair* moved = candidatePairSoa.pairs[lastIdx];
++            candidatePairSoa.proxyA[deadIdx] = candidatePairSoa.proxyA[lastIdx];
++            candidatePairSoa.proxyB[deadIdx] = candidatePairSoa.proxyB[lastIdx];
++            candidatePairSoa.hasCollision[deadIdx] = candidatePairSoa.hasCollision[lastIdx];
++            candidatePairSoa.pairs[deadIdx] = moved;
++            moved->denseIndex = deadIdx;
++        }
++        candidatePairSoa.proxyA.pop_back();
++        candidatePairSoa.proxyB.pop_back();
++        candidatePairSoa.hasCollision.pop_back();
++        candidatePairSoa.pairs.pop_back();
++        pair->denseIndex = ColliderPair::INVALID_INDEX;
++    }
+     for (Collider* endpoint : {pair->getObjectA(), pair->getObjectB()}) {
+         auto& adjacency = endpoint->adjacentPairs;
+         if (pair->getAdjacencyIndex(endpoint) < adjacency.size()) {
+@@ -544,6 +641,7 @@ void Grid::stageColliderRemovals() {
+     for (Collider* collider : pendingRetiredColliders) {
+         if (!collider->getIsRegisteredInPhysicsManager() && collider->getIsRegisteredInGrid()) {
+             removeColliderFromCells(collider);
++            retiredProxiesThisFlush.push_back(collider);
+         }
+     }
+     pendingRetiredColliders.clear();
+@@ -589,6 +687,10 @@ void Grid::publishGeometryRange(size_t start, size_t end,
+             replacedFatBounds = scratch.geometry[i].replaceFatBounds;
+ #endif
+             collider->publishGeometry(scratch.geometry[i], scratch.structuralGeometry[i]);
++            const uint32_t proxyIdx = collider->gridProxyIndex;
++            assert(proxyIdx < proxySoa.tightBounds.size());
++            const auto& tight = scratch.geometry[i].tight;
++            proxySoa.tightBounds[proxyIdx] = {tight.minX, tight.maxX, tight.minY, tight.maxY};
+         }
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+         if (!registered) {
+@@ -836,6 +938,134 @@ void Grid::commitCellChanges() {
+     }
+ }
+ 
++void Grid::collectNarrowPhasePairsDirect(size_t chunkCount, bool runParallel) {
++    if (scratch.pairQueueChunks.size() < chunkCount) {
++        scratch.pairQueueChunks.resize(chunkCount);
++    }
++
++    const size_t candidateCount = candidatePairSoa.size();
++    const uint32_t* __restrict pA = candidatePairSoa.proxyA.data();
++    const uint32_t* __restrict pB = candidatePairSoa.proxyB.data();
++    const uint8_t* __restrict hasCol = candidatePairSoa.hasCollision.data();
++    ColliderPair* const* __restrict pairPtrs = candidatePairSoa.pairs.data();
++    const uint8_t* __restrict flags = proxySoa.immediateGeomFlag.data();
++    const Bounds4* __restrict bounds = proxySoa.tightBounds.data();
++
++    const auto scanChunk = [&](size_t chunkIdx) {
++        auto& local = scratch.pairQueueChunks[chunkIdx];
++        local.clear();
++        const auto [start, end] =
++            platformator_detail::balancedChunkRange(chunkIdx, candidateCount, chunkCount);
++        for (size_t k = start; k < end; ++k) {
++            const uint32_t a = pA[k];
++            const uint32_t b = pB[k];
++            const uint8_t fa = flags[a];
++            const uint8_t fb = flags[b];
++            if ((fa | fb) == 0u) {
++                continue;
++            }
++            const uint8_t hc = hasCol[k];
++            if (hc == 0u && !overlapsBounds4(bounds[a], bounds[b])) {
++                continue;
++            }
++            ColliderPair* pair = pairPtrs[k];
++            if (hc != 0u) {
++                const uint8_t changedEndpoints =
++                    (fa ? ColliderPair::ENDPOINT_BIT_A : uint8_t{0}) |
++                    (fb ? ColliderPair::ENDPOINT_BIT_B : uint8_t{0});
++                pair->geometryChangedMask |= changedEndpoints;
++            }
++            if (!pair->getIsQueuedForNarrowPhase()) {
++                local.push_back(pair);
++            }
++        }
++    };
++
++    if (runParallel) {
++        tbb::parallel_for(size_t(0), chunkCount, scanChunk);
++    } else {
++        scanChunk(0);
++    }
++}
++
++void Grid::publishNarrowPhasePairsDirect(size_t chunkCount, bool runParallel) {
++    const auto changes = colliderChanges.immediate();
++    scratch.pairQueueOffsets.resize(chunkCount);
++    size_t writeOffset = pendingNarrowPhasePairs.size();
++    for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
++        scratch.pairQueueOffsets[chunkIdx] = writeOffset;
++        writeOffset += scratch.pairQueueChunks[chunkIdx].size();
++    }
++    const bool hasWrites = writeOffset > pendingNarrowPhasePairs.size();
++    if (hasWrites) {
++        pendingNarrowPhasePairs.resize(writeOffset);
++    }
++
++    uint8_t* __restrict flags = proxySoa.immediateGeomFlag.data();
++    const auto finishChunk = [&](size_t chunkIdx) {
++        if (hasWrites) {
++            const auto& local = scratch.pairQueueChunks[chunkIdx];
++            const size_t localCount = local.size();
++            size_t outIdx = scratch.pairQueueOffsets[chunkIdx];
++            for (size_t j = 0; j < localCount; ++j) {
++                ColliderPair* pair = local[j];
++                pair->setNarrowPhaseQueueIndex(outIdx);
++                pendingNarrowPhasePairs[outIdx] = pair;
++                ++outIdx;
++            }
++        }
++        const auto [start, end] =
++            platformator_detail::balancedChunkRange(chunkIdx, changes.size(), chunkCount);
++        for (size_t idx = start; idx < end; ++idx) {
++            Collider* collider = changes[idx];
++            flags[collider->gridProxyIndex] = 0u;
++            ColliderChangeQueue::markConsumed(collider);
++        }
++    };
++
++    if (runParallel) {
++        tbb::parallel_for(size_t(0), chunkCount, finishChunk);
++    } else {
++        finishChunk(0);
++    }
++}
++
++void Grid::queueNarrowPhasePairsDirect(bool runParallel) {
++    const auto changes = colliderChanges.immediate();
++    const size_t opCount = changes.size();
++    const size_t candidateCount = candidatePairSoa.size();
++    constexpr size_t pairsPerChunk = 256;
++    const size_t chunkCount =
++        runParallel ? platformator_detail::balancedChunkCount(candidateCount, pairsPerChunk) : 1;
++
++    uint8_t* __restrict flags = proxySoa.immediateGeomFlag.data();
++    if (runParallel) {
++        const size_t markChunks = platformator_detail::balancedChunkCount(opCount, 256);
++        tbb::parallel_for(size_t(0), markChunks, [&](size_t chunkIdx) {
++            const auto [start, end] =
++                platformator_detail::balancedChunkRange(chunkIdx, opCount, markChunks);
++            for (size_t idx = start; idx < end; ++idx) {
++                const Collider* collider = changes[idx];
++                assert(collider->getIsRegisteredInPhysicsManager());
++                if ((collider->dirty & Collider::Geometry) != 0) {
++                    flags[collider->gridProxyIndex] = 1u;
++                }
++            }
++        });
++    } else {
++        for (size_t idx = 0; idx < opCount; ++idx) {
++            const Collider* collider = changes[idx];
++            assert(collider->getIsRegisteredInPhysicsManager());
++            if ((collider->dirty & Collider::Geometry) != 0) {
++                flags[collider->gridProxyIndex] = 1u;
++            }
++        }
++    }
++
++    collectNarrowPhasePairsDirect(chunkCount, runParallel);
++    publishNarrowPhasePairsDirect(chunkCount, runParallel);
++}
++
+ void Grid::queuePairsForNarrowPhase() {
+     const size_t opCount = colliderChanges.immediate().size();
+     if (opCount == 0) {
+@@ -850,8 +1080,14 @@ void Grid::queuePairsForNarrowPhase() {
+         return;
+     }
+ 
+-    if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
+-        PhysicsManager::hasParallelPhysicsWorkers()) {
++    const size_t candidateCount = candidatePairSoa.size();
++    const bool hasParallelWorkers = PhysicsManager::hasParallelPhysicsWorkers();
++    if (shouldUseDirectPairQueueScan(opCount, candidateCount)) {
++        queueNarrowPhasePairsDirect(hasParallelWorkers);
++        return;
++    }
++
++    if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD && hasParallelWorkers) {
+         constexpr size_t operationsPerChunk = 128;
+         const size_t chunkCount =
+             platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
+@@ -880,12 +1116,49 @@ void Grid::applyImmediateChanges() {
+         applyStructuralChanges(prepChunkCount);
+     }
+     commitCellChanges();
++    for (Collider* collider : retiredProxiesThisFlush) {
++        unregisterProxy(collider);
++    }
++    retiredProxiesThisFlush.clear();
+     {
+         PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueNs);
+         queuePairsForNarrowPhase();
+     }
+     colliderChanges.finishImmediate();
++#ifndef NDEBUG
++    verifySoaInvariants();
++#endif
++}
++
++#ifndef NDEBUG
++void Grid::verifySoaInvariants() const {
++    assert(proxySoa.tightBounds.size() == proxySoa.colliders.size());
++    assert(proxySoa.immediateGeomFlag.size() == proxySoa.colliders.size());
++    for (size_t p = 0; p < proxySoa.colliders.size(); ++p) {
++        const Collider* c = proxySoa.colliders[p];
++        assert(c != nullptr);
++        assert(c->gridProxyIndex == p);
++        assert(proxySoa.immediateGeomFlag[p] == 0u);
++        if (c->getIsRegisteredInGrid()) {
++            const auto& b = proxySoa.tightBounds[p];
++            assert(b.minX == c->getTightMinX() && b.maxX == c->getTightMaxX() &&
++                   b.minY == c->getTightMinY() && b.maxY == c->getTightMaxY());
++        }
++    }
++    assert(owner == nullptr || candidatePairSoa.size() == candidateCollisions.size());
++    assert(candidatePairSoa.proxyA.size() == candidatePairSoa.pairs.size());
++    assert(candidatePairSoa.proxyB.size() == candidatePairSoa.pairs.size());
++    assert(candidatePairSoa.hasCollision.size() == candidatePairSoa.pairs.size());
++    for (size_t k = 0; k < candidatePairSoa.pairs.size(); ++k) {
++        const ColliderPair* pair = candidatePairSoa.pairs[k];
++        assert(pair != nullptr);
++        assert(pair->denseIndex == k);
++        assert(candidatePairSoa.proxyA[k] == pair->getObjectA()->gridProxyIndex);
++        assert(candidatePairSoa.proxyB[k] == pair->getObjectB()->gridProxyIndex);
++        assert(candidatePairSoa.hasCollision[k] == (pair->getCollision() != nullptr ? 1u : 0u));
++    }
+ }
++#endif
+ 
+ void Grid::resetColliderState(Collider* collider) noexcept {
+     collider->setIsRegisteredInGrid(false);
+@@ -893,6 +1166,7 @@ void Grid::resetColliderState(Collider* collider) noexcept {
+     collider->dirty = 0;
+     collider->cachedCellCount = 0;
+     collider->adjacentPairs.clear();
++    collider->gridProxyIndex = Collider::INVALID_INDEX;
+ }
+ 
+ void Grid::clearAll() {
+@@ -900,6 +1174,9 @@ void Grid::clearAll() {
+     for (Collider* collider : pendingRetiredColliders) {
+         resetColliderState(collider);
+     }
++    for (Collider* collider : proxySoa.colliders) {
++        resetColliderState(collider);
++    }
+     if (owner != nullptr) {
+         for (Collider* collider : owner->getColliders()) {
+             resetColliderState(collider);
+@@ -919,6 +1196,9 @@ void Grid::clearAll() {
+     potentiallyEmptyCells.clear();
+     cellsWithOperations.clear();
+     pendingRetiredColliders.clear();
++    retiredProxiesThisFlush.clear();
++    proxySoa.clear();
++    candidatePairSoa.clear();
+     scratch.clear();
+     for (auto& local : activePairDeltaCollector.localPairDeltas) {
+         local.clear();
+@@ -929,6 +1209,7 @@ void Grid::clearAll() {
+ }
+ 
+ void Grid::queueAddCollider(Collider* collider) {
++    ensureProxy(collider);
+     colliderChanges.enqueue(collider);
+     collider->dirty |= Collider::Geometry;
+     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
+@@ -966,6 +1247,7 @@ void Grid::queueRemoveCollider(Collider* collider) {
+         pendingRetiredColliders.push_back(collider);
+     } else {
+         collider->dirty = 0;
++        unregisterProxy(collider);
+     }
+     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedRemoveCount, 1);
+ }
+diff --git a/engine/src/physics/broadphase/grid.h b/engine/src/physics/broadphase/grid.h
+index 8967fceb..69e238c5 100644
+--- a/engine/src/physics/broadphase/grid.h
++++ b/engine/src/physics/broadphase/grid.h
+@@ -2,6 +2,13 @@
+ 
+ #include <oneapi/tbb/enumerable_thread_specific.h>
+ 
++#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
++#include <emmintrin.h>
++#define PLATFORMATOR_GRID_HAS_SSE2 1
++#else
++#define PLATFORMATOR_GRID_HAS_SSE2 0
++#endif
++
+ #include <functional>
+ #include <optional>
+ #include <span>
+@@ -243,10 +250,79 @@ class Grid {
+ #endif
+     void applyStructuralChanges(size_t prepChunkCount);
+     void reclaimEmptyCells();
++    struct alignas(16) Bounds4 {
++        float minX = 0.0f;
++        float maxX = 0.0f;
++        float minY = 0.0f;
++        float maxY = 0.0f;
++    };
++    static_assert(sizeof(Bounds4) == 16 && alignof(Bounds4) == 16,
++                  "Bounds4 must remain 16-byte aligned for SSE2 loads");
++
++    struct GridProxySoA {
++        std::vector<Bounds4> tightBounds;
++        std::vector<Collider*> colliders;
++        std::vector<uint8_t> immediateGeomFlag;
++
++        void clear() noexcept {
++            tightBounds.clear();
++            colliders.clear();
++            immediateGeomFlag.clear();
++        }
++
++        size_t size() const noexcept {
++            return colliders.size();
++        }
++    };
++
++    struct CandidatePairSoA {
++        std::vector<uint32_t> proxyA;
++        std::vector<uint32_t> proxyB;
++        std::vector<uint8_t> hasCollision;
++        std::vector<ColliderPair*> pairs;
++
++        void clear() noexcept {
++            proxyA.clear();
++            proxyB.clear();
++            hasCollision.clear();
++            pairs.clear();
++        }
++
++        size_t size() const noexcept {
++            return pairs.size();
++        }
++    };
++
++    static bool overlapsBounds4(const Bounds4& a, const Bounds4& b) noexcept {
++#if PLATFORMATOR_GRID_HAS_SSE2
++        const __m128 va = _mm_load_ps(&a.minX);
++        const __m128 vb = _mm_load_ps(&b.minX);
++        const __m128 mins = _mm_shuffle_ps(va, vb, _MM_SHUFFLE(2, 0, 2, 0));
++        const __m128 maxs = _mm_shuffle_ps(vb, va, _MM_SHUFFLE(3, 1, 3, 1));
++        return _mm_movemask_ps(_mm_cmple_ps(mins, maxs)) == 0xF;
++#else
++        return a.maxX >= b.minX && a.minX <= b.maxX && a.maxY >= b.minY && a.minY <= b.maxY;
++#endif
++    }
++
++    static bool shouldUseDirectPairQueueScan(size_t opCount, size_t candidateCount) noexcept {
++        return candidateCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
++               opCount * 4 >= candidateCount;
++    }
++
++    uint32_t ensureProxy(Collider* collider);
++    void unregisterProxy(Collider* collider) noexcept;
++    void setCandidatePairHasCollision(const ColliderPair* pair, bool hasContact) noexcept;
+     void queuePairsForNarrowPhase();
+     void queueNarrowPhasePairsSerial();
+     void collectNarrowPhasePairs(size_t chunkCount);
+     void publishNarrowPhasePairs(size_t chunkCount);
++    void queueNarrowPhasePairsDirect(bool runParallel);
++    void collectNarrowPhasePairsDirect(size_t chunkCount, bool runParallel);
++    void publishNarrowPhasePairsDirect(size_t chunkCount, bool runParallel);
++#ifndef NDEBUG
++    void verifySoaInvariants() const;
++#endif
+     void updateDirtyCells();
+ 
+     // Cell sizing & bounds
+@@ -311,6 +387,9 @@ class Grid {
+     std::vector<GridCell*> cellsWithOperations;
+     ColliderChangeQueue colliderChanges;
+     std::vector<Collider*> pendingRetiredColliders;
++    std::vector<Collider*> retiredProxiesThisFlush;
++    GridProxySoA proxySoa;
++    CandidatePairSoA candidatePairSoa;
+     FlushScratch scratch;
+     PairDeltaCollector activePairDeltaCollector;
+     std::optional<float> cellSize;
+diff --git a/engine/src/physics/collider.cpp b/engine/src/physics/collider.cpp
+index d5f7f4d0..cb9e9174 100644
+--- a/engine/src/physics/collider.cpp
++++ b/engine/src/physics/collider.cpp
+@@ -241,4 +241,4 @@ void Collider::updateAttachedRigidbody(Rigidbody* rb) {
+     invalidateResponse();
+ }
+ 
+-static_assert(sizeof(Collider) <= 216, "Collider layout regressed past compact CL1/CL2 packing");
++static_assert(sizeof(Collider) <= 224, "Collider layout regressed past compact CL1/CL2 packing");
+diff --git a/engine/src/physics/colliderpair.h b/engine/src/physics/colliderpair.h
+index 9752a660..d8db64b0 100644
+--- a/engine/src/physics/colliderpair.h
++++ b/engine/src/physics/colliderpair.h
+@@ -62,6 +62,10 @@ class ColliderPair {
+         return witnessCount;
+     }
+ 
++    uint8_t getGeometryChangedMask() const noexcept {
++        return geometryChangedMask;
++    }
++
+     void addToWitnessCount(int delta) noexcept {
+         witnessCount += delta;
+     }
+@@ -122,5 +126,6 @@ class ColliderPair {
+     uint32_t adjacencyIndexB = INVALID_INDEX;
+     int32_t witnessCount = 0;
+     uint32_t solverColorSlot = INVALID_INDEX;
++    uint32_t denseIndex = INVALID_INDEX;
+     uint8_t solverColoredMask = 0;
+ };
+diff --git a/engine/src/physics/physicsnarrowphase.cpp b/engine/src/physics/physicsnarrowphase.cpp
+index 2f976014..4e5523dd 100644
+--- a/engine/src/physics/physicsnarrowphase.cpp
++++ b/engine/src/physics/physicsnarrowphase.cpp
+@@ -46,6 +46,7 @@ void PhysicsManager::applyNarrowPhaseTransition(ColliderPair* pair, bool hadCont
+     auto* collision = pair->getCollision();
+     const bool hasContact = collision != nullptr;
+     if (hadContact != hasContact) {
++        grid.setCandidatePairHasCollision(pair, hasContact);
+         const auto type = hasContact ? PhysicsEvent::COLLISION_ENTER : PhysicsEvent::COLLISION_EXIT;
+         recordContactTransition(type, pair, collision);
+     }

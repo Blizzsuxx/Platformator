@@ -13,9 +13,10 @@ Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff 
   1. `P5d-RA` (`neon_gdrive/from_gemini/p5d-reduce-tier-a/`)
   2. `P6-BP1` (`neon_gdrive/from_gemini/p6-bp1-proxy-pair-soa/`, 10-line P5b-2 rebase in `grid.cpp`)
   3. `P5d-1DSAP` (`neon_gdrive/from_gemini/p5d-1d-sap/`)
-- **Concurrent Neon Website queue (1 build/compile + 1 read-only design — within the max-2 compile limit):**
+- **Concurrent Neon Website queue (1 build/compile + 2 read-only — within the max-2 compile limit):**
   1. *(Build/compile prototype)* [P5d-SG parallel `ShardedCellMap<K=32>`](../neon/tasks/p5d-sharded-grid.md)
   2. *(Read-only design audit)* [P6-MG movement & geometry AVX2 SoA design](../neon/tasks/p6-move-geom-soa-design.md)
+  3. *(Read-only `review-swarm`)* [P6-BP1 adversarial review](../neon/tasks/p6-bp1-review-swarm.md) (input staged at `docs/neon/inputs/p6-bp1.patch`)
   - Parked secondary track: [P10 solver profiling](../neon/tasks/p10-solver-profile.md).
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.

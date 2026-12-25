@@ -58,6 +58,10 @@ enum class BenchmarkGridDiagTimeId : uint8_t {
     ReduceApplyNs,
     ReclaimNs,
     PairQueueNs,
+    PairQueueEmptyNs,
+    PairQueueSerialNs,
+    PairQueueParallelCollectNs,
+    PairQueueParallelPublishNs,
     SleepNs,
     COUNT
 };
@@ -120,6 +124,10 @@ enum class BenchmarkGridDiagCountId : uint8_t {
     MoveVisAlreadyDirty,
     MoveVisSpriteLookups,
     MoveVisInvalidations,
+    PairQueueEmptyEntries,
+    PairQueueSerialEntries,
+    PairQueueParallelEntries,
+    PairQueueParallelAppendedPairs,
     COUNT
 };
 constexpr size_t BENCHMARK_GRID_DIAG_TIME_COUNT = static_cast<size_t>(BenchmarkGridDiagTimeId::COUNT);

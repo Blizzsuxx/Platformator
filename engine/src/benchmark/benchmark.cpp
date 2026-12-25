@@ -47,7 +47,8 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNa
     "move_ns",          "move_parallel_ns", "move_publish_ns", "move_serial_ns",
     "prepare_ns",       "publish_ns",       "structure_ns",    "cells_ns",
     "reduce_ns",        "reduce_gather_ns", "reduce_sort_ns",  "reduce_apply_ns",
-    "reclaim_ns",       "pair_queue_ns",    "sleep_ns"};
+    "reclaim_ns",       "pair_queue_ns",    "pair_queue_empty_ns", "pair_queue_serial_ns",
+    "pair_queue_parallel_collect_ns", "pair_queue_parallel_publish_ns", "sleep_ns"};
 constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCountNames = {
     "fat_bound_replacements",
     "additions",
@@ -104,7 +105,11 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_COUNT_COUNT> gridDiagCount
     "move_isolated_sync_enqueues",
     "move_vis_already_dirty",
     "move_vis_sprite_lookups",
-    "move_vis_invalidations"};
+    "move_vis_invalidations",
+    "pair_queue_empty_entries",
+    "pair_queue_serial_entries",
+    "pair_queue_parallel_entries",
+    "pair_queue_parallel_appended_pairs"};
 #endif
 
 template <typename T>

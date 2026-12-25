@@ -843,22 +843,44 @@ void Grid::queuePairsForNarrowPhase() {
     }
 
     if (candidateCollisions.empty()) {
-        for (Collider* collider : colliderChanges.immediate()) {
-            assert(collider->getIsRegisteredInPhysicsManager());
-            ColliderChangeQueue::markConsumed(collider);
+        PLATFORMATOR_GRID_DIAG_ADD(PairQueueEmptyEntries, opCount);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueEmptyNs);
+            for (Collider* collider : colliderChanges.immediate()) {
+                assert(collider->getIsRegisteredInPhysicsManager());
+                ColliderChangeQueue::markConsumed(collider);
+            }
         }
         return;
     }
 
     if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
         PhysicsManager::hasParallelPhysicsWorkers()) {
+        PLATFORMATOR_GRID_DIAG_ADD(PairQueueParallelEntries, opCount);
         constexpr size_t operationsPerChunk = 128;
         const size_t chunkCount =
             platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
-        collectNarrowPhasePairs(chunkCount);
-        publishNarrowPhasePairs(chunkCount);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueParallelCollectNs);
+            collectNarrowPhasePairs(chunkCount);
+        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        const size_t pendingBefore = pendingNarrowPhasePairs.size();
+#endif
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueParallelPublishNs);
+            publishNarrowPhasePairs(chunkCount);
+        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        PLATFORMATOR_GRID_DIAG_ADD(PairQueueParallelAppendedPairs,
+                                   pendingNarrowPhasePairs.size() - pendingBefore);
+#endif
     } else {
-        queueNarrowPhasePairsSerial();
+        PLATFORMATOR_GRID_DIAG_ADD(PairQueueSerialEntries, opCount);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueSerialNs);
+            queueNarrowPhasePairsSerial();
+        }
     }
 }
 

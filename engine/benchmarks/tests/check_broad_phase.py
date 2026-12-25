@@ -23,7 +23,8 @@ GRID_DIAG_TIMES = (
     "move_ns", "move_parallel_ns", "move_publish_ns", "move_serial_ns",
     "prepare_ns", "publish_ns", "structure_ns",
     "cells_ns", "reduce_ns", "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
-    "reclaim_ns", "pair_queue_ns", "sleep_ns",
+    "reclaim_ns", "pair_queue_ns", "pair_queue_empty_ns", "pair_queue_serial_ns",
+    "pair_queue_parallel_collect_ns", "pair_queue_parallel_publish_ns", "sleep_ns",
 )
 GRID_DIAG_COUNTS = (
     "fat_bound_replacements", "additions", "dirty_cells", "cell_sync_ops",
@@ -46,6 +47,8 @@ GRID_DIAG_COUNTS = (
     "move_both_trans_rot", "move_parallel_batches", "move_serial_batches",
     "move_isolated_sync_requests", "move_isolated_sync_enqueues",
     "move_vis_already_dirty", "move_vis_sprite_lookups", "move_vis_invalidations",
+    "pair_queue_empty_entries", "pair_queue_serial_entries",
+    "pair_queue_parallel_entries", "pair_queue_parallel_appended_pairs",
 )
 
 
@@ -119,6 +122,21 @@ class BroadPhaseTest(unittest.TestCase):
                     self.assertEqual(diag["move_publish_ns"][i], 0)
                 if diag["move_serial_batches"][i] == 0:
                     self.assertEqual(diag["move_serial_ns"][i], 0)
+                pair_queue_children_ns = (
+                    diag["pair_queue_empty_ns"][i]
+                    + diag["pair_queue_serial_ns"][i]
+                    + diag["pair_queue_parallel_collect_ns"][i]
+                    + diag["pair_queue_parallel_publish_ns"][i]
+                )
+                self.assertLessEqual(pair_queue_children_ns, diag["pair_queue_ns"][i] + 16)
+                if diag["pair_queue_empty_entries"][i] == 0:
+                    self.assertEqual(diag["pair_queue_empty_ns"][i], 0)
+                if diag["pair_queue_serial_entries"][i] == 0:
+                    self.assertEqual(diag["pair_queue_serial_ns"][i], 0)
+                if diag["pair_queue_parallel_entries"][i] == 0:
+                    self.assertEqual(diag["pair_queue_parallel_collect_ns"][i], 0)
+                    self.assertEqual(diag["pair_queue_parallel_publish_ns"][i], 0)
+                    self.assertEqual(diag["pair_queue_parallel_appended_pairs"][i], 0)
             if not render:
                 self.assertEqual(sum(diag["move_vis_sprite_lookups"]), 0)
                 self.assertEqual(sum(diag["move_vis_invalidations"]), 0)

@@ -1244,6 +1244,219 @@ void isolatedSleepTimerTransitions(size_t workers) {
                 linReset->getSleepTimer() == 0.0,
             "Woken fast body must move and remain awake with zero sleep timer");
 }
+
+struct ParallelSleepSnapshot {
+    std::vector<uint8_t> sleeping;
+    std::vector<double> timers;
+    std::vector<uint32_t> awakeOrderSlots;
+    bool operator==(const ParallelSleepSnapshot& other) const = default;
+};
+
+template <typename Tag, typename Tag::type Member>
+struct PrivateMemberAccess {
+    friend typename Tag::type getPrivateMember(Tag) noexcept {
+        return Member;
+    }
+};
+
+struct AwakeDynamicBodiesTag {
+    using type = const std::vector<Rigidbody*> PhysicsManager::*;
+    friend type getPrivateMember(AwakeDynamicBodiesTag) noexcept;
+};
+template struct PrivateMemberAccess<AwakeDynamicBodiesTag, &PhysicsManager::awakeDynamicBodies>;
+
+std::vector<ParallelSleepSnapshot> runParallelIsolatedSleepScenario(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+
+    constexpr size_t kQuietCount = 900;
+    constexpr size_t kFastZeroCount = 140;
+    constexpr size_t kFastNonzeroCount = 140;
+    constexpr size_t kQuietPairCount = 25;
+    constexpr size_t kMixedPairCount = 25;
+
+    std::vector<Rigidbody*> allBodies;
+    allBodies.reserve(kQuietCount + kFastZeroCount + kFastNonzeroCount +
+                      2 * (kQuietPairCount + kMixedPairCount));
+    std::vector<Rigidbody*> quietBodies;
+    std::vector<Rigidbody*> fastZeroBodies;
+    std::vector<Rigidbody*> fastNonzeroBodies;
+    std::vector<Rigidbody*> quietIslandQuiet;
+    std::vector<Rigidbody*> mixedIslandQuiet;
+    std::vector<Rigidbody*> mixedIslandMoving;
+
+    const auto makeDyn = [&](float x, float y) -> Rigidbody* {
+        auto* rb = runtime.createGameObject()
+                       ->setPosition({x, y})
+                       ->addComponent<BoxCollider>(4.0f, 4.0f)
+                       ->addComponent<Rigidbody>(DYNAMIC, false)
+                       ->getComponent<Rigidbody>();
+        allBodies.push_back(rb);
+        return rb;
+    };
+
+    // Interleave isolated quiet bodies across indices so multiple 256-body chunks sleep together.
+    for (size_t i = 0; i < kQuietCount; ++i) {
+        auto* rb = makeDyn(static_cast<float>(i) * 40.0f, 0.0f);
+        // Stagger initial timers in 4 bands so waves sleep across multiple chunks simultaneously.
+        const size_t band = i % 4;
+        rb->setSleepTimer(band == 0 ? SLEEP_DELAY - 0.5 * dt
+                                    : (band == 1 ? SLEEP_DELAY - 2.0 * dt
+                                                 : (band == 2 ? SLEEP_DELAY - 4.0 * dt : 0.0)));
+        quietBodies.push_back(rb);
+    }
+
+    for (size_t i = 0; i < kFastZeroCount; ++i) {
+        auto* rb = makeDyn(static_cast<float>(i) * 40.0f, 200.0f);
+        rb->setVelocity({LINEAR_SLEEP_THRESHOLD * 3.0f, 0.0f});
+        fastZeroBodies.push_back(rb);
+    }
+
+    for (size_t i = 0; i < kFastNonzeroCount; ++i) {
+        auto* rb = makeDyn(static_cast<float>(i) * 40.0f, 400.0f);
+        rb->setSleepTimer(0.10);
+        if (i % 2 == 0) {
+            rb->setVelocity({LINEAR_SLEEP_THRESHOLD + 2.0f, 0.0f});
+        } else {
+            rb->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD + 0.05f);
+        }
+        fastNonzeroBodies.push_back(rb);
+    }
+
+    // Contact-island pairs: quiet + quiet (placed overlapping at small gap so contact persists).
+    for (size_t i = 0; i < kQuietPairCount; ++i) {
+        const float x = static_cast<float>(i) * 100.0f;
+        auto* a = makeDyn(x, 800.0f);
+        auto* b = makeDyn(x + 3.5f, 800.0f);
+        a->setSleepTimer(SLEEP_DELAY - 3.0 * dt);
+        b->setSleepTimer(SLEEP_DELAY - 3.0 * dt);
+        quietIslandQuiet.push_back(a);
+        quietIslandQuiet.push_back(b);
+    }
+
+    // Contact-island pairs: quiet + moving partner.
+    for (size_t i = 0; i < kMixedPairCount; ++i) {
+        const float x = static_cast<float>(i) * 100.0f;
+        auto* quiet = makeDyn(x, 1200.0f);
+        auto* moving = makeDyn(x + 3.5f, 1200.0f);
+        quiet->setSleepTimer(SLEEP_DELAY - 0.5 * dt);
+        // Keep angular velocity high enough to stay non-quiet while staying in contact.
+        moving->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD + 5.0f);
+        mixedIslandQuiet.push_back(quiet);
+        mixedIslandMoving.push_back(moving);
+    }
+
+    require(allBodies.size() >= 1280, "Parallel sleep test must have at least 1,280 bodies");
+
+    const auto capture = [&]() {
+        ParallelSleepSnapshot snap;
+        snap.sleeping.reserve(allBodies.size());
+        snap.timers.reserve(allBodies.size());
+        for (const Rigidbody* rb : allBodies) {
+            snap.sleeping.push_back(rb->getIsSleeping() ? 1 : 0);
+            snap.timers.push_back(rb->getSleepTimer());
+        }
+        const auto& awake = physics->*getPrivateMember(AwakeDynamicBodiesTag{});
+        snap.awakeOrderSlots.reserve(awake.size());
+        for (const Rigidbody* rb : awake) {
+            snap.awakeOrderSlots.push_back(rb->getHandle().slot);
+        }
+        return snap;
+    };
+
+    std::vector<ParallelSleepSnapshot> trace;
+
+    // Initial step forms contact islands and runs first parallel sleep pass.
+    runtime.simulateFrame(dt);
+    trace.push_back(capture());
+
+    // Fast zero-timer bodies stay awake at 0; fast nonzero bodies reset to 0.
+    for (const Rigidbody* rb : fastZeroBodies) {
+        require(!rb->getIsSleeping() && rb->getSleepTimer() == 0.0,
+                "Fast zero-timer isolated body must remain awake at zero");
+    }
+    for (const Rigidbody* rb : fastNonzeroBodies) {
+        require(!rb->getIsSleeping() && rb->getSleepTimer() == 0.0,
+                "Fast nonzero-timer isolated body must reset to zero and stay awake");
+    }
+    // Quiet partner in a mixed island must stay awake with timer 0 (catches dropped islandId guard).
+    for (size_t i = 0; i < kMixedPairCount; ++i) {
+        require(!mixedIslandQuiet[i]->getIsSleeping() &&
+                    mixedIslandQuiet[i]->getSleepTimer() == 0.0,
+                "Quiet body in island with moving partner must stay awake with zero timer");
+        require(!mixedIslandMoving[i]->getIsSleeping(),
+                "Moving partner in contact island must remain awake");
+    }
+
+    // Advance more steps so staggered quiet bands sleep across multiple chunks.
+    for (int step = 0; step < 5; ++step) {
+        // Keep moving partners non-quiet across contact resolution.
+        for (Rigidbody* moving : mixedIslandMoving) {
+            moving->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD + 5.0f);
+        }
+        runtime.simulateFrame(dt);
+        trace.push_back(capture());
+        for (size_t i = 0; i < kMixedPairCount; ++i) {
+            require(!mixedIslandQuiet[i]->getIsSleeping() &&
+                        mixedIslandQuiet[i]->getSleepTimer() == 0.0,
+                    "Quiet body in island with moving partner must remain at zero timer");
+        }
+    }
+
+    // Confirm first three quiet bands and quiet-quiet islands have slept.
+    size_t sleptCount = 0;
+    for (const Rigidbody* rb : quietBodies) {
+        if (rb->getIsSleeping()) {
+            ++sleptCount;
+        }
+    }
+    require(sleptCount >= (kQuietCount * 3) / 4,
+            "Staggered isolated quiet bands must sleep across chunks");
+
+    // Verify wake and re-sleep cycle on a cross-chunk subset of slept quiet bodies.
+    std::vector<Rigidbody*> woken;
+    for (size_t i = 0; i < quietBodies.size(); i += 8) {
+        if (quietBodies[i]->getIsSleeping()) {
+            quietBodies[i]->wakeUp();
+            woken.push_back(quietBodies[i]);
+        }
+    }
+    require(!woken.empty(), "Wake/re-sleep cycle must wake at least one body");
+    for (Rigidbody* rb : woken) {
+        rb->setSleepTimer(SLEEP_DELAY - 0.5 * dt);
+    }
+    for (Rigidbody* moving : mixedIslandMoving) {
+        moving->setAngularVelocity(ANGULAR_SLEEP_THRESHOLD + 5.0f);
+    }
+    runtime.simulateFrame(dt);
+    trace.push_back(capture());
+    for (const Rigidbody* rb : woken) {
+        require(rb->getIsSleeping(), "Woken quiet body must re-sleep after reaching SLEEP_DELAY");
+    }
+
+    return trace;
+}
+
+void negativeTimeDeltaSerialFallbackControl() {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, 6);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    for (size_t i = 0; i < 1280; ++i) {
+        runtime.createGameObject()
+            ->setPosition({static_cast<float>(i) * 40.0f, 0.0f})
+            ->addComponent<BoxCollider>(4.0f, 4.0f)
+            ->addComponent<Rigidbody>(DYNAMIC, false);
+    }
+    runtime.simulateFrame(dt);
+    bool threw = false;
+    try {
+        physics->updateSleepingStates(-2.0 * dt);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    require(threw, "Negative timeDelta on >=1,280-body runtime must throw via serial path");
+}
 }  // namespace
 
 int main() {
@@ -1297,6 +1510,14 @@ int main() {
                 "Converting a shared static floor to dynamic must preserve deterministic colored "
                 "solving");
         midStepLifecycleAndSleepRegressions();
+        {
+            const auto sleep1 = runParallelIsolatedSleepScenario(1);
+            const auto sleep6 = runParallelIsolatedSleepScenario(6);
+            require(sleep1 == sleep6,
+                    "Parallel isolated-body sleep must match 1-worker timers, sleep flags, and "
+                    "awakeDynamicBodies order exactly");
+        }
+        negativeTimeDeltaSerialFallbackControl();
         heavyMassSoftComplianceAndWarmStartEquivalence();
         transitiveWakeAndLowSpeedImpact();
         referenceFaceChangeClearsWarmStart();

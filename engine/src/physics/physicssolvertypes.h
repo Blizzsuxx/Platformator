@@ -287,6 +287,7 @@ struct PhysicsScratch {
     NarrowPhaseScratch narrow;
     MoveCommitScratch move;
     std::vector<Rigidbody*> bodiesToSleep;
+    std::vector<std::vector<Rigidbody*>> sleepToSleepChunks;
     std::vector<Rigidbody*> wakeQueue;
     std::vector<EventSortKey> eventSortKeys;
 
@@ -301,6 +302,9 @@ struct PhysicsScratch {
         narrow.clear();
         move.clear();
         bodiesToSleep.clear();
+        for (auto& chunk : sleepToSleepChunks) {
+            chunk.clear();
+        }
         wakeQueue.clear();
         eventSortKeys.clear();
     }

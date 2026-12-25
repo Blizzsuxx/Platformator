@@ -185,7 +185,7 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 #else
-    const std::array<const char*, 71> expectedKeys = {
+    const std::array<const char*, 79> expectedKeys = {
         "move_ns",
         "move_parallel_ns",
         "move_publish_ns",
@@ -200,6 +200,10 @@ void gridDiagnosticsContract() {
         "reduce_apply_ns",
         "reclaim_ns",
         "pair_queue_ns",
+        "pair_queue_empty_ns",
+        "pair_queue_serial_ns",
+        "pair_queue_parallel_collect_ns",
+        "pair_queue_parallel_publish_ns",
         "sleep_ns",
         "fat_bound_replacements",
         "additions",
@@ -256,7 +260,11 @@ void gridDiagnosticsContract() {
         "move_isolated_sync_enqueues",
         "move_vis_already_dirty",
         "move_vis_sprite_lookups",
-        "move_vis_invalidations"};
+        "move_vis_invalidations",
+        "pair_queue_empty_entries",
+        "pair_queue_serial_entries",
+        "pair_queue_parallel_entries",
+        "pair_queue_parallel_appended_pairs"};
     const auto checkJsonShape = [&](const nlohmann::json& runJson, size_t expectedLen) {
         require(runJson.contains("grid_diagnostics"),
                 "grid_diagnostics must be present when phase timings are enabled");
@@ -336,6 +344,27 @@ void gridDiagnosticsContract() {
             if (g("move_serial_batches") == 0) {
                 require(g("move_serial_ns") == 0,
                         "Parallel/empty move path must have zero serial time");
+            }
+            constexpr uint64_t kPairQueueRoundingSlackNs = 16;
+            const uint64_t pairQueueChildrenNs = g("pair_queue_empty_ns") +
+                                                 g("pair_queue_serial_ns") +
+                                                 g("pair_queue_parallel_collect_ns") +
+                                                 g("pair_queue_parallel_publish_ns");
+            require(pairQueueChildrenNs <= g("pair_queue_ns") + kPairQueueRoundingSlackNs,
+                    "Nested pair-queue child timings must fit within pair_queue_ns");
+            if (g("pair_queue_empty_entries") == 0) {
+                require(g("pair_queue_empty_ns") == 0,
+                        "Zero empty-candidate pair-queue entries must have zero empty time");
+            }
+            if (g("pair_queue_serial_entries") == 0) {
+                require(g("pair_queue_serial_ns") == 0,
+                        "Zero serial pair-queue entries must have zero serial time");
+            }
+            if (g("pair_queue_parallel_entries") == 0) {
+                require(g("pair_queue_parallel_collect_ns") == 0 &&
+                            g("pair_queue_parallel_publish_ns") == 0 &&
+                            g("pair_queue_parallel_appended_pairs") == 0,
+                        "Zero parallel pair-queue entries must have zero parallel times/appends");
             }
         }
     };
@@ -1043,6 +1072,16 @@ void gridDiagnosticsContract() {
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveNs, 1000 + i);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MoveParallelNs, 500 + i);
             recorder.addGridDiagTime(BenchmarkGridDiagTimeId::MovePublishNs, 100 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PairQueueNs, 1000 + i * 10);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PairQueueEmptyNs, 10 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PairQueueSerialNs, 20 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PairQueueParallelCollectNs, 30 + i);
+            recorder.addGridDiagTime(BenchmarkGridDiagTimeId::PairQueueParallelPublishNs, 40 + i);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::PairQueueEmptyEntries, 100 + i);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::PairQueueSerialEntries, 200 + i);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::PairQueueParallelEntries, 300 + i);
+            recorder.addGridDiagCount(BenchmarkGridDiagCountId::PairQueueParallelAppendedPairs,
+                                      400 + i);
             recorder.endFrame();
         }
         const auto path = std::filesystem::absolute("benchmark-grid-diag-wrap.json");
@@ -1057,9 +1096,279 @@ void gridDiagnosticsContract() {
         require(diag.at("additions") == nlohmann::json::array({3, 4, 5, 6}) &&
                     diag.at("dirty_cells") == nlohmann::json::array({12, 13, 14, 15}) &&
                     diag.at("move_ns") == nlohmann::json::array({1002, 1003, 1004, 1005}) &&
-                    diag.at("move_publish_ns") == nlohmann::json::array({102, 103, 104, 105}),
+                    diag.at("move_publish_ns") == nlohmann::json::array({102, 103, 104, 105}) &&
+                    diag.at("pair_queue_empty_ns") == nlohmann::json::array({12, 13, 14, 15}) &&
+                    diag.at("pair_queue_serial_ns") == nlohmann::json::array({22, 23, 24, 25}) &&
+                    diag.at("pair_queue_parallel_collect_ns") ==
+                        nlohmann::json::array({32, 33, 34, 35}) &&
+                    diag.at("pair_queue_parallel_publish_ns") ==
+                        nlohmann::json::array({42, 43, 44, 45}) &&
+                    diag.at("pair_queue_empty_entries") ==
+                        nlohmann::json::array({102, 103, 104, 105}) &&
+                    diag.at("pair_queue_serial_entries") ==
+                        nlohmann::json::array({202, 203, 204, 205}) &&
+                    diag.at("pair_queue_parallel_entries") ==
+                        nlohmann::json::array({302, 303, 304, 305}) &&
+                    diag.at("pair_queue_parallel_appended_pairs") ==
+                        nlohmann::json::array({402, 403, 404, 405}),
                 "Ring wrap must write grid_diagnostics in chronological order");
         std::filesystem::remove(path);
+    }
+
+    // P5b-2: Verify pair-queue child timers and counts across zero-op, empty-candidate,
+    // serial-candidate, and parallel-candidate paths, including multiple flushes in one step
+    // and pre-existing pending pairs created by mergePairWitnessDeltas() before publication.
+    {
+        constexpr uint64_t kRoundingSlackNs = 16;
+        const size_t effectiveWorkers =
+            static_cast<size_t>(tbb::this_task_arena::max_concurrency());
+        bool ranEmptyPath = false;
+        bool ranSerialPath = false;
+        bool ranParallelPath = false;
+        bool ranMultiFlushPreExisting = false;
+
+        // 1. Zero-op idle step and empty-candidate path with 2 flushes in one step.
+        {
+            platformator::Runtime runtime(physicsOnly());
+            constexpr size_t separatedCount = 8;
+            std::vector<GameObject*> bodies;
+            bodies.reserve(separatedCount);
+            for (size_t i = 0; i < separatedCount; ++i) {
+                auto* obj = runtime.createGameObject()
+                                ->setPosition({float(i) * 200.f, 0.f})
+                                ->addComponent<BoxCollider>(10.f, 10.f)
+                                ->addComponent<Rigidbody>(BodyType::KINEMATIC, false);
+                obj->getComponent<Collider>()->setIsTrigger(true);
+                bodies.push_back(obj);
+            }
+            // Settle initial registration.
+            measureStep(runtime);
+
+            recorder.configure(2, {{"scenario", "p5b2-empty-and-idle"},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 1},
+                                   {"measured_steps", 2},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            // Step 0: completely idle (opCount == 0).
+            measureStep(runtime);
+            // Step 1: 2 flushes in one step (PreSolve setPosition + PostSolve velocity),
+            // both with candidateCollisions.empty().
+            measureStep(runtime, [&](double) {
+                for (size_t i = 0; i < separatedCount; ++i) {
+                    bodies[i]->setPosition({float(i) * 200.f + 0.5f, 0.f});
+                    bodies[i]->getComponent<Rigidbody>()->setVelocity({12.f, 0.f});
+                }
+            });
+
+            const auto path = std::filesystem::absolute("benchmark-p5b2-empty.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 2);
+            const auto& diag = runJson.at("grid_diagnostics");
+            const auto& counters = runJson.at("counters");
+            // Step 0 (idle): zero-op return stays outside all children.
+            require(counters.at("broad_phase_pass_count")[0].get<int64_t>() == 0 &&
+                        diag.at("pair_queue_empty_entries")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_serial_entries")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_entries")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_appended_pairs")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_empty_ns")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_serial_ns")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_collect_ns")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_publish_ns")[0].get<uint64_t>() == 0,
+                    "P5b-2 idle step must keep zero-op return outside pair-queue children");
+            // Step 1 (empty-candidate, 2 flushes): 8 + 8 = 16 empty entries.
+            require(counters.at("candidate_pair_count")[1].get<int64_t>() == 0 &&
+                        counters.at("broad_phase_pass_count")[1].get<int64_t>() == 2 &&
+                        diag.at("pair_queue_empty_entries")[1].get<uint64_t>() ==
+                            separatedCount * 2 &&
+                        diag.at("pair_queue_serial_entries")[1].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_entries")[1].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_appended_pairs")[1].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_empty_ns")[1].get<uint64_t>() <=
+                            diag.at("pair_queue_ns")[1].get<uint64_t>() + kRoundingSlackNs,
+                    "P5b-2 empty-candidate multi-flush mismatch");
+            std::filesystem::remove(path);
+            ranEmptyPath = true;
+        }
+
+        // 2. Serial-candidate path (below threshold) with 2 flushes in one step.
+        {
+            platformator::Runtime runtime(physicsOnly());
+            constexpr size_t pairCount = 4;
+            std::vector<GameObject*> bodies;
+            bodies.reserve(pairCount * 2);
+            for (size_t i = 0; i < pairCount; ++i) {
+                const float baseX = float(i) * 200.f;
+                for (int end = 0; end < 2; ++end) {
+                    auto* obj = runtime.createGameObject()
+                                    ->setPosition({baseX, end == 0 ? 0.f : 8.f})
+                                    ->addComponent<BoxCollider>(20.f, 20.f)
+                                    ->addComponent<Rigidbody>(BodyType::KINEMATIC, false);
+                    obj->getComponent<Collider>()->setIsTrigger(true);
+                    bodies.push_back(obj);
+                }
+            }
+            measureStep(runtime);
+
+            recorder.configure(1, {{"scenario", "p5b2-serial-candidate"},
+                                   {"workers", 1},
+                                   {"dt", dt},
+                                   {"warmup_steps", 1},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime, [&](double) {
+                for (size_t i = 0; i < bodies.size(); ++i) {
+                    const float baseX = float(i / 2) * 200.f;
+                    bodies[i]->setPosition({baseX + 0.5f, (i % 2 == 0) ? 0.f : 8.f});
+                    bodies[i]->getComponent<Rigidbody>()->setVelocity({12.f, 0.f});
+                }
+            });
+
+            const auto path = std::filesystem::absolute("benchmark-p5b2-serial.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 1);
+            const auto& diag = runJson.at("grid_diagnostics");
+            const auto& counters = runJson.at("counters");
+            require(counters.at("candidate_pair_count")[0].get<int64_t>() == int64_t(pairCount) &&
+                        counters.at("broad_phase_pass_count")[0].get<int64_t>() == 2 &&
+                        diag.at("pair_queue_empty_entries")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_serial_entries")[0].get<uint64_t>() ==
+                            bodies.size() * 2 &&
+                        diag.at("pair_queue_parallel_entries")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_parallel_appended_pairs")[0].get<uint64_t>() == 0 &&
+                        diag.at("pair_queue_serial_ns")[0].get<uint64_t>() <=
+                            diag.at("pair_queue_ns")[0].get<uint64_t>() + kRoundingSlackNs,
+                    "P5b-2 serial-candidate multi-flush mismatch");
+            std::filesystem::remove(path);
+            ranSerialPath = true;
+        }
+
+        // 3. Above-threshold (>= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD) candidate fixture with
+        //    2 flushes in one step AND a newly created candidate pair in flush 1 so
+        //    pendingNarrowPhasePairs is already non-empty (size 1) when publishNarrowPhasePairs
+        //    runs. Tested with 1 worker (serial fallback) and with full workers when > 1.
+        constexpr size_t parallelPairs = GRID_PAIR_QUEUE_PARALLEL_THRESHOLD / 2;
+        constexpr size_t parallelBodies = parallelPairs * 2;
+        static_assert(parallelBodies >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD,
+                      "P5b-2 parallel fixture must reach GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
+        std::vector<size_t> workerModes = {size_t(1)};
+        if (effectiveWorkers > 1) {
+            workerModes.push_back(effectiveWorkers);
+        }
+        for (size_t workers : workerModes) {
+            tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+            const bool expectParallel = workers > 1;
+            platformator::Runtime runtime(physicsOnly());
+            std::vector<GameObject*> bodies;
+            bodies.reserve(parallelBodies);
+            for (size_t i = 0; i < parallelPairs; ++i) {
+                const float baseX = float(i) * 200.f;
+                for (int end = 0; end < 2; ++end) {
+                    auto* obj = runtime.createGameObject()
+                                    ->setPosition({baseX, end == 0 ? 0.f : 8.f})
+                                    ->addComponent<BoxCollider>(20.f, 20.f)
+                                    ->addComponent<Rigidbody>(BodyType::KINEMATIC, false);
+                    obj->getComponent<Collider>()->setIsTrigger(true);
+                    bodies.push_back(obj);
+                }
+            }
+            // Settle initial registration of the 512 overlapping pairs.
+            measureStep(runtime);
+
+            recorder.configure(1, {{"scenario", expectParallel ? "p5b2-parallel-candidate"
+                                                               : "p5b2-threshold-serial-fallback"},
+                                   {"workers", workers},
+                                   {"dt", dt},
+                                   {"warmup_steps", 1},
+                                   {"measured_steps", 1},
+                                   {"repetitions", 1},
+                                   {"rendering", false}});
+            measureStep(runtime, [&](double) {
+                // Add 1 brand-new overlapping pair in flush 1 so mergePairWitnessDeltas()
+                // pre-populates pendingNarrowPhasePairs with 1 pair before pair queueing runs.
+                const float newX = float(parallelPairs + 10) * 200.f;
+                for (int end = 0; end < 2; ++end) {
+                    auto* fresh = runtime.createGameObject()
+                                      ->setPosition({newX, end == 0 ? 0.f : 8.f})
+                                      ->addComponent<BoxCollider>(20.f, 20.f)
+                                      ->addComponent<Rigidbody>(BodyType::STATIC, false);
+                    fresh->getComponent<Collider>()->setIsTrigger(true);
+                }
+                // Trigger PreSolve (setPosition) and PostSolve (velocity) for all 1024 movers.
+                for (size_t i = 0; i < bodies.size(); ++i) {
+                    const float baseX = float(i / 2) * 200.f;
+                    bodies[i]->setPosition({baseX + 0.5f, (i % 2 == 0) ? 0.f : 8.f});
+                    bodies[i]->getComponent<Rigidbody>()->setVelocity({12.f, 0.f});
+                }
+            });
+
+            const auto path = std::filesystem::absolute(
+                expectParallel ? "benchmark-p5b2-parallel.json"
+                               : "benchmark-p5b2-serial-fallback.json");
+            recorder.writeOutputs(path.string());
+            nlohmann::json runJson;
+            {
+                std::ifstream file(path);
+                file >> runJson;
+            }
+            checkJsonShape(runJson, 1);
+            const auto& diag = runJson.at("grid_diagnostics");
+            const auto& counters = runJson.at("counters");
+            // Flush 1: 1024 movers + 2 newly added colliders = 1026 entries; 512 existing pairs
+            // appended + 1 pre-existing pending pair = 513 pre-solve geometry pairs.
+            // Flush 2: 1024 movers = 1024 entries; 512 pairs appended = 512 post-solve pairs.
+            const uint64_t expectedEntries = (parallelBodies + 2) + parallelBodies;
+            const uint64_t expectedAppended = parallelPairs * 2;
+            require(counters.at("candidate_pair_count")[0].get<int64_t>() ==
+                            int64_t(parallelPairs + 1) &&
+                        counters.at("broad_phase_pass_count")[0].get<int64_t>() == 2 &&
+                        counters.at("pre_solve_geometry_pairs")[0].get<int64_t>() ==
+                            int64_t(parallelPairs + 1) &&
+                        counters.at("post_solve_geometry_pairs")[0].get<int64_t>() ==
+                            int64_t(parallelPairs) &&
+                        diag.at("pair_queue_empty_entries")[0].get<uint64_t>() == 0,
+                    "P5b-2 above-threshold fixture pass/pair breakdown mismatch");
+            if (expectParallel) {
+                require(diag.at("pair_queue_serial_entries")[0].get<uint64_t>() == 0 &&
+                            diag.at("pair_queue_parallel_entries")[0].get<uint64_t>() ==
+                                expectedEntries &&
+                            diag.at("pair_queue_parallel_appended_pairs")[0].get<uint64_t>() ==
+                                expectedAppended &&
+                            diag.at("pair_queue_parallel_collect_ns")[0].get<uint64_t>() +
+                                    diag.at("pair_queue_parallel_publish_ns")[0].get<uint64_t>() <=
+                                diag.at("pair_queue_ns")[0].get<uint64_t>() + kRoundingSlackNs,
+                        "P5b-2 parallel-candidate multi-flush + pre-existing pending mismatch");
+                ranParallelPath = true;
+                ranMultiFlushPreExisting = true;
+            } else {
+                require(diag.at("pair_queue_serial_entries")[0].get<uint64_t>() ==
+                                expectedEntries &&
+                            diag.at("pair_queue_parallel_entries")[0].get<uint64_t>() == 0 &&
+                            diag.at("pair_queue_parallel_appended_pairs")[0].get<uint64_t>() == 0 &&
+                            diag.at("pair_queue_serial_ns")[0].get<uint64_t>() <=
+                                diag.at("pair_queue_ns")[0].get<uint64_t>() + kRoundingSlackNs,
+                        "P5b-2 1-worker above-threshold serial fallback mismatch");
+            }
+            std::filesystem::remove(path);
+        }
+
+        std::cout << "[INFO] P5b-2 pair-queue diagnostics: effective_workers=" << effectiveWorkers
+                  << " empty=" << ranEmptyPath << " serial=" << ranSerialPath
+                  << " parallel=" << ranParallelPath
+                  << " multi_flush_preexisting=" << ranMultiFlushPreExisting << '\n';
     }
 #endif
 }

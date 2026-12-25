@@ -8,6 +8,7 @@
 #include "core/constants.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
+#include "physics/physicstaskcontext.h"
 
 bool PhysicsManager::isBodyQuiet(const Rigidbody* body) noexcept {
     constexpr float linearThresholdSq = LINEAR_SLEEP_THRESHOLD * LINEAR_SLEEP_THRESHOLD;
@@ -66,8 +67,9 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
         return;
     }
 #endif
-    PLATFORMATOR_WORK_ADD(sleepBodies, awakeDynamicBodies.size());
-    if (awakeDynamicBodies.empty()) {
+    const size_t awakeCount = awakeDynamicBodies.size();
+    PLATFORMATOR_WORK_ADD(sleepBodies, awakeCount);
+    if (awakeCount == 0) {
         return;
     }
 
@@ -80,13 +82,39 @@ void PhysicsManager::updateSleepingStates(double timeDelta) {
                             bodiesToSleep);
     }
 
-    for (Rigidbody* body : awakeDynamicBodies) {
+    const auto evaluateIsolatedBody = [&](Rigidbody* body, std::vector<Rigidbody*>& toSleep) {
         if (body->islandId == ColliderPair::INVALID_ISLAND_ID) {
             if (isBodyQuiet(body)) {
-                advanceSleepTimer(body, body->getSleepTimer() + timeDelta, bodiesToSleep);
+                advanceSleepTimer(body, body->getSleepTimer() + timeDelta, toSleep);
             } else if (body->getSleepTimer() != 0.0) {
-                advanceSleepTimer(body, 0.0, bodiesToSleep);
+                advanceSleepTimer(body, 0.0, toSleep);
             }
+        }
+    };
+
+    if (awakeCount >= SLEEP_PARALLEL_THRESHOLD && hasParallelPhysicsWorkers() &&
+        timeDelta >= 0.0) {
+        const size_t chunkCount = platformator_detail::balancedChunkCount(awakeCount, 256);
+        auto& toSleepChunks = scratch->sleepToSleepChunks;
+        if (toSleepChunks.size() < chunkCount) {
+            toSleepChunks.resize(chunkCount);
+        }
+        tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+            auto& chunkToSleep = toSleepChunks[chunkIdx];
+            chunkToSleep.clear();
+            const auto [start, end] =
+                platformator_detail::balancedChunkRange(chunkIdx, awakeCount, chunkCount);
+            for (size_t i = start; i < end; ++i) {
+                evaluateIsolatedBody(awakeDynamicBodies[i], chunkToSleep);
+            }
+        });
+        for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+            const auto& chunkToSleep = toSleepChunks[chunkIdx];
+            bodiesToSleep.insert(bodiesToSleep.end(), chunkToSleep.begin(), chunkToSleep.end());
+        }
+    } else {
+        for (Rigidbody* body : awakeDynamicBodies) {
+            evaluateIsolatedBody(body, bodiesToSleep);
         }
     }
 

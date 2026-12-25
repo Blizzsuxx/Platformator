@@ -17,6 +17,7 @@
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
 #include "physics/physicssolvertypes.h"
+#include "physics/physicstaskcontext.h"
 #include "platformator/scriptcomponent.h"
 
 // ============================================================================
@@ -87,7 +88,9 @@ PhysicsManager::MovementResult PhysicsManager::prepareBodyMovement(Rigidbody* bo
 
     auto* collider = object->getComponent<Collider>();
     if (collider && (worldChanged || collider->rotationAffectsGeometry())) {
-        collider->dirty |= Collider::Geometry;
+        collider->dirty |= rotated ? static_cast<uint8_t>(Collider::Geometry |
+                                                          Collider::ShapeOrRotation)
+                                   : static_cast<uint8_t>(Collider::Geometry);
         if (collider->getIsRegisteredInPhysicsManager()) {
             result.colliderToSync = collider;
         }
@@ -195,7 +198,8 @@ void PhysicsManager::publishBodyMovement(Rigidbody* body, MovementResult movemen
     if (translated) {
         object->markWorldPositionDirty();
         manager.queueTransform(object);
-    } else if (rotated) {
+    }
+    if (rotated) {
         object->updateColliderForRotation();
     }
 }
@@ -273,26 +277,8 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
 
     // Keep flags contiguous so publication can skip unchanged bodies without loading pointers.
     auto& moveScratch = scratch->move;
-    moveScratch.bodyChanges.resize(totalMoving);
-    moveScratch.fastColliders.resize(totalMoving);
     const size_t awakeCount = awakeDynamicBodies.size();
-    {
-        PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
-            for (size_t i = range.begin(); i != range.end(); ++i) {
-                const bool isDynamic = i < awakeCount;
-                auto* body =
-                    isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-                const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
-                                               : body->integrateLocal(timeDelta);
-                const auto movement = prepareBodyMovement(body, changes);
-                moveScratch.bodyChanges[i] = movement.changes;
-                moveScratch.fastColliders[i] = movement.colliderToSync;
-            }
-        });
-    }
-
-    {
+    const auto runSerialPublish = [&]() {
         PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
         // SpriteRenderer::nextPass only leaves Scan inside render(), never during publication.
         // Once dirty, visibility stays dirty for the remainder of this loop.
@@ -342,6 +328,147 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
                 visDirty = manager.isSpriteVisibilityDirty();
             }
         }
+    };
+
+    const bool spriteVisDirty = manager.isSpriteVisibilityDirty();
+    const bool canParallelPublish = spriteVisDirty || !manager.hasRegisteredSprites();
+    if (canParallelPublish) {
+        const size_t chunkCount = platformator_detail::balancedChunkCount(totalMoving, 64);
+        if (moveScratch.publishChunks.size() < chunkCount) {
+            moveScratch.publishChunks.resize(chunkCount);
+        }
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
+            tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                auto& chunk = moveScratch.publishChunks[chunkIdx];
+                chunk.reset();
+                const auto [start, end] =
+                    platformator_detail::balancedChunkRange(chunkIdx, totalMoving, chunkCount);
+                for (size_t i = start; i < end; ++i) {
+                    const bool isDynamic = i < awakeCount;
+                    auto* body =
+                        isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
+                    const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
+                                                   : body->integrateLocal(timeDelta);
+                    const auto movement = prepareBodyMovement(body, changes);
+                    const uint8_t flags = movement.changes;
+                    if (flags == 0) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                        ++chunk.unchanged;
+#endif
+                        continue;
+                    }
+                    if ((flags & MOVED_FAST_ROOT_LEAF) == 0) {
+                        chunk.fallbackBodies.push_back({i, flags});
+                        continue;
+                    }
+                    const bool translated = (flags & MOVED_TRANSLATED) != 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    ++chunk.isolatedRoots;
+                    const bool rotated = (flags & MOVED_ROTATED) != 0;
+                    if (translated && rotated) {
+                        ++chunk.bothTransRot;
+                    } else if (translated) {
+                        ++chunk.translationOnly;
+                    } else if (rotated) {
+                        ++chunk.rotationOnly;
+                    }
+#endif
+                    if (translated) {
+                        ++chunk.transformVisits;
+                    }
+                    if (movement.colliderToSync != nullptr) {
+                        chunk.fastColliders.push_back(movement.colliderToSync);
+                    }
+                }
+            });
+        }
+
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
+            moveScratch.publishOffsets.resize(chunkCount);
+            size_t totalToEnqueue = 0;
+            uint64_t totalTransformVisits = 0;
+            bool anyFallback = false;
+            for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+                const auto& chunk = moveScratch.publishChunks[chunkIdx];
+                moveScratch.publishOffsets[chunkIdx] = totalToEnqueue;
+                totalToEnqueue += chunk.fastColliders.size();
+                totalTransformVisits += chunk.transformVisits;
+                if (!chunk.fallbackBodies.empty()) {
+                    anyFallback = true;
+                }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                diag.unchanged += chunk.unchanged;
+                diag.isolatedRoots += chunk.isolatedRoots;
+                if (spriteVisDirty) {
+                    diag.visAlreadyDirty += chunk.isolatedRoots;
+                } else {
+                    diag.visSpriteLookups += chunk.isolatedRoots;
+                }
+                diag.translationOnly += chunk.translationOnly;
+                diag.rotationOnly += chunk.rotationOnly;
+                diag.bothTransRot += chunk.bothTransRot;
+#endif
+            }
+            if (totalTransformVisits > 0) {
+                PLATFORMATOR_WORK_ADD(transformVisits, totalTransformVisits);
+            }
+            if (totalToEnqueue > 0) {
+                PLATFORMATOR_WORK_ADD(colliderSyncRequests, totalToEnqueue);
+                const size_t baseOffset = grid.reserveSyncCollidersKnownUnique(totalToEnqueue);
+                tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                    const auto& colliders = moveScratch.publishChunks[chunkIdx].fastColliders;
+                    if (!colliders.empty()) {
+                        grid.writeSyncCollidersKnownUniqueRange(
+                            baseOffset + moveScratch.publishOffsets[chunkIdx], colliders);
+                    }
+                });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                diag.isolatedSyncRequests += totalToEnqueue;
+                diag.isolatedSyncEnqueues += totalToEnqueue;
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                isolatedSyncEnqueues += totalToEnqueue;
+#endif
+            }
+            if (anyFallback) {
+                for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+                    for (const auto& entry : moveScratch.publishChunks[chunkIdx].fallbackBodies) {
+                        auto* body = entry.bodyIndex < awakeCount
+                                         ? awakeDynamicBodies[entry.bodyIndex]
+                                         : movingKinematicBodies[entry.bodyIndex - awakeCount];
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                        publishBodyMovement(body, {entry.flags, nullptr}, manager, diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                        publishBodyMovement(body, {entry.flags, nullptr}, manager,
+                                            isolatedSyncEnqueues);
+#else
+                        publishBodyMovement(body, {entry.flags, nullptr}, manager);
+#endif
+                    }
+                }
+            }
+        }
+    } else {
+        moveScratch.bodyChanges.resize(totalMoving);
+        moveScratch.fastColliders.resize(totalMoving);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
+            tbb::parallel_for(
+                tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
+                    for (size_t i = range.begin(); i != range.end(); ++i) {
+                        const bool isDynamic = i < awakeCount;
+                        auto* body = isDynamic ? awakeDynamicBodies[i]
+                                               : movingKinematicBodies[i - awakeCount];
+                        const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
+                                                       : body->integrateLocal(timeDelta);
+                        const auto movement = prepareBodyMovement(body, changes);
+                        moveScratch.bodyChanges[i] = movement.changes;
+                        moveScratch.fastColliders[i] = movement.colliderToSync;
+                    }
+                });
+        }
+        runSerialPublish();
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     flushDiag(true);

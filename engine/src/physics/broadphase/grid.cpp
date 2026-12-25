@@ -877,27 +877,38 @@ void Grid::stageColliderRemovals() {
 // Grid Update Pipeline
 // ============================================================================
 
-void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize) {
+void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize,
+                                uint8_t& hasStructuralOut) {
     const auto changes = colliderChanges.immediate();
+    bool hasStructural = false;
     for (size_t i = start; i < end; ++i) {
         const Collider* collider = changes[i];
         assert(collider->getIsRegisteredInPhysicsManager());
+        if (!collider->getIsRegisteredInGrid() || collider->isBroadPhaseSyncNeeded() ||
+            (collider->dirty & Collider::Filter) != 0) {
+            hasStructural = true;
+        }
         if (collider->needsGeometryUpdate()) {
             collider->prepareSyncFromCache(activeCellSize, scratch.geometry[i],
                                            scratch.structuralGeometry[i]);
+            if (scratch.geometry[i].replaceFatBounds) {
+                hasStructural = true;
+            }
         }
     }
+    hasStructuralOut = hasStructural ? 1u : 0u;
 }
 
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 void Grid::publishGeometryRange(size_t start, size_t end,
                                 std::vector<StructuralWorkItem>& structuralOut,
-                                GeometryDiagCounts& diagOut) {
+                                GeometryDiagCounts& diagOut, bool consumeEntries) {
     uint64_t localAdditions = 0;
     uint64_t localFatBoundReplacements = 0;
 #else
 void Grid::publishGeometryRange(size_t start, size_t end,
-                                std::vector<StructuralWorkItem>& structuralOut) {
+                                std::vector<StructuralWorkItem>& structuralOut,
+                                bool consumeEntries) {
 #endif
     structuralOut.clear();
     const auto changes = colliderChanges.immediate();
@@ -921,6 +932,12 @@ void Grid::publishGeometryRange(size_t start, size_t end,
             ++localFatBoundReplacements;
         }
 #endif
+        if (consumeEntries) {
+            assert(registered && !collider->isBroadPhaseSyncNeeded() &&
+                   (collider->dirty & Collider::Filter) == 0);
+            ColliderChangeQueue::markConsumed(collider);
+            continue;
+        }
         if (!registered || collider->isBroadPhaseSyncNeeded()) {
             structuralOut.push_back({collider, scratch.structuralGeometry[i].range});
         } else if (collider->dirty & Collider::Filter) {
@@ -932,11 +949,11 @@ void Grid::publishGeometryRange(size_t start, size_t end,
 #endif
 }
 
-size_t Grid::updateColliderGeometry() {
+Grid::GeometryUpdateResult Grid::updateColliderGeometry() {
     const auto changes = colliderChanges.immediate();
     const size_t opCount = changes.size();
     if (opCount == 0) {
-        return 0;
+        return {};
     }
 
     const bool runParallel = opCount >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD &&
@@ -945,6 +962,9 @@ size_t Grid::updateColliderGeometry() {
     auto& chunks = scratch.structuralWorkChunks;
     if (chunks.size() < chunkCount) {
         chunks.resize(chunkCount);
+    }
+    if (scratch.prepChunkHasStructural.size() < chunkCount) {
+        scratch.prepChunkHasStructural.resize(chunkCount);
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     if (scratch.geometryDiagChunks.size() < chunkCount) {
@@ -974,17 +994,31 @@ size_t Grid::updateColliderGeometry() {
     const float activeCellSize = cellSize ? *cellSize : initialCellSize(changes);
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(PrepareNs);
-        forEachChunk([&](size_t, size_t start, size_t end) {
-            prepareGeometryRange(start, end, activeCellSize);
+        forEachChunk([&](size_t chunk, size_t start, size_t end) {
+            prepareGeometryRange(start, end, activeCellSize, scratch.prepChunkHasStructural[chunk]);
         });
     }
+
+    bool anyStructuralWork = false;
+    for (size_t chunk = 0; chunk < chunkCount; ++chunk) {
+        if (scratch.prepChunkHasStructural[chunk] != 0) {
+            anyStructuralWork = true;
+            break;
+        }
+    }
+    const bool fuseEmptyClear = !anyStructuralWork && candidateCollisions.empty() &&
+                                pendingRetiredColliders.empty() && cellsWithOperations.empty() &&
+                                potentiallyEmptyCells.empty() && !pairDeltasPending &&
+                                !hasShardPendingEmpty;
+
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(PublishNs);
         forEachChunk([&](size_t chunk, size_t start, size_t end) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-            publishGeometryRange(start, end, chunks[chunk], scratch.geometryDiagChunks[chunk]);
+            publishGeometryRange(start, end, chunks[chunk], scratch.geometryDiagChunks[chunk],
+                                 fuseEmptyClear);
 #else
-            publishGeometryRange(start, end, chunks[chunk]);
+            publishGeometryRange(start, end, chunks[chunk], fuseEmptyClear);
 #endif
         });
     }
@@ -999,7 +1033,7 @@ size_t Grid::updateColliderGeometry() {
     PLATFORMATOR_GRID_DIAG_ADD(FatBoundReplacements, fatBoundReplacements);
 #endif
     cellSize = activeCellSize;
-    return chunkCount;
+    return {chunkCount, fuseEmptyClear};
 }
 
 void Grid::applyStructuralChanges(size_t prepChunkCount) {
@@ -1470,9 +1504,26 @@ void Grid::queuePairsForNarrowPhase() {
         PLATFORMATOR_GRID_DIAG_ADD(PairQueueEmptyEntries, opCount);
         {
             PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueEmptyNs);
-            for (Collider* collider : colliderChanges.immediate()) {
-                assert(collider->getIsRegisteredInPhysicsManager());
-                ColliderChangeQueue::markConsumed(collider);
+            const auto changes = colliderChanges.immediate();
+            if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
+                PhysicsManager::hasParallelPhysicsWorkers()) {
+                constexpr size_t operationsPerChunk = 128;
+                const size_t chunkCount =
+                    platformator_detail::balancedChunkCount(opCount, operationsPerChunk);
+                tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                    const auto [start, end] =
+                        platformator_detail::balancedChunkRange(chunkIdx, opCount, chunkCount);
+                    for (size_t idx = start; idx < end; ++idx) {
+                        Collider* collider = changes[idx];
+                        assert(collider->getIsRegisteredInPhysicsManager());
+                        ColliderChangeQueue::markConsumed(collider);
+                    }
+                });
+            } else {
+                for (Collider* collider : changes) {
+                    assert(collider->getIsRegisteredInPhysicsManager());
+                    ColliderChangeQueue::markConsumed(collider);
+                }
             }
         }
         return;
@@ -1520,10 +1571,15 @@ void Grid::applyImmediateChanges() {
         return;
     }
 
-    const size_t prepChunkCount = updateColliderGeometry();
+    const GeometryUpdateResult geoResult = updateColliderGeometry();
+    if (geoResult.fusedEmptyClear) {
+        PLATFORMATOR_GRID_DIAG_ADD(PairQueueEmptyEntries, colliderChanges.immediate().size());
+        colliderChanges.finishImmediate();
+        return;
+    }
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(StructureNs);
-        applyStructuralChanges(prepChunkCount);
+        applyStructuralChanges(geoResult.chunkCount);
     }
     commitCellChanges();
     {

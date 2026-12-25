@@ -107,6 +107,28 @@ class BoxCollider : public Collider {
         vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
     }
 
+    Eigen::Vector2f prepareTranslationOnly(PreparedShape& shape) const noexcept {
+        const float hxX = xAxis.x() * publishedHalfWidth;
+        const float hxY = xAxis.y() * publishedHalfWidth;
+        const float hyX = -xAxis.y() * publishedHalfHeight;
+        const float hyY = xAxis.x() * publishedHalfHeight;
+        shape.box.hxX = hxX;
+        shape.box.hxY = hxY;
+        shape.box.hyX = hyX;
+        shape.box.hyY = hyY;
+        return {std::abs(hxX) + std::abs(hyX), std::abs(hxY) + std::abs(hyY)};
+    }
+
+    void publishTranslationOnly(const PreparedShape& shape) noexcept {
+        const auto& center = cachedWorldPosition;
+        const auto& f = shape.box;
+        // top left, top right, bottom right, bottom left
+        vertices[0] = Eigen::Vector2f(center.x() - f.hxX - f.hyX, center.y() - f.hxY - f.hyY);
+        vertices[1] = Eigen::Vector2f(center.x() + f.hxX - f.hyX, center.y() + f.hxY - f.hyY);
+        vertices[2] = Eigen::Vector2f(center.x() + f.hxX + f.hyX, center.y() + f.hxY + f.hyY);
+        vertices[3] = Eigen::Vector2f(center.x() - f.hxX + f.hyX, center.y() - f.hxY + f.hyY);
+    }
+
     float computeTightExtent() const noexcept final;
 };
 

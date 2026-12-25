@@ -116,6 +116,13 @@ class Grid {
     void queueSyncColliderKnownUnique(Collider* collider) {
         colliderChanges.appendKnownUnique(collider);
     }
+    size_t reserveSyncCollidersKnownUnique(size_t count) {
+        return colliderChanges.reserveKnownUniqueRange(count);
+    }
+    void writeSyncCollidersKnownUniqueRange(size_t startOffset,
+                                            std::span<Collider* const> colliders) noexcept {
+        colliderChanges.writeKnownUniqueRange(startOffset, colliders);
+    }
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     bool queueSyncColliderUnrecorded(Collider* collider);
 #endif
@@ -183,6 +190,7 @@ class Grid {
         std::vector<Collider::PreparedGeometry> geometry;
         std::vector<Collider::PreparedStructuralGeometry> structuralGeometry;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
+        std::vector<uint8_t> prepChunkHasStructural;
         std::vector<std::array<std::vector<StagedCellOp>, CellMap::SHARD_COUNT>>
             shardStagingChunks;
         std::vector<GridCellRange> chunkBounds;
@@ -205,6 +213,7 @@ class Grid {
             geometry.clear();
             structuralGeometry.clear();
             structuralWorkChunks.clear();
+            prepChunkHasStructural.clear();
             shardStagingChunks.clear();
             chunkBounds.clear();
             for (auto& ws : shardWork) {
@@ -234,6 +243,23 @@ class Grid {
             const auto index = static_cast<uint32_t>(entries.size());
             entries.push_back(collider);
             collider->gridQueueIndex = index;
+        }
+        size_t reserveKnownUniqueRange(size_t count) {
+            const size_t base = entries.size();
+            assert(base + count < Collider::INVALID_INDEX);
+            entries.resize(base + count);
+            return base;
+        }
+        void writeKnownUniqueRange(size_t startOffset,
+                                   std::span<Collider* const> colliders) noexcept {
+            for (size_t i = 0; i < colliders.size(); ++i) {
+                Collider* collider = colliders[i];
+                assert(collider != nullptr);
+                assert(collider->gridQueueIndex == Collider::INVALID_INDEX);
+                const size_t index = startOffset + i;
+                entries[index] = collider;
+                collider->gridQueueIndex = static_cast<uint32_t>(index);
+            }
         }
         void cancel(Collider* collider);
         void clear();
@@ -282,15 +308,21 @@ class Grid {
     // Grid update stages
     void commitCellChanges();
     void stageColliderRemovals();
-    size_t updateColliderGeometry();
-    void prepareGeometryRange(size_t start, size_t end, float activeCellSize);
+    struct GeometryUpdateResult {
+        size_t chunkCount = 0;
+        bool fusedEmptyClear = false;
+    };
+    GeometryUpdateResult updateColliderGeometry();
+    void prepareGeometryRange(size_t start, size_t end, float activeCellSize,
+                              uint8_t& hasStructuralOut);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     void publishGeometryRange(size_t start, size_t end,
                               std::vector<StructuralWorkItem>& structuralOut,
-                              GeometryDiagCounts& diagOut);
+                              GeometryDiagCounts& diagOut, bool consumeEntries);
 #else
     void publishGeometryRange(size_t start, size_t end,
-                              std::vector<StructuralWorkItem>& structuralOut);
+                              std::vector<StructuralWorkItem>& structuralOut,
+                              bool consumeEntries);
 #endif
     void applyStructuralChanges(size_t prepChunkCount);
     void applyStructuralChangesParallel(size_t prepChunkCount);

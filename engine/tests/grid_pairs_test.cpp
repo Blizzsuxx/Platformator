@@ -27,6 +27,9 @@
 #if PLATFORMATOR_ENABLE_WORK_PROBES
 #include "runtime_work_probe.h"
 #endif
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+#include "benchmark/benchmark.h"
+#endif
 
 namespace {
 using namespace test_support;
@@ -3664,6 +3667,312 @@ void runShardedSizeAndPendingChangesParity(size_t workers) {
             "sharded-size expected empty state after clearAll");
 }
 
+struct P6Mg1ZeroSpriteDiagSummary {
+    uint64_t visAlreadyDirty = 0;
+    uint64_t visSpriteLookups = 0;
+    uint64_t visInvalidations = 0;
+    uint64_t isolatedSyncEnqueues = 0;
+    float checksumX = 0.0f;
+
+    bool operator==(const P6Mg1ZeroSpriteDiagSummary&) const = default;
+};
+
+void verifyBoxExactAgainstPose(const BoxCollider* box, const std::string& context) {
+    const auto* obj = box->getGameObject();
+    const Eigen::Vector2f center = box->getCachedWorldPosition();
+    const float c = obj->getCosRotation();
+    const float s = obj->getSinRotation();
+    const float hw = box->getWidth() * 0.5f;
+    const float hh = box->getHeight() * 0.5f;
+    const float hxX = c * hw;
+    const float hxY = s * hw;
+    const float hyX = -s * hh;
+    const float hyY = c * hh;
+
+    const Eigen::Vector2f& xAxis = box->getPublishedXAxis();
+    require(xAxis.x() == c && xAxis.y() == s,
+            context + " xAxis mismatch: got=(" + std::to_string(xAxis.x()) + "," +
+                std::to_string(xAxis.y()) + ") expected=(" + std::to_string(c) + "," +
+                std::to_string(s) + ")");
+    require(box->getPublishedHalfWidth() == hw && box->getPublishedHalfHeight() == hh,
+            context + " published half-extents mismatch");
+
+    const std::array<Eigen::Vector2f, 4> expectedVerts = {
+        Eigen::Vector2f(center.x() - hxX - hyX, center.y() - hxY - hyY),
+        Eigen::Vector2f(center.x() + hxX - hyX, center.y() + hxY - hyY),
+        Eigen::Vector2f(center.x() + hxX + hyX, center.y() + hxY + hyY),
+        Eigen::Vector2f(center.x() - hxX + hyX, center.y() - hxY + hyY),
+    };
+    const auto& verts = box->getVertices();
+    for (size_t i = 0; i < 4; ++i) {
+        require(verts[i].x() == expectedVerts[i].x() && verts[i].y() == expectedVerts[i].y(),
+                context + " vertex[" + std::to_string(i) + "] bit-exact mismatch");
+    }
+    const float extX = std::abs(hxX) + std::abs(hyX);
+    const float extY = std::abs(hxY) + std::abs(hyY);
+    require(box->getTightMinX() == center.x() - extX && box->getTightMaxX() == center.x() + extX &&
+                box->getTightMinY() == center.y() - extY &&
+                box->getTightMaxY() == center.y() + extY,
+            context + " tight bounds bit-exact mismatch");
+}
+
+void runP6Mg1NonIsolatedRotateAndTranslateTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg1-nonisolated-rot-trans(w=" + std::to_string(workers) + "): ";
+    platformator::Runtime runtime(physicsOnly());
+
+    // 1. Parented dynamic BoxCollider translating AND rotating simultaneously inside fat bounds.
+    auto* anchor = runtime.createGameObject()->setPosition({100.0f, 100.0f});
+    auto* childObj = runtime.createGameObject()
+                         ->setPosition({10.0f, 0.0f})
+                         ->addComponent<BoxCollider>(6.0f, 3.0f)
+                         ->addComponent<Rigidbody>(DYNAMIC, false);
+    anchor->addChild(childObj);
+    auto* childBox = childObj->getComponent<BoxCollider>();
+    auto* childRb = childObj->getComponent<Rigidbody>();
+    childRb->setVelocity({1.2f, 0.6f});
+    childRb->setAngularVelocity(1.5f);
+
+    // 2. Child-bearing dynamic BoxCollider translating AND rotating simultaneously inside fat bounds.
+    auto* parentMover = runtime.createGameObject()
+                            ->setPosition({200.0f, 100.0f})
+                            ->addComponent<BoxCollider>(6.0f, 3.0f)
+                            ->addComponent<Rigidbody>(DYNAMIC, false);
+    parentMover->addChild(runtime.createGameObject()->setPosition({2.0f, 0.0f}));
+    auto* parentBox = parentMover->getComponent<BoxCollider>();
+    auto* parentRb = parentMover->getComponent<Rigidbody>();
+    parentRb->setVelocity({-1.2f, 0.8f});
+    parentRb->setAngularVelocity(-1.75f);
+
+    // 3. Enough isolated moving bodies to cross BODY_INTEGRATION_PARALLEL_THRESHOLD so
+    // parallel commitMovedBodies + fallbackBodies path is exercised when workers > 1.
+    for (size_t i = 0; i < BODY_INTEGRATION_PARALLEL_THRESHOLD + 16; ++i) {
+        auto* iso = runtime.createGameObject()
+                        ->setPosition({400.0f + float(i) * 40.0f, 300.0f})
+                        ->addComponent<BoxCollider>(4.0f, 4.0f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+        iso->getComponent<Rigidbody>()->setVelocity({0.5f, 0.0f});
+    }
+
+    runtime.simulateFrame(dt);
+    const Bounds4 childFat0{childBox->getFatMinX(), childBox->getFatMaxX(),
+                            childBox->getFatMinY(), childBox->getFatMaxY()};
+    const Bounds4 parentFat0{parentBox->getFatMinX(), parentBox->getFatMaxX(),
+                             parentBox->getFatMinY(), parentBox->getFatMaxY()};
+    int childInsideFatSteps = 0;
+    int parentInsideFatSteps = 0;
+    for (int step = 0; step < 12; ++step) {
+        runtime.simulateFrame(dt);
+        if (childBox->getFatMinX() == childFat0.minX && childBox->getFatMaxX() == childFat0.maxX &&
+            childBox->getFatMinY() == childFat0.minY && childBox->getFatMaxY() == childFat0.maxY) {
+            ++childInsideFatSteps;
+        }
+        if (parentBox->getFatMinX() == parentFat0.minX &&
+            parentBox->getFatMaxX() == parentFat0.maxX &&
+            parentBox->getFatMinY() == parentFat0.minY &&
+            parentBox->getFatMaxY() == parentFat0.maxY) {
+            ++parentInsideFatSteps;
+        }
+        verifyBoxExactAgainstPose(childBox, tag + "child step=" + std::to_string(step));
+        verifyBoxExactAgainstPose(parentBox, tag + "parent step=" + std::to_string(step));
+    }
+    require(childInsideFatSteps >= 3 && parentInsideFatSteps >= 3,
+            tag + "expected multiple translate+rotate steps inside initial fat bounds");
+}
+
+void runP6Mg1TranslationBitExactTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg1-bit-exact-trans(w=" + std::to_string(workers) + "): ";
+    platformator::Runtime runtime(physicsOnly());
+
+    auto* boxObj = runtime.createGameObject()
+                       ->setPosition({10000.0f, -10000.0f})
+                       ->setRotation(0.73f)
+                       ->addComponent<BoxCollider>(4.25f, 2.75f)
+                       ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto* box = boxObj->getComponent<BoxCollider>();
+    auto* boxRb = boxObj->getComponent<Rigidbody>();
+
+    auto* circleObj = runtime.createGameObject()
+                          ->setPosition({10000.0f, 10000.0f})
+                          ->addComponent<CircleCollider>(2.5f)
+                          ->addComponent<Rigidbody>(DYNAMIC, false);
+    auto* circle = circleObj->getComponent<CircleCollider>();
+    auto* circleRb = circleObj->getComponent<Rigidbody>();
+
+    runtime.simulateFrame(dt);
+    const Bounds4 boxFat{box->getFatMinX(), box->getFatMaxX(), box->getFatMinY(),
+                         box->getFatMaxY()};
+    const Bounds4 circleFat{circle->getFatMinX(), circle->getFatMaxX(), circle->getFatMinY(),
+                            circle->getFatMaxY()};
+
+    for (int step = 0; step < 1000; ++step) {
+        const float sign = (step % 2 == 0) ? 1.0f : -1.0f;
+        boxRb->setVelocity({sign * 0.8f, -sign * 0.6f});
+        circleRb->setVelocity({sign * 0.8f, sign * 0.6f});
+        runtime.simulateFrame(dt);
+        requireFatBoundsNear(*box, boxFat, 0.0f,
+                             tag + "box left fat bounds at step=" + std::to_string(step));
+        requireFatBoundsNear(*circle, circleFat, 0.0f,
+                             tag + "circle left fat bounds at step=" + std::to_string(step));
+        verifyBoxExactAgainstPose(box, tag + "box step=" + std::to_string(step));
+        const Eigen::Vector2f cCenter = circle->getCachedWorldPosition();
+        const float r = circle->getPublishedRadius();
+        require(circle->getTightMinX() == cCenter.x() - r &&
+                    circle->getTightMaxX() == cCenter.x() + r &&
+                    circle->getTightMinY() == cCenter.y() - r &&
+                    circle->getTightMaxY() == cCenter.y() + r,
+                tag + "circle tight bounds bit-exact mismatch at step=" + std::to_string(step));
+    }
+}
+
+void runP6Mg1ScaleAndFusedEmptyClearTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg1-scale-and-empty-clear(w=" + std::to_string(workers) + "): ";
+
+    // Part A: setScale growing within existing fat-bound margin must set ShapeOrRotation and
+    // update publishedHalfWidth/Height, vertices, and tight bounds.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* obj = runtime.createGameObject()
+                        ->setPosition({50.0f, 50.0f})
+                        ->addComponent<BoxCollider>(10.0f, 10.0f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* box = obj->getComponent<BoxCollider>();
+        runtime.simulateFrame(dt);
+        const Bounds4 fat0{box->getFatMinX(), box->getFatMaxX(), box->getFatMinY(),
+                           box->getFatMaxY()};
+        // Grow by 4% (half-extent 5.0 -> 5.2, well inside 1.25 fat margin; shrunk == false).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            obj->setScale({1.04f, 1.04f});
+        });
+        requireFatBoundsNear(*box, fat0, 0.0f, tag + "small scale grow should stay in fat bounds");
+        verifyBoxExactAgainstPose(box, tag + "after small scale grow");
+        require(std::abs(box->getPublishedHalfWidth() - 5.2f) < 1e-5f &&
+                    std::abs(box->getPublishedHalfHeight() - 5.2f) < 1e-5f,
+                tag + "scale grow did not update published half-extents");
+    }
+
+    // Part B: fuseEmptyClear must NOT bypass structural work when candidateCollisions is empty
+    // at flush entry but one collider expands/moves into a neighbor to create a candidate pair.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> fixtures;
+        EventCounts events;
+
+        auto* targetA = createDynamicTriggerBox(runtime, {50.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        auto* moverB = createDynamicTriggerBox(runtime, {120.0f, 50.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
+        attachEventListener(targetA->getGameObject(), events);
+        fixtures.push_back({1, targetA});
+        fixtures.push_back({2, moverB});
+
+        std::vector<Collider*> isolated;
+        constexpr size_t isoCount = GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD + 16;
+        isolated.reserve(isoCount);
+        for (size_t i = 0; i < isoCount; ++i) {
+            auto* c = createDynamicTriggerBox(
+                runtime, {500.0f + float(i % 64) * 80.0f, 500.0f + float(i / 64) * 80.0f}, 8.0f,
+                8.0f, {0.0f, 0.0f});
+            isolated.push_back(c);
+            fixtures.push_back({static_cast<int>(fixtures.size()) + 1, c});
+        }
+        runtime.simulateFrame(dt);
+        require(grid.getCandidatePairCount() == 0 && events.enters == 0,
+                tag + "expected 0 initial candidates");
+
+        // Flush 1: pure fused empty-clear (all moves stay inside fat bounds, 0 candidates).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (auto* c : isolated) {
+                c->getGameObject()->setPosition(
+                    {c->getGameObject()->getX() + 0.25f, c->getGameObject()->getY()});
+            }
+        });
+        require(grid.getCandidatePairCount() == 0, tag + "expected 0 candidates after fused clear");
+        for (auto* c : isolated) {
+            require(!c->getIsQueuedForSync(), tag + "fused empty clear missed markConsumed");
+        }
+
+        // Flush 2: candidateCollisions is STILL empty at entry, but moverB jumps onto targetA
+        // (structural fat-bound replacement + new candidate pair + Enter event).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (auto* c : isolated) {
+                c->getGameObject()->setPosition(
+                    {c->getGameObject()->getX() + 0.25f, c->getGameObject()->getY()});
+            }
+            moverB->getGameObject()->setPosition({54.0f, 50.0f});
+        });
+        require(grid.getCandidatePairCount() == 1 && events.enters == 1,
+                tag + "structural work skipped when candidateCollisions was initially empty");
+        verifyDynamicOracle(grid, fixtures, tag + "after-structural-flush");
+    }
+}
+
+P6Mg1ZeroSpriteDiagSummary runP6Mg1ZeroSpriteRenderDiagnosticsTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg1-zero-sprite-render(w=" + std::to_string(workers) + "): ";
+    constexpr size_t bodyCount = BODY_INTEGRATION_PARALLEL_THRESHOLD + 64;
+
+    platformator::Runtime runtime;
+    runtime.createMainCameraIfNoMainCameraExists();
+    std::vector<Rigidbody*> bodies;
+    bodies.reserve(bodyCount);
+    for (size_t i = 0; i < bodyCount; ++i) {
+        auto* obj = runtime.createGameObject()
+                        ->setPosition({float(i) * 40.0f, 0.0f})
+                        ->addComponent<BoxCollider>(10.0f, 10.0f)
+                        ->addComponent<Rigidbody>(DYNAMIC, false);
+        bodies.push_back(obj->getComponent<Rigidbody>());
+    }
+    require(runtime.simulateAndRenderFrame(dt), tag + "warmup 1 failed");
+    require(runtime.simulateAndRenderFrame(dt), tag + "warmup 2 failed");
+    for (auto* rb : bodies) {
+        rb->setVelocity({90.0f, 0.0f});
+    }
+
+    P6Mg1ZeroSpriteDiagSummary summary;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    auto& recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    recorder.configure(1, {{"scenario", "p6mg1-zero-sprite-render"},
+                           {"workers", workers},
+                           {"dt", dt},
+                           {"warmup_steps", 2},
+                           {"measured_steps", 1},
+                           {"repetitions", 1},
+                           {"rendering", true}});
+    require(runtime.simulateAndRenderFrame(dt), tag + "measured render frame failed");
+    const auto& counts = recorder.gridDiagnosticSamples().back().counts;
+    const auto g = [&](platformator_detail::BenchmarkGridDiagCountId id) {
+        return counts[static_cast<size_t>(id)];
+    };
+    const bool expectParallel = workers > 1;
+    summary.visAlreadyDirty = g(platformator_detail::BenchmarkGridDiagCountId::MoveVisAlreadyDirty);
+    summary.visSpriteLookups =
+        g(platformator_detail::BenchmarkGridDiagCountId::MoveVisSpriteLookups);
+    summary.visInvalidations =
+        g(platformator_detail::BenchmarkGridDiagCountId::MoveVisInvalidations);
+    summary.isolatedSyncEnqueues =
+        g(platformator_detail::BenchmarkGridDiagCountId::MoveIsolatedSyncEnqueues);
+    require(g(platformator_detail::BenchmarkGridDiagCountId::MoveParallelBatches) ==
+                uint64_t(expectParallel),
+            tag + "MoveParallelBatches mismatch");
+    require(summary.visAlreadyDirty == 0 && summary.visSpriteLookups == bodyCount &&
+                summary.visInvalidations == 0 && summary.isolatedSyncEnqueues == bodyCount,
+            tag + "zero-sprite visibility diagnostic mismatch: alreadyDirty=" +
+                std::to_string(summary.visAlreadyDirty) +
+                " lookups=" + std::to_string(summary.visSpriteLookups) +
+                " invalidations=" + std::to_string(summary.visInvalidations));
+#else
+    require(runtime.simulateAndRenderFrame(dt), tag + "measured render frame failed");
+#endif
+    for (auto* rb : bodies) {
+        auto* box = rb->getGameObject()->getComponent<BoxCollider>();
+        require(!box->getIsQueuedForSync(), tag + "collider still queued after render frame");
+        summary.checksumX += box->getCachedWorldPosition().x();
+    }
+    return summary;
+}
+
 int main() {
     headlessEnvironment();
     try {
@@ -3754,6 +4063,19 @@ int main() {
         } else {
             runShardedMediumEmptyReclaimStress(1);
             runShardedSizeAndPendingChangesParity(1);
+        }
+        runP6Mg1NonIsolatedRotateAndTranslateTest(1);
+        runP6Mg1TranslationBitExactTest(1);
+        runP6Mg1ScaleAndFusedEmptyClearTest(1);
+        const auto zeroSprite1 = runP6Mg1ZeroSpriteRenderDiagnosticsTest(1);
+        if (available > 1) {
+            const size_t multiWorkers = std::min<size_t>(available, 6);
+            runP6Mg1NonIsolatedRotateAndTranslateTest(multiWorkers);
+            runP6Mg1TranslationBitExactTest(multiWorkers);
+            runP6Mg1ScaleAndFusedEmptyClearTest(multiWorkers);
+            const auto zeroSpriteN = runP6Mg1ZeroSpriteRenderDiagnosticsTest(multiWorkers);
+            require(zeroSprite1 == zeroSpriteN,
+                    "1-worker and multi-worker zero-sprite render diagnostics diverged");
         }
         std::cout << "[PASS] dynamic grid oracle tests (effective workers="
                   << (hasSixWorkers ? "1,6" : "1") << ")\n";

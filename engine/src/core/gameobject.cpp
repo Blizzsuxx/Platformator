@@ -204,7 +204,7 @@ void GameObject::updateCollider() {
 void GameObject::updateColliderForRotation() {
     if (auto* collider = getComponent<Collider>();
         collider && collider->rotationAffectsGeometry()) {
-        collider->scheduleSync();
+        collider->scheduleShapeSync();
     }
 }
 
@@ -227,12 +227,12 @@ GameObject* GameObject::setScale(const Eigen::Vector2f& scale) {
         rigidbodyComponent->wakeUp();
     }
 
-    if (shrunk) {
-        if (auto* colliderComponent = static_cast<Collider*>(components[ComponentType::COLLIDER])) {
+    if (auto* colliderComponent = static_cast<Collider*>(components[ComponentType::COLLIDER])) {
+        if (shrunk) {
             colliderComponent->invalidateFatBounds();
         }
+        colliderComponent->scheduleShapeSync();
     }
-    updateCollider();
     return this;
 }
 

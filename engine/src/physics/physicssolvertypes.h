@@ -261,13 +261,50 @@ struct NarrowPhaseScratch {
     }
 };
 
+struct MoveFallbackEntry {
+    size_t bodyIndex = 0;
+    uint8_t flags = 0;
+};
+
+struct alignas(64) MovePublishChunk {
+    std::vector<Collider*> fastColliders;
+    std::vector<MoveFallbackEntry> fallbackBodies;
+    uint64_t transformVisits = 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t unchanged = 0;
+    uint64_t isolatedRoots = 0;
+    uint64_t translationOnly = 0;
+    uint64_t rotationOnly = 0;
+    uint64_t bothTransRot = 0;
+#endif
+
+    void reset() noexcept {
+        fastColliders.clear();
+        fallbackBodies.clear();
+        transformVisits = 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        unchanged = 0;
+        isolatedRoots = 0;
+        translationOnly = 0;
+        rotationOnly = 0;
+        bothTransRot = 0;
+#endif
+    }
+};
+
 struct MoveCommitScratch {
     std::vector<uint8_t> bodyChanges;
     std::vector<Collider*> fastColliders;
+    std::vector<MovePublishChunk> publishChunks;
+    std::vector<size_t> publishOffsets;
 
     void clear() noexcept {
         bodyChanges.clear();
         fastColliders.clear();
+        for (auto& chunk : publishChunks) {
+            chunk.reset();
+        }
+        publishOffsets.clear();
     }
 };
 

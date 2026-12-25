@@ -159,7 +159,7 @@ class Collider : public Component {
     uint32_t gridQueueIndex = INVALID_INDEX;
     const ColliderType colliderType;
     ColliderFlags flags;
-    uint8_t dirty = Geometry;
+    uint8_t dirty = Geometry | ShapeOrRotation;
     uint8_t cachedCellCount = 0;
     Eigen::Vector2f offset;
 
@@ -208,6 +208,7 @@ class Collider : public Component {
    private:
     Collider(GameObject* gameObject, ColliderType colliderType);
     void scheduleSync();
+    void scheduleShapeSync();
 
     bool rotationAffectsGeometry() const noexcept {
         return colliderType != ColliderType::CircleCollider || offset.x() != 0 || offset.y() != 0;
@@ -216,7 +217,7 @@ class Collider : public Component {
     void invalidateResponse();
     GridCellRange computeCellRange(float cellSize) const;
 
-    enum Dirty : uint8_t { Geometry = 1, Filter = 2 };
+    enum Dirty : uint8_t { Geometry = 1, Filter = 2, ShapeOrRotation = 4 };
 
     static int computeCellIndex(float projection, float cellSize);
     static GridCellRange computeGridCellRange(float minX, float maxX, float minY, float maxY,
@@ -263,6 +264,7 @@ class Collider : public Component {
         PreparedShape shape;
         Bounds tight;
         bool replaceFatBounds;
+        bool translationOnly;
     };
 
     struct PreparedStructuralGeometry {

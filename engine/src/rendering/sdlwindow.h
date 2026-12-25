@@ -119,6 +119,10 @@ class SDLWindow {
         return spriteRenderer.isVisibilityDirty();
     }
 
+    bool hasRegisteredSprites() const noexcept {
+        return spriteRenderer.hasRegisteredSprites();
+    }
+
     void clearSceneComponents() noexcept;
 
     platformator_detail::SimulationMode getSimulationMode() const;

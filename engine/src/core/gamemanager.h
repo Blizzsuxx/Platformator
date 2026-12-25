@@ -250,6 +250,10 @@ class GameManager {
     bool isSpriteVisibilityDirty() const noexcept {
         return window->isSpriteVisibilityDirty();
     }
+
+    bool hasRegisteredSprites() const noexcept {
+        return window->hasRegisteredSprites();
+    }
     void invalidateSpriteVisibility(const GameObject& object) noexcept;
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     enum class SpriteVisibilityResult : uint8_t { AlreadyDirty, NoSprite, Invalidated };

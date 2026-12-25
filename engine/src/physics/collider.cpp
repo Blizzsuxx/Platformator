@@ -84,7 +84,7 @@ void Collider::notifyShapeChanged(bool refreshInertia) {
     }
 
     invalidateFatBounds();
-    scheduleSync();
+    scheduleShapeSync();
 }
 
 Eigen::Vector2f Collider::getWorldPosition() const {
@@ -108,6 +108,11 @@ void Collider::scheduleSync() {
     markDirty(Geometry);
 }
 
+void Collider::scheduleShapeSync() {
+    PLATFORMATOR_WORK_ADD(colliderSyncRequests, 1);
+    markDirty(static_cast<Dirty>(Geometry | ShapeOrRotation));
+}
+
 void Collider::markDirty(Dirty change) {
     dirty |= change;
     if (getIsRegisteredInPhysicsManager()) {
@@ -128,6 +133,28 @@ void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
     assert(object && !object->worldDirty);
     geometry.center = computeOffsetWorldPosition(object, object->worldPosition);
     const auto& center = geometry.center;
+    if (isFatBoundsValid() && getIsRegisteredInGrid() && !isBroadPhaseSyncNeeded() &&
+        (dirty & ShapeOrRotation) == 0) {
+        Eigen::Vector2f extent;
+        if (colliderType == ColliderType::BoxCollider) {
+            extent = static_cast<const BoxCollider*>(this)->prepareTranslationOnly(geometry.shape);
+        } else {
+            assert(colliderType == ColliderType::CircleCollider);
+            const float r = static_cast<const CircleCollider*>(this)->getPublishedRadius();
+            extent = {r, r};
+        }
+        const Bounds shifted{center.x() - extent.x(), center.x() + extent.x(),
+                             center.y() - extent.y(), center.y() + extent.y()};
+        if (shifted.minX >= fatMinX && shifted.maxX <= fatMaxX && shifted.minY >= fatMinY &&
+            shifted.maxY <= fatMaxY) {
+            geometry.tight = shifted;
+            geometry.replaceFatBounds = false;
+            geometry.translationOnly = true;
+            return;
+        }
+    }
+
+    geometry.translationOnly = false;
     Eigen::Vector2f extent;
     if (colliderType == ColliderType::BoxCollider) {
         extent = static_cast<const BoxCollider*>(this)->prepareShape(*object, geometry.shape);
@@ -184,6 +211,16 @@ void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
 
 void Collider::publishGeometry(const PreparedGeometry& geometry,
                                const PreparedStructuralGeometry& structural) noexcept {
+    if (geometry.translationOnly) {
+        cachedWorldPosition = geometry.center;
+        const auto& tight = geometry.tight;
+        setTightBounds(tight.minX, tight.maxX, tight.minY, tight.maxY);
+        if (colliderType == ColliderType::BoxCollider) {
+            static_cast<BoxCollider*>(this)->publishTranslationOnly(geometry.shape);
+        }
+        return;
+    }
+
     cachedWorldPosition = geometry.center;
     const auto& tight = geometry.tight;
     setTightBounds(tight.minX, tight.maxX, tight.minY, tight.maxY);
@@ -201,6 +238,7 @@ void Collider::publishGeometry(const PreparedGeometry& geometry,
         assert(colliderType == ColliderType::CircleCollider);
         static_cast<CircleCollider*>(this)->publishShape(geometry.shape);
     }
+    dirty &= static_cast<uint8_t>(~ShapeOrRotation);
 }
 
 void Collider::setCollisionGroup(const uint64_t collisionGroup) {

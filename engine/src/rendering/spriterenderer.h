@@ -28,6 +28,10 @@ class SpriteRenderer {
         return nextPass == VisibilityPass::Scan;
     }
 
+    bool hasRegisteredSprites() const noexcept {
+        return !spriteComponents.empty();
+    }
+
     void clear() noexcept;
 
     void publishCapacityObservation() const noexcept;

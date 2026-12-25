@@ -262,9 +262,12 @@ class Collider : public Component {
         Eigen::Vector2f center;
         PreparedShape shape;
         Bounds tight;
+        bool replaceFatBounds;
+    };
+
+    struct PreparedStructuralGeometry {
         Bounds fat;
         GridCellRange range;
-        bool replaceFatBounds;
     };
 
     bool needsGeometryUpdate() const noexcept {
@@ -272,8 +275,10 @@ class Collider : public Component {
     }
 
     void syncFromCache(float cellSize);
-    void prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) const;
-    void publishGeometry(const PreparedGeometry& geometry) noexcept;
+    void prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
+                              PreparedStructuralGeometry& structural) const;
+    void publishGeometry(const PreparedGeometry& geometry,
+                         const PreparedStructuralGeometry& structural) noexcept;
 };
 
 template <>

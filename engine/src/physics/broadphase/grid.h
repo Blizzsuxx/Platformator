@@ -143,6 +143,7 @@ class Grid {
         std::vector<GridCellPendingOps> cellPendingOps;
         tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
         std::vector<Collider::PreparedGeometry> geometry;
+        std::vector<Collider::PreparedStructuralGeometry> structuralGeometry;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         std::vector<GeometryDiagCounts> geometryDiagChunks;
@@ -158,6 +159,7 @@ class Grid {
                 local.clear();
             }
             geometry.clear();
+            structuralGeometry.clear();
             structuralWorkChunks.clear();
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
             geometryDiagChunks.clear();

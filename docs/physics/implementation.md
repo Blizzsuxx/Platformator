@@ -4,7 +4,8 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `3ee3b126`. It includes [P5b-1](README.md#p5b-1-results) and the corrected regression. Check Git status before resuming.
 
-**Local P5a-S timing.** The [scratch review](README.md#p5a-s-review) cleared the candidate for [one paired comparison](testing.md#p5a-s-timing) on `3ee3b126`. Keep P5b-1 in both arms. No production integration yet. The independent [Neon P5b-2 brief](../neon/tasks/p5b-2.md) covers queue diagnostics only.
+**Local P5a-S integration.** [P5a-S timing](README.md#p5a-s-results) passed on `3ee3b126` (4/4 blocks faster on lanes −5.62% and clusters −2.45%, no repeatable churn/contact penalty) and is accepted for local integration by Helium.
+**Concurrent Neon Website queue.** [P5b-2](../neon/tasks/p5b-2.md) (pair queue diagnostics) is underway. Next priority briefs prepared for publication and launch: [P6 broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [P5d 65k refresh spikes](../neon/tasks/p5d-refresh-spike.md), [P4b-5 pooled template instantiation](../neon/tasks/p4b-5-template-storage.md), and [P6 movement/sleep design](../neon/tasks/p6-movement-design.md). [P10 solver profiling](../neon/tasks/p10-solver-profile.md) is prepared as a secondary track behind broad-phase SoA exploration.
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

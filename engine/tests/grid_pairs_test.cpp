@@ -22,6 +22,7 @@
 #include "core/runtimeaccess.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicstaskcontext.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
 #include "runtime_work_probe.h"
@@ -617,6 +618,167 @@ void runTargetedDynamicEdgeCases(size_t workers) {
                 baseCtx + " p5ar step3 raycast must hit B");
         verifyDynamicOracle(grid, live, baseCtx + " p5ar step3");
     }
+}
+
+void runParallelScratchSplitRegression(size_t requestedWorkers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, requestedWorkers);
+    const size_t available = static_cast<size_t>(tbb::this_task_arena::max_concurrency());
+    const size_t effectiveWorkers = PhysicsManager::parallelPhysicsWorkerCount();
+    const bool parallelEligible = PhysicsManager::hasParallelPhysicsWorkers();
+
+    constexpr size_t rowCount = 576;
+    constexpr size_t chunkSize = 64;
+    static_assert(rowCount >= GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD);
+    static_assert(rowCount % chunkSize == 0);
+    const size_t expectedChunks =
+        parallelEligible ? platformator_detail::balancedChunkCount(rowCount) : 1;
+
+    const std::string baseCtx = "p5as-576 requestedWorkers=" + std::to_string(requestedWorkers) +
+                                " effectiveWorkers=" + std::to_string(effectiveWorkers);
+    require(effectiveWorkers == std::min(requestedWorkers, available),
+            baseCtx + " unexpected effective worker count");
+    if (requestedWorkers == 1) {
+        require(!parallelEligible && expectedChunks == 1,
+                baseCtx + " single-worker run must stay on serial path");
+    } else if (available > 1) {
+        require(parallelEligible && expectedChunks == rowCount / chunkSize,
+                baseCtx + " multi-worker run must enter 9-chunk parallel path");
+    }
+
+    std::cout << "[INFO] p5a-s 576-row regression: requestedWorkers=" << requestedWorkers
+              << " effectiveWorkers=" << effectiveWorkers
+              << " parallelPath=" << (parallelEligible ? "true" : "false")
+              << " chunks=" << expectedChunks << '\n';
+
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    constexpr float cell = GRID_CELL_SIZE;
+
+    std::vector<Collider*> aRows(rowCount, nullptr);
+    std::vector<Collider*> bRows(rowCount, nullptr);
+    std::vector<Collider*> wRows(rowCount, nullptr);
+    std::vector<TrackedFixture> live;
+    live.reserve(rowCount * 3);
+    int nextId = 1;
+
+    const auto makeRowCollider = [&](size_t row, Eigen::Vector2f pos, uint64_t mask) -> Collider* {
+        if (row % 2 == 0) {
+            return createDynamicTriggerBox(runtime, pos, 10.0f, 10.0f, {0.0f, 0.0f}, 0.0f, 1, mask);
+        }
+        return createDynamicTriggerCircle(runtime, pos, 5.0f, {0.0f, 0.0f}, 1, mask);
+    };
+
+    for (size_t r = 0; r < rowCount; ++r) {
+        const float rowY = 50.0f + static_cast<float>(r) * cell;
+        aRows[r] = makeRowCollider(r, {50.0f, rowY}, 1);
+        bRows[r] = makeRowCollider(r, {450.0f, rowY}, 0);
+        wRows[r] = makeRowCollider(r, {452.0f, rowY + 6.0f}, 1);
+        live.push_back({nextId++, aRows[r]});
+        live.push_back({nextId++, bRows[r]});
+        live.push_back({nextId++, wRows[r]});
+    }
+
+    runtime.simulateFrame(dt);
+    require(grid.getCellSize() == cell, baseCtx + " expected cell size 200");
+    require(grid.getCandidatePairCount() == 0,
+            baseCtx + " initial frame must have zero candidate pairs");
+
+    std::vector<Bounds4> initialBFat(rowCount);
+    for (size_t r = 0; r < rowCount; ++r) {
+        const int cellY = static_cast<int>(r);
+        const float rowY = 50.0f + static_cast<float>(r) * cell;
+        require(aRows[r]->getGridCellRange() == GridCellRange(0, 0, cellY, cellY),
+                baseCtx + " initial A range row=" + std::to_string(r));
+        require(bRows[r]->getGridCellRange() == GridCellRange(2, 2, cellY, cellY),
+                baseCtx + " initial B range row=" + std::to_string(r));
+        require(wRows[r]->getGridCellRange() == GridCellRange(2, 2, cellY, cellY),
+                baseCtx + " initial W range row=" + std::to_string(r));
+        initialBFat[r] = {bRows[r]->getFatMinX(), bRows[r]->getFatMaxX(), bRows[r]->getFatMinY(),
+                          bRows[r]->getFatMaxY()};
+        requireFatBoundsNear(*bRows[r], {443.75f, 456.25f, rowY - 6.25f, rowY + 6.25f}, 0.0f,
+                             baseCtx + " initial B fat bounds row=" + std::to_string(r));
+    }
+    verifyDynamicOracle(grid, live, baseCtx + " initial", nullptr, true);
+
+    // Step 1: move all 576 A colliders far away to seed reusable scratch slots 0..575
+    // with disjoint cell ranges (5, r) across all 9 chunks.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t r = 0; r < rowCount; ++r) {
+            const float rowY = 50.0f + static_cast<float>(r) * cell;
+            aRows[r]->getGameObject()->setPosition({1050.0f, rowY});
+        }
+    });
+    for (size_t r = 0; r < rowCount; ++r) {
+        const int cellY = static_cast<int>(r);
+        require(aRows[r]->getGridCellRange() == GridCellRange(5, 5, cellY, cellY),
+                baseCtx + " step1 A range row=" + std::to_string(r));
+    }
+    verifyDynamicOracle(grid, live, baseCtx + " step1", nullptr, true);
+
+    // Step 2: move all 576 B colliders inside their unchanged fat envelopes and enable mask 1.
+    // Unconditional scratch range reads misplace B in cell (5, r), losing witnesses and ray hits.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t r = 0; r < rowCount; ++r) {
+            const float rowY = 50.0f + static_cast<float>(r) * cell;
+            bRows[r]->getGameObject()->setPosition({450.5f, rowY});
+            bRows[r]->setCollisionMask(1);
+        }
+    });
+    require(grid.getCandidatePairCount() == rowCount,
+            baseCtx + " step2 expected 576 B-W candidate pairs");
+    for (size_t r = 0; r < rowCount; ++r) {
+        const int cellY = static_cast<int>(r);
+        require(bRows[r]->getGridCellRange() == GridCellRange(2, 2, cellY, cellY),
+                baseCtx + " step2 B range row=" + std::to_string(r));
+        requireFatBoundsNear(*bRows[r], initialBFat[r], 0.0f,
+                             baseCtx + " step2 B fat bounds unchanged row=" + std::to_string(r));
+        const auto* bwPair = grid.getCandidatePairPool().find(bRows[r], wRows[r]);
+        require(bwPair != nullptr && bwPair->getWitnessCount() == 1,
+                baseCtx + " step2 B-W witness row=" + std::to_string(r));
+    }
+    for (size_t chunk = 0; chunk < rowCount / chunkSize; ++chunk) {
+        for (const size_t r : {chunk * chunkSize, chunk * chunkSize + 1,
+                               chunk * chunkSize + chunkSize - 2,
+                               chunk * chunkSize + chunkSize - 1}) {
+            const float rowY = 50.0f + static_cast<float>(r) * cell;
+            const auto hit =
+                runtime.raycast({430.0f, rowY - 2.0f}, {1.0f, 0.0f}, 40.0f, 1ULL, true);
+            require(hit.has_value() && hit->gameObject == bRows[r]->getGameObject(),
+                    baseCtx + " step2 raycast row=" + std::to_string(r));
+        }
+    }
+    verifyDynamicOracle(grid, live, baseCtx + " step2", nullptr, true);
+
+    // Step 3: move all 576 B colliders out to cell (3, r) and widen mask to 3.
+    // Old-range-for-filter-edit variants leave B in cell (2, r) even though the pair disappears.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t r = 0; r < rowCount; ++r) {
+            const float rowY = 50.0f + static_cast<float>(r) * cell;
+            bRows[r]->getGameObject()->setPosition({650.0f, rowY});
+            bRows[r]->setCollisionMask(3);
+        }
+    });
+    require(grid.getCandidatePairCount() == 0,
+            baseCtx + " step3 expected zero B-W candidate pairs");
+    for (size_t r = 0; r < rowCount; ++r) {
+        const int cellY = static_cast<int>(r);
+        require(bRows[r]->getGridCellRange() == GridCellRange(3, 3, cellY, cellY),
+                baseCtx + " step3 B range row=" + std::to_string(r));
+        require(grid.getCandidatePairPool().find(bRows[r], wRows[r]) == nullptr,
+                baseCtx + " step3 unexpected B-W candidate row=" + std::to_string(r));
+    }
+    for (size_t chunk = 0; chunk < rowCount / chunkSize; ++chunk) {
+        for (const size_t r : {chunk * chunkSize, chunk * chunkSize + 1,
+                               chunk * chunkSize + chunkSize - 2,
+                               chunk * chunkSize + chunkSize - 1}) {
+            const float rowY = 50.0f + static_cast<float>(r) * cell;
+            const auto hit =
+                runtime.raycast({630.0f, rowY - 2.0f}, {1.0f, 0.0f}, 40.0f, 1ULL, true);
+            require(hit.has_value() && hit->gameObject == bRows[r]->getGameObject(),
+                    baseCtx + " step3 raycast row=" + std::to_string(r));
+        }
+    }
+    verifyDynamicOracle(grid, live, baseCtx + " step3", nullptr, true);
 }
 
 std::vector<OracleSnapshot> runRandomDynamicOracle(size_t workers, uint32_t seed) {
@@ -2619,6 +2781,10 @@ int main() {
         runTargetedDynamicEdgeCases(1);
         if (hasSixWorkers) {
             runTargetedDynamicEdgeCases(6);
+        }
+        runParallelScratchSplitRegression(1);
+        if (available > 1) {
+            runParallelScratchSplitRegression(6);
         }
         for (uint32_t seed : {1337u, 4242u, 9001u}) {
             const auto s1 = runRandomDynamicOracle(1, seed);

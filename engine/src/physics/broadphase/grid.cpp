@@ -559,7 +559,8 @@ void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize) 
         const Collider* collider = changes[i];
         assert(collider->getIsRegisteredInPhysicsManager());
         if (collider->needsGeometryUpdate()) {
-            collider->prepareSyncFromCache(activeCellSize, scratch.geometry[i]);
+            collider->prepareSyncFromCache(activeCellSize, scratch.geometry[i],
+                                           scratch.structuralGeometry[i]);
         }
     }
 }
@@ -580,7 +581,6 @@ void Grid::publishGeometryRange(size_t start, size_t end,
         Collider* collider = changes[i];
         const bool registered = collider->getIsRegisteredInGrid();
         const bool needsGeo = collider->needsGeometryUpdate();
-        GridCellRange nextRange = collider->getGridCellRange();
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         bool replacedFatBounds = false;
 #endif
@@ -588,8 +588,7 @@ void Grid::publishGeometryRange(size_t start, size_t end,
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
             replacedFatBounds = scratch.geometry[i].replaceFatBounds;
 #endif
-            collider->publishGeometry(scratch.geometry[i]);
-            nextRange = scratch.geometry[i].range;
+            collider->publishGeometry(scratch.geometry[i], scratch.structuralGeometry[i]);
         }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         if (!registered) {
@@ -598,9 +597,10 @@ void Grid::publishGeometryRange(size_t start, size_t end,
             ++localFatBoundReplacements;
         }
 #endif
-        if (!registered || collider->isBroadPhaseSyncNeeded() ||
-            (collider->dirty & Collider::Filter)) {
-            structuralOut.push_back({collider, nextRange});
+        if (!registered || collider->isBroadPhaseSyncNeeded()) {
+            structuralOut.push_back({collider, scratch.structuralGeometry[i].range});
+        } else if (collider->dirty & Collider::Filter) {
+            structuralOut.push_back({collider, collider->getGridCellRange()});
         }
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
@@ -629,6 +629,9 @@ size_t Grid::updateColliderGeometry() {
 #endif
     if (scratch.geometry.size() < opCount) {
         scratch.geometry.resize(opCount);
+    }
+    if (scratch.structuralGeometry.size() < opCount) {
+        scratch.structuralGeometry.resize(opCount);
     }
 
     const auto forEachChunk = [&](auto process) {

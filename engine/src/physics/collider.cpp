@@ -117,11 +117,13 @@ void Collider::markDirty(Dirty change) {
 
 void Collider::syncFromCache(float cellSize) {
     PreparedGeometry geometry;
-    prepareSyncFromCache(cellSize, geometry);
-    publishGeometry(geometry);
+    PreparedStructuralGeometry structural;
+    prepareSyncFromCache(cellSize, geometry, structural);
+    publishGeometry(geometry, structural);
 }
 
-void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) const {
+void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
+                                    PreparedStructuralGeometry& structural) const {
     const auto* object = getGameObject();
     assert(object && !object->worldDirty);
     geometry.center = computeOffsetWorldPosition(object, object->worldPosition);
@@ -138,7 +140,9 @@ void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) 
     const auto [minX, maxX, minY, maxY] = geometry.tight;
     if (isFatBoundsValid() && getIsRegisteredInGrid() && minX >= fatMinX && maxX <= fatMaxX &&
         minY >= fatMinY && maxY <= fatMaxY) {
-        geometry.range = isBroadPhaseSyncNeeded() ? computeCellRange(cellSize) : gridCellRange;
+        if (isBroadPhaseSyncNeeded()) {
+            structural.range = computeCellRange(cellSize);
+        }
         geometry.replaceFatBounds = false;
         return;
     }
@@ -173,20 +177,21 @@ void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry) 
         }
     }
 
-    geometry.range = computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
-    geometry.fat = {newMinX, newMaxX, newMinY, newMaxY};
+    structural.range = computeGridCellRange(newMinX, newMaxX, newMinY, newMaxY, cellSize);
+    structural.fat = {newMinX, newMaxX, newMinY, newMaxY};
     geometry.replaceFatBounds = true;
 }
 
-void Collider::publishGeometry(const PreparedGeometry& geometry) noexcept {
+void Collider::publishGeometry(const PreparedGeometry& geometry,
+                               const PreparedStructuralGeometry& structural) noexcept {
     cachedWorldPosition = geometry.center;
     const auto& tight = geometry.tight;
     setTightBounds(tight.minX, tight.maxX, tight.minY, tight.maxY);
     if (geometry.replaceFatBounds) {
-        fatMinX = geometry.fat.minX;
-        fatMaxX = geometry.fat.maxX;
-        fatMinY = geometry.fat.minY;
-        fatMaxY = geometry.fat.maxY;
+        fatMinX = structural.fat.minX;
+        fatMaxX = structural.fat.maxX;
+        fatMinY = structural.fat.minY;
+        fatMaxY = structural.fat.maxY;
         setFlag(FAT_BOUNDS_VALID, true);
         setFlag(BROADPHASE_SYNC_NEEDED, true);
     }

@@ -172,10 +172,11 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-4a–4d | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Stock controls](#p4b-4d-results) favor typed storage on all four workloads. Park the idle batch helper. |
 | **P4b-4e–4f** | [Combined candidate](#p4b-4e-results) and [audit review](#p4b-4e-audit-review-and-local-integration) | Published in `fcfabb3b`. Performance passed all four controls, [pooled replacement regression accepted](#p4b-4f-results), both audits passed, and 38/38 Debug tests passed. |
 | P5-profile-p4b4e | [Profile the pooled baseline](#post-p4b-4e-profile) | Reviewed. Split ordinary throughput from refresh spikes. Queue consumption and geometry are independent experiments. |
-| P5a-S | [Geometry scratch split](#p5a-s-review) | Cleared for [local timing](testing.md#p5a-s-timing) on `3ee3b126`. Adoption pending. |
-| P5b-2 | [Pair queue diagnostics](../neon/tasks/p5b-2.md) | Separate collection from publication before evaluating candidate storage changes. |
-| P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
-| P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
+| P5a-S | [Geometry scratch split](#p5a-s-results) | Accepted on `3ee3b126` (−5.62% lanes, −2.45% clusters, 4/4 blocks each; no repeatable churn or contact penalty). Local integration underway. |
+| P5b-2 | [Pair queue diagnostics](../neon/tasks/p5b-2.md) | In progress on Web Neon. Separate collection from publication before evaluating candidate storage changes. |
+| P6 / P5d / P4b-5 | [Broad-phase SoA](../neon/tasks/p6-broadphase-soa.md), [refresh spike](../neon/tasks/p5d-refresh-spike.md), [movement/sleep](../neon/tasks/p6-movement-design.md), [template pooling](../neon/tasks/p4b-5-template-storage.md) | Next priority queue: broad-phase SoA & refresh spikes plus pooling `Template::instantiate()` clones. |
+| P7 | Separate candidate and contact storage | Evaluated alongside broad-phase SoA and P5b-2 queue diagnostics. |
+| P10 | [Solver sub-phase profile](../neon/tasks/p10-solver-profile.md) | Secondary backlog track (`resolve_collisions` is 77.7% of `many_pyramids`); hold behind broad-phase SoA exploration. |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
 
 ### Why keep P3e?
@@ -1019,6 +1020,19 @@ The local GCC 16.2 Release objects for Collider and Grid compiled with phase tim
 **Independent verification.** See `build/physics-p5a-s-review.k2JRmr/`. The new grid test passed against both stock versions and both patched versions. The pinned candidate also passed geometry, raycast and scene I/O. With P5b-1 present, all 13 Debug physics tests and the scene I/O contract passed in scratch. The initial standalone scene I/O runs lacked the fixture assets. Both passed after copying the standard fixture directory. The tests patch SHA-256 is `bf15235eae1a7b420e633589d0461b432aca99af72556e89eb97da07ab40e4d4`.
 
 The cloud host allowed two workers. The returned test prints its expected parallel path and chunk count. A separate local trace inside the actual grid dispatch verified three 576-entry batches with six effective workers, each preparing and publishing nine 64-entry ranges. The new fixture alone caught all three mutations on the combined base. Sampling the sync flag too early failed step 1 on A's range. Unconditional structural range reads lost B–W witnesses in step 2. Giving filter edits priority over fresh ranges failed step 3 on B's range. No mutations or tracing belong in timed builds.
+
+### P5a-S results
+
+**Accept P5a-S for integration on `3ee3b126`.** The [paired timing capture](testing.md#p5a-s-timing) in `build/physics-reports/P5a-S/` compared reused `3ee3b126` (A, `build/physics-p5b-1/release-B/platformator_benchmark_runner`, SHA-256 `3cfba71d...`, `source_sha256` `363feb7c...`) with `3ee3b126` plus `neon_gdrive/from_gemini/p5a-s/implementation.patch` (B, `build/physics-p5a-s/release-B/platformator_benchmark_runner`, SHA-256 `3973cf27...`, `source_sha256` `c32b31ea...`), keeping P5b-1 in both arms. Each arm averaged eight process means across four rotated `ABBA, BAAB, BAAB, ABBA` blocks on six workers (CPUs `0,2,4,6,8,10`, `performance`, timers and probes off).
+
+| Workload | Mean A → B (ms) | Median block Δ mean | Faster blocks / pairs | p95 A → B (ms) | Median block Δ p95 | ABBA / BAAB mean | LOBO mean range |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Lanes | 5.042 → 4.696 | −5.62% (−269.7 µs) | 4/4 · 8/8 | 11.124 → 10.732 | −1.13% | −3.60% / −9.24% | [−5.68%, −5.57%] |
+| Clusters | 6.982 → 6.777 | −2.45% (−174.8 µs) | 4/4 · 6/8 | 16.063 → 16.137 | +1.78% | −2.45% / −3.48% | [−2.62%, −2.28%] |
+| Churn | 6.097 → 6.082 | −1.04% (−62.9 µs) | 3/4 · 5/8 | 7.159 → 7.931 | +3.30% | −1.04% / +0.68% | [−1.83%, −0.26%] |
+| Many pyramids | 10.324 → 10.514 | +0.47% (+52.7 µs) | 0/4 · 4/8 | 12.574 → 12.767 | +0.79% | +0.33% / +3.32% | [+0.29%, +0.65%] |
+
+Independent audit verified both executables, four changed production files (`collider.h`, `collider.cpp`, `grid.h`, `grid.cpp`), affinity, governors, budget (181.84 s, 1,849,677 bytes), and all 20,352 positive samples across 64 runs. All 16 counter series, resolved parameters, boundary states and `scene_start_state` matched `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`. All four cycles in lanes and clusters matched `P5-profile-p4b4e`, giving inferred ordinary/refresh medians of **−7.12% / −2.89%** in lanes and **−4.27% / +0.46%** in clusters. Host load rose `4.67 → 7.84` with a Block 1 transient (`many_pyramids` +14.05% pair, `churn` +8.01% block); in the calm second half (Blocks 2–3), `many_pyramids` was flat (+0.29%, +0.01%) and `churn` favored B in 4/4 adjacent pairs (−6.65%, −1.83%). Cluster p95 leaned slightly slower (+1.78%, 1/4 blocks faster). Consistent 4/4-block gains across both orientations on lanes and clusters without a repeatable refresh, churn or contact penalty justify adoption.
 
 ### Conditional Rigidbody pool design
 

@@ -1,0 +1,1311 @@
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index 1e5124c2..5ee69dcf 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -49,7 +49,8 @@ set_target_properties(platformator_engine PROPERTIES
+ )
+ set_target_properties(platformator_json PROPERTIES EXPORT_NAME json)
+ target_compile_definitions(platformator_engine PUBLIC
+-    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>)
++    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>
++    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_TEST_FAILPOINTS=$<BOOL:${PLATFORMATOR_BUILD_TESTS}>>)
+ 
+ target_include_directories(platformator_engine PUBLIC
+     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+diff --git a/engine/src/core/gamemanager.h b/engine/src/core/gamemanager.h
+index 75fd02b4..fc9ccf72 100644
+--- a/engine/src/core/gamemanager.h
++++ b/engine/src/core/gamemanager.h
+@@ -129,6 +129,9 @@ class GameManager {
+                                     const std::vector<GameObject*>* roots = nullptr);
+ 
+    private:
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++    friend struct GridUnwindTestAccess;
++#endif
+     class PhaseGuard {
+        public:
+         PhaseGuard(GameManager& manager, Phase next) : manager(manager), previous(manager.phase) {
+diff --git a/engine/src/core/testfailpoints.h b/engine/src/core/testfailpoints.h
+new file mode 100644
+index 00000000..0a87c5ad
+--- /dev/null
++++ b/engine/src/core/testfailpoints.h
+@@ -0,0 +1,91 @@
++#pragma once
++
++#include <cstddef>
++
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <new>
++
++namespace platformator::test_failpoints {
++
++enum class FailpointId : size_t {
++    GridRetireBeforeStepA = 0,
++    GridMediumPreallocSerial,
++    GridMediumPreallocParallel,
++    GridEnsureCellPendingOpsBeforeDirtyPush,
++    GridEnsureShardPendingOpsBeforeDirtyPush,
++    GridStepBAfterPendingOps,
++    GridCellFlushAfterFlushSerial,
++    GridCellFlushAfterFlushParallel,
++    FlatCellMapBeforeRecycledPush,
++    PhysicsMoveAfterReserveKnownUnique,
++    Count
++};
++
++struct FailpointSlot {
++    std::atomic<bool> armed{false};
++    std::atomic<uint32_t> skipCount{0};
++    std::atomic<uint32_t> hitCount{0};
++    std::atomic<bool> fired{false};
++};
++
++inline std::array<FailpointSlot, static_cast<size_t>(FailpointId::Count)>& slots() noexcept {
++    static std::array<FailpointSlot, static_cast<size_t>(FailpointId::Count)> instance{};
++    return instance;
++}
++
++inline void hit(FailpointId id) {
++    auto& slot = slots()[static_cast<size_t>(id)];
++    if (!slot.armed.load(std::memory_order_acquire)) {
++        return;
++    }
++    const uint32_t prev = slot.hitCount.fetch_add(1, std::memory_order_acq_rel);
++    const uint32_t skip = slot.skipCount.load(std::memory_order_relaxed);
++    if (prev >= skip && !slot.fired.exchange(true, std::memory_order_acq_rel)) {
++        throw std::bad_alloc();
++    }
++}
++
++class ScopedFailpoint {
++   public:
++    explicit ScopedFailpoint(FailpointId id, uint32_t skipCount = 0) noexcept : id_(id) {
++        auto& slot = slots()[static_cast<size_t>(id_)];
++        slot.hitCount.store(0, std::memory_order_relaxed);
++        slot.fired.store(false, std::memory_order_relaxed);
++        slot.skipCount.store(skipCount, std::memory_order_relaxed);
++        slot.armed.store(true, std::memory_order_release);
++    }
++
++    ~ScopedFailpoint() noexcept {
++        auto& slot = slots()[static_cast<size_t>(id_)];
++        slot.armed.store(false, std::memory_order_release);
++    }
++
++    ScopedFailpoint(const ScopedFailpoint&) = delete;
++    ScopedFailpoint& operator=(const ScopedFailpoint&) = delete;
++
++    bool fired() const noexcept {
++        return slots()[static_cast<size_t>(id_)].fired.load(std::memory_order_acquire);
++    }
++
++    uint32_t hits() const noexcept {
++        return slots()[static_cast<size_t>(id_)].hitCount.load(std::memory_order_acquire);
++    }
++
++   private:
++    FailpointId id_;
++};
++
++}  // namespace platformator::test_failpoints
++
++#define PLATFORMATOR_TEST_FAILPOINT(id) \
++    ::platformator::test_failpoints::hit(::platformator::test_failpoints::FailpointId::id)
++
++#else
++
++#define PLATFORMATOR_TEST_FAILPOINT(id) ((void)0)
++
++#endif
+diff --git a/engine/src/physics/broadphase/grid.cpp b/engine/src/physics/broadphase/grid.cpp
+index b8180e0a..0f70ae6e 100644
+--- a/engine/src/physics/broadphase/grid.cpp
++++ b/engine/src/physics/broadphase/grid.cpp
+@@ -11,6 +11,7 @@
+ #include "benchmark/benchmark.h"
+ #include "benchmark/workprobe.h"
+ #include "core/constants.h"
++#include "core/testfailpoints.h"
+ #include "core/inputvalidation.h"
+ #include "core/membership.h"
+ #include "physics/physicsmanager.h"
+@@ -194,6 +195,7 @@ void Grid::updateDirtyCells() {
+                     }
+                     ws.mediumCellTransfer[idx] = createMediumCell();
+                     ++preallocatedCount;
++                    PLATFORMATOR_TEST_FAILPOINT(GridMediumPreallocParallel);
+                 }
+             }
+         }
+@@ -223,6 +225,7 @@ void Grid::updateDirtyCells() {
+                 }
+                 scratch.mediumCellTransfer[idx] = createMediumCell();
+                 ++preallocatedCount;
++                PLATFORMATOR_TEST_FAILPOINT(GridMediumPreallocSerial);
+             }
+         }
+     }
+@@ -290,6 +293,7 @@ void Grid::updateDirtyCells() {
+                                 ws.dirtyCells[localIdx]->flushPendingOperations(
+                                     ws.pendingOps[localIdx], batchScratch, deltaSink,
+                                     ws.mediumCellTransfer[localIdx]);
++                                PLATFORMATOR_TEST_FAILPOINT(GridCellFlushAfterFlushParallel);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                                 scratch.cellDiagSnapshots[i].emittedDeltas =
+                                     static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -337,6 +341,7 @@ void Grid::updateDirtyCells() {
+                     cellsWithOperations[i]->flushPendingOperations(
+                         scratch.cellPendingOps[i], scratch.batchAddScratch.local(), deltaSink,
+                         scratch.mediumCellTransfer[i]);
++                    PLATFORMATOR_TEST_FAILPOINT(GridCellFlushAfterFlushParallel);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                     scratch.cellDiagSnapshots[i].emittedDeltas =
+                         static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -374,6 +379,7 @@ void Grid::updateDirtyCells() {
+                             ws.dirtyCells[j]->flushPendingOperations(
+                                 ws.pendingOps[j], batchScratch, deltaSink,
+                                 ws.mediumCellTransfer[j]);
++                            PLATFORMATOR_TEST_FAILPOINT(GridCellFlushAfterFlushSerial);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                             scratch.cellDiagSnapshots[diagIdx].emittedDeltas =
+                                 static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -406,6 +412,7 @@ void Grid::updateDirtyCells() {
+                     cellsWithOperations[i]->flushPendingOperations(
+                         scratch.cellPendingOps[i], batchScratch, deltaSink,
+                         scratch.mediumCellTransfer[i]);
++                    PLATFORMATOR_TEST_FAILPOINT(GridCellFlushAfterFlushSerial);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                     scratch.cellDiagSnapshots[i].emittedDeltas =
+                         static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -529,6 +536,7 @@ GridCellPendingOps& Grid::ensureCellPendingOps(GridCell& cell) {
+         if (scratch.cellPendingOps.size() <= index) {
+             scratch.cellPendingOps.resize(index + 1);
+         }
++        PLATFORMATOR_TEST_FAILPOINT(GridEnsureCellPendingOpsBeforeDirtyPush);
+         cellsWithOperations.push_back(&cell);
+         cell.pendingOpIndex = index;
+     }
+@@ -541,6 +549,7 @@ GridCellPendingOps& Grid::ensureShardPendingOps(ShardWorkState& state, GridCell&
+         if (state.pendingOps.size() <= index) {
+             state.pendingOps.resize(index + 1);
+         }
++        PLATFORMATOR_TEST_FAILPOINT(GridEnsureShardPendingOpsBeforeDirtyPush);
+         state.dirtyCells.push_back(&cell);
+         cell.pendingOpIndex = index;
+     }
+@@ -1122,6 +1131,8 @@ void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
+         return;
+     }
+ 
++    PLATFORMATOR_TEST_FAILPOINT(GridRetireBeforeStepA);
++
+     // Step A: Parallel per-collider diff & shard bucket fan-out.
+     tbb::parallel_for(size_t(0), totalChunks, [&](size_t chunkIdx) {
+         auto& buckets = scratch.shardStagingChunks[chunkIdx];
+@@ -1287,6 +1298,7 @@ void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
+                         GridCell& cell = shardMap.getOrCreate(op.key, this);
+                         auto& cellOps = ensureShardPendingOps(ws, cell);
+                         cellOps.collidersToAdd.push_back(op.collider);
++                        PLATFORMATOR_TEST_FAILPOINT(GridStepBAfterPendingOps);
+                         if (cell.isSmall() &&
+                             static_cast<size_t>(cell.smallCount) + cellOps.collidersToAdd.size() ==
+                                 GridCell::SMALL_CAPACITY + 1) {
+diff --git a/engine/src/physics/broadphase/grid.h b/engine/src/physics/broadphase/grid.h
+index 5e4a3849..6dce7a20 100644
+--- a/engine/src/physics/broadphase/grid.h
++++ b/engine/src/physics/broadphase/grid.h
+@@ -321,6 +321,9 @@ class Grid {
+ 
+     void applyImmediateChanges();
+ 
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++    friend struct GridUnwindTestAccess;
++#endif
+     // Grid update stages
+     void abortFlush() noexcept;
+     void commitCellChanges();
+diff --git a/engine/src/physics/broadphase/gridcell.h b/engine/src/physics/broadphase/gridcell.h
+index c9d9a21b..5f4bee31 100644
+--- a/engine/src/physics/broadphase/gridcell.h
++++ b/engine/src/physics/broadphase/gridcell.h
+@@ -59,6 +59,9 @@ struct GridCellPendingOps {
+ 
+ class GridCell {
+     friend class Grid;
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++    friend struct GridUnwindTestAccess;
++#endif
+     friend class FlatCellMap;
+ 
+    public:
+diff --git a/engine/src/physics/broadphase/gridmaps.h b/engine/src/physics/broadphase/gridmaps.h
+index 91990e29..35bd4c5a 100644
+--- a/engine/src/physics/broadphase/gridmaps.h
++++ b/engine/src/physics/broadphase/gridmaps.h
+@@ -9,6 +9,7 @@
+ #include <vector>
+ 
+ #include "core/flatmap.h"
++#include "core/testfailpoints.h"
+ #include "core/slotpool.h"
+ #include "physics/broadphase/gridcell.h"
+ #include "physics/broadphase/projectionproxy.h"
+@@ -80,6 +81,7 @@ class FlatCellMap {
+ 
+         GridCell* cell = found.value;
+         if (recycledCells.size() < maxRecycled) {
++            PLATFORMATOR_TEST_FAILPOINT(FlatCellMapBeforeRecycledPush);
+             recycledCells.push_back(cell);
+             table.eraseSlot(found.slot);
+             cell->releaseDenseStorage();
+diff --git a/engine/src/physics/colliderpair.h b/engine/src/physics/colliderpair.h
+index 4779c890..9c930e96 100644
+--- a/engine/src/physics/colliderpair.h
++++ b/engine/src/physics/colliderpair.h
+@@ -9,6 +9,9 @@
+ class ColliderPair {
+     friend class Grid;
+     friend class PhysicsManager;
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++    friend struct GridUnwindTestAccess;
++#endif
+ 
+    public:
+     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;
+diff --git a/engine/src/physics/physicsmanager.cpp b/engine/src/physics/physicsmanager.cpp
+index a89f8fee..876811bf 100644
+--- a/engine/src/physics/physicsmanager.cpp
++++ b/engine/src/physics/physicsmanager.cpp
+@@ -13,6 +13,7 @@
+ #include "benchmark/workprobe.h"
+ #include "core/callbackerror.h"
+ #include "core/constants.h"
++#include "core/testfailpoints.h"
+ #include "core/gamemanager.h"
+ #include "core/membership.h"
+ #include "core/runtimeaccess.h"
+@@ -443,6 +444,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
+                             if (!colliders.empty()) {
+                                 grid.writeSyncCollidersKnownUniqueRange(
+                                     baseOffset + moveScratch.publishOffsets[chunkIdx], colliders);
++                                PLATFORMATOR_TEST_FAILPOINT(PhysicsMoveAfterReserveKnownUnique);
+                             }
+                         });
+                         rangeGuard.committed = true;
+diff --git a/engine/src/physics/physicsmanager.h b/engine/src/physics/physicsmanager.h
+index d325ae2f..b4e61af5 100644
+--- a/engine/src/physics/physicsmanager.h
++++ b/engine/src/physics/physicsmanager.h
+@@ -134,6 +134,9 @@ class PhysicsManager {
+     }
+ 
+    private:
++#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
++    friend struct GridUnwindTestAccess;
++#endif
+     using SoftStepParams = platformator_detail::SoftStepParams;
+     using SolverBodyForce = platformator_detail::SolverBodyForce;
+     using SolverBodyState = platformator_detail::SolverBodyState;
+diff --git a/engine/tests/CMakeLists.txt b/engine/tests/CMakeLists.txt
+index 119d5aae..f4930bb9 100644
+--- a/engine/tests/CMakeLists.txt
++++ b/engine/tests/CMakeLists.txt
+@@ -22,6 +22,7 @@ set_tests_properties(platformator_scene_script_roundtrip_test PROPERTIES
+ platformator_add_test(platformator_queued_deletion_safety_test tests/queued_deletion_safety_test.cpp INTERNAL LABELS lifecycle physics)
+ platformator_add_test(platformator_runtime_recreation_test tests/runtime_recreation_test.cpp INTERNAL LABELS lifecycle)
+ platformator_add_test(platformator_grid_pairs_test tests/grid_pairs_test.cpp INTERNAL LABELS physics)
++platformator_add_test(platformator_grid_unwind_test tests/grid_unwind_test.cpp INTERNAL LABELS physics)
+ platformator_add_test(platformator_collider_pair_cleanup_test tests/collider_pair_cleanup_test.cpp INTERNAL LABELS physics)
+ platformator_add_test(platformator_runtime_foundation_test tests/runtime_foundation_test.cpp INTERNAL LABELS lifecycle reference)
+ platformator_add_test(platformator_scene_transition_contract_test tests/scene_transition_contract_test.cpp LABELS lifecycle scene)
+diff --git a/engine/tests/grid_pairs_test.cpp b/engine/tests/grid_pairs_test.cpp
+index 14aa8e81..a97ebac0 100644
+--- a/engine/tests/grid_pairs_test.cpp
++++ b/engine/tests/grid_pairs_test.cpp
+@@ -3485,10 +3485,9 @@ void runShardedExceptionSafety(size_t workers) {
+                 const Eigen::Vector2f pos = go->getPosition();
+                 go->setPosition({pos.x() + GRID_CELL_SIZE, pos.y()});
+             }
+-            colliders.back()->getGameObject()->setPosition(
+-                {std::numeric_limits<float>::infinity(), 0.0f});
++            colliders.back()->getGameObject()->setPosition({1e14f, 0.0f});
+         });
+-    } catch (const std::exception&) {
++    } catch (const std::out_of_range&) {
+         threw = true;
+     }
+ 
+diff --git a/engine/tests/grid_unwind_test.cpp b/engine/tests/grid_unwind_test.cpp
+new file mode 100644
+index 00000000..5e4cdd08
+--- /dev/null
++++ b/engine/tests/grid_unwind_test.cpp
+@@ -0,0 +1,962 @@
++#include <oneapi/tbb/global_control.h>
++#include <oneapi/tbb/info.h>
++#include <platformator/boxcollider.h>
++#include <platformator/circlecollider.h>
++#include <platformator/rigidbody.h>
++#include <platformator/scriptcomponent.h>
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++#include "core/constants.h"
++#include "core/gamemanager.h"
++#include "core/runtimeaccess.h"
++#include "core/testfailpoints.h"
++#include "physics/broadphase/grid.h"
++#include "physics/broadphase/gridcell.h"
++#include "physics/broadphase/gridmaps.h"
++#include "physics/colliderpair.h"
++#include "physics/physicsmanager.h"
++#include "test_support.h"
++
++struct GridUnwindTestAccess {
++    static bool isFailed(const Grid& grid) noexcept {
++        return grid.failed;
++    }
++
++    static size_t activeMediumCellCount(const Grid& grid) noexcept {
++        return grid.activeMediumCellCount;
++    }
++
++    static size_t pendingRetiredCount(const Grid& grid) noexcept {
++        return grid.pendingRetiredColliders.size();
++    }
++
++    static size_t dirtyCellCount(const Grid& grid) noexcept {
++        return grid.cellsWithOperations.size();
++    }
++
++    static size_t shardDirtyCellTotal(const Grid& grid) noexcept {
++        size_t total = 0;
++        for (const auto& ws : grid.scratch.shardWork) {
++            total += ws.dirtyCells.size();
++        }
++        return total;
++    }
++
++    static size_t shardNonNullTransferTotal(const Grid& grid) noexcept {
++        size_t total = 0;
++        for (const auto& ws : grid.scratch.shardWork) {
++            for (const MediumCell* ptr : ws.mediumCellTransfer) {
++                if (ptr != nullptr) {
++                    ++total;
++                }
++            }
++        }
++        for (const MediumCell* ptr : grid.scratch.mediumCellTransfer) {
++            if (ptr != nullptr) {
++                ++total;
++            }
++        }
++        return total;
++    }
++
++    static size_t immediateChangeCount(const Grid& grid) noexcept {
++        return grid.colliderChanges.immediate().size();
++    }
++
++    static bool anyImmediateNull(const Grid& grid) noexcept {
++        for (const Collider* c : grid.colliderChanges.immediate()) {
++            if (c == nullptr) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    static size_t localPairDeltaTotal(const Grid& grid) noexcept {
++        size_t total = 0;
++        for (const auto& local : grid.activePairDeltaCollector.localPairDeltas) {
++            total += local.size();
++        }
++        return total;
++    }
++
++    static GridCell& getOrCreateCell(Grid& grid, const GridCellKey& key) {
++        return grid.cells.getOrCreate(key, &grid);
++    }
++
++    static uint32_t pendingOpIndex(const GridCell& cell) noexcept {
++        return cell.pendingOpIndex;
++    }
++
++    static GridCellPendingOps& callEnsureCellPendingOps(Grid& grid, GridCell& cell) {
++        return grid.ensureCellPendingOps(cell);
++    }
++
++    static GridCellPendingOps& callEnsureShardPendingOps(Grid& grid, size_t shardIdx,
++                                                         GridCell& cell) {
++        return Grid::ensureShardPendingOps(grid.scratch.shardWork[shardIdx], cell);
++    }
++
++    static bool shardDirtyEmpty(const Grid& grid, size_t shardIdx) noexcept {
++        return grid.scratch.shardWork[shardIdx].dirtyCells.empty();
++    }
++
++    static void callCommitMovedBodies(PhysicsManager& physics, double dt) {
++        physics.commitMovedBodies(dt);
++    }
++
++    static void synchronizeTransforms(GameManager& gm) {
++        gm.synchronizeTransforms();
++    }
++
++    static bool hasFailedTransaction(const PhysicsManager& physics) noexcept {
++        return physics.hasFailedTransaction();
++    }
++
++    static uint8_t solverColor(const ColliderPair& pair) noexcept {
++        return pair.solverColor;
++    }
++
++    static Grid& mutableGrid(PhysicsManager& physics) noexcept {
++        return physics.grid;
++    }
++
++    template <typename Fn>
++    static void forEachCandidatePair(const Grid& grid, Fn&& fn) {
++        grid.candidateCollisions.forEach(fn);
++    }
++};
++
++namespace {
++using namespace test_support;
++using platformator::test_failpoints::FailpointId;
++using platformator::test_failpoints::ScopedFailpoint;
++
++constexpr double kDt = FIXED_TIME_STEP;
++constexpr float kCell = static_cast<float>(GRID_CELL_SIZE);
++
++PhysicsManager& physicsMgr() {
++    return *platformator_detail::RuntimeAccess::physicsManager();
++}
++
++const Grid& physicsGrid() {
++    return physicsMgr().getGrid();
++}
++
++struct DestructionTracker : test_support::Behavior {
++    explicit DestructionTracker(std::atomic<int>& counter) : counter(counter) {}
++    ~DestructionTracker() override {
++        counter.fetch_add(1, std::memory_order_relaxed);
++    }
++    std::atomic<int>& counter;
++};
++
++void attachDestructionTracker(GameObject* object, std::atomic<int>& counter) {
++    if (!object->getComponent<ScriptComponent>()) {
++        object->addComponent<ScriptComponent>();
++    }
++    object->getComponent<ScriptComponent>()->addBehavior(new DestructionTracker(counter));
++}
++
++GameObject* spawnObject(platformator::Runtime& runtime, const std::string& name,
++                        Eigen::Vector2f pos) {
++    auto* go = runtime.createGameObject();
++    go->setName(name);
++    go->setPosition(pos);
++    return go;
++}
++
++BoxCollider* addStaticBox(platformator::Runtime& runtime, const std::string& name,
++                          Eigen::Vector2f pos, float w, float h,
++                          std::atomic<int>* destroyCounter = nullptr) {
++    auto* go = spawnObject(runtime, name, pos);
++    if (destroyCounter != nullptr) {
++        attachDestructionTracker(go, *destroyCounter);
++    }
++    go->addComponent<BoxCollider>(w, h);
++    auto* col = go->getComponent<BoxCollider>();
++    col->setCollisionGroup(1ULL);
++    col->setCollisionMask(1ULL);
++    return col;
++}
++
++BoxCollider* addDynamicBox(platformator::Runtime& runtime, const std::string& name,
++                           Eigen::Vector2f pos, float w, float h, Eigen::Vector2f vel,
++                           float angVel = 0.0f, std::atomic<int>* destroyCounter = nullptr) {
++    auto* go = spawnObject(runtime, name, pos);
++    if (destroyCounter != nullptr) {
++        attachDestructionTracker(go, *destroyCounter);
++    }
++    go->addComponent<Rigidbody>();
++    auto* rb = go->getComponent<Rigidbody>();
++    rb->setGravity(0.0f);
++    rb->setVelocity(vel);
++    rb->setAngularVelocity(angVel);
++    go->addComponent<BoxCollider>(w, h);
++    auto* col = go->getComponent<BoxCollider>();
++    col->setCollisionGroup(1ULL);
++    col->setCollisionMask(1ULL);
++    return col;
++}
++
++void verifyFreshSceneReuse(platformator::Runtime& runtime, const std::string& tag) {
++    auto& grid = physicsGrid();
++    require(!GridUnwindTestAccess::isFailed(grid), tag + ": grid still failed after clearScene");
++    require(!GridUnwindTestAccess::hasFailedTransaction(physicsMgr()),
++            tag + ": physics still failed after clearScene");
++    require(GridUnwindTestAccess::activeMediumCellCount(grid) == 0,
++            tag + ": activeMediumCellCount non-zero after clearScene");
++
++    auto* a = addStaticBox(runtime, "reuse_a", {100.0f, 100.0f}, 24.0f, 24.0f);
++    auto* b = addStaticBox(runtime, "reuse_b", {110.0f, 100.0f}, 24.0f, 24.0f);
++    runtime.simulateFrame(kDt);
++
++    require(grid.getCells().size() >= 1, tag + ": reuse scene has no occupied cells");
++    require(grid.getCandidatePairCount() >= 1, tag + ": reuse scene missing overlapping pair");
++    const auto hit = runtime.raycast({20.0f, 100.0f}, {1.0f, 0.0f}, 200.0f, 1ULL, true);
++    require(hit.has_value() && (hit->collider == a || hit->collider == b),
++            tag + ": reuse raycast failed");
++}
++
++void verifyFailClosedInterlock(platformator::Runtime& runtime, const std::string& tag) {
++    auto& grid = physicsGrid();
++    require(GridUnwindTestAccess::isFailed(grid) ||
++                GridUnwindTestAccess::hasFailedTransaction(physicsMgr()),
++            tag + ": expected failed transaction state");
++
++    bool simRejected = false;
++    try {
++        runtime.simulateFrame(kDt);
++    } catch (const std::logic_error&) {
++        simRejected = true;
++    }
++    require(simRejected, tag + ": expected simulateFrame() to throw logic_error while failed");
++
++    bool mutateRejected = false;
++    try {
++        runtime.createGameObject();
++    } catch (const std::logic_error&) {
++        mutateRejected = true;
++    }
++    require(mutateRejected,
++            tag + ": expected createGameObject() to throw logic_error while failed");
++}
++
++// ============================================================================
++// U1 — Retirement lifetime (672 retired colliders across 96 cells)
++// ============================================================================
++void testU1RetirementLifetime(size_t workers) {
++    constexpr size_t kCellCount = 96;
++    constexpr size_t kPerCell = 7;
++    constexpr size_t kTotal = kCellCount * kPerCell;  // 672 > 512 parallel threshold
++
++    // Part A: fail after retirement compaction -> verify no premature destruction -> clearScene ->
++    // reuse
++    {
++        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++        platformator::Runtime runtime(physicsOnly());
++        std::atomic<int> destroyed{0};
++        std::vector<GameObject*> objects;
++        objects.reserve(kTotal);
++
++        for (size_t c = 0; c < kCellCount; ++c) {
++            const float cx = static_cast<float>((c % 16) * 2) * kCell + kCell * 0.5f;
++            const float cy = static_cast<float>((c / 16) * 2) * kCell + kCell * 0.5f;
++            for (size_t k = 0; k < kPerCell; ++k) {
++                auto* col = addStaticBox(runtime,
++                                         "u1_" + std::to_string(c) + "_" + std::to_string(k),
++                                         {cx + static_cast<float>(k) * 2.0f, cy}, 8.0f, 8.0f,
++                                         &destroyed);
++                objects.push_back(col->getGameObject());
++            }
++        }
++        runtime.simulateFrame(kDt);
++        require(destroyed.load() == 0, "U1: unexpected destruction during setup");
++
++        ScopedFailpoint fp(FailpointId::GridRetireBeforeStepA, 0);
++        bool caughtBadAlloc = false;
++        try {
++            runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++                for (GameObject* go : objects) {
++                    go->destroy();
++                }
++            });
++        } catch (const std::bad_alloc&) {
++            caughtBadAlloc = true;
++        }
++
++        require(caughtBadAlloc, "U1: expected std::bad_alloc to propagate");
++        require(fp.fired(), "U1: failpoint did not fire");
++        // Critical P0 invariant (kills Negative Control 1):
++        require(destroyed.load() == 0,
++                "U1: retired entities were prematurely destroyed on failed grid flush");
++
++        auto& grid = physicsGrid();
++        require(grid.getCells().size() == 0, "U1: grid cells not cleared on abortFlush");
++        require(GridUnwindTestAccess::activeMediumCellCount(grid) == 0,
++                "U1: leaked medium cells on abortFlush");
++        require(GridUnwindTestAccess::pendingRetiredCount(grid) == 0,
++                "U1: pendingRetiredColliders not cleared on abortFlush");
++
++        verifyFailClosedInterlock(runtime, "U1");
++
++        runtime.clearScene();
++        require(destroyed.load() == static_cast<int>(kTotal),
++                "U1: clearScene must destroy each retired entity exactly once");
++        verifyFreshSceneReuse(runtime, "U1");
++    }
++
++    // Part B: direct runtime shutdown after failure without calling clearScene()
++    {
++        std::atomic<int> destroyed{0};
++        {
++            tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++            platformator::Runtime runtime(physicsOnly());
++            std::vector<GameObject*> objects;
++            objects.reserve(kTotal);
++            for (size_t c = 0; c < kCellCount; ++c) {
++                const float cx = static_cast<float>((c % 16) * 2) * kCell + kCell * 0.5f;
++                const float cy = static_cast<float>((c / 16) * 2) * kCell + kCell * 0.5f;
++                for (size_t k = 0; k < kPerCell; ++k) {
++                    auto* col = addStaticBox(
++                        runtime, "u1b_" + std::to_string(c) + "_" + std::to_string(k),
++                        {cx + static_cast<float>(k) * 2.0f, cy}, 8.0f, 8.0f, &destroyed);
++                    objects.push_back(col->getGameObject());
++                }
++            }
++            runtime.simulateFrame(kDt);
++
++            ScopedFailpoint fp(FailpointId::GridRetireBeforeStepA, 0);
++            bool caughtBadAlloc = false;
++            try {
++                runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++                    for (GameObject* go : objects) {
++                        go->destroy();
++                    }
++                });
++            } catch (const std::bad_alloc&) {
++                caughtBadAlloc = true;
++            }
++            require(caughtBadAlloc && fp.fired(), "U1-shutdown: failpoint did not fire");
++            require(destroyed.load() == 0,
++                    "U1-shutdown: premature destruction before runtime teardown");
++        }
++        require(destroyed.load() == static_cast<int>(kTotal),
++                "U1-shutdown: direct shutdown must destroy each entity exactly once");
++    }
++}
++
++// ============================================================================
++// U2 — Medium preallocation (serial & sharded, with & without pre-existing Medium)
++// ============================================================================
++void runU2Case(bool sharded, bool withPreexistingMedium, size_t workers) {
++    const std::string tag = std::string("U2-") + (sharded ? "sharded-" : "serial-") +
++                            (withPreexistingMedium ? "preexisting" : "fresh");
++
++    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, sharded ? workers : 1);
++    platformator::Runtime runtime(physicsOnly());
++
++    constexpr size_t kPerMediumCell = GridCell::SMALL_CAPACITY + 2;  // 10 -> triggers MediumCell
++    size_t cellIdx = 0;
++
++    if (withPreexistingMedium) {
++        // Create 2 pre-existing Medium cells on frame 1.
++        for (size_t c = 0; c < 2; ++c, ++cellIdx) {
++            const float cx = static_cast<float>(cellIdx * 2) * kCell + kCell * 0.5f;
++            for (size_t k = 0; k < kPerMediumCell; ++k) {
++                addStaticBox(runtime,
++                             tag + "_pre_" + std::to_string(cellIdx) + "_" + std::to_string(k),
++                             {cx, kCell * 0.5f}, 6.0f, 6.0f);
++            }
++        }
++        runtime.simulateFrame(kDt);
++        require(GridUnwindTestAccess::activeMediumCellCount(physicsGrid()) >= 2,
++                tag + ": expected pre-existing MediumCells");
++    }
++
++    // Add enough new Medium-promoting cells inside one step callback so they flush in one batch
++    // (sharded requires >= 512 ops).
++    const size_t newCells = sharded ? 96 : 5;
++    const FailpointId fpId =
++        sharded ? FailpointId::GridMediumPreallocParallel : FailpointId::GridMediumPreallocSerial;
++    ScopedFailpoint fp(fpId, 2);  // Let 2 createMediumCell() calls succeed, then fail on the 3rd.
++
++    bool caughtBadAlloc = false;
++    try {
++        runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++            for (size_t c = 0; c < newCells; ++c, ++cellIdx) {
++                const float cx = static_cast<float>((cellIdx % 32) * 2) * kCell + kCell * 0.5f;
++                const float cy = static_cast<float>((cellIdx / 32) * 2) * kCell + kCell * 0.5f;
++                for (size_t k = 0; k < kPerMediumCell; ++k) {
++                    addStaticBox(runtime,
++                                 tag + "_new_" + std::to_string(cellIdx) + "_" + std::to_string(k),
++                                 {cx, cy}, 6.0f, 6.0f);
++                }
++            }
++        });
++    } catch (const std::bad_alloc&) {
++        caughtBadAlloc = true;
++    }
++
++    require(caughtBadAlloc && fp.fired(), tag + ": expected std::bad_alloc from medium prealloc");
++    auto& grid = physicsGrid();
++    require(GridUnwindTestAccess::activeMediumCellCount(grid) == 0,
++            tag + ": orphaned MediumCell transfers after abortFlush");
++    require(GridUnwindTestAccess::shardNonNullTransferTotal(grid) == 0,
++            tag + ": non-null mediumCellTransfer slot remained after abortFlush");
++
++    verifyFailClosedInterlock(runtime, tag);
++    runtime.clearScene();
++    verifyFreshSceneReuse(runtime, tag);
++}
++
++void testU2MediumPreallocation(size_t workers) {
++    runU2Case(false, false, workers);
++    runU2Case(false, true, workers);
++    runU2Case(true, false, workers);
++    runU2Case(true, true, workers);
++}
++
++// ============================================================================
++// U3 — Partial Step B & pendingOpIndex publication ordering
++// ============================================================================
++void testU3PartialStepB(size_t workers) {
++    // Part A: Direct ensureCellPendingOps / ensureShardPendingOps strong exception safety
++    // (kills Negative Control 3 if pendingOpIndex is published before dirtyCells.push_back)
++    {
++        Grid grid(nullptr);
++        GridCell& serialCell = GridUnwindTestAccess::getOrCreateCell(grid, GridCellKey{1, 2});
++        require(GridUnwindTestAccess::pendingOpIndex(serialCell) == GridCell::INVALID_OP_INDEX,
++                "U3a: expected INVALID_OP_INDEX initially");
++        {
++            ScopedFailpoint fp(FailpointId::GridEnsureCellPendingOpsBeforeDirtyPush, 0);
++            bool caught = false;
++            try {
++                GridUnwindTestAccess::callEnsureCellPendingOps(grid, serialCell);
++            } catch (const std::bad_alloc&) {
++                caught = true;
++            }
++            require(caught && fp.fired(), "U3a-serial: failpoint did not fire");
++            require(GridUnwindTestAccess::pendingOpIndex(serialCell) == GridCell::INVALID_OP_INDEX,
++                    "U3a-serial: stale pendingOpIndex published before dirtyCells.push_back");
++            require(GridUnwindTestAccess::dirtyCellCount(grid) == 0,
++                    "U3a-serial: dirtyCells not empty after failed push");
++        }
++
++        GridCell& shardCell = GridUnwindTestAccess::getOrCreateCell(grid, GridCellKey{3, 4});
++        {
++            ScopedFailpoint fp(FailpointId::GridEnsureShardPendingOpsBeforeDirtyPush, 0);
++            bool caught = false;
++            try {
++                GridUnwindTestAccess::callEnsureShardPendingOps(grid, 0, shardCell);
++            } catch (const std::bad_alloc&) {
++                caught = true;
++            }
++            require(caught && fp.fired(), "U3a-shard: failpoint did not fire");
++            require(GridUnwindTestAccess::pendingOpIndex(shardCell) == GridCell::INVALID_OP_INDEX,
++                    "U3a-shard: stale pendingOpIndex published before shard dirtyCells.push_back");
++            require(GridUnwindTestAccess::shardDirtyEmpty(grid, 0),
++                    "U3a-shard: shard dirtyCells not empty after failed push");
++        }
++        grid.clearAll();
++    }
++
++    // Part B: End-to-end partial Step B failure across shards
++    {
++        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++        platformator::Runtime runtime(physicsOnly());
++        ScopedFailpoint fp(FailpointId::GridStepBAfterPendingOps, 16);
++        bool caughtBadAlloc = false;
++        try {
++            runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++                for (size_t i = 0; i < 600; ++i) {
++                    const float x = static_cast<float>((i % 30) * 2) * kCell + kCell * 0.5f;
++                    const float y = static_cast<float>((i / 30) * 2) * kCell + kCell * 0.5f;
++                    addStaticBox(runtime, "u3_" + std::to_string(i), {x, y}, 10.0f, 10.0f);
++                }
++            });
++        } catch (const std::bad_alloc&) {
++            caughtBadAlloc = true;
++        }
++        require(caughtBadAlloc && fp.fired(), "U3b: expected std::bad_alloc during Step B");
++
++        auto& grid = physicsGrid();
++        require(grid.getCells().size() == 0, "U3b: cached cell count not reset to 0");
++        require(GridUnwindTestAccess::dirtyCellCount(grid) == 0, "U3b: stale serial dirtyCells");
++        require(GridUnwindTestAccess::shardDirtyCellTotal(grid) == 0,
++                "U3b: stale shard dirtyCells");
++        require(GridUnwindTestAccess::activeMediumCellCount(grid) == 0,
++                "U3b: leaked MediumCells");
++
++        verifyFailClosedInterlock(runtime, "U3b");
++        runtime.clearScene();
++        verifyFreshSceneReuse(runtime, "U3b");
++    }
++}
++
++// ============================================================================
++// U4 — Partial cell flush (MediumCell demotion mid-flush)
++// ============================================================================
++void runU4Case(bool sharded, size_t workers) {
++    const std::string tag = std::string("U4-") + (sharded ? "parallel" : "serial");
++    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, sharded ? workers : 1);
++    platformator::Runtime runtime(physicsOnly());
++
++    constexpr size_t kPerMediumCell = GridCell::SMALL_CAPACITY + 2;
++    const size_t cellCount = sharded ? 140 : 6;
++    std::vector<GameObject*> toRemove;
++    toRemove.reserve(cellCount * (kPerMediumCell - 2));
++
++    for (size_t c = 0; c < cellCount; ++c) {
++        const float cx = static_cast<float>((c % 20) * 2) * kCell + kCell * 0.5f;
++        const float cy = static_cast<float>((c / 20) * 2) * kCell + kCell * 0.5f;
++        for (size_t k = 0; k < kPerMediumCell; ++k) {
++            auto* col = addStaticBox(
++                runtime, tag + "_" + std::to_string(c) + "_" + std::to_string(k), {cx, cy}, 6.0f,
++                6.0f);
++            // Leave 2 colliders per cell so removing 8 demotes Medium -> Small.
++            if (k >= 2) {
++                toRemove.push_back(col->getGameObject());
++            }
++        }
++    }
++    runtime.simulateFrame(kDt);
++    require(GridUnwindTestAccess::activeMediumCellCount(physicsGrid()) == cellCount,
++            tag + ": expected all cells promoted to MediumCell");
++
++
++
++    const FailpointId fpId = sharded ? FailpointId::GridCellFlushAfterFlushParallel
++                                     : FailpointId::GridCellFlushAfterFlushSerial;
++    ScopedFailpoint fp(fpId, 1);  // Let at least 1 Medium cell demote, then fail.
++
++    bool caughtBadAlloc = false;
++    try {
++        runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++            for (GameObject* go : toRemove) {
++                go->destroy();
++            }
++        });
++    } catch (const std::bad_alloc&) {
++        caughtBadAlloc = true;
++    }
++
++    require(caughtBadAlloc && fp.fired(), tag + ": expected std::bad_alloc during cell flush");
++    auto& grid = physicsGrid();
++    require(GridUnwindTestAccess::activeMediumCellCount(grid) == 0,
++            tag + ": unbalanced MediumCell transfer ownership");
++    require(GridUnwindTestAccess::dirtyCellCount(grid) == 0 &&
++                GridUnwindTestAccess::shardDirtyCellTotal(grid) == 0,
++            tag + ": stale dirty cell indices survived");
++    require(GridUnwindTestAccess::localPairDeltaTotal(grid) == 0,
++            tag + ": worker pair deltas survived abortFlush");
++
++    verifyFailClosedInterlock(runtime, tag);
++    runtime.clearScene();
++    verifyFreshSceneReuse(runtime, tag);
++}
++
++void testU4PartialCellFlush(size_t workers) {
++    runU4Case(false, workers);
++    runU4Case(true, workers);
++}
++
++// ============================================================================
++// U5 — Partial reclamation (FlatCellMap ownership + serial/parallel cleanup)
++// ============================================================================
++void testU5PartialReclamation(size_t workers) {
++    // Part A: Direct FlatCellMap::eraseAndMaybeRecycle ownership preservation
++    // (kills Negative Control 4 if table.eraseSlot runs before recycledCells.push_back)
++    {
++        FlatCellMap map;
++        map.getOrCreate(GridCellKey{0, 0}, nullptr);
++        map.getOrCreate(GridCellKey{1, 0}, nullptr);
++        map.getOrCreate(GridCellKey{2, 0}, nullptr);
++        require(map.size() == 3, "U5a: expected 3 cells");
++
++        // Erase cell 0 -> succeeds and pushes to recycledCells.
++        require(map.eraseAndMaybeRecycle(GridCellKey{0, 0}, 4), "U5a: first erase failed");
++        require(map.size() == 2, "U5a: expected 2 cells after first erase");
++
++        // Fail before recycledCells.push_back on cell 1 -> table must keep ownership!
++        {
++            ScopedFailpoint fp(FailpointId::FlatCellMapBeforeRecycledPush, 0);
++            bool caught = false;
++            try {
++                map.eraseAndMaybeRecycle(GridCellKey{1, 0}, 4);
++            } catch (const std::bad_alloc&) {
++                caught = true;
++            }
++            require(caught && fp.fired(), "U5a: failpoint did not fire");
++        }
++        require(map.find(GridCellKey{1, 0}) != nullptr,
++                "U5a: table lost ownership of cell when recycledCells.push_back threw");
++        require(map.size() == 2, "U5a: table size corrupted after failed recycle push");
++        map.clear();
++    }
++
++    // Part B: End-to-end serial & parallel reclamation failures (also exercises destroyed cells
++    // in potentiallyEmptyCells to kill Negative Control 5)
++    for (bool parallel : {false, true}) {
++        const std::string tag = std::string("U5-") + (parallel ? "parallel" : "serial");
++        tbb::global_control limit(tbb::global_control::max_allowed_parallelism,
++                                  parallel ? workers : 1);
++        platformator::Runtime runtime(physicsOnly());
++
++        const size_t cellCount = parallel ? 640 : 220;
++        std::vector<GameObject*> objects;
++        objects.reserve(cellCount);
++        for (size_t i = 0; i < cellCount; ++i) {
++            const float x = static_cast<float>((i % 32) * 2) * kCell + kCell * 0.5f;
++            const float y = static_cast<float>((i / 32) * 2) * kCell + kCell * 0.5f;
++            auto* col = addStaticBox(runtime, tag + "_" + std::to_string(i), {x, y}, 8.0f, 8.0f);
++            objects.push_back(col->getGameObject());
++        }
++        runtime.simulateFrame(kDt);
++        require(physicsGrid().getCells().size() == cellCount,
++                tag + ": unexpected initial cell count");
++
++        // Fail after 5 successful erases in reclamation.
++        ScopedFailpoint fp(FailpointId::FlatCellMapBeforeRecycledPush, 5);
++        bool caughtBadAlloc = false;
++        try {
++            runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++                for (GameObject* go : objects) {
++                    go->destroy();
++                }
++            });
++        } catch (const std::bad_alloc&) {
++            caughtBadAlloc = true;
++        }
++        require(caughtBadAlloc && fp.fired(), tag + ": expected std::bad_alloc during reclaim");
++        require(physicsGrid().getCells().size() == 0,
++                tag + ": grid cells not cleared on abortFlush");
++
++        verifyFailClosedInterlock(runtime, tag);
++        runtime.clearScene();
++        verifyFreshSceneReuse(runtime, tag);
++    }
++
++    // Part C: Normal multithreaded reclamation pass (for TSan coverage on normal reclamation)
++    {
++        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++        platformator::Runtime runtime(physicsOnly());
++        std::vector<GameObject*> objects;
++        objects.reserve(640);
++        for (size_t i = 0; i < 640; ++i) {
++            const float x = static_cast<float>((i % 32) * 2) * kCell + kCell * 0.5f;
++            const float y = static_cast<float>((i / 32) * 2) * kCell + kCell * 0.5f;
++            auto* col = addStaticBox(runtime, "u5_norm_" + std::to_string(i), {x, y}, 8.0f, 8.0f);
++            objects.push_back(col->getGameObject());
++        }
++        runtime.simulateFrame(kDt);
++        runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++            for (GameObject* go : objects) {
++                go->destroy();
++            }
++        });
++        require(physicsGrid().getCells().size() == 0, "U5-normal: expected all cells reclaimed");
++    }
++}
++
++// ============================================================================
++// U6 — Pre-publication validation & reactivation ShapeOrRotation control
++// ============================================================================
++void testU6PrePublicationAndReactivation(size_t workers) {
++    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++    platformator::Runtime runtime(physicsOnly());
++    auto& grid = physicsGrid();
++
++    // Horizontal 60x10 box at (100, 100): spans X in [70, 130], Y in [95, 105].
++    auto* rotBox = addStaticBox(runtime, "u6_rot_box", {100.0f, 100.0f}, 60.0f, 10.0f);
++    // Neighbor overlapping box so candidate pairs > 0.
++    addStaticBox(runtime, "u6_neighbor", {115.0f, 100.0f}, 12.0f, 12.0f);
++    // Separate trigger box that will trigger out-of-range projection.
++    auto* triggerBox = addStaticBox(runtime, "u6_trigger", {500.0f, 100.0f}, 16.0f, 16.0f);
++
++    runtime.simulateFrame(kDt);
++
++    const size_t cellsBefore = grid.getCells().size();
++    const size_t pairsBefore = grid.getCandidatePairCount();
++    const GridCellRange boundsBefore = grid.getActiveCellBounds();
++    const auto hitHorizBefore = runtime.raycast({125.0f, 80.0f}, {0.0f, 1.0f}, 40.0f, 1ULL, true);
++    require(hitHorizBefore.has_value() && hitHorizBefore->collider == rotBox,
++            "U6: expected horizontal box hit before rotation");
++
++    // Part A: Pure pre-publication out-of-range failure preserves grid, raycasts, and candidate set
++    // and allows normal retry without clearing the scene.
++    bool caughtOutOfRange = false;
++    try {
++        runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++            triggerBox->getGameObject()->setPosition({1e14f, 0.0f});
++        });
++    } catch (const std::out_of_range&) {
++        caughtOutOfRange = true;
++    }
++    require(caughtOutOfRange, "U6a: expected std::out_of_range from geometry preparation");
++    require(!GridUnwindTestAccess::isFailed(grid),
++            "U6a: pre-publication failure must not mark grid failed");
++    require(grid.getCells().size() == cellsBefore, "U6a: cell count mutated on prep failure");
++    require(grid.getCandidatePairCount() == pairsBefore,
++            "U6a: candidate pair count mutated on prep failure");
++    require(grid.getActiveCellBounds() == boundsBefore,
++            "U6a: activeCellBounds mutated on prep failure");
++    const auto hitPreserved = runtime.raycast({125.0f, 80.0f}, {0.0f, 1.0f}, 40.0f, 1ULL, true);
++    require(hitPreserved.has_value() && hitPreserved->collider == rotBox,
++            "U6a: raycast mutated on prep failure");
++
++    // Normal retry after fixing input (without clearScene):
++    runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
++        triggerBox->getGameObject()->setPosition({500.0f, 100.0f});
++    });
++    require(!GridUnwindTestAccess::isFailed(grid), "U6a: grid failed after clean retry");
++
++    // Part B: Rotated/scaled box deactivation -> out-of-range preparation throw -> reactivation.
++    // setScale and setRotation queue immediate sync without flushing; setActive(false) then runs
++    // CommitPoint::Immediate, where removeColliderComponent() strips ShapeOrRotation while rotBox
++    // stays registered in the grid, and triggerBox's oversized scale throws out_of_range during
++    // geometry preparation before retirement executes. Fixing triggerBox's scale (no flush) and
++    // reactivating rotBox must re-assert ShapeOrRotation in queueAddCollider() so fresh rotated
++    // axes/dimensions are published instead of reusing stale horizontal published bounds.
++    caughtOutOfRange = false;
++    try {
++        triggerBox->getGameObject()->setScale({1e14f, 1.0f});
++        rotBox->getGameObject()->setRotation(std::numbers::pi_v<float> * 0.5f);
++        rotBox->getGameObject()->setActive(false);
++    } catch (const std::out_of_range&) {
++        caughtOutOfRange = true;
++    }
++    require(caughtOutOfRange, "U6b: expected std::out_of_range during idle deactivation prep");
++    require(!GridUnwindTestAccess::isFailed(grid),
++            "U6b: pre-publication failure must not mark grid failed");
++
++    triggerBox->getGameObject()->setScale({1.0f, 1.0f});
++    rotBox->getGameObject()->setActive(true);
++
++    // Verify fresh rotated axes/dimensions were published (kills Negative Control 6!).
++    const auto hitVertAfter = runtime.raycast({70.0f, 125.0f}, {1.0f, 0.0f}, 60.0f, 1ULL, true);
++    require(hitVertAfter.has_value() && hitVertAfter->collider == rotBox,
++            "U6: reactivated rotated box missing vertical extent (stale axes/dimensions)");
++
++    const auto hitOldHoriz = runtime.raycast({125.0f, 80.0f}, {0.0f, 1.0f}, 40.0f, 1ULL, true);
++    require(!hitOldHoriz.has_value() || hitOldHoriz->collider != rotBox,
++            "U6: reactivated rotated box still has stale horizontal extent");
++}
++
++// ============================================================================
++// U7 — Movement commit failure & mixed-hierarchy deterministic order
++// ============================================================================
++void testU7MovementCommitFailure(size_t workers) {
++    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++    platformator::Runtime runtime(physicsOnly());
++    std::atomic<int> destroyed{0};
++
++    constexpr size_t kBodyCount = BODY_INTEGRATION_PARALLEL_THRESHOLD + 44;  // 300 > 256
++    for (size_t i = 0; i < kBodyCount; ++i) {
++        const float x = static_cast<float>((i % 25) * 3) * kCell + kCell * 0.5f;
++        const float y = static_cast<float>((i / 25) * 3) * kCell + kCell * 0.5f;
++        addDynamicBox(runtime, "u7a_" + std::to_string(i), {x, y}, 12.0f, 12.0f, {30.0f, 15.0f},
++                      0.0f, &destroyed);
++    }
++    runtime.simulateFrame(kDt);
++
++    // Arm failpoint during parallel writeSyncCollidersKnownUniqueRange after reserve.
++    ScopedFailpoint fp(FailpointId::PhysicsMoveAfterReserveKnownUnique, 1);
++    bool caughtBadAlloc = false;
++    try {
++        runtime.simulateFrame(kDt);
++    } catch (const std::bad_alloc&) {
++        caughtBadAlloc = true;
++    }
++    require(caughtBadAlloc && fp.fired(),
++            "U7a: expected std::bad_alloc during parallel movement commit");
++
++    auto& grid = physicsGrid();
++    require(!GridUnwindTestAccess::anyImmediateNull(grid),
++            "U7a: null collider entry left in colliderChanges after rollback");
++    require(GridUnwindTestAccess::immediateChangeCount(grid) == 0,
++            "U7a: reserved suffix not cleanly rolled back");
++    require(destroyed.load() == 0, "U7a: unexpected premature destruction");
++
++    verifyFailClosedInterlock(runtime, "U7a");
++
++    runtime.clearScene();
++    require(destroyed.load() == static_cast<int>(kBodyCount),
++            "U7a: clearScene must destroy all bodies exactly once");
++    verifyFreshSceneReuse(runtime, "U7a");
++}
++
++struct U7DeterminismResult {
++    std::vector<std::pair<int, int>> rawPendingPairs;
++    std::vector<std::pair<std::pair<int, int>, uint8_t>> solverColors;
++    std::vector<std::array<float, 5>> bodyStates;  // x, y, rot, vx, vy
++};
++
++U7DeterminismResult runU7MixedHierarchy(size_t workers) {
++    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
++    platformator::Runtime runtime(physicsOnly());
++
++    // 280 moving bodies (> BODY_INTEGRATION_PARALLEL_THRESHOLD = 256):
++    // Interleave isolated root-leaf movers (fast path) and parented rotating bodies (fallback path)
++    // in overlapping pairs so they share dynamic contacts.
++    constexpr size_t kClusters = 70;  // 70 * 4 = 280 bodies
++    std::unordered_map<const Collider*, int> colliderIds;
++    std::vector<GameObject*> trackedBodies;
++    trackedBodies.reserve(kClusters * 4);
++    int nextId = 1;
++
++    for (size_t c = 0; c < kClusters; ++c) {
++        const float baseX = static_cast<float>((c % 10) * 4) * kCell + kCell * 0.5f;
++        const float baseY = static_cast<float>((c / 10) * 4) * kCell + kCell * 0.5f;
++
++        // Body 0 & Body 1: overlapping rotating parented hierarchies (fallback path)
++        auto* parent0 = spawnObject(runtime, "par0_" + std::to_string(c), {baseX, baseY});
++        parent0->addComponent<Rigidbody>();
++        auto* rb0 = parent0->getComponent<Rigidbody>();
++        rb0->setGravity(0.0f);
++        rb0->setVelocity({15.0f, 8.0f});
++        rb0->setAngularVelocity(1.25f);
++        parent0->addComponent<BoxCollider>(22.0f, 22.0f);
++        auto* c0 = parent0->getComponent<BoxCollider>();
++        c0->setCollisionGroup(1ULL);
++        c0->setCollisionMask(1ULL);
++        auto* child0 = spawnObject(runtime, "ch0_" + std::to_string(c), {0.0f, 6.0f});
++        parent0->addChild(child0);
++        colliderIds[c0] = nextId++;
++        trackedBodies.push_back(parent0);
++
++        auto* parent1 =
++            spawnObject(runtime, "par1_" + std::to_string(c), {baseX + 12.0f, baseY});
++        parent1->addComponent<Rigidbody>();
++        auto* rb1 = parent1->getComponent<Rigidbody>();
++        rb1->setGravity(0.0f);
++        rb1->setVelocity({-15.0f, -6.0f});
++        rb1->setAngularVelocity(-0.9f);
++        parent1->addComponent<BoxCollider>(22.0f, 22.0f);
++        auto* c1 = parent1->getComponent<BoxCollider>();
++        c1->setCollisionGroup(1ULL);
++        c1->setCollisionMask(1ULL);
++        auto* child1 = spawnObject(runtime, "ch1_" + std::to_string(c), {0.0f, -6.0f});
++        parent1->addChild(child1);
++        colliderIds[c1] = nextId++;
++        trackedBodies.push_back(parent1);
++
++        // Body 2 & Body 3: overlapping isolated root-leaf movers (fast path)
++        auto* c2 = addDynamicBox(runtime, "isoA_" + std::to_string(c), {baseX + 44.0f, baseY},
++                                 22.0f, 22.0f, {25.0f, 5.0f});
++        colliderIds[c2] = nextId++;
++        trackedBodies.push_back(c2->getGameObject());
++
++        auto* c3 = addDynamicBox(runtime, "isoB_" + std::to_string(c), {baseX + 56.0f, baseY},
++                                 22.0f, 22.0f, {-10.0f, -12.0f});
++        colliderIds[c3] = nextId++;
++        trackedBodies.push_back(c3->getGameObject());
++    }
++
++    // Initial step to register all colliders and establish initial contacts.
++    runtime.simulateFrame(kDt);
++
++    // Capture exact raw pendingNarrowPhasePairs order right after commitMovedBodies() +
++    // grid.applyPendingChanges() (before narrowPhase clears the queue).
++    U7DeterminismResult out;
++    auto& physics = physicsMgr();
++    auto& grid = GridUnwindTestAccess::mutableGrid(physics);
++    GridUnwindTestAccess::callCommitMovedBodies(physics, kDt);
++    GridUnwindTestAccess::synchronizeTransforms(platformator_detail::RuntimeAccess::gameManager());
++    grid.applyPendingChanges();
++
++    const auto& rawPending = grid.getPendingNarrowPhasePairs();
++    require(!rawPending.empty(), "U7b: expected non-empty pendingNarrowPhasePairs");
++    out.rawPendingPairs.reserve(rawPending.size());
++    for (const ColliderPair* pair : rawPending) {
++        const int idA = colliderIds.at(pair->getObjectA());
++        const int idB = colliderIds.at(pair->getObjectB());
++        out.rawPendingPairs.emplace_back(idA, idB);
++    }
++
++    // Run 4 full simulation steps and collect solver colors + final body states.
++    for (int step = 0; step < 4; ++step) {
++        runtime.simulateFrame(kDt);
++    }
++
++    GridUnwindTestAccess::forEachCandidatePair(grid, [&](const ColliderPair& pair) {
++        const uint8_t color = GridUnwindTestAccess::solverColor(pair);
++        if (color != ColliderPair::UNCOLORED) {
++            const int idA = colliderIds.at(pair.getObjectA());
++            const int idB = colliderIds.at(pair.getObjectB());
++            out.solverColors.emplace_back(std::make_pair(std::min(idA, idB), std::max(idA, idB)),
++                                          color);
++        }
++    });
++    std::sort(out.solverColors.begin(), out.solverColors.end());
++    require(!out.solverColors.empty(), "U7b: expected colored dynamic contacts");
++
++    out.bodyStates.reserve(trackedBodies.size());
++    for (const GameObject* go : trackedBodies) {
++        const auto pos = go->getPosition();
++        const auto* rb = go->getComponent<Rigidbody>();
++        const auto vel = rb->getVelocity();
++        out.bodyStates.push_back({pos.x(), pos.y(), go->getRotation(), vel.x(), vel.y()});
++    }
++    return out;
++}
++
++void testU7MixedHierarchyOrder(size_t workers) {
++    const auto serial = runU7MixedHierarchy(1);
++    const auto parallel = runU7MixedHierarchy(workers);
++
++    require(serial.rawPendingPairs == parallel.rawPendingPairs,
++            "U7b: raw pendingNarrowPhasePairs order diverged between 1 and parallel workers");
++    require(serial.solverColors == parallel.solverColors,
++            "U7b: solver color assignment diverged between 1 and parallel workers");
++    require(serial.bodyStates == parallel.bodyStates,
++            "U7b: multi-step body states diverged between 1 and parallel workers");
++}
++
++}  // namespace
++
++int main() {
++    const size_t availableWorkers =
++        6;
++
++    testU1RetirementLifetime(availableWorkers);
++    std::cout << "U1 (retirement lifetime & direct shutdown): PASS\n";
++
++    testU2MediumPreallocation(availableWorkers);
++    std::cout << "U2 (medium preallocation serial/sharded, fresh/preexisting): PASS\n";
++
++    testU3PartialStepB(availableWorkers);
++    std::cout << "U3 (partial Step B & pendingOpIndex ordering): PASS\n";
++
++    testU4PartialCellFlush(availableWorkers);
++    std::cout << "U4 (partial cell flush & Medium demotion): PASS\n";
++
++    testU5PartialReclamation(availableWorkers);
++    std::cout << "U5 (partial reclamation ownership & parallel/serial cleanup): PASS\n";
++
++    testU6PrePublicationAndReactivation(availableWorkers);
++    std::cout << "U6 (pre-publication validation & reactivation ShapeOrRotation): PASS\n";
++
++    testU7MovementCommitFailure(availableWorkers);
++    std::cout << "U7a (movement commit failure & suffix rollback): PASS\n";
++
++    testU7MixedHierarchyOrder(availableWorkers);
++    std::cout << "U7b (mixed-hierarchy deterministic order 1 vs " << availableWorkers
++              << " workers): PASS\n";
++
++    std::cout << "All grid unwind tests passed.\n";
++    return 0;
++}

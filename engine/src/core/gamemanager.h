@@ -14,6 +14,7 @@
 #include "audio/audiomanager.h"
 #include "core/flatmap.h"
 #include "core/objectregistry.h"
+#include "core/proceduralstorage.h"
 #include "physics/physicsmanager.h"
 #include "platformator/debugsettings.h"
 #include "platformator/scene.h"
@@ -166,6 +167,10 @@ class GameManager {
     std::optional<SceneRequest> pendingSceneRequest;
     std::string currentSceneFilePath;
     int64_t nextFileId = 0;
+
+    // Procedural typed storage pools (declared before subsystems/entities so blocks outlive all
+    // managed objects during reverse-order destruction).
+    platformator_detail::ProceduralStorage proceduralStorage;
 
     // Owned subsystems
     std::unique_ptr<SDLWindow> window;

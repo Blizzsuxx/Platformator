@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <json.hpp>
@@ -15,7 +16,14 @@
 class GameManager;
 class GameObject;
 class SceneBuildContext;
-namespace platformator_detail { class TemplateResource; }
+enum BodyType : uint8_t;
+class BoxCollider;
+class CircleCollider;
+class Rigidbody;
+namespace platformator_detail {
+class ProceduralStorage;
+class TemplateResource;
+}
 
 enum ComponentType {
     // Serialized scene and template component slots.
@@ -68,6 +76,7 @@ class Component : public BaseObject {
 class GameObject : public BaseObject {
     friend class GameManager;
     friend class SceneBuildContext;
+    friend class platformator_detail::ProceduralStorage;
     friend class platformator_detail::TemplateResource;
     friend class Rigidbody;
     friend class PhysicsManager;
@@ -197,6 +206,13 @@ class GameObject : public BaseObject {
     void finishAttachment(Component* component);
     void flushMutations();
     Component* getColliderByShape(bool box) const;
+    std::array<Component*, COMPONENT_TYPE_COUNT> detachComponents() noexcept;
+    template <typename T, typename... Args>
+    void attachPooledComponent(Args&&... args);
+    void addPooledRigidbody();
+    void addPooledRigidbody(BodyType bodyType, bool gravity);
+    void addPooledBoxCollider(float width, float height);
+    void addPooledCircleCollider(float radius);
 
     bool isLive() const {
         return getLifecycle() == ObjectLifecycle::Live;
@@ -230,6 +246,23 @@ GameObject* GameObject::addComponent(Args&&... args) {
         "addComponent<T>(args...) requires a matching constructor T(GameObject*, args...)");
 
     validateMutation();
+    if constexpr (std::is_same_v<T, Rigidbody>) {
+        if (isLive()) {
+            addPooledRigidbody(std::forward<Args>(args)...);
+            return this;
+        }
+    } else if constexpr (std::is_same_v<T, BoxCollider>) {
+        if (isLive()) {
+            addPooledBoxCollider(std::forward<Args>(args)...);
+            return this;
+        }
+    } else if constexpr (std::is_same_v<T, CircleCollider>) {
+        if (isLive()) {
+            addPooledCircleCollider(std::forward<Args>(args)...);
+            return this;
+        }
+    }
+
     std::unique_ptr<T> component = std::make_unique<T>(this, std::forward<Args>(args)...);
     attachComponent(component.get());
     finishAttachment(component.release());

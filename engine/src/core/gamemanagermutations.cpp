@@ -212,7 +212,6 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
     }
     hasRetiringScripts = false;
 
-    PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
     for (auto* component : retiredComponents) {
         if (component->getType() == ComponentType::SCRIPT) {
             static_cast<ScriptComponent*>(component)->dispatchDestroy(error);
@@ -228,7 +227,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
 void GameManager::deleteRetiredEntities(std::span<GameObject* const> extraObjects) {
     for (auto* component : retiredComponents) {
         registry.erase(*component);
-        delete component;
+        proceduralStorage.destroy(component);
     }
     retiredComponents.clear();
 
@@ -239,9 +238,10 @@ void GameManager::deleteRetiredEntities(std::span<GameObject* const> extraObject
             }
         }
         registry.erase(*object);
-        delete object;
+        proceduralStorage.destroy(object);
     });
     gameObjectsToDelete.clear();
+    proceduralStorage.releaseEmptyPools();
 }
 
 void GameManager::drainRetirements(std::exception_ptr& error,
@@ -250,6 +250,9 @@ void GameManager::drainRetirements(std::exception_ptr& error,
         return;
     }
 
+    // User-defined C++ destructors can reenter the runtime while the retirement
+    // queues are being iterated. Keep structural mutation blocked until they finish.
+    PhaseGuard retirement(*this, Phase::DestructionCallbacks);
     deliverRetirementDestructionCallbacks(error, extraObjects);
     // All callbacks finish before any batch allocation is freed.
     deleteRetiredEntities(extraObjects);

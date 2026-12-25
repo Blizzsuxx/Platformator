@@ -1,6 +1,6 @@
 # Current research
 
-[P4b-4e](../../physics/README.md#p4b-4e-review) combines typed ownership and destructor visibility changes in a candidate patch. The [storage audit](../tasks/p4b-4e-storage-audit.md) and [retirement audit](../tasks/p4b-4e-retirement-audit.md) use the same [Git input](../inputs/p4b-4e.patch) on clean `9f2d677e`. Save it before switching revisions. The local verification patch and previous builds are unavailable in cloud clones. Follow your own brief and the user's launch message.
+[P4b-4e–4f](../../physics/README.md#p4b-4e-audit-review-and-local-integration) passed performance validation, pooled replacement regression testing, and both independent [storage](../tasks/p4b-4e-storage-audit.md) and [retirement](../tasks/p4b-4e-retirement-audit.md) audits, and is integrated locally (pending commit/push). No active Neon audit or prototype task is assigned. Follow your own brief and the user's launch message when a new task is issued.
 
 ## Scene loading
 
@@ -22,7 +22,9 @@ The revised P4b-3i tests caught all four original mutations. Astra fixed one fur
 
 At 65,536 bodies the typed mode reduced median block mean step times by 32.36% for clusters and 8.37% for lanes versus heap mode in the same prototype. In a separate paired comparison against stock the same candidate improved clusters by 31.15%, lanes by 9.12%, churn by 12.22% and many pyramids by 17.58%. The contact-heavy result varied from 11.00% to 25.52% across four blocks. Recheck any revised design on local hardware. Keep the release-when-empty policy for now. One survivor can pin a large allocation. Empty-block reclamation helps only if whole blocks are empty.
 
-The new candidate detaches all slots before C++ component destruction on whole-object retirement. The earlier onDestroy callback still sees its script. The runtime blocks structural mutation through reclamation. These choices are under review. The idle-only batch prototype passed the previous grid regression. Park it because it adds a second construction path for a single benchmark caller.
+The [combined P4b-4e candidate](../../physics/README.md#p4b-4e-results) reduced median block mean step time against stock by 35.06% in clusters, 10.39% in lanes, 12.00% in churn and 14.66% in many pyramids. All 16 blocks favored it on both mean and p95. The previous prototype was measured separately. The [P4b-4f regression](../../physics/README.md#p4b-4f-results) caught premature destruction after a pooled attachment callback threw. Both audits returned Go, and P4b-4e + P4b-4f are integrated locally with 38/38 Debug tests passing.
+
+The accepted implementation detaches all seven component slots before C++ component destruction on whole-object teardown while preserving component lookup during `onDestroy()`, empties script behavior lists before deleting behaviors, and blocks runtime structural mutation through reclamation. Cross-object hierarchy inspection during bulk teardown destructors and mutating dying staged objects inside C++ destructors are explicitly unsupported. The idle-only batch prototype passed the previous grid regression; park it because it adds a second construction path for a single benchmark caller.
 
 ## Next design question
 

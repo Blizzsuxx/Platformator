@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <stdexcept>
+#include <utility>
 
 #include "core/callbackerror.h"
 #include "core/gamemanager.h"
@@ -24,7 +25,15 @@ void ScriptComponent::forEachOwnedBehavior(Fn&& invoke) const {
 }
 
 ScriptComponent::~ScriptComponent() {
-    forEachOwnedBehavior([](Behavior* behavior) { delete behavior; });
+    // Destructors may query the script while its behaviors are being released.
+    auto ownedBehaviors = std::exchange(behaviors, {});
+    auto ownedPending = std::exchange(pendingBehaviors, {});
+    for (Behavior* behavior : ownedBehaviors) {
+        delete behavior;
+    }
+    for (Behavior* behavior : ownedPending) {
+        delete behavior;
+    }
 }
 
 Component* ScriptComponent::clone() const {

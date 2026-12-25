@@ -6,11 +6,20 @@
 
 namespace platformator_detail {
 class ObjectRegistry;
+class ProceduralStorage;
+enum class StorageOrigin : uint8_t {
+    Heap,
+    GameObjectPool,
+    RigidbodyPool,
+    BoxColliderPool,
+    CircleColliderPool,
+};
 }
 enum class ObjectLifecycle : uint8_t { Staged, Live, PendingRetire };
 
 class BaseObject {
     friend class platformator_detail::ObjectRegistry;
+    friend class platformator_detail::ProceduralStorage;
 
    protected:
     BaseObject() = default;
@@ -52,4 +61,5 @@ class BaseObject {
    private:
     platformator::ObjectHandle handle;
     ObjectLifecycle lifecycle = ObjectLifecycle::Staged;
+    platformator_detail::StorageOrigin storageOrigin = platformator_detail::StorageOrigin::Heap;
 };

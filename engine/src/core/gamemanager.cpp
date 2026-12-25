@@ -66,7 +66,7 @@ void GameManager::registerGameObject(GameObject& object) {
 
 GameObject* GameManager::createGameObject() {
     assertCanMutate();
-    GameObject::Owned gameObject(new GameObject());
+    auto gameObject = proceduralStorage.construct<GameObject>();
     registerGameObject(*gameObject);
     return gameObject.release();
 }
@@ -216,7 +216,7 @@ void GameManager::assignFileId(BaseObject& object) {
         throw std::logic_error("Structural mutation is main-thread-only");
     }
     throw std::logic_error(
-        "Structural mutation is forbidden during preparation, saving, onDestroy, or shutdown");
+        "Structural mutation is forbidden during preparation, saving, retirement, or shutdown");
 }
 
 // ============================================================================

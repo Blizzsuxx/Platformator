@@ -1,5 +1,6 @@
 #include "platformator/gameobject.h"
 
+#include <cassert>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -37,10 +38,44 @@ GameObject::GameObject()
       tag(),
       name() {}
 
+std::array<Component*, COMPONENT_TYPE_COUNT> GameObject::detachComponents() noexcept {
+    // Destructors must see the same empty owner regardless of slot order.
+    std::array<Component*, COMPONENT_TYPE_COUNT> owned;
+    for (size_t i = 0; i < owned.size(); ++i) {
+        owned[i] = std::exchange(components[i], nullptr);
+    }
+    return owned;
+}
+
 GameObject::~GameObject() {
-    for (auto* component : components) {
+    for (auto* component : detachComponents()) {
+        assert(!component || platformator_detail::ProceduralStorage::isHeapOwned(*component));
         delete component;
     }
+}
+
+template <typename T, typename... Args>
+void GameObject::attachPooledComponent(Args&&... args) {
+    auto& storage = platformator_detail::RuntimeAccess::gameManager().proceduralStorage;
+    auto component = storage.construct<T>(this, std::forward<Args>(args)...);
+    attachComponent(component.get());
+    finishAttachment(component.release());
+}
+
+void GameObject::addPooledRigidbody() {
+    attachPooledComponent<Rigidbody>();
+}
+
+void GameObject::addPooledRigidbody(BodyType bodyType, bool gravity) {
+    attachPooledComponent<Rigidbody>(bodyType, gravity);
+}
+
+void GameObject::addPooledBoxCollider(float width, float height) {
+    attachPooledComponent<BoxCollider>(width, height);
+}
+
+void GameObject::addPooledCircleCollider(float radius) {
+    attachPooledComponent<CircleCollider>(radius);
 }
 
 // Getters
@@ -237,11 +272,12 @@ void GameObject::attachComponent(Component* component) {
     if (isLive()) {
         platformator_detail::RuntimeAccess::gameManager().prepareComponentAttachment(
             *this, *component, old);
+        components[type] = component;
     } else {
         component->setGameObject(this);
+        components[type] = component;
         delete old;
     }
-    components[type] = component;
 }
 
 void GameObject::finishAttachment(Component* component) {

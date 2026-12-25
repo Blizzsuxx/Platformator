@@ -1259,16 +1259,17 @@ A compact diagnostic breakdown of `broad_phase_dense` (`65,536` bodies, 6 worker
 
 ### P5d-1DSAP results
 
-**Accept `P5d-1DSAP` for integration (with one deferred-filter guard in `AABB::repair()`).** Deleting `intervalListY` and `AxisRole` (`−22` net LOC across 6 files, shrinking `ColliderBinding` `72 → 48 B`, `AABB` `224 → 176 B`, and halving `Dense`-cell `LocalSortArray` allocations) passed Debug tests (`debug-B`, 13/13) and a 32-process timer-off Release comparison (`build/physics-reports/P5d-1DSAP/`, `BUILD_TESTING=OFF`, `phase_timings=false`, `work_probes=false`, `timing_eligible=true` verified on all 32 JSONs; `110.93 s`, `1.00 MiB`, 32/32 exact counter/boundary/invariant parity; `broad_phase_clusters` matched `P4b-4e` reference):
+**Rejected after genuine identity-verified timing (`build/physics-reports/P5d-1DSAP-v2/`). Keep two-axis `AABB` for `Dense` (33+) cells.**
 
-| Workload (65k) | Mean A → B (ms) | Mean Δ | Faster blocks / pairs | ABBA / BAAB | p95 Δ | Ordinary Δ | Refresh Δ |
+1. **Invalid v1 capture (`build/physics-reports/P5d-1DSAP/`):** Astra's independent audit caught that both v1 runners (`ca56f5a9...` and `90bb0215...`) had identical `source_sha256` (`76f4e7ea...`), identical `.text` SHA-256 (`b1851597...`), and both retained two-axis symbols (`AABB::sortAndLoadAxis`, `AxisRole`). That capture measured A against A under drifting load (`loadavg 17.21 → 8.63`) and is preserved strictly as a host-noise artifact. Following this catch, a mandatory pre-capture runner identity gate (`source_sha256`, `.text` hash, and expected changed symbols) is now enforced in [AGENTS.md](../../AGENTS.md#regression-investigation-and-integration-gates).
+2. **Genuine v2 capture (`build/physics-reports/P5d-1DSAP-v2/`):** Helium closed all four Astra code/test findings (archived in `build/physics-p5d-1dsap-v2/p5d-1dsap-v2-final.patch`) and verified distinct runners before timing: Arm A (`49412525`, `source_sha256 76f4e7ea...`, `.text b1851597...`, `sortAndLoadAxis=2`, `AxisRole=6`) vs. Arm B (`source_sha256 d3d6a059...`, `.text 167a46db...`, `sortAndLoadX=2`, `AxisRole=0`), 32 processes (`111.92 s`, `1.00 MiB`, `phase_timings=false`, `work_probes=false`, `timing_eligible=true`, 32/32 exact parity, `loadavg 7.56 → 7.98`):
+
+| Workload (65k) | Mean A → B (ms) | Mean Δ | Blocks / Pairs | ABBA / BAAB | p95 Δ | Ordinary Δ | Refresh Δ |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **`broad_phase_dense`** | 7.819 → **7.635** | **−2.35% (−184 µs)** | **4/4 · 7/8** | **−2.10% / −2.09%** | **−2.26%** (3/4) | **−2.70% (−111 µs, 7/8)** | **−2.10% (−503 µs, 7/8)** |
-| **`broad_phase_clusters`** | 4.636 → **4.565** | −1.53% (−71 µs) | 2/4 · 4/8 | −4.30% / +1.51% | −3.05% (4/4) | −1.41% (4/8) | −1.79% (4/8) |
+| **`broad_phase_dense`** | 7.750 → **8.182** | **+5.57% (+432 µs)** | **0/4 · 0/8** | **+7.42% / +3.76%** | **+8.40%** (0/4) | +0.04% (+2 µs, 5/8) | **+9.64% (+2,294 µs, 0/8)** |
+| **`broad_phase_clusters`** | 4.522 → **4.575** | +1.17% (+53 µs) | 1/4 · 3/8 | +1.81% / +0.70% | +3.65% (0/4) | +1.16% (3/8) | +1.19% (3/8) |
 
-Host `loadavg` was elevated during capture (`17.21 → 8.63`), explaining the single `b0p0`/`b0p1` swing on `broad_phase_dense` and the noise-neutral order split on `broad_phase_clusters` (which has 0 `Dense` cells). On `broad_phase_dense`, `P5d-1DSAP` won 4/4 blocks and 7/8 pairs with zero order bias (`ABBA −2.10%` vs. `BAAB −2.09%`) while simplifying code and cutting `Dense`-cell memory.
-
-**Pre-integration audit finding:** In `AABB::repair()`, calling `if (!pairEligible(element, other)) erase(key)` on a Y-change could prematurely erase an existing overlapping pair if `other` has an unapplied deferred `Collider::Filter` disable while `element` and `other` remain overlapping on both axes. Before integrating, split the overlap check from the filter check: erase `key` only when `!element->overlapsFatBounds(*other)`, and insert only when overlapping, `!pairsWithBothAxisOverlapping.contains(key)`, and filters are compatible (plus add a Dense deferred-filter Y-repair regression test).
+**Root cause of the `+2.294 ms` (`+9.64%`) refresh regression:** In a 2D `Dense` cell (`8×8` tile of ~48 moving circles), every Y refresh triggers `intervalListX.forEachOverlappingInterval()`, which visits all ~8–16 vertically aligned neighbors sharing the X span, chases each `Collider*` for fat Y bounds, and hashes/probes `pairsWithBothAxisOverlapping.erase(key)` even when zero Y endpoints cross. Two-axis `AABB` keeps Y endpoints packed contiguously in `intervalListY`'s `LocalSortArray` chunks, costing O(1) adjacent float comparisons in L1 cache and touching the hash table only on actual Y crossings. Because `MediumCell` (5–32 members) already avoids `AABB` for sparse/medium cells, keeping two-axis SAP for genuinely `Dense` (33+) cells is decisively faster.
 
 ### P10-1 v1 review
 

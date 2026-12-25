@@ -23,6 +23,7 @@ Run useful research in parallel with local work. When assigning local work, iden
 
 ### Regression investigation and integration gates
 
+- **Verify runner identity before timing.** Before launching any paired A/B benchmark capture for a source-changing experiment, verify that Arm A and Arm B have distinct `source_sha256` manifests, distinct `.text` section hashes, and the expected changed symbols or object hashes (abort immediately if they match). Record host `loadavg` and avoid launching timing captures during heavy background load.
 - **Explain every regression before integrating.** If a candidate regresses any workload, ordinary/refresh split or p95 — even alongside a large win on the primary target — inspect raw per-pair timings, host load, differing object files, struct layouts and `objdump` disassembly to establish whether the cause is host noise or a concrete code/codegen issue. Fix avoidable regressions (or explicitly justify an irreducible trade-off) before accepting.
 - **Double-check every integration.** Before merging non-trivial lifetime, concurrency or layout changes, run a blind read-only `review-swarm` audit when warranted. After integrating any accepted patch, independently verify byte-for-byte parity with the reviewed/timed sources, clean `git diff --check`, and the relevant Debug, Release and sanitizer checks before signing off.
 

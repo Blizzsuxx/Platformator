@@ -1,6 +1,6 @@
 # Current research
 
-Both first [ownership prototypes](../../physics/README.md#p4b-4-results) were reviewed against `9f2d677e`. Neither is ready for local timing. The next independent briefs are [isolated procedural pools](../tasks/p4b-4a-rev2.md) and [safe batch construction](../tasks/p4b-4b-rev2.md). Check [current assignments](../../physics/implementation.md#current-assignment) and the user's launch message before starting work.
+[Revision 2 review](../../physics/README.md#p4b-4-revision-2) cleared typed storage for a local timing experiment only. The next independent briefs cover [pool retention](../tasks/p4b-4a-retention.md) and [idle-only batch setup](../tasks/p4b-4b-rev3.md). Neither design has entered production. Check [current assignments](../../physics/implementation.md#current-assignment) and the user's launch message before starting work.
 
 ## Scene loading
 
@@ -20,9 +20,9 @@ The revised P4b-3i tests caught all four original mutations. Astra fixed one fur
 
 ## Procedural creation
 
-Typed storage put nearly all fresh objects of each type in consecutive slots. The prototype also enlarged shared broad-phase structures and retained six empty blocks per type in a one-survivor probe. Isolate storage and quantify churn before timing.
+Revision 2 preserved release grid layout and passed eight local tests. GameManager grows 200 bytes in both experimental modes. One surviving box kept six empty blocks per type. The local comparison isolates heap and typed allocation within the candidate binary.
 
-Batch grouping reduced Rigidbody page counts relative to deferred interleaved creation but increased union pages in the local probe. A batch could publish a child of another discardable batch. An invalid collider remained visible after commit threw. Address these correctness failures before considering a local comparison.
+The descriptor builder fixed the original ownership and invalid-box failures. In Simulation an incoming batch can still change the grid size and invalidate earlier pending colliders. The container caller runs during idle setup. Keep the alternate design focused on that boundary.
 
 ## Next design question
 

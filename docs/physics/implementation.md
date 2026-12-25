@@ -4,11 +4,11 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline `9f2d677e` on `branch-for-testing-new-approach` contains the [accepted grouped loader](README.md#p4b-3l-results) and corrected tests. Start there without extra patches. Check Git status before resuming.
 
-[Both first prototypes were reviewed](README.md#p4b-4-results). Hold integration and timing. Two independent Gemini Website briefs are ready for publication.
+[Revision 2 review](README.md#p4b-4-revision-2) is complete. Neither prototype is integrated. The engine at `c40f535d` matches `9f2d677e`.
 
-- **P4b-4a-rev2** is the priority. [Isolate procedural pools](../neon/tasks/p4b-4a-rev2.md) from changes to physics storage, preserve retirement behavior and compare heap and pool paths under identical conditions.
-- **P4b-4b-rev2** explores [internal batch construction](../neon/tasks/p4b-4b-rev2.md). Eliminate foreign ownership and reject invalid projections before publication. The first version can leave a live child tied to a discardable parent and expose an invalid collider after a failed commit.
-- **Astra** reviews each replacement independently. Verify patches and lifecycle controls locally before authorizing a timing experiment. Helium and Qwen4 have no pending assignments.
+- **Helium — P4b-4c** is ready for one local [typed storage comparison](testing.md#p4b-4c-typed-storage-timing) in scratch with the first mode set before procedural creation. Stop for review after the capture.
+- **Neon Website** has two independent follow-ups ready for publication. [Pool lifetime and retention](../neon/tasks/p4b-4a-retention.md) explores the cost of a single survivor. [Idle-only batch construction](../neon/tasks/p4b-4b-rev3.md) addresses a newly reproduced pending-work failure. Neither blocks the timing trial.
+- **Astra** reviews each handoff as it arrives. Timing compares two modes of one prototype. Keep a stock baseline, churn and contact controls as later decisions. Keep Qwen4 and competing local workloads idle during timing.
 
 **P4b-3l integration record.** At review the local changes against `1218d518` matched the six files prepared in `build/physics-p4b-3i-rev2-review/preflight/`. The corrected test patch (SHA-256 `82c1343ca1f773950492b00189586ecb00df2fd19491247fcb9a3a498508af89`) differs from Neon's revision 2 only by a neutral malformed-scene filename and Git blob ID. See the [test review](README.md#p4b-3i-results) for the mutation evidence.
 

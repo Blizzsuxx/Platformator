@@ -169,7 +169,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
 | P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
 | P4b-3l | [Local integration](#p4b-3l-results) | Accepted G and the corrected scene tests. All 37 Debug tests passed. |
-| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [First review](#p4b-4-results) requests isolated typed pools and safe batch publication before timing. |
+| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Revision 2](#p4b-4-revision-2) advances isolated typed storage to timing. Limit the alternate batch design to idle setup. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -851,6 +851,34 @@ Two extra local probes exposed failures outside the supplied contract tests.
 2. Create a named object at `(1e12f, 0)` with a 16 × 16 box. Commit registers the subtree, marks it committed and releases staging before `flushIfIdle()` rejects the grid projection. Lookup still returns the object and the next simulation frame throws again.
 
 The [next batch experiment](../neon/tasks/p4b-4b-rev2.md) should keep staging private, validate against the actual grid before publication and demonstrate recovery. A production ownership redesign remains open.
+
+### P4b-4 revision 2
+
+**Time typed procedural storage in isolation. Keep both designs out of production pending review.** The two replacement submissions under `neon_gdrive/from_gemini/p4b-4{a,b}-rev2/` applied independently to `9f2d677e` in prototype then verification order. The engine at `c40f535d` is identical. Local GCC 16.2 C++20 assertion builds ran the probes and scene contracts under `build/physics-p4b-4-rev2-review/` with work probes off. No local sanitizer run or timing in this review.
+
+#### Typed storage
+
+The [isolated prototype](../neon/tasks/p4b-4a-rev2.md) leaves shared SlotPool and grid code intact. The four pools belong to GameManager. An internal mode selects heap or typed storage for live procedural creation of GameObject and exact Rigidbody, BoxCollider and CircleCollider types. Stored provenance controls destruction. Raw attachment, external subclasses and staged scene allocations remain heap-owned. Retirement erases object and component handles before invoking the object's component destructors. The candidate also clears each component pointer before destroying it. Check destructor observability before production adoption.
+
+Release layout checks show AABB 216, GridCell 64, Grid 720, GameObject 256, Rigidbody 136, BoxCollider 272 and CircleCollider 224 bytes in both builds. GameManager grows from 1,352 to 1,552 bytes in both candidate modes. Debug AABB and Grid sizes include existing assertion bookkeeping. All eight local tests passed, covering mixed churn, scene I/O and transitions, callback mutation, destruction, public references, queued deletion and runtime templates.
+
+| Local mixed probe | Union pages, heap → pool | Rigidbody pages, heap → pool |
+|---|---:|---:|
+| Fresh 1,024 | 264 → 180 | 257 → 42 |
+| After 75% removal, 256 live | 197 → 174 | 173 → 39 |
+| After 512 additions, 768 live | 250 → 178 | 239 → 41 |
+
+These are whole-object 4 KiB virtual pages with heap first and pool second in one process. They say little about actual cache misses or timing. Fresh forward Rigidbody adjacency was 1,017/1,023. After replacement it was 128/767 forward and 426/767 backward. In the separate 1,024-box case, a single survivor kept 1,248 slots per type, six empty blocks out of seven per type and 828,672 bytes of slot storage across three types. All slot blocks were released on final removal. This is capacity, not RSS.
+
+[Next timing protocol](testing.md#p4b-4c-typed-storage-timing) compares modes within one candidate binary. If the result is promising, require an unmodified baseline, contact and churn controls and a retention decision before integration. The [earlier order experiment](#p4b-1-results) showed that denser pages alone can accompany a slowdown.
+
+#### Internal batches
+
+The [revised descriptor builder](../neon/tasks/p4b-4b-rev2.md) prevents staged pointer escape and catches the original invalid active box before publication. The supplied contract and both scene tests passed locally. The deferred interleaved and grouped fixtures both reported width 171, 103 contacts and equal snapshots. The callback fixture matched 12 events and six survivors. In the larger fixture grouping reduced fresh Rigidbody pages from 185 to 63. Immediate idle construction latched width 200, so it is a separate comparison.
+
+**The batch can still invalidate earlier pending work.** Local reproducer `b/pending.cpp` and output `b/pending.log` in the review directory exercise an initially unsized grid during Simulation. Queue 20 immediate 1 × 1 boxes with the first at x = 1e11 and the rest near the origin. Commit a batch of small nearby boxes and make no later mutations. Adding zero or 11 boxes succeeds. With 12 or 13, commit returns all objects and lookup finds the first new one, then the frame throws a grid projection error.
+
+At 32 total colliders the width drops from 200 to 13. `Grid::validateBatchColliders` includes pending colliders in sizing but only checks the newly staged projections. The supplied test put the distant box inside the incoming batch, so it missed the reverse case. The real caller builds the container at idle before simulation. [Explore idle-only construction](../neon/tasks/p4b-4b-rev3.md) and remove speculative deferred validation. Hold timing and preserve ordinary runtime behavior.
 
 ### Conditional Rigidbody pool design
 

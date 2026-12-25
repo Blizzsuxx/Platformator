@@ -1,6 +1,6 @@
 # Current research
 
-[P4b-4c review](../../physics/README.md#p4b-4c-results) verified typed storage in the experimental binary. A stock comparison is next. Independent briefs cover [ownership simplification](../tasks/p4b-4-storage-design.md) and [teardown visibility](../tasks/p4b-4-teardown.md). Check the [current assignments](../../physics/implementation.md#current-assignment) and launch message before starting work.
+[P4b-4d review](../../physics/README.md#p4b-4d-results) confirmed typed storage gains against stock. The implementation remains under review. Independent briefs cover [ownership simplification](../tasks/p4b-4-storage-design.md) and [teardown visibility](../tasks/p4b-4-teardown.md). Check the [current assignments](../../physics/implementation.md#current-assignment) and launch message before starting work.
 
 ## Scene loading
 
@@ -20,7 +20,7 @@ The revised P4b-3i tests caught all four original mutations. Astra fixed one fur
 
 ## Procedural creation
 
-At 65,536 bodies the typed mode reduced median block mean step times by 32.36% for clusters and 8.37% for lanes versus heap mode in the same prototype. Neither mode represents stock. Keep the release-when-empty policy for the next comparison. One survivor can pin a large allocation. Empty-block reclamation helps only if whole blocks are empty.
+At 65,536 bodies the typed mode reduced median block mean step times by 32.36% for clusters and 8.37% for lanes versus heap mode in the same prototype. In a separate paired comparison against stock the same candidate improved clusters by 31.15%, lanes by 9.12%, churn by 12.22% and many pyramids by 17.58%. The contact-heavy result varied from 11.00% to 25.52% across four blocks. Recheck any revised design on local hardware. Keep the release-when-empty policy for now. One survivor can pin a large allocation. Empty-block reclamation helps only if whole blocks are empty.
 
 Slot clearing changed what a behavior destructor sees during whole-object teardown. The earlier onDestroy callback still sees its script. Resolve this lifetime question separately. The idle-only batch prototype passed the previous grid regression. Park it because it adds a second construction path for a single benchmark caller.
 

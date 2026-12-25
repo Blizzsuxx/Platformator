@@ -169,7 +169,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
 | P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
 | P4b-3l | [Local integration](#p4b-3l-results) | Accepted G and the corrected scene tests. All 37 Debug tests passed. |
-| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [P4b-4c](#p4b-4c-results) favors typed storage in the prototype. Compare against stock before adoption. Park the idle batch helper. |
+| **P4b-4a–4d** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Stock controls](#p4b-4d-results) favor typed storage on all four workloads. Review ownership and destruction before integration. Park the idle batch helper. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -904,6 +904,23 @@ The model passed local AddressSanitizer and UndefinedBehaviorSanitizer checks. L
 [Revision 3](../neon/tasks/p4b-4b-rev3.md) rejects Simulation before staging, including the 20 pending plus 12 incoming reproducer. It passed the local batch test with the actual container caller enabled (24 boxes and 24 circles) and both scene contracts. The 1,004-object deferred fixture matched width 171, 103 contacts and snapshots between modes. The callback probe matched 12 events and six survivors. Grouping reduced fresh Rigidbody pages from 183 to 62. Immediate idle construction selected width 200.
 
 The alternate prototype adds 461 lines across ten implementation files and another creation path for one benchmark caller. It changes publication and initial grid sizing compared with ordinary creation. Prioritize the general procedural path. Reopen the batch design if a real caller needs a bulk publication boundary or typed storage fails in a case the builder can address. No batch timing was run.
+
+### P4b-4d results
+
+**Advance typed storage to implementation review.** The [stock comparison](testing.md#p4b-4d-stock-and-workload-controls) used clean `9f2d677e` (S) and the preserved [P4b-4c](#p4b-4c-results) revision 2 runner in typed mode (P). Both used the default allocator and six workers. Each time is the average of eight process means. Percentages are median changes across four balanced blocks, calculated independently for process means and nearest-rank p95.
+
+| Workload | Stock → pool, ms | Mean change | p95 change | Range of block mean changes |
+|---|---:|---:|---:|---:|
+| Clusters | 10.763 → 7.392 | −31.15% | −28.60% | −33.61% to −29.14% |
+| Lanes | 5.736 → 5.202 | −9.12% | −7.41% | −11.61% to −7.22% |
+| Churn | 7.413 → 6.455 | −12.22% | −14.77% | −16.77% to −10.16% |
+| Many pyramids | 12.535 → 10.288 | −17.58% | −18.84% | −25.52% to −11.00% |
+
+The three broad-phase workloads used 65,536 bodies. The churn hook replaced 655 bodies per measured step, including creation and retirement within the complete-step boundary. Many pyramids exercised 22,000 dynamic bodies and 20 static floors. No scene regressed. P won 16/16 blocks and 32/32 adjacent pairs for both means and p95. These are repeated observations on one host. Initial population setup, isolated allocation cost, retained capacity and template-heavy workloads are separate questions.
+
+Both arms sped up during this session. The observed shift between zero-based processes 33 and 34 falls between adjacent pairs. Splitting there for sensitivity, median paired mean changes before and after were −30.75% and −31.01% for clusters, −9.31% and −7.22% for lanes, −15.40% and −9.73% for churn, and −18.05% and −20.70% for many pyramids. Every leave-one-block-out median remained favorable. The direction is consistent, with greater uncertainty in the exact contact-heavy gain. The data do not isolate a hardware cause or measure a specific solver optimization.
+
+Astra verified stock checkout and preserved candidate sources, executable hashes, recorded mode and order, affinity commands, governors, build flags, schema eligibility and all 20,352 positive samples. All 16 counter series, settings and available physical states matched their C1a or C1c references. See `build/physics-reports/P4b-4d/` (216.083 s, 1,910,828 bytes at review) and `build/physics-p4b-4d-review/audit.py`. Preserve both runners. The candidate remains experimental. Review [ownership](../neon/tasks/p4b-4-storage-design.md) and [teardown](../neon/tasks/p4b-4-teardown.md) together, then validate the actual implementation against stock.
 
 ### Conditional Rigidbody pool design
 

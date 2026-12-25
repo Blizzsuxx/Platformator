@@ -132,7 +132,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P5d-1 review | [Repair the test and compare existing diagnostic builds](#p5d-1-attribution) | Keep the fixture. Publication cost rose in both scenes. Structural time diverged. |
 | P5d-2 | [Ordered cached syncs](implementation.md#p5d-2--ordered-cached-syncs) | [Rejected](#p5d-2-results). Restored P5c and retained the extended fixture. |
 | P8b | Optional startup width | Deferred. Test the runtime and scene lifecycle separately from tuning the example. |
-| P5b-1 | [Serial consumption with zero candidates](#p5b-1-results) | Accept the implementation with the corrected test. One unrelated candidate disables the shortcut. |
+| P5b-1 | [Serial consumption with zero candidates](#p5b-1-results) | Published in `3ee3b126` with the corrected test. One unrelated candidate disables the shortcut. |
 | Later P5a | Consider range reads and translation-specific shape work independently | Preserve the validation barrier. |
 | P4L-0 | [Measure object placement](#p4l-0-results) | Reviewed. Both layouts reduce modeled movement and geometry lines. Children before parent costs less on the modeled hierarchy paths. |
 | P4L-1 | [GameObject field ordering](#p4l-1-results) | Accepted after controls. Median paired mean reductions of 3.04–5.11% across the three 65k scenes. |
@@ -172,7 +172,8 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-4a–4d | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Stock controls](#p4b-4d-results) favor typed storage on all four workloads. Park the idle batch helper. |
 | **P4b-4e–4f** | [Combined candidate](#p4b-4e-results) and [audit review](#p4b-4e-audit-review-and-local-integration) | Published in `fcfabb3b`. Performance passed all four controls, [pooled replacement regression accepted](#p4b-4f-results), both audits passed, and 38/38 Debug tests passed. |
 | P5-profile-p4b4e | [Profile the pooled baseline](#post-p4b-4e-profile) | Reviewed. Split ordinary throughput from refresh spikes. Queue consumption and geometry are independent experiments. |
-| P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | [Independent prototype brief](../neon/tasks/p5a-s.md). Keep structural output and geometry math unchanged. |
+| P5a-S | [Geometry scratch split](#p5a-s-review) | Cleared for [local timing](testing.md#p5a-s-timing) on `3ee3b126`. Adoption pending. |
+| P5b-2 | [Pair queue diagnostics](../neon/tasks/p5b-2.md) | Separate collection from publication before evaluating candidate storage changes. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
@@ -1006,6 +1007,18 @@ The timer-off comparison in `build/physics-reports/P5b-1/` used `fcfabb3b` and t
 The independent review verified both executables and source manifests, the rotated ABBA/BAAB/BAAB/ABBA schedule, affinity commands and all 18,432 samples across 48 runs. All 16 counter series and recorded boundary states matched the [pooled reference](#p4b-4e-results). Capture took 165.23 s and the final directory held 1,572,885 bytes. Load average rose from 6.14 to 8.79. Both block orientations favored the shortcut in lanes and churn. The cluster control kept candidates and split by order, so it establishes no speedup. Inferred ordinary lane means improved 8.21% and refresh means 2.05%. The lane p95 improved in three blocks. The remaining cost of clearing is unknown. Subtracting complete-step savings from a different session's queue timer cannot establish a parallelization budget.
 
 **Test review.** The submitted fixture used 600 movers below the 1,024-entry pair threshold. Its 9-unit separation also exceeded the stationary 10-unit box's 1.25-unit padding. The replacement checks unchanged fat bounds across exit and reentry, repeated empty movement, first and final witnesses, callback counts and each mover's published position. The grid oracle passed on stock and the candidate at one and six workers. A scratch trace confirmed two 1,026-entry parallel passes and two 1,025-entry empty passes at six workers. Skipping consumption specifically at 1,025 entries failed on the first mover. Preserve the original patches and logs.
+
+**Integration.** Commit `3ee3b126` matches the timed `grid.cpp` and corrected grid test byte for byte. The integrated Debug run passed all 13 physics tests. All 192 inputs in the preserved B runner's fingerprint match the published baseline.
+
+### P5a-S review
+
+**Advance the [prototype](../neon/tasks/p5a-s.md) to local timing.** Both patches from `neon_gdrive/from_gemini/p5a-s/` applied cleanly in order on the pinned `fcfabb3b` and on `3ee3b126`. The four production files preserve the preparation barrier and direct sync. New registrations and replacements prepare a range and fat bounds. Pending sync inside the envelope prepares only a range. Publication checks the sync flag after publishing geometry, so a simultaneous filter edit uses a newly projected range when required. A filter edit alone uses the current range.
+
+The local GCC 16.2 Release objects for Collider and Grid compiled with phase timings off and on. The ordinary path advances by 60 bytes and skips the 32-byte structural element when registration, fat bounds and filters are unchanged and no sync is pending. The vector headers are still accessed. At 65,536 entries the ordinary array spans 3.75 MiB and the structural array adds 2 MiB. Total logical capacity per entry remains 92 bytes. The additional vector changes internal Grid layout. A paired comparison will measure range selection and layout together.
+
+**Independent verification.** See `build/physics-p5a-s-review.k2JRmr/`. The new grid test passed against both stock versions and both patched versions. The pinned candidate also passed geometry, raycast and scene I/O. With P5b-1 present, all 13 Debug physics tests and the scene I/O contract passed in scratch. The initial standalone scene I/O runs lacked the fixture assets. Both passed after copying the standard fixture directory. The tests patch SHA-256 is `bf15235eae1a7b420e633589d0461b432aca99af72556e89eb97da07ab40e4d4`.
+
+The cloud host allowed two workers. The returned test prints its expected parallel path and chunk count. A separate local trace inside the actual grid dispatch verified three 576-entry batches with six effective workers, each preparing and publishing nine 64-entry ranges. The new fixture alone caught all three mutations on the combined base. Sampling the sync flag too early failed step 1 on A's range. Unconditional structural range reads lost B–W witnesses in step 2. Giving filter edits priority over fresh ranges failed step 3 on B's range. No mutations or tracing belong in timed builds.
 
 ### Conditional Rigidbody pool design
 

@@ -28,6 +28,6 @@ The accepted implementation detaches all seven component slots before C++ compon
 
 ## Post-P4b-4e experiments
 
-The [diagnostic profile](../../physics/README.md#post-p4b-4e-profile) found geometry preparation and publication at 35.45% of ordinary lane time and 21.50% of ordinary cluster time. The [P5a-S prototype](../tasks/p5a-s.md) tests a split scratch layout on `fcfabb3b`. Keep its pinned base unchanged.
+The [diagnostic profile](../../physics/README.md#post-p4b-4e-profile) found geometry preparation and publication at 35.45% of ordinary lane time and 21.50% of ordinary cluster time. The [P5a-S review](../../physics/README.md#p5a-s-review) verified the split scratch prototype on its pinned base and the published P5b-1 baseline. Local timing will compare both arms on `3ee3b126`.
 
-The independent [P5b-1 trial](../../physics/README.md#p5b-1-results) passed local review with a corrected test. Skipping adjacency reads with zero candidates reduced median block mean step times by 6.13% in lanes and 7.54% in churn. Clusters retained candidates and showed no consistent gain. The implementation remains in scratch. Measure any incremental geometry benefit against a common baseline with the same queue path in both arms.
+The [P5b-1 trial](../../physics/README.md#p5b-1-results) is published in `3ee3b126` with the corrected test. Skipping adjacency reads with zero candidates reduced median block mean step times by 6.13% in lanes and 7.54% in churn. Clusters retained candidates and showed no consistent gain. The independent [P5b-2 brief](../tasks/p5b-2.md) requests diagnostic instrumentation on this published baseline. Keep the P5a-S prototype out of that work.

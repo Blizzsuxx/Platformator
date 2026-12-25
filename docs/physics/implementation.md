@@ -11,7 +11,7 @@ Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff 
   1. *(Build #1, underway)* [p5d-sg-unwind-fix-rev2.md](../neon/tasks/p5d-sg-unwind-fix-rev2.md) — closing Astra's interactive-loop interlock blocker + U4/U7b/U7a/NC1/NC5 fixes.
   2. *(Build #2, underway)* [cmake-fast-test-builds.md](../neon/tasks/cmake-fast-test-builds.md) — `PLATFORMATOR_DEPS_PREFIX` prebuilt offline vendored deps (`scripts/build_deps.sh`), scoped sanitizers after SDL3, `RelWithDebInfo` `asan`/`tsan` presets, and `grid_pairs_test` `--filter`.
 - **Integration order (clean stopping-point sequence):**
-  1. Integrate `cmake-fast-test-builds` & run `scripts/build_deps.sh` once (makes all remaining local builds ~10 s).
+  1. Integrate `cmake-fast-test-builds` & run `scripts/build_deps.sh` (plus `--tsan`) once locally (makes all remaining local builds ~10 s). Follow up with a quick Web Neon task to pack and publish a small (~3 MB) Debian 12 / GCC 12 `deps-release` tarball (`docs/neon/prebuilt/debian12-x86_64-gcc12-deps-release.tar.gz`) on `branch-for-testing-new-approach` so fresh cloud VMs can unpack and pass `-DPLATFORMATOR_DEPS_PREFIX` in ~1 s.
   2. Integrate `p5d-sg-unwind-fix-rev2` (after Astra read-only sign-off on the rev2 fixes).
   3. Integrate `P10-1-rev2` + the 3 `review-swarm` polish/test fixes (with local ASan/UBSan + TSan verification).
 

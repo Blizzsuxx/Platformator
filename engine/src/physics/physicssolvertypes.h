@@ -263,6 +263,7 @@ struct NarrowPhaseScratch {
 
 struct MoveFallbackEntry {
     size_t bodyIndex = 0;
+    uint32_t fastColliderOffset = 0;
     uint8_t flags = 0;
 };
 

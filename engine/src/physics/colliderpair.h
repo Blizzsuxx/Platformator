@@ -9,6 +9,9 @@
 class ColliderPair {
     friend class Grid;
     friend class PhysicsManager;
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    friend struct GridUnwindTestAccess;
+#endif
 
    public:
     static constexpr uint32_t INVALID_INDEX = UINT32_MAX;

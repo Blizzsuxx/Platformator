@@ -59,6 +59,9 @@ struct GridCellPendingOps {
 
 class GridCell {
     friend class Grid;
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    friend struct GridUnwindTestAccess;
+#endif
     friend class FlatCellMap;
 
    public:

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/flatmap.h"
+#include "core/testfailpoints.h"
 #include "core/slotpool.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/projectionproxy.h"
@@ -73,18 +74,21 @@ class FlatCellMap {
     }
 
     bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycled) {
-        GridCell* cell = table.extract(key);
-        if (cell == nullptr) {
+        const auto found = table.findSlot(key);
+        if (!found) {
             return false;
         }
 
+        GridCell* cell = found.value;
         if (recycledCells.size() < maxRecycled) {
-            cell->releaseDenseStorage();
+            PLATFORMATOR_TEST_FAILPOINT(FlatCellMapBeforeRecycledPush);
             recycledCells.push_back(cell);
-            return true;
+            table.eraseSlot(found.slot);
+            cell->releaseDenseStorage();
+        } else {
+            table.eraseSlot(found.slot);
+            cellPool.destroy(cell);
         }
-
-        cellPool.destroy(cell);
         return true;
     }
 

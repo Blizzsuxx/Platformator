@@ -44,6 +44,27 @@ std::filesystem::path GameManager::saveScene(const Scene& scene,
 }
 
 void GameManager::clearObjects() {
+    if (std::this_thread::get_id() != mainThread) {
+        throwCannotMutate();
+    }
+    if (isInFailedRecovery()) {
+        phase = Phase::Failed;
+        pendingSceneRequest.reset();
+        std::exception_ptr error;
+        {
+            PhaseGuard recoveryPhase(*this, Phase::MutationCommit, true);
+            clearAllSceneObjects(error);
+            nextFileId = 0;
+            currentSceneFilePath.clear();
+        }
+        if (phase != Phase::Shutdown && !physicsManager->hasFailedTransaction()) {
+            phase = Phase::Idle;
+        }
+        if (error) {
+            std::rethrow_exception(error);
+        }
+        return;
+    }
     requestScene(std::nullopt);
     if (isIdle()) {
         commitMutationsAndSceneChanges();
@@ -108,6 +129,7 @@ void GameManager::clearAllSceneObjects(std::exception_ptr& error) {
 }
 
 void GameManager::commitSceneTransition(SceneRequest selected, CommitPoint point) {
+    ensureNotFailed();
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
 
@@ -128,9 +150,20 @@ void GameManager::commitSceneTransition(SceneRequest selected, CommitPoint point
 
     if (error) {
         // Preparation failed: preserve the current scene, but still drain ordinary
-        // mutations/retirements. Any scene request queued by exit callbacks during retirement
-        // commits on the following step.
-        drainPendingMutations(error, point);
+        // mutations/retirements unless physics enters a failed recovery state.
+        try {
+            drainPendingMutations(error, point);
+        } catch (...) {
+            if (physicsManager->hasFailedTransaction()) {
+                phase = Phase::Failed;
+                std::rethrow_exception(error);
+            }
+            throw;
+        }
+        if (physicsManager->hasFailedTransaction()) {
+            phase = Phase::Failed;
+            std::rethrow_exception(error);
+        }
         drainRetirements(error);
         std::rethrow_exception(error);
     }
@@ -156,7 +189,17 @@ void GameManager::commitSceneTransition(SceneRequest selected, CommitPoint point
             }
         }
         currentSceneFilePath = std::move(prepared->path);
-        drainPendingMutations(error, CommitPoint::Immediate);
+        try {
+            drainPendingMutations(error, CommitPoint::Immediate);
+        } catch (...) {
+            if (physicsManager->hasFailedTransaction()) {
+                phase = Phase::Failed;
+            }
+            throw;
+        }
+        if (physicsManager->hasFailedTransaction()) {
+            phase = Phase::Failed;
+        }
     }
     if (error) {
         std::rethrow_exception(error);

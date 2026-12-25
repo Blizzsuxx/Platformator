@@ -106,6 +106,10 @@ class Grid {
                pairDeltasPending || hasShardPendingEmpty;
     }
 
+    bool isFailed() const noexcept {
+        return failed;
+    }
+
     void clearAll();
 
     const GridCellRange& getActiveCellBounds() const noexcept {
@@ -122,6 +126,9 @@ class Grid {
     void writeSyncCollidersKnownUniqueRange(size_t startOffset,
                                             std::span<Collider* const> colliders) noexcept {
         colliderChanges.writeKnownUniqueRange(startOffset, colliders);
+    }
+    void rollbackSyncCollidersKnownUniqueRange(size_t baseOffset) noexcept {
+        colliderChanges.rollbackKnownUniqueRange(baseOffset);
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS
     bool queueSyncColliderUnrecorded(Collider* collider);
@@ -261,8 +268,17 @@ class Grid {
                 collider->gridQueueIndex = static_cast<uint32_t>(index);
             }
         }
+        void rollbackKnownUniqueRange(size_t baseOffset) noexcept {
+            for (size_t i = baseOffset; i < entries.size(); ++i) {
+                if (Collider* collider = entries[i]) {
+                    collider->gridQueueIndex = Collider::INVALID_INDEX;
+                }
+            }
+            entries.resize(baseOffset);
+        }
         void cancel(Collider* collider);
         void clear();
+        void clearPreservingPairs() noexcept;
 
         bool empty() const noexcept {
             return entries.empty();
@@ -305,14 +321,22 @@ class Grid {
 
     void applyImmediateChanges();
 
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    friend struct GridUnwindTestAccess;
+#endif
     // Grid update stages
+    void abortFlush() noexcept;
     void commitCellChanges();
     void stageColliderRemovals();
-    struct GeometryUpdateResult {
+    struct PreparedGeometryUpdate {
+        size_t opCount = 0;
         size_t chunkCount = 0;
+        float activeCellSize = 0.0f;
+        bool runParallel = false;
         bool fusedEmptyClear = false;
     };
-    GeometryUpdateResult updateColliderGeometry();
+    PreparedGeometryUpdate prepareColliderGeometry();
+    void publishColliderGeometry(const PreparedGeometryUpdate& prepared);
     void prepareGeometryRange(size_t start, size_t end, float activeCellSize,
                               uint8_t& hasStructuralOut);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
@@ -359,6 +383,7 @@ class Grid {
 
     struct CellCache;
     void queueColliderCellAdd(Collider* collider, const GridCellKey& key, CellCache& cache);
+    static void invalidateSpatialCache(Collider* collider) noexcept;
     static void resetColliderState(Collider* collider) noexcept;
     void addColliderToCells(Collider* collider, const GridCellRange& range);
     void syncCollider(Collider* collider, const GridCellRange& newRange);
@@ -419,4 +444,5 @@ class Grid {
     bool pairDeltasPending = false;
     bool usedParallelStructure = false;
     bool hasShardPendingEmpty = false;
+    bool failed = false;
 };

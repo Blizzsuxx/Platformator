@@ -134,6 +134,9 @@ class PhysicsManager {
     }
 
    private:
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    friend struct GridUnwindTestAccess;
+#endif
     using SoftStepParams = platformator_detail::SoftStepParams;
     using SolverBodyForce = platformator_detail::SolverBodyForce;
     using SolverBodyState = platformator_detail::SolverBodyState;
@@ -170,10 +173,16 @@ class PhysicsManager {
         return !pendingPhysicsEvents.empty();
     }
 
+    bool hasFailedTransaction() const noexcept {
+        return grid.isFailed() || movementCommitFailed;
+    }
+
     void queueColliderResponse(Collider* collider);
     void reconcileContactResponses();
 
     void clearAll();
+
+    bool movementCommitFailed = false;
 
     // Pair-ordered (handle order) endpoint rigidbodies using cached island pointers when valid.
     static std::pair<Rigidbody*, Rigidbody*> pairRigidbodies(const ColliderPair* pair) noexcept {

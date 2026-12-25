@@ -59,6 +59,7 @@ class GameManager {
         DestructionCallbacks,
         Rendering,
         Saving,
+        Failed,
         Shutdown
     };
 
@@ -69,9 +70,9 @@ class GameManager {
     ~GameManager();
 
     void assertCanMutate() const {
-        if (std::this_thread::get_id() != mainThread || phase == Phase::Shutdown ||
-            phase == Phase::PreparingScene || phase == Phase::DestructionCallbacks ||
-            phase == Phase::Saving) {
+        if (std::this_thread::get_id() != mainThread || isInFailedRecovery() ||
+            phase == Phase::Shutdown || phase == Phase::PreparingScene ||
+            phase == Phase::DestructionCallbacks || phase == Phase::Saving) {
             throwCannotMutate();
         }
     }
@@ -128,14 +129,24 @@ class GameManager {
                                     const std::vector<GameObject*>* roots = nullptr);
 
    private:
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    friend struct GridUnwindTestAccess;
+#endif
     class PhaseGuard {
        public:
-        PhaseGuard(GameManager& manager, Phase next) : manager(manager), previous(manager.phase) {
+        PhaseGuard(GameManager& manager, Phase next, bool allowFromFailed = false)
+            : manager(manager), previous(manager.phase) {
+            if (!allowFromFailed && manager.isInFailedRecovery()) {
+                manager.phase = Phase::Failed;
+                manager.throwCannotMutate();
+            }
             manager.phase = next;
         }
 
         ~PhaseGuard() {
-            manager.phase = previous;
+            if (manager.phase != Phase::Failed && manager.phase != Phase::Shutdown) {
+                manager.phase = previous;
+            }
         }
 
        private:
@@ -204,6 +215,10 @@ class GameManager {
     // Object & scene lifecycle
     void assignFileId(BaseObject& object);
     void registerIdentity(BaseObject& object, platformator_detail::ObjectKind kind);
+    bool isInFailedRecovery() const noexcept {
+        return phase == Phase::Failed || (physicsManager && physicsManager->hasFailedTransaction());
+    }
+    void ensureNotFailed();
     void assertIdleMainThread() const;
     void createMainCameraIfNoMainCameraExists();
     [[noreturn]] void throwCannotMutate() const;

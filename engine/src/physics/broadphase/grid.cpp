@@ -6,10 +6,12 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "core/constants.h"
+#include "core/testfailpoints.h"
 #include "core/inputvalidation.h"
 #include "core/membership.h"
 #include "physics/physicsmanager.h"
@@ -100,22 +102,6 @@ void Grid::updateDirtyCells() {
             }
         }
     } clearDirtyCells{this};
-
-    const auto dirtyEntryAt = [&](size_t i) noexcept -> std::tuple<GridCell*, GridCellPendingOps*,
-                                                                   MediumCell**> {
-        if (!usedParallelStructure) {
-            return {cellsWithOperations[i], &scratch.cellPendingOps[i],
-                    i < scratch.mediumCellTransfer.size() ? &scratch.mediumCellTransfer[i]
-                                                          : nullptr};
-        }
-        const auto it = std::upper_bound(shardOffsets.begin() + 1, shardOffsets.end(), i);
-        const size_t shardIdx = static_cast<size_t>(it - shardOffsets.begin() - 1);
-        const size_t localIdx = i - shardOffsets[shardIdx];
-        auto& ws = scratch.shardWork[shardIdx];
-        return {ws.dirtyCells[localIdx], &ws.pendingOps[localIdx],
-                localIdx < ws.mediumCellTransfer.size() ? &ws.mediumCellTransfer[localIdx]
-                                                        : nullptr};
-    };
 
     auto hasParallelCellWork = [&]() noexcept -> bool {
         if (dirtyCount < GRID_CELL_FLUSH_MIN_CELLS) {
@@ -209,6 +195,7 @@ void Grid::updateDirtyCells() {
                     }
                     ws.mediumCellTransfer[idx] = createMediumCell();
                     ++preallocatedCount;
+                    PLATFORMATOR_TEST_FAILPOINT(GridMediumPreallocParallel);
                 }
             }
         }
@@ -238,6 +225,7 @@ void Grid::updateDirtyCells() {
                 }
                 scratch.mediumCellTransfer[idx] = createMediumCell();
                 ++preallocatedCount;
+                PLATFORMATOR_TEST_FAILPOINT(GridMediumPreallocSerial);
             }
         }
     }
@@ -305,6 +293,9 @@ void Grid::updateDirtyCells() {
                                 ws.dirtyCells[localIdx]->flushPendingOperations(
                                     ws.pendingOps[localIdx], batchScratch, deltaSink,
                                     ws.mediumCellTransfer[localIdx]);
+                                PLATFORMATOR_TEST_FAILPOINT_IF(
+                                    GridCellFlushAfterFlushParallel,
+                                    ws.mediumCellTransfer[localIdx] != nullptr);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                                 scratch.cellDiagSnapshots[i].emittedDeltas =
                                     static_cast<uint64_t>(deltaSink.size() - deltasBefore);
@@ -352,6 +343,8 @@ void Grid::updateDirtyCells() {
                     cellsWithOperations[i]->flushPendingOperations(
                         scratch.cellPendingOps[i], scratch.batchAddScratch.local(), deltaSink,
                         scratch.mediumCellTransfer[i]);
+                    PLATFORMATOR_TEST_FAILPOINT_IF(GridCellFlushAfterFlushParallel,
+                                                   scratch.mediumCellTransfer[i] != nullptr);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                     scratch.cellDiagSnapshots[i].emittedDeltas =
                         static_cast<uint64_t>(deltaSink.size() - deltasBefore);
@@ -389,6 +382,8 @@ void Grid::updateDirtyCells() {
                             ws.dirtyCells[j]->flushPendingOperations(
                                 ws.pendingOps[j], batchScratch, deltaSink,
                                 ws.mediumCellTransfer[j]);
+                            PLATFORMATOR_TEST_FAILPOINT_IF(GridCellFlushAfterFlushSerial,
+                                                           ws.mediumCellTransfer[j] != nullptr);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                             scratch.cellDiagSnapshots[diagIdx].emittedDeltas =
                                 static_cast<uint64_t>(deltaSink.size() - deltasBefore);
@@ -421,6 +416,8 @@ void Grid::updateDirtyCells() {
                     cellsWithOperations[i]->flushPendingOperations(
                         scratch.cellPendingOps[i], batchScratch, deltaSink,
                         scratch.mediumCellTransfer[i]);
+                    PLATFORMATOR_TEST_FAILPOINT_IF(GridCellFlushAfterFlushSerial,
+                                                   scratch.mediumCellTransfer[i] != nullptr);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
                     scratch.cellDiagSnapshots[i].emittedDeltas =
                         static_cast<uint64_t>(deltaSink.size() - deltasBefore);
@@ -451,9 +448,8 @@ void Grid::updateDirtyCells() {
              ops25To32 = 0, ops33Plus = 0;
     uint64_t cellsSmall = 0, cellsAlreadyDense = 0, cellsPromoted = 0, cellsDenseLe4 = 0;
     uint64_t deltasSmall = 0, deltasDense = 0, deltasPromo = 0;
-    for (size_t i = 0; i < dirtyCount; ++i) {
-        const GridCell* cell = std::get<0>(dirtyEntryAt(i));
-        const auto& snap = scratch.cellDiagSnapshots[i];
+    const auto recordCellDiag = [&](const GridCell* cell, size_t snapIdx) noexcept {
+        const auto& snap = scratch.cellDiagSnapshots[snapIdx];
         const size_t occupancy = cell->getColliderCount();
         const bool isDenseNow = cell->isDense();
         if (!isDenseNow) {
@@ -497,6 +493,20 @@ void Grid::updateDirtyCells() {
                 ops33Plus += snap.pendingOps;
             }
         }
+    };
+    if (usedParallelStructure) {
+        size_t diagIdx = 0;
+        for (size_t s = 0; s < CellMap::SHARD_COUNT; ++s) {
+            const auto& ws = scratch.shardWork[s];
+            const size_t count = ws.dirtyCells.size();
+            for (size_t j = 0; j < count; ++j, ++diagIdx) {
+                recordCellDiag(ws.dirtyCells[j], diagIdx);
+            }
+        }
+    } else {
+        for (size_t i = 0; i < dirtyCount; ++i) {
+            recordCellDiag(cellsWithOperations[i], i);
+        }
     }
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc0, occ0);
     PLATFORMATOR_GRID_DIAG_ADD(TouchedCellsOcc1To4, occ1To4);
@@ -528,11 +538,12 @@ void Grid::updateDirtyCells() {
 GridCellPendingOps& Grid::ensureCellPendingOps(GridCell& cell) {
     if (cell.pendingOpIndex == GridCell::INVALID_OP_INDEX) {
         const uint32_t index = static_cast<uint32_t>(cellsWithOperations.size());
-        cell.pendingOpIndex = index;
-        cellsWithOperations.push_back(&cell);
         if (scratch.cellPendingOps.size() <= index) {
             scratch.cellPendingOps.resize(index + 1);
         }
+        PLATFORMATOR_TEST_FAILPOINT(GridEnsureCellPendingOpsBeforeDirtyPush);
+        cellsWithOperations.push_back(&cell);
+        cell.pendingOpIndex = index;
     }
     return scratch.cellPendingOps[cell.pendingOpIndex];
 }
@@ -540,11 +551,12 @@ GridCellPendingOps& Grid::ensureCellPendingOps(GridCell& cell) {
 GridCellPendingOps& Grid::ensureShardPendingOps(ShardWorkState& state, GridCell& cell) {
     if (cell.pendingOpIndex == GridCell::INVALID_OP_INDEX) {
         const uint32_t index = static_cast<uint32_t>(state.dirtyCells.size());
-        cell.pendingOpIndex = index;
-        state.dirtyCells.push_back(&cell);
         if (state.pendingOps.size() <= index) {
             state.pendingOps.resize(index + 1);
         }
+        PLATFORMATOR_TEST_FAILPOINT(GridEnsureShardPendingOpsBeforeDirtyPush);
+        state.dirtyCells.push_back(&cell);
+        cell.pendingOpIndex = index;
     }
     return state.pendingOps[cell.pendingOpIndex];
 }
@@ -870,7 +882,6 @@ void Grid::stageColliderRemovals() {
             removeColliderFromCells(collider);
         }
     }
-    pendingRetiredColliders.clear();
 }
 
 // ============================================================================
@@ -949,7 +960,7 @@ void Grid::publishGeometryRange(size_t start, size_t end,
 #endif
 }
 
-Grid::GeometryUpdateResult Grid::updateColliderGeometry() {
+Grid::PreparedGeometryUpdate Grid::prepareColliderGeometry() {
     const auto changes = colliderChanges.immediate();
     const size_t opCount = changes.size();
     if (opCount == 0) {
@@ -978,25 +989,20 @@ Grid::GeometryUpdateResult Grid::updateColliderGeometry() {
         scratch.structuralGeometry.resize(opCount);
     }
 
-    const auto forEachChunk = [&](auto process) {
-        if (!runParallel) {
-            process(0, 0, opCount);
-            return;
-        }
-        tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunk) {
-            const auto [start, end] =
-                platformator_detail::balancedChunkRange(chunk, opCount, chunkCount);
-            process(chunk, start, end);
-        });
-    };
-
     // An invalid range must leave every raycast on the previous published geometry.
     const float activeCellSize = cellSize ? *cellSize : initialCellSize(changes);
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(PrepareNs);
-        forEachChunk([&](size_t chunk, size_t start, size_t end) {
-            prepareGeometryRange(start, end, activeCellSize, scratch.prepChunkHasStructural[chunk]);
-        });
+        if (!runParallel) {
+            prepareGeometryRange(0, opCount, activeCellSize, scratch.prepChunkHasStructural[0]);
+        } else {
+            tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunk) {
+                const auto [start, end] =
+                    platformator_detail::balancedChunkRange(chunk, opCount, chunkCount);
+                prepareGeometryRange(start, end, activeCellSize,
+                                     scratch.prepChunkHasStructural[chunk]);
+            });
+        }
     }
 
     bool anyStructuralWork = false;
@@ -1011,29 +1017,48 @@ Grid::GeometryUpdateResult Grid::updateColliderGeometry() {
                                 potentiallyEmptyCells.empty() && !pairDeltasPending &&
                                 !hasShardPendingEmpty;
 
+    return {opCount, chunkCount, activeCellSize, runParallel, fuseEmptyClear};
+}
+
+void Grid::publishColliderGeometry(const PreparedGeometryUpdate& prepared) {
+    if (prepared.opCount == 0) {
+        return;
+    }
+
+    auto& chunks = scratch.structuralWorkChunks;
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(PublishNs);
-        forEachChunk([&](size_t chunk, size_t start, size_t end) {
+        if (!prepared.runParallel) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-            publishGeometryRange(start, end, chunks[chunk], scratch.geometryDiagChunks[chunk],
-                                 fuseEmptyClear);
+            publishGeometryRange(0, prepared.opCount, chunks[0], scratch.geometryDiagChunks[0],
+                                 prepared.fusedEmptyClear);
 #else
-            publishGeometryRange(start, end, chunks[chunk], fuseEmptyClear);
+            publishGeometryRange(0, prepared.opCount, chunks[0], prepared.fusedEmptyClear);
 #endif
-        });
+        } else {
+            tbb::parallel_for(size_t(0), prepared.chunkCount, [&](size_t chunk) {
+                const auto [start, end] = platformator_detail::balancedChunkRange(
+                    chunk, prepared.opCount, prepared.chunkCount);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                publishGeometryRange(start, end, chunks[chunk], scratch.geometryDiagChunks[chunk],
+                                     prepared.fusedEmptyClear);
+#else
+                publishGeometryRange(start, end, chunks[chunk], prepared.fusedEmptyClear);
+#endif
+            });
+        }
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     uint64_t additions = 0;
     uint64_t fatBoundReplacements = 0;
-    for (size_t chunk = 0; chunk < chunkCount; ++chunk) {
+    for (size_t chunk = 0; chunk < prepared.chunkCount; ++chunk) {
         additions += scratch.geometryDiagChunks[chunk].additions;
         fatBoundReplacements += scratch.geometryDiagChunks[chunk].fatBoundReplacements;
     }
     PLATFORMATOR_GRID_DIAG_ADD(Additions, additions);
     PLATFORMATOR_GRID_DIAG_ADD(FatBoundReplacements, fatBoundReplacements);
 #endif
-    cellSize = activeCellSize;
-    return {chunkCount, fuseEmptyClear};
+    cellSize = prepared.activeCellSize;
 }
 
 void Grid::applyStructuralChanges(size_t prepChunkCount) {
@@ -1072,6 +1097,26 @@ void Grid::applyStructuralChanges(size_t prepChunkCount) {
 void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
     usedParallelStructure = true;
 
+    // Pre-size staging vectors before clearing retirement registration flags so an OOM here
+    // cannot leave retired colliders unregistered while still referenced in grid cells.
+    const size_t maxRetiredCount = pendingRetiredColliders.size();
+    const size_t maxRetireChunks =
+        maxRetiredCount == 0
+            ? 0
+            : (maxRetiredCount < 256
+                   ? 1
+                   : platformator_detail::balancedChunkCount(maxRetiredCount, 128));
+    const size_t maxTotalChunks = maxRetireChunks + prepChunkCount;
+    if (maxTotalChunks == 0) {
+        return;
+    }
+    if (scratch.shardStagingChunks.size() < maxTotalChunks) {
+        scratch.shardStagingChunks.resize(maxTotalChunks);
+    }
+    if (scratch.chunkBounds.size() < maxTotalChunks) {
+        scratch.chunkBounds.resize(maxTotalChunks);
+    }
+
     // Compact eligible unique retired colliders while preserving exact retirement order.
     size_t retiredCount = 0;
     for (Collider* collider : pendingRetiredColliders) {
@@ -1091,12 +1136,7 @@ void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
         return;
     }
 
-    if (scratch.shardStagingChunks.size() < totalChunks) {
-        scratch.shardStagingChunks.resize(totalChunks);
-    }
-    if (scratch.chunkBounds.size() < totalChunks) {
-        scratch.chunkBounds.resize(totalChunks);
-    }
+    PLATFORMATOR_TEST_FAILPOINT(GridRetireBeforeStepA);
 
     // Step A: Parallel per-collider diff & shard bucket fan-out.
     tbb::parallel_for(size_t(0), totalChunks, [&](size_t chunkIdx) {
@@ -1245,7 +1285,6 @@ void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
         scratch.chunkBounds[chunkIdx] = localBounds;
     });
 
-    pendingRetiredColliders.clear();
     for (size_t chunkIdx = 0; chunkIdx < totalChunks; ++chunkIdx) {
         if (scratch.chunkBounds[chunkIdx].getIsValid()) {
             expandActiveCellBounds(scratch.chunkBounds[chunkIdx]);
@@ -1264,6 +1303,7 @@ void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
                         GridCell& cell = shardMap.getOrCreate(op.key, this);
                         auto& cellOps = ensureShardPendingOps(ws, cell);
                         cellOps.collidersToAdd.push_back(op.collider);
+                        PLATFORMATOR_TEST_FAILPOINT(GridStepBAfterPendingOps);
                         if (cell.isSmall() &&
                             static_cast<size_t>(cell.smallCount) + cellOps.collidersToAdd.size() ==
                                 GridCell::SMALL_CAPACITY + 1) {
@@ -1367,6 +1407,7 @@ void Grid::reclaimEmptyCells() {
         if (!cell->isEmpty()) {
             continue;
         }
+        assert(!cell->isMedium());
 
         const GridCellKey key = cell->getCellKey();
         if (!cells.eraseAndMaybeRecycle(key, maxRecycledPerShard)) {
@@ -1564,36 +1605,117 @@ void Grid::applyPendingChanges() {
     applyImmediateChanges();
 }
 
+void Grid::abortFlush() noexcept {
+    // 1. Mark the grid failed (fail-closed until coordinated clearScene() or shutdown).
+    failed = true;
+
+    // 2. Failure-only sweep: release all orphaned serial and shard MediumCell transfers.
+    for (MediumCell*& slot : scratch.mediumCellTransfer) {
+        if (slot != nullptr) {
+            destroyMediumCell(slot);
+            slot = nullptr;
+        }
+    }
+    scratch.mediumCheckIndices.clear();
+    for (auto& ws : scratch.shardWork) {
+        for (MediumCell*& slot : ws.mediumCellTransfer) {
+            if (slot != nullptr) {
+                destroyMediumCell(slot);
+                slot = nullptr;
+            }
+        }
+        ws.mediumCheckIndices.clear();
+    }
+
+    // 3. Discard dirty, pending-op, empty-cell, and staged-op scratch without dereferencing
+    //    potentially reclaimed GridCell pointers.
+    cellsWithOperations.clear();
+    potentiallyEmptyCells.clear();
+    scratch.clear();
+
+    // 4. Discard worker-local and gathered pair deltas.
+    for (auto& local : activePairDeltaCollector.localPairDeltas) {
+        local.clear();
+    }
+
+    // 5. Invalidate spatial caches on registered, queued, and pending-retirement colliders
+    //    while keeping candidate-pair storage and entity owners alive for coordinated teardown.
+    colliderChanges.clearPreservingPairs();
+    for (Collider* collider : pendingRetiredColliders) {
+        invalidateSpatialCache(collider);
+    }
+    pendingRetiredColliders.clear();
+    if (owner != nullptr) {
+        for (Collider* collider : owner->getColliders()) {
+            invalidateSpatialCache(collider);
+        }
+    } else {
+        cells.forEach([](const GridCellKey&, GridCell& cell) {
+            cell.forEachRegisteredCollider(&Grid::invalidateSpatialCache);
+        });
+    }
+
+    // 6. Destroy spatial cells before clearing mediumCellPool; assert zero leaked MediumCells.
+    cells.clear();
+    assert(activeMediumCellCount == 0);
+    mediumCellPool.clear();
+
+    // 7. Reset cached size, active bounds, and flush flags.
+    activeCellBounds = GridCellRange{};
+    hasShardPendingEmpty = false;
+    usedParallelStructure = false;
+    pairDeltasPending = false;
+}
+
 void Grid::applyImmediateChanges() {
+    if (failed) {
+        throw std::logic_error(
+            "Physics grid is in a failed state; clear the scene or shut down the runtime");
+    }
     if (colliderChanges.immediate().empty() && pendingRetiredColliders.empty() &&
         cellsWithOperations.empty() && potentiallyEmptyCells.empty() && !pairDeltasPending &&
         !hasShardPendingEmpty) {
         return;
     }
 
-    const GeometryUpdateResult geoResult = updateColliderGeometry();
-    if (geoResult.fusedEmptyClear) {
-        PLATFORMATOR_GRID_DIAG_ADD(PairQueueEmptyEntries, colliderChanges.immediate().size());
+    // Keep geometry preparation outside the transaction boundary so pre-publication
+    // validation failures preserve existing grid state and retry semantics.
+    const PreparedGeometryUpdate prepared = prepareColliderGeometry();
+
+    try {
+        publishColliderGeometry(prepared);
+        if (prepared.fusedEmptyClear) {
+            PLATFORMATOR_GRID_DIAG_ADD(PairQueueEmptyEntries, prepared.opCount);
+            pendingRetiredColliders.clear();
+            colliderChanges.finishImmediate();
+            return;
+        }
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(StructureNs);
+            applyStructuralChanges(prepared.chunkCount);
+        }
+        commitCellChanges();
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueNs);
+            queuePairsForNarrowPhase();
+        }
+        pendingRetiredColliders.clear();
         colliderChanges.finishImmediate();
-        return;
+    } catch (...) {
+        abortFlush();
+        throw;
     }
-    {
-        PLATFORMATOR_GRID_DIAG_SCOPE(StructureNs);
-        applyStructuralChanges(geoResult.chunkCount);
-    }
-    commitCellChanges();
-    {
-        PLATFORMATOR_GRID_DIAG_SCOPE(PairQueueNs);
-        queuePairsForNarrowPhase();
-    }
-    colliderChanges.finishImmediate();
 }
 
-void Grid::resetColliderState(Collider* collider) noexcept {
+void Grid::invalidateSpatialCache(Collider* collider) noexcept {
     collider->setIsRegisteredInGrid(false);
     collider->invalidateFatBounds();
     collider->dirty = 0;
     collider->cachedCellCount = 0;
+}
+
+void Grid::resetColliderState(Collider* collider) noexcept {
+    invalidateSpatialCache(collider);
     collider->adjacentPairs.clear();
 }
 
@@ -1631,12 +1753,13 @@ void Grid::clearAll() {
     pairDeltasPending = false;
     usedParallelStructure = false;
     hasShardPendingEmpty = false;
+    failed = false;
     cellSize.reset();
 }
 
 void Grid::queueAddCollider(Collider* collider) {
     colliderChanges.enqueue(collider);
-    collider->dirty |= Collider::Geometry;
+    collider->dirty |= Collider::Geometry | Collider::ShapeOrRotation;
     PLATFORMATOR_BENCH_ADD_COUNTER(QueuedAddCount, 1);
 }
 
@@ -1648,6 +1771,17 @@ void Grid::ColliderChangeQueue::clear() {
     for (auto* collider : entries) {
         Grid::resetColliderState(collider);
         collider->gridQueueIndex = Collider::INVALID_INDEX;
+    }
+    entries.clear();
+    deferredCount = 0;
+}
+
+void Grid::ColliderChangeQueue::clearPreservingPairs() noexcept {
+    for (auto* collider : entries) {
+        if (collider != nullptr) {
+            Grid::invalidateSpatialCache(collider);
+            collider->gridQueueIndex = Collider::INVALID_INDEX;
+        }
     }
     entries.clear();
     deferredCount = 0;

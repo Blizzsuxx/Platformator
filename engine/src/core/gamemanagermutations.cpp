@@ -259,15 +259,26 @@ void GameManager::drainRetirements(std::exception_ptr& error,
 }
 
 void GameManager::commitLocalMutations(CommitPoint point) {
+    ensureNotFailed();
     PhaseGuard commitPhase(*this, Phase::MutationCommit);
     std::exception_ptr error;
     try {
         drainPendingMutations(error, point);
     } catch (...) {
+        if (physicsManager->hasFailedTransaction()) {
+            phase = Phase::Failed;
+        }
         if (error) {
             std::rethrow_exception(error);
         }
         throw;
+    }
+    if (physicsManager->hasFailedTransaction()) {
+        phase = Phase::Failed;
+        if (error) {
+            std::rethrow_exception(error);
+        }
+        return;
     }
     drainRetirements(error);
     if (error) {
@@ -276,11 +287,13 @@ void GameManager::commitLocalMutations(CommitPoint point) {
 }
 
 void GameManager::commitMutationsAndSceneChanges(CommitPoint point) {
+    ensureNotFailed();
     if (!pendingSceneRequest) {
         commitLocalMutations(point);
     }
     // A cleanup callback may have requested a scene change during the local commit.
     if (pendingSceneRequest) {
+        ensureNotFailed();
         auto selected = std::move(*pendingSceneRequest);
         pendingSceneRequest.reset();
         commitSceneTransition(std::move(selected), point);

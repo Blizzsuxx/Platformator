@@ -59,6 +59,7 @@ Thumbs.db
 *.tar.gz
 *.gz
 *.tar.xz
+!docs/neon/prebuilt/*.tar.gz
 
 # Local benchmark captures
 /engine/benchmarks/artifacts/

@@ -16,3 +16,13 @@ Platformator is a C++ game engine. Current work explores the cost of physics, ob
 Astra maintains these notes, the [brief template](../brief_template.md), [skill reference](../gemini_skills.md) and task briefs in Git. Use Google Drive for results. Each Gemini chat writes only its own raw files to `Platformator-Sync/from_gemini/<task-id>/`. Use `platformator-handoff` for delivery. Include corrections to the shared notes in `report.md` or a separate patch. Preserve prior submissions. No commits or pushes in cloud clones.
 
 Use published Git revisions for all task inputs. The launch message identifies the brief. Google Drive only receives Gemini submissions.
+
+### Fast cloud builds (Debian 12 / GCC 12 prebuilt vendored deps)
+
+When building on the standard Web Neon cloud VM (`Debian 12`, `x86_64`, `g++ 12.2.0`, `glibc 2.36`) and `git rev-parse HEAD:vendored` matches `BUILD_INFO.txt` inside the tarball, skip compiling vendored SDL3/oneTBB from scratch by unpacking the tracked Release prefix (~0.13 s) and passing `-DPLATFORMATOR_DEPS_PREFIX=/tmp/deps-release`:
+
+```bash
+mkdir -p /tmp/deps-release && tar -xzf docs/neon/prebuilt/debian12-x86_64-gcc12-deps-release.tar.gz -C /tmp/deps-release
+```
+
+Fall back to `./scripts/build_deps.sh --prefix /tmp/deps-release -- -DSDL_UNIX_CONSOLE_BUILD=ON` if the VM image or `vendored/` tree changes.

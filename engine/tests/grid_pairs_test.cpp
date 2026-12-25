@@ -3566,10 +3566,9 @@ void runShardedExceptionSafety(size_t workers) {
                 const Eigen::Vector2f pos = go->getPosition();
                 go->setPosition({pos.x() + GRID_CELL_SIZE, pos.y()});
             }
-            colliders.back()->getGameObject()->setPosition(
-                {std::numeric_limits<float>::infinity(), 0.0f});
+            colliders.back()->getGameObject()->setPosition({1e14f, 0.0f});
         });
-    } catch (const std::exception&) {
+    } catch (const std::out_of_range&) {
         threw = true;
     }
 

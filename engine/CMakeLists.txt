@@ -49,7 +49,8 @@ set_target_properties(platformator_engine PROPERTIES
 )
 set_target_properties(platformator_json PROPERTIES EXPORT_NAME json)
 target_compile_definitions(platformator_engine PUBLIC
-    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>)
+    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_WORK_PROBES=$<BOOL:${PLATFORMATOR_ENABLE_WORK_PROBES}>>
+    $<BUILD_INTERFACE:PLATFORMATOR_ENABLE_TEST_FAILPOINTS=$<BOOL:${PLATFORMATOR_BUILD_TESTS}>>)
 
 target_include_directories(platformator_engine PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

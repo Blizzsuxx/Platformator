@@ -52,8 +52,21 @@ void GameManager::registerIdentity(BaseObject& object, platformator_detail::Obje
     idToObjectMap.insertOrAssign(object.getId(), &object);
 }
 
+void GameManager::ensureNotFailed() {
+    if (isInFailedRecovery()) {
+        phase = Phase::Failed;
+        throwCannotMutate();
+    }
+}
+
 void GameManager::assertIdleMainThread() const {
-    if (std::this_thread::get_id() != mainThread || !isIdle()) {
+    if (std::this_thread::get_id() != mainThread) {
+        throw std::logic_error("Simulation steps require an idle runtime on its main thread");
+    }
+    if (isInFailedRecovery()) {
+        throwCannotMutate();
+    }
+    if (!isIdle()) {
         throw std::logic_error("Simulation steps require an idle runtime on its main thread");
     }
 }
@@ -216,6 +229,10 @@ void GameManager::assignFileId(BaseObject& object) {
     if (std::this_thread::get_id() != mainThread) {
         throw std::logic_error("Structural mutation is main-thread-only");
     }
+    if (isInFailedRecovery()) {
+        throw std::logic_error(
+            "Runtime is in a failed recovery state; clear the scene or shut down");
+    }
     throw std::logic_error(
         "Structural mutation is forbidden during preparation, saving, retirement, or shutdown");
 }
@@ -232,6 +249,7 @@ void GameManager::assertValidTimeDelta(double timeDelta) {
 
 void GameManager::runSimulationStep(double timeDelta,
                                     const std::function<void(double)>& customCallback) {
+    ensureNotFailed();
     std::exception_ptr error;
     window->clearDebugObjects();
     try {
@@ -255,8 +273,15 @@ void GameManager::runSimulationStep(double timeDelta,
         error = std::current_exception();
     }
 
-    platformator_detail::captureFirstException(
-        error, [&] { commitMutationsAndSceneChanges(CommitPoint::AfterStep); });
+    if (physicsManager->hasFailedTransaction()) {
+        phase = Phase::Failed;
+    } else {
+        platformator_detail::captureFirstException(
+            error, [&] { commitMutationsAndSceneChanges(CommitPoint::AfterStep); });
+        if (physicsManager->hasFailedTransaction()) {
+            phase = Phase::Failed;
+        }
+    }
 
     if (!error) {
         simulationStepNumber++;
@@ -278,6 +303,7 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
         if (ownerThreadService && !ownerThreadService(*window)) {
             break;
         }
+        ensureNotFailed();
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - previous).count();
         previous = now;
@@ -292,10 +318,12 @@ void GameManager::loop(const std::function<bool(SDLWindow&)>& ownerThreadService
             if (afterSimulationStep) {
                 afterSimulationStep(simulationStepNumber);
             }
+            ensureNotFailed();
         }
         if (!window->isRunning()) {
             break;
         }
+        ensureNotFailed();
         if (steps == 0) {
             updateWithoutSimulation();
         }

@@ -13,6 +13,7 @@
 #include "benchmark/workprobe.h"
 #include "core/callbackerror.h"
 #include "core/constants.h"
+#include "core/testfailpoints.h"
 #include "core/gamemanager.h"
 #include "core/membership.h"
 #include "core/runtimeaccess.h"
@@ -250,7 +251,7 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
 #endif
 
     if (totalMoving < BODY_INTEGRATION_PARALLEL_THRESHOLD || !hasParallelPhysicsWorkers()) {
-        {
+        try {
             PLATFORMATOR_GRID_DIAG_SCOPE(MoveSerialNs);
             const auto commitMovement = [&](Rigidbody* body, uint8_t changes) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
@@ -268,6 +269,9 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
             for (auto* body : movingKinematicBodies) {
                 commitMovement(body, body->integrateLocal(timeDelta));
             }
+        } catch (...) {
+            movementCommitFailed = true;
+            throw;
         }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         flushDiag(false);
@@ -337,138 +341,185 @@ void PhysicsManager::commitMovedBodies(double timeDelta) {
         if (moveScratch.publishChunks.size() < chunkCount) {
             moveScratch.publishChunks.resize(chunkCount);
         }
-        {
-            PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
-            tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
-                auto& chunk = moveScratch.publishChunks[chunkIdx];
-                chunk.reset();
-                const auto [start, end] =
-                    platformator_detail::balancedChunkRange(chunkIdx, totalMoving, chunkCount);
-                for (size_t i = start; i < end; ++i) {
-                    const bool isDynamic = i < awakeCount;
-                    auto* body =
-                        isDynamic ? awakeDynamicBodies[i] : movingKinematicBodies[i - awakeCount];
-                    const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
-                                                   : body->integrateLocal(timeDelta);
-                    const auto movement = prepareBodyMovement(body, changes);
-                    const uint8_t flags = movement.changes;
-                    if (flags == 0) {
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                        ++chunk.unchanged;
-#endif
-                        continue;
-                    }
-                    if ((flags & MOVED_FAST_ROOT_LEAF) == 0) {
-                        chunk.fallbackBodies.push_back({i, flags});
-                        continue;
-                    }
-                    const bool translated = (flags & MOVED_TRANSLATED) != 0;
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                    ++chunk.isolatedRoots;
-                    const bool rotated = (flags & MOVED_ROTATED) != 0;
-                    if (translated && rotated) {
-                        ++chunk.bothTransRot;
-                    } else if (translated) {
-                        ++chunk.translationOnly;
-                    } else if (rotated) {
-                        ++chunk.rotationOnly;
-                    }
-#endif
-                    if (translated) {
-                        ++chunk.transformVisits;
-                    }
-                    if (movement.colliderToSync != nullptr) {
-                        chunk.fastColliders.push_back(movement.colliderToSync);
-                    }
-                }
-            });
-        }
-
-        {
-            PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
+        if (moveScratch.publishOffsets.size() < chunkCount) {
             moveScratch.publishOffsets.resize(chunkCount);
-            size_t totalToEnqueue = 0;
-            uint64_t totalTransformVisits = 0;
-            bool anyFallback = false;
-            for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
-                const auto& chunk = moveScratch.publishChunks[chunkIdx];
-                moveScratch.publishOffsets[chunkIdx] = totalToEnqueue;
-                totalToEnqueue += chunk.fastColliders.size();
-                totalTransformVisits += chunk.transformVisits;
-                if (!chunk.fallbackBodies.empty()) {
-                    anyFallback = true;
-                }
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                diag.unchanged += chunk.unchanged;
-                diag.isolatedRoots += chunk.isolatedRoots;
-                if (spriteVisDirty) {
-                    diag.visAlreadyDirty += chunk.isolatedRoots;
-                } else {
-                    diag.visSpriteLookups += chunk.isolatedRoots;
-                }
-                diag.translationOnly += chunk.translationOnly;
-                diag.rotationOnly += chunk.rotationOnly;
-                diag.bothTransRot += chunk.bothTransRot;
-#endif
-            }
-            if (totalTransformVisits > 0) {
-                PLATFORMATOR_WORK_ADD(transformVisits, totalTransformVisits);
-            }
-            if (totalToEnqueue > 0) {
-                PLATFORMATOR_WORK_ADD(colliderSyncRequests, totalToEnqueue);
-                const size_t baseOffset = grid.reserveSyncCollidersKnownUnique(totalToEnqueue);
-                tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
-                    const auto& colliders = moveScratch.publishChunks[chunkIdx].fastColliders;
-                    if (!colliders.empty()) {
-                        grid.writeSyncCollidersKnownUniqueRange(
-                            baseOffset + moveScratch.publishOffsets[chunkIdx], colliders);
-                    }
-                });
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                diag.isolatedSyncRequests += totalToEnqueue;
-                diag.isolatedSyncEnqueues += totalToEnqueue;
-#elif PLATFORMATOR_ENABLE_BENCHMARKS
-                isolatedSyncEnqueues += totalToEnqueue;
-#endif
-            }
-            if (anyFallback) {
-                for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
-                    for (const auto& entry : moveScratch.publishChunks[chunkIdx].fallbackBodies) {
-                        auto* body = entry.bodyIndex < awakeCount
-                                         ? awakeDynamicBodies[entry.bodyIndex]
-                                         : movingKinematicBodies[entry.bodyIndex - awakeCount];
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                        publishBodyMovement(body, {entry.flags, nullptr}, manager, diag);
-#elif PLATFORMATOR_ENABLE_BENCHMARKS
-                        publishBodyMovement(body, {entry.flags, nullptr}, manager,
-                                            isolatedSyncEnqueues);
-#else
-                        publishBodyMovement(body, {entry.flags, nullptr}, manager);
-#endif
-                    }
-                }
-            }
         }
-    } else {
-        moveScratch.bodyChanges.resize(totalMoving);
-        moveScratch.fastColliders.resize(totalMoving);
-        {
-            PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
-            tbb::parallel_for(
-                tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
-                    for (size_t i = range.begin(); i != range.end(); ++i) {
+        try {
+            {
+                PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
+                tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                    auto& chunk = moveScratch.publishChunks[chunkIdx];
+                    chunk.reset();
+                    const auto [start, end] =
+                        platformator_detail::balancedChunkRange(chunkIdx, totalMoving, chunkCount);
+                    for (size_t i = start; i < end; ++i) {
                         const bool isDynamic = i < awakeCount;
                         auto* body = isDynamic ? awakeDynamicBodies[i]
                                                : movingKinematicBodies[i - awakeCount];
                         const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
                                                        : body->integrateLocal(timeDelta);
                         const auto movement = prepareBodyMovement(body, changes);
-                        moveScratch.bodyChanges[i] = movement.changes;
-                        moveScratch.fastColliders[i] = movement.colliderToSync;
+                        const uint8_t flags = movement.changes;
+                        if (flags == 0) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                            ++chunk.unchanged;
+#endif
+                            continue;
+                        }
+                        if ((flags & MOVED_FAST_ROOT_LEAF) == 0) {
+                            chunk.fallbackBodies.push_back(
+                                {i, static_cast<uint32_t>(chunk.fastColliders.size()), flags});
+                            continue;
+                        }
+                        const bool translated = (flags & MOVED_TRANSLATED) != 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                        ++chunk.isolatedRoots;
+                        const bool rotated = (flags & MOVED_ROTATED) != 0;
+                        if (translated && rotated) {
+                            ++chunk.bothTransRot;
+                        } else if (translated) {
+                            ++chunk.translationOnly;
+                        } else if (rotated) {
+                            ++chunk.rotationOnly;
+                        }
+#endif
+                        if (translated) {
+                            ++chunk.transformVisits;
+                        }
+                        if (movement.colliderToSync != nullptr) {
+                            chunk.fastColliders.push_back(movement.colliderToSync);
+                        }
                     }
                 });
+            }
+
+            {
+                PLATFORMATOR_GRID_DIAG_SCOPE(MovePublishNs);
+                size_t totalToEnqueue = 0;
+                uint64_t totalTransformVisits = 0;
+                bool anyFallback = false;
+                for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+                    const auto& chunk = moveScratch.publishChunks[chunkIdx];
+                    moveScratch.publishOffsets[chunkIdx] = totalToEnqueue;
+                    totalToEnqueue += chunk.fastColliders.size();
+                    totalTransformVisits += chunk.transformVisits;
+                    if (!chunk.fallbackBodies.empty()) {
+                        anyFallback = true;
+                    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    diag.unchanged += chunk.unchanged;
+                    diag.isolatedRoots += chunk.isolatedRoots;
+                    if (spriteVisDirty) {
+                        diag.visAlreadyDirty += chunk.isolatedRoots;
+                    } else {
+                        diag.visSpriteLookups += chunk.isolatedRoots;
+                    }
+                    diag.translationOnly += chunk.translationOnly;
+                    diag.rotationOnly += chunk.rotationOnly;
+                    diag.bothTransRot += chunk.bothTransRot;
+#endif
+                }
+                if (totalTransformVisits > 0) {
+                    PLATFORMATOR_WORK_ADD(transformVisits, totalTransformVisits);
+                }
+                if (!anyFallback) {
+                    if (totalToEnqueue > 0) {
+                        PLATFORMATOR_WORK_ADD(colliderSyncRequests, totalToEnqueue);
+                        const size_t baseOffset =
+                            grid.reserveSyncCollidersKnownUnique(totalToEnqueue);
+                        struct KnownUniqueRangeGuard {
+                            Grid& grid;
+                            size_t baseOffset;
+                            bool committed = false;
+
+                            ~KnownUniqueRangeGuard() noexcept {
+                                if (!committed) {
+                                    grid.rollbackSyncCollidersKnownUniqueRange(baseOffset);
+                                }
+                            }
+                        } rangeGuard{grid, baseOffset};
+                        tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                            const auto& colliders =
+                                moveScratch.publishChunks[chunkIdx].fastColliders;
+                            if (!colliders.empty()) {
+                                grid.writeSyncCollidersKnownUniqueRange(
+                                    baseOffset + moveScratch.publishOffsets[chunkIdx], colliders);
+                                PLATFORMATOR_TEST_FAILPOINT(PhysicsMoveAfterReserveKnownUnique);
+                            }
+                        });
+                        rangeGuard.committed = true;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                        diag.isolatedSyncRequests += totalToEnqueue;
+                        diag.isolatedSyncEnqueues += totalToEnqueue;
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                        isolatedSyncEnqueues += totalToEnqueue;
+#endif
+                    }
+                } else {
+                    if (totalToEnqueue > 0) {
+                        PLATFORMATOR_WORK_ADD(colliderSyncRequests, totalToEnqueue);
+                    }
+                    for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+                        const auto& chunk = moveScratch.publishChunks[chunkIdx];
+                        const auto& fastColliders = chunk.fastColliders;
+                        size_t fastIdx = 0;
+                        for (const auto& entry : chunk.fallbackBodies) {
+                            while (fastIdx < entry.fastColliderOffset) {
+                                grid.queueSyncColliderKnownUnique(fastColliders[fastIdx++]);
+                            }
+                            auto* body = entry.bodyIndex < awakeCount
+                                             ? awakeDynamicBodies[entry.bodyIndex]
+                                             : movingKinematicBodies[entry.bodyIndex - awakeCount];
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                            publishBodyMovement(body, {entry.flags, nullptr}, manager, diag);
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                            publishBodyMovement(body, {entry.flags, nullptr}, manager,
+                                                isolatedSyncEnqueues);
+#else
+                            publishBodyMovement(body, {entry.flags, nullptr}, manager);
+#endif
+                        }
+                        while (fastIdx < fastColliders.size()) {
+                            grid.queueSyncColliderKnownUnique(fastColliders[fastIdx++]);
+                        }
+                    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    diag.isolatedSyncRequests += totalToEnqueue;
+                    diag.isolatedSyncEnqueues += totalToEnqueue;
+#elif PLATFORMATOR_ENABLE_BENCHMARKS
+                    isolatedSyncEnqueues += totalToEnqueue;
+#endif
+                }
+            }
+        } catch (...) {
+            movementCommitFailed = true;
+            throw;
         }
-        runSerialPublish();
+    } else {
+        moveScratch.bodyChanges.resize(totalMoving);
+        moveScratch.fastColliders.resize(totalMoving);
+        try {
+            {
+                PLATFORMATOR_GRID_DIAG_SCOPE(MoveParallelNs);
+                tbb::parallel_for(
+                    tbb::blocked_range<size_t>(0, totalMoving, 64), [&](const auto& range) {
+                        for (size_t i = range.begin(); i != range.end(); ++i) {
+                            const bool isDynamic = i < awakeCount;
+                            auto* body = isDynamic ? awakeDynamicBodies[i]
+                                                   : movingKinematicBodies[i - awakeCount];
+                            const auto changes = isDynamic ? integrateDynamicBody(body, timeDelta)
+                                                           : body->integrateLocal(timeDelta);
+                            const auto movement = prepareBodyMovement(body, changes);
+                            moveScratch.bodyChanges[i] = movement.changes;
+                            moveScratch.fastColliders[i] = movement.colliderToSync;
+                        }
+                    });
+            }
+            runSerialPublish();
+        } catch (...) {
+            movementCommitFailed = true;
+            throw;
+        }
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     flushDiag(true);
@@ -627,6 +678,7 @@ void PhysicsManager::clearAll() {
         collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
     }
     grid.clearAll();
+    movementCommitFailed = false;
     awakeDynamicBodies.clear();
     movingKinematicBodies.clear();
     pendingBodyChanges.clear();

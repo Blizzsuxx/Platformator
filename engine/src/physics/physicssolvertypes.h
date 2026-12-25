@@ -196,12 +196,15 @@ struct SolverBodyBuffers {
 
     void prepareDirect(size_t bodyCount, SolverPreparation mode) {
         const size_t slotCount = bodyCount + 1;
+        // Clear before resize so capacity growth never relocates uninitialized DefaultInit elements.
+        states.clear();
+        forces.clear();
+        prep.clear();
+        localIndices.clear();
         states.resize(slotCount);
         forces.resize(slotCount);
         if (mode == SolverPreparation::WithCache) {
             prep.resize(slotCount);
-        } else {
-            prep.clear();
         }
         localIndices.resize(bodyCount);
 
@@ -392,6 +395,8 @@ struct SolverPrepareTask {
     size_t chunkScratchIdx;
     size_t expectedWide;
     size_t expectedScalar;
+    size_t startRank[2];
+    size_t wideLimit[2];
     bool allowWide;
     bool isSplit;
 };

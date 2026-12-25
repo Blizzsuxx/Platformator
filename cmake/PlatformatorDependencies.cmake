@@ -29,6 +29,18 @@ if(NOT PLATFORMATOR_DEPS_PREFIX STREQUAL "")
     find_package(SDL3_image CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${PLATFORMATOR_DEPS_PREFIX}")
     find_package(Eigen3 CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${PLATFORMATOR_DEPS_PREFIX}")
     find_package(TBB CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${PLATFORMATOR_DEPS_PREFIX}")
+    file(REAL_PATH "${PLATFORMATOR_DEPS_PREFIX}" _platformator_deps_real)
+    file(REAL_PATH "${TBB_DIR}" _platformator_tbb_real)
+    string(FIND "${_platformator_tbb_real}/" "${_platformator_deps_real}/" _platformator_tbb_prefix_pos)
+    if(NOT _platformator_tbb_prefix_pos EQUAL 0)
+        message(FATAL_ERROR
+            "Cached TBB_DIR ('${TBB_DIR}' -> '${_platformator_tbb_real}') resolves outside "
+            "PLATFORMATOR_DEPS_PREFIX ('${PLATFORMATOR_DEPS_PREFIX}' -> '${_platformator_deps_real}'). "
+            "Clear the CMake cache or reconfigure cleanly.")
+    endif()
+    unset(_platformator_deps_real)
+    unset(_platformator_tbb_real)
+    unset(_platformator_tbb_prefix_pos)
 
     set(_platformator_deps_rpaths)
     foreach(_deps_lib_dir "${PLATFORMATOR_DEPS_PREFIX}/lib" "${PLATFORMATOR_DEPS_PREFIX}/lib64")

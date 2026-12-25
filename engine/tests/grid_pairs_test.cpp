@@ -25,6 +25,7 @@
 #include "core/runtimeaccess.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicssolver_simd.h"
 #include "physics/physicstaskcontext.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -4545,6 +4546,12 @@ void requireP10BodyParity(const std::vector<P10BodySnapshot>& ref,
                           const std::string& label) {
     require(ref.size() == test.size(), label + ": snapshot size mismatch");
     for (size_t i = 0; i < ref.size(); ++i) {
+        require(std::isfinite(ref[i].x) && std::isfinite(ref[i].y) && std::isfinite(ref[i].vx) &&
+                    std::isfinite(ref[i].vy) && std::isfinite(ref[i].w) &&
+                    std::isfinite(test[i].x) && std::isfinite(test[i].y) &&
+                    std::isfinite(test[i].vx) && std::isfinite(test[i].vy) &&
+                    std::isfinite(test[i].w),
+                label + ": non-finite body snapshot at index " + std::to_string(i));
         const float dx = std::fabs(ref[i].x - test[i].x);
         const float dy = std::fabs(ref[i].y - test[i].y);
         const float dvx = std::fabs(ref[i].vx - test[i].vx);
@@ -5319,9 +5326,11 @@ void runP10ParallelSolverMixedPointTailAndOverflowTest(size_t parallelWorkers) {
     P10SolverCounters c1{};
     const auto snap1 = runOnce(1, c1);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-    require(c1.wideBlocks >= 80,
-            "p10-mixed-tail-overflow(w=1): expected >= 80 wide blocks, got " +
-                std::to_string(c1.wideBlocks));
+    if (platformator_solver_simd::cpuSupportsAVX2()) {
+        require(c1.wideBlocks >= 80,
+                "p10-mixed-tail-overflow(w=1): expected >= 80 wide blocks, got " +
+                    std::to_string(c1.wideBlocks));
+    }
     require(c1.scalarConstraints >= 5,
             "p10-mixed-tail-overflow(w=1): expected >= 5 scalar tail/overflow constraints, got " +
                 std::to_string(c1.scalarConstraints));
@@ -5508,6 +5517,88 @@ void runP10ParallelSolverSerialMapParallelPrepareTest(size_t parallelWorkers) {
                 "p10-hybrid(w=" + std::to_string(parallelWorkers) +
                     "): expected mapped=300 and colors=1");
         requireP10BodyParity(snap1, snapP, 1e-4f, "p10-serial-map-parallel-prepare");
+    }
+}
+
+void runP10ParallelSolverScalarTailIdentityTest(size_t parallelWorkers) {
+    // Adversarial single-color case: 257 bodies (257 % 8 == 1 < 4) so chunk 0 ends with a 1-job
+    // remainder while chunk 1 is an exact multiple of 8 (128). Global-rank wideLimit forces the
+    // exact same job into scalar on both 1-worker and multi-worker paths (bit-exact parity).
+    constexpr size_t TOTAL_BODIES = 257;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, P10SolverCounters& outCounters) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(TOTAL_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(TOTAL_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(TOTAL_BODIES);
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 11) - 5.0f, 4.0f + static_cast<float>(i % 3)});
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() == TOTAL_BODIES,
+                "p10-scalar-tail-id(w=" + std::to_string(workers) +
+                    "): expected 257 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+
+        outCounters = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+        for (int step = 0; step < 5; ++step) {
+            runtime.simulateFrame(dt);
+        }
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(bodies.size());
+        for (auto* obj : bodies) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    P10SolverCounters c1{};
+    const auto snap1 = runOnce(1, c1);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    if (platformator_solver_simd::cpuSupportsAVX2()) {
+        require(c1.wideBlocks == 32 && c1.scalarConstraints == 1,
+                "p10-scalar-tail-id(w=1): expected 32 wide blocks & 1 scalar tail, got wide=" +
+                    std::to_string(c1.wideBlocks) +
+                    " scalar=" + std::to_string(c1.scalarConstraints));
+    }
+#endif
+    if (parallelWorkers > 1) {
+        P10SolverCounters cP{};
+        const auto snapP = runOnce(parallelWorkers, cP);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c1.wideBlocks == cP.wideBlocks &&
+                    c1.scalarConstraints == cP.scalarConstraints &&
+                    c1.mappedBodies == cP.mappedBodies &&
+                    c1.activeColors == cP.activeColors,
+                "p10-scalar-tail-id: solver counters diverged between 1 and " +
+                    std::to_string(parallelWorkers) + " workers");
+#endif
+        requireP10BodyParity(snap1, snapP, 0.0f, "p10-scalar-tail-identity");
     }
 }
 
@@ -5733,6 +5824,9 @@ int main(int argc, char** argv) {
     }});
     tests.push_back({"P10ParallelSolverSerialMapParallelPrepare", [p10ParallelWorkers]() {
         runP10ParallelSolverSerialMapParallelPrepareTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverScalarTailIdentity", [p10ParallelWorkers]() {
+        runP10ParallelSolverScalarTailIdentityTest(p10ParallelWorkers);
     }});
 
     if (listOnly) {

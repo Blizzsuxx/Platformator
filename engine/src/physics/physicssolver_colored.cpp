@@ -411,10 +411,18 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                 const uint8_t* kinds = batch.jobKinds.data();
                 assert(batch.jobKinds.size() == jobCount);
 
-                size_t runningWide = 0;
-                size_t runningScalar = 0;
-                size_t totalTail1 = 0;
-                size_t totalTail2 = 0;
+                struct ChunkPlan {
+                    size_t begin;
+                    size_t end;
+                    size_t c0;
+                    size_t c1;
+                    size_t c2;
+                    size_t startRank[2];
+                };
+                assert(chunkCount <= MAX_BALANCED_CHUNKS);
+                std::array<ChunkPlan, MAX_BALANCED_CHUNKS> chunkPlans;
+                size_t totalC1 = 0;
+                size_t totalC2 = 0;
 
                 size_t prevEnd = 0;
                 for (size_t ci = 0; ci < chunkCount; ++ci) {
@@ -436,26 +444,55 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                         c1 += (k == JOB_KIND_WIDE_1PT);
                         c2 += (k == JOB_KIND_WIDE_2PT);
                     }
-                    const size_t chunkFullWide = (c1 / 8) + (c2 / 8);
-                    const size_t chunkScalar = c0;
-                    totalTail1 += (c1 & 7u);
-                    totalTail2 += (c2 & 7u);
+                    chunkPlans[ci] = ChunkPlan{begin, end, c0, c1, c2, {totalC1, totalC2}};
+                    totalC1 += c1;
+                    totalC2 += c2;
+                }
 
-                    tasks.push_back(platformator_detail::SolverPrepareTask{color, begin, end,
-                                                                           runningWide,
-                                                                           runningScalar,
-                                                      nextChunkScratchIdx++, chunkFullWide,
-                                                      chunkScalar, true, true});
+                // Match serial prepareSolverBatch() wide-vs-scalar cutoff globally per group.
+                const size_t wideLimit[2] = {
+                    (totalC1 & 7u) >= 4 ? totalC1 : (totalC1 & ~size_t(7)),
+                    (totalC2 & 7u) >= 4 ? totalC2 : (totalC2 & ~size_t(7)),
+                };
+
+                size_t runningWide = 0;
+                size_t runningScalar = 0;
+                size_t totalTailWide1 = 0;
+                size_t totalTailWide2 = 0;
+                for (size_t ci = 0; ci < chunkCount; ++ci) {
+                    const auto& p = chunkPlans[ci];
+                    const size_t endRank[2] = {p.startRank[0] + p.c1, p.startRank[1] + p.c2};
+                    size_t wideCount[2]{};
+                    size_t tailScalar[2]{};
+                    for (size_t g = 0; g < 2; ++g) {
+                        if (p.startRank[g] < wideLimit[g]) {
+                            wideCount[g] = std::min(endRank[g], wideLimit[g]) - p.startRank[g];
+                        }
+                        if (endRank[g] > wideLimit[g]) {
+                            tailScalar[g] = endRank[g] - std::max(p.startRank[g], wideLimit[g]);
+                        }
+                    }
+                    const size_t chunkFullWide = (wideCount[0] / 8) + (wideCount[1] / 8);
+                    const size_t chunkScalar = p.c0 + tailScalar[0] + tailScalar[1];
+                    totalTailWide1 += (wideCount[0] & 7u);
+                    totalTailWide2 += (wideCount[1] & 7u);
+
+                    tasks.push_back(platformator_detail::SolverPrepareTask{
+                        color, p.begin, p.end, runningWide, runningScalar, nextChunkScratchIdx++,
+                        chunkFullWide, chunkScalar, {p.startRank[0], p.startRank[1]},
+                        {wideLimit[0], wideLimit[1]}, true, true});
                     runningWide += chunkFullWide;
                     runningScalar += chunkScalar;
                 }
 
-                const size_t tailWide1 = (totalTail1 / 8) + ((totalTail1 % 8) >= 4 ? 1 : 0);
-                const size_t tailScalar1 = (totalTail1 % 8) < 4 ? (totalTail1 % 8) : 0;
-                const size_t tailWide2 = (totalTail2 / 8) + ((totalTail2 % 8) >= 4 ? 1 : 0);
-                const size_t tailScalar2 = (totalTail2 % 8) < 4 ? (totalTail2 % 8) : 0;
+                // Every remaining tail lane belongs to a wide block (totalTailWide_g % 8 is 0 or
+                // 4..7).
+                assert((totalTailWide1 & 7u) == 0 || (totalTailWide1 & 7u) >= 4);
+                assert((totalTailWide2 & 7u) == 0 || (totalTailWide2 & 7u) >= 4);
+                const size_t tailWide1 = (totalTailWide1 + 7) / 8;
+                const size_t tailWide2 = (totalTailWide2 + 7) / 8;
                 const size_t finalWide = runningWide + tailWide1 + tailWide2;
-                const size_t finalScalar = runningScalar + tailScalar1 + tailScalar2;
+                const size_t finalScalar = runningScalar;
 
                 batch.wide.resize(finalWide);
                 batch.cold.resize(finalWide);
@@ -467,9 +504,9 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                 continue;
             }
 #endif
-            tasks.push_back(platformator_detail::SolverPrepareTask{color, 0, batch.jobs.size(), 0,
-                                                                   0, SIZE_MAX, 0, 0,
-                                              allowWide, false});
+            tasks.push_back(platformator_detail::SolverPrepareTask{
+                color, 0, batch.jobs.size(), 0, 0, SIZE_MAX, 0, 0, {0, 0}, {0, 0}, allowWide,
+                false});
         }
 
         if (nextChunkScratchIdx > 0) {
@@ -489,6 +526,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             bool chunkRestitution = false;
             size_t wideWriteIdx = task.wideOffset;
             size_t scalarWriteIdx = task.scalarOffset;
+            size_t rank[2] = {task.startRank[0], task.startRank[1]};
             const auto* jobsData = batch.jobs.data();
             const auto* kindsData = batch.jobKinds.data();
 
@@ -502,6 +540,13 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                     continue;
                 }
                 const size_t group = kind == JOB_KIND_WIDE_2PT ? 1 : 0;
+                const size_t r = rank[group]++;
+                if (r >= task.wideLimit[group]) {
+                    chunkRestitution |= prepareSolverConstraint(
+                        job, buf.states.data(), buf.forces.data(), params,
+                        batch.scalar[scalarWriteIdx++]);
+                    continue;
+                }
                 uint8_t& laneCount = chunk.tailCounts[group];
                 chunk.tailLanes[group][laneCount++] = job;
                 if (laneCount == 8) {
@@ -548,14 +593,10 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             const auto emitTail = [&](size_t group) {
                 const size_t laneCount = counts[group];
                 counts[group] = 0;
-                if (laneCount < 4) {
-                    for (size_t lane = 0; lane < laneCount; ++lane) {
-                        batch.restitution |= prepareSolverConstraint(
-                            lanes[group][lane], buf.states.data(), buf.forces.data(), params,
-                            batch.scalar[tailScalarIdx++]);
-                    }
+                if (laneCount == 0) {
                     return;
                 }
+                assert(laneCount >= 4);
                 auto& wide = batch.wide[tailWideIdx];
                 auto& cold = batch.cold[tailWideIdx];
                 ++tailWideIdx;

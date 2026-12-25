@@ -4,11 +4,11 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline `9f2d677e` on `branch-for-testing-new-approach` contains the [accepted grouped loader](README.md#p4b-3l-results) and corrected tests. Start there without extra patches. Check Git status before resuming.
 
-[Revision 2 review](README.md#p4b-4-revision-2) is complete. Neither prototype is integrated. The engine at `c40f535d` matches `9f2d677e`.
+[P4b-4c review](README.md#p4b-4c-results) verified the typed storage gain within the prototype. Keep release-when-empty for now. Park the idle batch builder. No ownership prototype is integrated. The engine at `448760f1` matches `9f2d677e`.
 
-- **Helium — P4b-4c** is ready for one local [typed storage comparison](testing.md#p4b-4c-typed-storage-timing) in scratch with the first mode set before procedural creation. Stop for review after the capture.
-- **Neon Website** has two independent follow-ups ready for publication. [Pool lifetime and retention](../neon/tasks/p4b-4a-retention.md) explores the cost of a single survivor. [Idle-only batch construction](../neon/tasks/p4b-4b-rev3.md) addresses a newly reproduced pending-work failure. Neither blocks the timing trial.
-- **Astra** reviews each handoff as it arrives. Timing compares two modes of one prototype. Keep a stock baseline, churn and contact controls as later decisions. Keep Qwen4 and competing local workloads idle during timing.
+- **Helium — P4b-4d** is ready for [stock and workload controls](testing.md#p4b-4d-stock-and-workload-controls). Preserve the verified candidate. Stop after one capture.
+- **Neon Website** has independent briefs for [simplifying procedural ownership](../neon/tasks/p4b-4-storage-design.md) and [component teardown on stock](../neon/tasks/p4b-4-teardown.md). Use separate disposable clones. Their patches can overlap. Review them separately.
+- **Astra** reviews each result on arrival. Decide on the destruction contract before integrating any prototype. A simplified implementation will need its own measurements. Keep Qwen4 and competing local builds idle during timing.
 
 **P4b-3l integration record.** At review the local changes against `1218d518` matched the six files prepared in `build/physics-p4b-3i-rev2-review/preflight/`. The corrected test patch (SHA-256 `82c1343ca1f773950492b00189586ecb00df2fd19491247fcb9a3a498508af89`) differs from Neon's revision 2 only by a neutral malformed-scene filename and Git blob ID. See the [test review](README.md#p4b-3i-results) for the mutation evidence.
 

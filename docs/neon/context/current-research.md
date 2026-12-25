@@ -1,6 +1,6 @@
 # Current research
 
-[Revision 2 review](../../physics/README.md#p4b-4-revision-2) cleared typed storage for a local timing experiment only. The next independent briefs cover [pool retention](../tasks/p4b-4a-retention.md) and [idle-only batch setup](../tasks/p4b-4b-rev3.md). Neither design has entered production. Check [current assignments](../../physics/implementation.md#current-assignment) and the user's launch message before starting work.
+[P4b-4c review](../../physics/README.md#p4b-4c-results) verified typed storage in the experimental binary. A stock comparison is next. Independent briefs cover [ownership simplification](../tasks/p4b-4-storage-design.md) and [teardown visibility](../tasks/p4b-4-teardown.md). Check the [current assignments](../../physics/implementation.md#current-assignment) and launch message before starting work.
 
 ## Scene loading
 
@@ -20,9 +20,9 @@ The revised P4b-3i tests caught all four original mutations. Astra fixed one fur
 
 ## Procedural creation
 
-Revision 2 preserved release grid layout and passed eight local tests. GameManager grows 200 bytes in both experimental modes. One surviving box kept six empty blocks per type. The local comparison isolates heap and typed allocation within the candidate binary.
+At 65,536 bodies the typed mode reduced median block mean step times by 32.36% for clusters and 8.37% for lanes versus heap mode in the same prototype. Neither mode represents stock. Keep the release-when-empty policy for the next comparison. One survivor can pin a large allocation. Empty-block reclamation helps only if whole blocks are empty.
 
-The descriptor builder fixed the original ownership and invalid-box failures. In Simulation an incoming batch can still change the grid size and invalidate earlier pending colliders. The container caller runs during idle setup. Keep the alternate design focused on that boundary.
+Slot clearing changed what a behavior destructor sees during whole-object teardown. The earlier onDestroy callback still sees its script. Resolve this lifetime question separately. The idle-only batch prototype passed the previous grid regression. Park it because it adds a second construction path for a single benchmark caller.
 
 ## Next design question
 

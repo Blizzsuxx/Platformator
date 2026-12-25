@@ -169,7 +169,7 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | P4b-3j | [Contact-free confirmation](#p4b-3j-results) | G improved clusters by 16.65% and lanes by 10.79% at the block median. |
 | P4b-3k | [Loading and peak RSS](#p4b-3k-results) | Initial loading improved, second replacement slowed, three-call total roughly flat. |
 | P4b-3l | [Local integration](#p4b-3l-results) | Accepted G and the corrected scene tests. All 37 Debug tests passed. |
-| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [Revision 2](#p4b-4-revision-2) advances isolated typed storage to timing. Limit the alternate batch design to idle setup. |
+| **P4b-4a / 4b** | [Ownership across creation paths](implementation.md#larger-refactor-direction) | [P4b-4c](#p4b-4c-results) favors typed storage in the prototype. Compare against stock before adoption. Park the idle batch helper. |
 | P5a-S | [Geometry scratch split](implementation.md#p5a-s--geometry-scratch-split) | Research only. Separate storage layout from moving structural output and recomputing geometry. |
 | P6 | Persistent dense active-body or proxy storage | Escalate only if pointer walks still dominate after smaller changes. |
 | P7 | Separate candidate and contact storage | Require pair traversal evidence and a contact-heavy comparison. |
@@ -879,6 +879,31 @@ The [revised descriptor builder](../neon/tasks/p4b-4b-rev2.md) prevents staged p
 **The batch can still invalidate earlier pending work.** Local reproducer `b/pending.cpp` and output `b/pending.log` in the review directory exercise an initially unsized grid during Simulation. Queue 20 immediate 1 × 1 boxes with the first at x = 1e11 and the rest near the origin. Commit a batch of small nearby boxes and make no later mutations. Adding zero or 11 boxes succeeds. With 12 or 13, commit returns all objects and lookup finds the first new one, then the frame throws a grid projection error.
 
 At 32 total colliders the width drops from 200 to 13. `Grid::validateBatchColliders` includes pending colliders in sizing but only checks the newly staged projections. The supplied test put the distant box inside the incoming batch, so it missed the reverse case. The real caller builds the container at idle before simulation. [Explore idle-only construction](../neon/tasks/p4b-4b-rev3.md) and remove speculative deferred validation. Hold timing and preserve ordinary runtime behavior.
+
+### P4b-4c results
+
+**Advance typed storage to a stock comparison. Park the separate batch builder.** No production code has changed. [P4b-4c](testing.md#p4b-4c-typed-storage-timing) compared ordinary procedural creation using the same candidate executable in heap mode H and typed mode P. The table shows complete-step times after setup at 65,536 bodies and six workers. Times average the 16 process metrics per mode. Changes are medians across eight balanced four-process blocks.
+
+| Workload | Mean H → P, ms | Mean change | p95 H → P, ms | p95 change | Ordinary / refresh mean change, inferred |
+|---|---:|---:|---:|---:|---:|
+| Clusters | 10.056 → 6.806 | −32.36% | 22.495 → 15.804 | −29.75% | −32.93% / −31.27% |
+| Lanes | 5.450 → 4.945 | −8.37% | 11.402 → 10.662 | −4.85% | −9.82% / −5.78% |
+
+P was faster in 8/8 blocks and 16/16 adjacent pairs per scene for every metric shown. Even the least favorable adjacent mean changes were −28.71% and −3.64%. This supports a benefit within the candidate. The comparison does not measure the cost of changing the stock engine, initial creation, teardown, contacts or churn. It does not identify a particular cache or TLB mechanism.
+
+Astra reconstructed the scratch engine from `9f2d677e`, the [revision 2](#p4b-4-revision-2) prototype and recorded selector. The engine matched byte for byte. Independent checks covered the patch and runner hashes, mode logs, order, affinity commands, recorded governors, Release eligibility, 24,576 positive samples, boundaries, physical states and 16 counter series against C1a. Counters matched four cycles of P5 diagnostics, allowing the 320/64 split. See `build/physics-reports/P4b-4c/` (243.768 s, 2,170,986 bytes at review) and `build/physics-p4b-4c-review/audit.py`. The [next control](testing.md#p4b-4d-stock-and-workload-controls) compares P with a clean stock build.
+
+#### Retention and destruction
+
+Keep the simple release-when-empty policy for this experiment. In the [standalone retention model](../neon/tasks/p4b-4a-retention.md), one remaining box kept 828,672 bytes of slots. Keeping at most one spare empty block per type cut this to 191,232 or 339,968 bytes depending on survivor placement. One survivor per block pinned all 828,672 bytes in every policy. These are model capacities. They exclude allocator overhead and do not measure resident memory. Reconsider empty-block reclamation if actual workloads retain excessive capacity after large population drops. Avoid adding lookup and reclamation work to every deletion on this evidence alone.
+
+The model passed local AddressSanitizer and UndefinedBehaviorSanitizer checks. LeakSanitizer could not complete in the sandbox. See `build/physics-p4b-4c-review/retention-asan.log`. The independent `slot.cpp` probe stored a script on a live object and destroyed the owner. Both stock and candidate exposed the script during `Behavior::onDestroy()`. During the C++ behavior destructor, stock still returned the script while the candidate returned null. The stock deletion loop can also leave pointers to earlier destroyed siblings in the array. The probe did not dereference those pointers. Prefer clearing slots before destruction while preserving the callback phase. [Verify this contract independently](../neon/tasks/p4b-4-teardown.md) across live and staged ownership before integration.
+
+#### Idle batch revision 3
+
+[Revision 3](../neon/tasks/p4b-4b-rev3.md) rejects Simulation before staging, including the 20 pending plus 12 incoming reproducer. It passed the local batch test with the actual container caller enabled (24 boxes and 24 circles) and both scene contracts. The 1,004-object deferred fixture matched width 171, 103 contacts and snapshots between modes. The callback probe matched 12 events and six survivors. Grouping reduced fresh Rigidbody pages from 183 to 62. Immediate idle construction selected width 200.
+
+The alternate prototype adds 461 lines across ten implementation files and another creation path for one benchmark caller. It changes publication and initial grid sizing compared with ordinary creation. Prioritize the general procedural path. Reopen the batch design if a real caller needs a bulk publication boundary or typed storage fails in a case the builder can address. No batch timing was run.
 
 ### Conditional Rigidbody pool design
 

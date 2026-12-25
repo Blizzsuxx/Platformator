@@ -839,7 +839,15 @@ void Grid::queuePairsForNarrowPhase() {
         return;
     }
 
-    if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD && !candidateCollisions.empty() &&
+    if (candidateCollisions.empty()) {
+        for (Collider* collider : colliderChanges.immediate()) {
+            assert(collider->getIsRegisteredInPhysicsManager());
+            ColliderChangeQueue::markConsumed(collider);
+        }
+        return;
+    }
+
+    if (opCount >= GRID_PAIR_QUEUE_PARALLEL_THRESHOLD &&
         PhysicsManager::hasParallelPhysicsWorkers()) {
         constexpr size_t operationsPerChunk = 128;
         const size_t chunkCount =

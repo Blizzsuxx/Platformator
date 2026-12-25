@@ -2516,6 +2516,87 @@ std::vector<std::pair<int, int>> runCachedCellSyncBatchTest(size_t workers) {
     return orderedEvents;
 }
 
+void runEmptyCandidateQueueEdgeCases(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "candidate queue workers=" + std::to_string(workers) + " ";
+    constexpr double dt = 1.0 / 120.0;
+    EventCounts events;
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    std::vector<TrackedFixture> live;
+    auto box = [&](float x, float y) {
+        auto* c = createDynamicTriggerBox(runtime, {x, y}, 10.0f, 10.0f, {0.0f, 0.0f});
+        live.push_back({static_cast<int>(live.size()) + 1, c});
+        return c;
+    };
+    auto* a = box(50.0f, 50.0f);
+    auto* b = box(250.0f, 50.0f);
+    attachEventListener(a->getGameObject(), events);
+    runtime.simulateFrame(dt);
+
+    auto moveB = [&](float x, int pairs, int enters, int exits) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            b->getGameObject()->setPosition({x, 50.0f});
+        });
+        const auto context = tag + "B at " + std::to_string(x);
+        require(!b->getIsQueuedForSync() && b->getTightMinX() == x - 5.0f &&
+                    b->getTightMaxX() == x + 5.0f, context + " movement was not consumed");
+        require(grid.getCandidatePairCount() == pairs && events.enters == enters &&
+                    events.exits == exits, context + " unexpected pair or callback count");
+        verifyDynamicOracle(grid, live, context);
+    };
+    moveB(251.0f, 0, 0, 0);
+    moveB(260.0f, 0, 0, 0);
+    moveB(59.5f, 1, 1, 0);
+    const Bounds4 fat{b->getFatMinX(), b->getFatMaxX(), b->getFatMinY(), b->getFatMaxY()};
+    moveB(60.5f, 1, 1, 1);
+    requireFatBoundsNear(*b, fat, 0.0f, tag + "exit within envelope");
+    moveB(59.5f, 1, 2, 1);
+    requireFatBoundsNear(*b, fat, 0.0f, tag + "reentry within envelope");
+    moveB(450.0f, 0, 2, 2);
+    moveB(451.0f, 0, 2, 2);
+    moveB(59.5f, 1, 3, 2);
+
+    // One unrelated candidate must keep the normal path active for a large batch.
+    constexpr size_t count = GRID_PAIR_QUEUE_PARALLEL_THRESHOLD + 1;
+    std::vector<Collider*> movers;
+    for (size_t i = 0; i < count; ++i) {
+        movers.push_back(box(500.0f + 80.0f * (i % 40), 500.0f + 80.0f * (i / 40)));
+    }
+    runtime.simulateFrame(dt);
+    auto batch = [&](float shift, float bx, int pairs, int enters, int exits) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (size_t i = 0; i < count; ++i) {
+                movers[i]->getGameObject()->setPosition(
+                    {500.0f + 80.0f * (i % 40) + shift, 500.0f + 80.0f * (i / 40)});
+            }
+            if (b) {
+                b->getGameObject()->setPosition({bx, 50.0f});
+            }
+        });
+        const auto context = tag + "batch shift " + std::to_string(shift);
+        require(grid.getCandidatePairCount() == pairs && events.enters == enters &&
+                    events.exits == exits, context + " unexpected pair or callback count");
+        for (size_t i = 0; i < count; ++i) {
+            require(!movers[i]->getIsQueuedForSync() &&
+                        movers[i]->getTightMinX() == 495.0f + 80.0f * (i % 40) + shift,
+                    context + " missed mover " + std::to_string(i));
+        }
+        verifyDynamicOracle(grid, live, context, nullptr, true);
+    };
+    batch(1.0f, 60.5f, 1, 3, 3);
+    batch(2.0f, 59.5f, 1, 4, 3);
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        runtime.destroyGameObject(b->getGameObject());
+    });
+    b = nullptr;
+    removeFixture(live, 2);
+    require(grid.getCandidatePairCount() == 0 && events.exits == 4,
+            tag + "destroying last partner missed exit");
+    batch(3.0f, 0.0f, 0, 4, 4);
+    batch(4.0f, 0.0f, 0, 4, 4);
+}
+
 }  // namespace
 
 int main() {
@@ -2573,6 +2654,7 @@ int main() {
         checkMixedClusterDynamicOracle(1);
         const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
         const auto cachedSyncOrder1 = runCachedCellSyncBatchTest(1);
+        runEmptyCandidateQueueEdgeCases(1);
         if (hasSixWorkers) {
             runGeometryAndSyncEdgeCases(6);
             runSmallCellTests(6);
@@ -2582,6 +2664,7 @@ int main() {
             checkMixedClusterDynamicOracle(6);
             const auto pairOrder6 = runParallelPairOwnershipOrderTest(6);
             const auto cachedSyncOrder6 = runCachedCellSyncBatchTest(6);
+            runEmptyCandidateQueueEdgeCases(6);
             require(pairOrder1.rawPendingEnters == pairOrder6.rawPendingEnters,
                     "1-worker and 6-worker raw pending Enter event order diverged above "
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");

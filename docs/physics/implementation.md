@@ -2,15 +2,21 @@
 
 ## Current assignment
 
-Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline on `branch-for-testing-new-approach` is `75a226f3`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), [P5a-S](README.md#p5a-s-results), [P5c-2](README.md#p5c-2-results), and [P5b-2](README.md#post-p5c-2-diagnostic-profile). Check Git status before resuming.
+Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). **Operational limit:** keep at most **2 concurrent build/compile Web Neon tasks** running at once (read-only design audits do not count against the compile limit). The published baseline on `branch-for-testing-new-approach` is `ac551141`. It includes [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration), [P5b-1](README.md#p5b-1-results), [P5a-S](README.md#p5a-s-results), [P5c-2](README.md#p5c-2-results), [P5b-2](README.md#post-p5c-2-diagnostic-profile), and [P4b-5](README.md#p4b-5-review). Check Git status before resuming.
 
-- **Local Helium status — Idle (awaiting next Web Neon prototype).** [P4b-5 pooled template instantiation](README.md#p4b-5-review) is integrated in the working tree on top of `75a226f3` and verified (local Debug CTest + local ASan+UBSan+LSan in `build/physics-p4b-5-asan/` + Release benchmark contracts). Ready to commit when convenient.
-- **Concurrent Neon Website prototype wave (all 4 underway on `aaae8539`/`75a226f3`):**
-  1. [P6-BP1 proxy & candidate pair SoA](../neon/tasks/p6-bp1-proxy-pair-soa.md) (confirmed by [P5c2-p5b2-profile](README.md#post-p5c-2-diagnostic-profile): collection is 80–83% of `pair_queue_ns`)
-  2. [P5d-MC pooled `MediumCell` (5–32 members)](../neon/tasks/p5d-medium-cell.md)
-  3. [P5d-RA `reduce_apply_ns` Tier A](../neon/tasks/p5d-reduce-tier-a.md)
-  4. [P5d-1DSAP 1D-X-only `SegmentedIntervalList`](../neon/tasks/p5d-1d-sap.md)
-  - Queued after `P5d-MC`: `P5d-SG` (`ShardedCellMap<K=32>` for parallel `structure_ns`). Parked secondary track: [P10 solver profiling](../neon/tasks/p10-solver-profile.md).
+- **Local Helium assignment — Time `P5d-MC` (`p5d-medium-cell`) on `ac551141` (`build/physics-p5d-mc/`, `build/physics-reports/P5d-MC/`).**
+  1. Prepare two isolated scratch trees on `ac551141`: Arm A (clean `ac551141`) and Arm B (`ac551141` + `neon_gdrive/from_gemini/p5d-medium-cell/implementation.patch` unchanged; plus a Debug scratch build with both `implementation.patch` and `tests.patch`).
+  2. Run all 13 Debug physics tests (`-L '^physics$'`, verifying 1-worker and 6-worker grid oracle + `raycast_test` three-tier parity) in the Debug scratch build, and verify the 3 Release benchmark contract tests (`platformator_benchmark_contract_test`, `platformator_benchmark_sweep_test`, `platformator_benchmark_broad_phase`) pass for both Release arms (`PHASE_TIMINGS=OFF`, `WORK_PROBES=OFF`).
+  3. Run a 48-process timer-off Release comparison into `build/physics-reports/P5d-MC/` across **clusters (`broad_phase_clusters`)**, **lanes (`broad_phase_dynamic`)**, and **churn (`broad_phase_churn`)** — 65,536 bodies, 120 Hz, 144 warmup + 384 measured steps, 4 rotated blocks of `ABBA, BAAB, BAAB, ABBA`, 6 workers pinned to CPUs `0,2,4,6,8,10` (`performance` governor, 600 s / 50 MiB budget). Validate all 16 counters and boundary states against `build/physics-reports/P4b-4e/<scenario>-b0-s1-E.json`.
+  4. Report hashes, Debug/Release test results, full block/ordinary/refresh/p95 analysis, and stop for review before integration. Preserve all earlier builds and reports. No commits or pushes.
+- **Local timing queue (reviewed & ready on disk after `P5d-MC`):**
+  1. `P5d-RA` (`neon_gdrive/from_gemini/p5d-reduce-tier-a/`)
+  2. `P6-BP1` (`neon_gdrive/from_gemini/p6-bp1-proxy-pair-soa/`, 10-line P5b-2 rebase in `grid.cpp`)
+  3. `P5d-1DSAP` (`neon_gdrive/from_gemini/p5d-1d-sap/`)
+- **Concurrent Neon Website queue (1 build/compile + 1 read-only design — within the max-2 compile limit):**
+  1. *(Build/compile prototype)* [P5d-SG parallel `ShardedCellMap<K=32>`](../neon/tasks/p5d-sharded-grid.md)
+  2. *(Read-only design audit)* [P6-MG movement & geometry AVX2 SoA design](../neon/tasks/p6-move-geom-soa-design.md)
+  - Parked secondary track: [P10 solver profiling](../neon/tasks/p10-solver-profile.md).
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

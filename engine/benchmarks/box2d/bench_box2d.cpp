@@ -516,14 +516,17 @@ struct DynamicBroadPhase
         const auto b = layout.body(i, step);
         const Geometry shape = b.circle ? circleGeometry(b.width / 2) : boxGeometry(b.width, b.height);
         return world.add({.type = b2_dynamicBody, .position = scaled({b.x, b.y}), .shape = shape,
-                          .velocity = scaled({b.dx / dt, 0}), .enableSleep = false});
+                          .velocity = scaled({b.dx / dt, b.dy / dt}), .enableSleep = false});
     }
 
     void advance(World &world, size_t step, float dt)
     {
         if (step && step % layout.halfPeriod == 0)
             for (size_t i = 0; i < bodies.size(); ++i)
-                b2Body_SetLinearVelocity(bodies[i], scaled({layout.body(i, step).dx / dt, 0}));
+            {
+                const auto b = layout.body(i, step);
+                b2Body_SetLinearVelocity(bodies[i], scaled({b.dx / dt, b.dy / dt}));
+            }
         for (size_t j = 0; j < layout.replacements; ++j)
         {
             const size_t i = layout.replacement(step, j);

@@ -116,9 +116,9 @@ class ThesisPlots(unittest.TestCase):
                 expected_full = cross.TEXT[lang]["scenarios"][scene][0]
                 self.assertEqual(matching[0]._suptitle.get_text(), expected_full)
 
-    def test_all_five_dynamic_scenarios_standard_and_legacy(self):
+    def test_all_six_dynamic_scenarios_standard_and_legacy(self):
         scenes = data.DYNAMIC_BROAD_PHASE
-        self.assertEqual(len(scenes), 5)
+        self.assertEqual(len(scenes), 6)
         report = comparison([512, 2048, 16384], scenarios=scenes, workers=(1, 6))
         for lang, sr_idx in (("en", 0), ("sr", 1)):
             with self.subTest(lang=lang):
@@ -130,30 +130,30 @@ class ThesisPlots(unittest.TestCase):
                     fig = self.figures[name]
                     visible = [ax for ax in fig.axes if ax.get_visible()]
                     hidden = [ax for ax in fig.axes if not ax.get_visible()]
-                    self.assertEqual(len(visible), 5)
-                    self.assertEqual(len(hidden), 1)
+                    self.assertEqual(len(visible), 6)
+                    self.assertEqual(len(hidden), 0)
                     self.assertEqual([ax.get_title(loc="left") for ax in visible], expected_shorts)
                 ratio_fig = self.figures["broad_ratio.png"]
                 self.assertEqual(len(ratio_fig.axes), 2)
                 for ax in ratio_fig.axes:
                     series_lines = [ln for ln in ax.lines if ln.get_label() in expected_shorts]
                     self.assertEqual([ln.get_label() for ln in series_lines], expected_shorts)
-                    self.assertEqual(len({ln.get_color() for ln in series_lines}), 5)
-                    self.assertEqual(len({ln.get_marker() for ln in series_lines}), 5)
+                    self.assertEqual(len({ln.get_color() for ln in series_lines}), 6)
+                    self.assertEqual(len({ln.get_marker() for ln in series_lines}), 6)
                 legend_labels = [t.get_text() for t in ratio_fig.legends[0].get_texts()]
                 self.assertEqual(legend_labels, expected_shorts)
 
                 self.figures.clear()
                 cross.plot_comparison(report, self.output, languages=[lang], legacy_layout=True)
                 self.assertIn("04_summary_overview_cross_engine.png", self.figures)
-                self.assertEqual(len(self.figures), 6)
+                self.assertEqual(len(self.figures), 7)
                 for s in scenes:
                     matching = [f for name, f in self.figures.items() if name.endswith(f"_{s}_cross_engine.png")]
                     self.assertEqual(len(matching), 1)
                     self.assertEqual(matching[0]._suptitle.get_text(), cross.TEXT[lang]["scenarios"][s][0])
                 overview = self.figures["04_summary_overview_cross_engine.png"]
-                self.assertEqual(len(overview.axes[0].get_xticklabels()), 5)
-                self.assertEqual(len(overview.axes[0].containers[0]), 5)
+                self.assertEqual(len(overview.axes[0].get_xticklabels()), 6)
+                self.assertEqual(len(overview.axes[0].containers[0]), 6)
 
     def test_one_two_and_four_scenario_layouts(self):
         all_five = data.DYNAMIC_BROAD_PHASE

@@ -1,6 +1,7 @@
 #include <oneapi/tbb/global_control.h>
 #include <oneapi/tbb/task_arena.h>
 #include <platformator/boxcollider.h>
+#include <platformator/circlecollider.h>
 #include <platformator/rigidbody.h>
 #include <platformator/scriptcomponent.h>
 #include <platformator/sprite.h>
@@ -8,6 +9,7 @@
 #include <iostream>
 
 #include "benchmark/benchmark.h"
+#include "benchmark/broadphaseworkload.h"
 #include "core/constants.h"
 #include "test_support.h"
 
@@ -2032,6 +2034,89 @@ int main() {
             require(std::abs(medianMs - 3.0) < 1e-6,
                     "Even-N median must average the two middle samples");
             std::filesystem::remove(path);
+        }
+        {
+            // broad_phase_dense contract: 2D motion, zero active contacts, positive candidate
+            // pairs, and (when phase timings are enabled) active Dense-tier promotion/occupancy.
+            const broad_workload::Layout layout(broad_workload::dense, 256);
+            platformator::Runtime runtime(physicsOnly());
+            auto& recorder = BenchmarkRecorder::getInstance();
+            constexpr int denseSteps = 32;
+            recorder.configure(denseSteps, {{"scenario", std::string(broad_workload::dense)},
+                                            {"workers", 1},
+                                            {"dt", dt},
+                                            {"warmup_steps", 0},
+                                            {"measured_steps", denseSteps},
+                                            {"repetitions", 1},
+                                            {"rendering", false}});
+            std::vector<GameObject*> objects;
+            std::vector<Eigen::Vector2f> startPos;
+            objects.reserve(layout.count);
+            startPos.reserve(layout.count);
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto b = layout.body(i, 0);
+                auto* obj =
+                    runtime.createGameObject()->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+                obj->setPosition({b.x, b.y});
+                obj->getComponent<Rigidbody>()->setVelocity({b.dx / float(dt), b.dy / float(dt)});
+                obj->addComponent<CircleCollider>(b.width * 0.5f);
+                objects.push_back(obj);
+                startPos.push_back({b.x, b.y});
+            }
+            bool sawXMove = false;
+            bool sawYMove = false;
+            for (int step = 0; step < denseSteps; ++step) {
+                measureStep(runtime, [&](double) {
+                    if (step > 0 && static_cast<size_t>(step) % layout.halfPeriod == 0) {
+                        for (size_t i = 0; i < layout.count; ++i) {
+                            const auto b = layout.body(i, static_cast<size_t>(step));
+                            objects[i]->getComponent<Rigidbody>()->setVelocity(
+                                {b.dx / float(dt), b.dy / float(dt)});
+                        }
+                    }
+                });
+                for (size_t i = 0; i < layout.count; ++i) {
+                    const auto p = objects[i]->getPosition();
+                    sawXMove |= std::abs(p.x() - startPos[i].x()) > 1.0f;
+                    sawYMove |= std::abs(p.y() - startPos[i].y()) > 1.0f;
+                }
+            }
+            require(sawXMove && sawYMove,
+                    "broad_phase_dense contract requires non-zero movement on both X and Y axes");
+            int64_t maxCandidates = 0;
+            for (const auto& sample : recorder.samples()) {
+                require(sample.counters[static_cast<size_t>(
+                            BenchmarkCounterId::ActiveCollisionCount)] == 0,
+                        "broad_phase_dense contract must produce zero active contacts");
+                require(sample.counters[static_cast<size_t>(
+                            BenchmarkCounterId::AwakeDynamicBodyCount)] ==
+                            static_cast<int64_t>(layout.count),
+                        "broad_phase_dense contract must keep all dynamic bodies awake");
+                maxCandidates = std::max(
+                    maxCandidates,
+                    sample.counters[static_cast<size_t>(BenchmarkCounterId::CandidatePairCount)]);
+            }
+            require(maxCandidates > 0,
+                    "broad_phase_dense contract must produce candidate pairs");
+#if PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            uint64_t totalPromoted = 0;
+            uint64_t totalAlreadyDense = 0;
+            uint64_t totalOcc33Plus = 0;
+            for (const auto& diag : recorder.gridDiagnosticSamples()) {
+                totalPromoted +=
+                    diag.counts[static_cast<size_t>(BenchmarkGridDiagCountId::TouchedCellsPromoted)];
+                totalAlreadyDense += diag.counts[static_cast<size_t>(
+                    BenchmarkGridDiagCountId::TouchedCellsAlreadyDense)];
+                totalOcc33Plus += diag.counts[static_cast<size_t>(
+                    BenchmarkGridDiagCountId::TouchedCellsOcc33Plus)];
+            }
+            require(totalAlreadyDense > 0 && totalOcc33Plus > 0,
+                    "broad_phase_dense contract must actively exercise Dense cells (>32 members): "
+                    "promoted=" +
+                        std::to_string(totalPromoted) +
+                        " alreadyDense=" + std::to_string(totalAlreadyDense) +
+                        " occ33Plus=" + std::to_string(totalOcc33Plus));
+#endif
         }
         std::cout << "[PASS] complete-step benchmark contracts\n";
         return 0;

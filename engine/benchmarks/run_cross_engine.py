@@ -109,7 +109,7 @@ def command_for(key, engine, cpus, scenario, count, repeat, raw, timing):
 
 
 def motion_settings(scenario, count):
-    return {"half_period_steps": 24 if scenario in ("broad_phase_clusters", "broad_phase_clusters_mixed") else 48,
+    return {"half_period_steps": 24 if scenario in ("broad_phase_clusters", "broad_phase_clusters_mixed", "broad_phase_dense") else 48,
             "replacements_per_step": max(1, count // 100) if scenario == "broad_phase_churn" else 0}
 
 

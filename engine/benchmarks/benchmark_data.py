@@ -14,7 +14,7 @@ COUNTERS = ("object_count", "occupied_cell_count", "candidate_pair_count", "pend
             "collision_exit_event_count", "pre_solve_geometry_pairs",
             "kinematic_correction_geometry_pairs", "post_solve_geometry_pairs",
             "broad_phase_pass_count", "narrow_phase_pass_count")
-DYNAMIC_BROAD_PHASE = ("broad_phase_dynamic", "broad_phase_clusters", "broad_phase_clusters_mixed", "broad_phase_sizes", "broad_phase_churn")
+DYNAMIC_BROAD_PHASE = ("broad_phase_dynamic", "broad_phase_clusters", "broad_phase_clusters_mixed", "broad_phase_sizes", "broad_phase_churn", "broad_phase_dense")
 SCENARIOS = (*DYNAMIC_BROAD_PHASE, "broad_phase", "broad_phase_stress", "narrow_phase", "rigid_body_container", "add_and_remove",
              "moving_add_and_remove", "persistent_contacts", "ideal_world", "render_culling")
 RENDER_PROFILES = ("all_visible", "half_visible", "ten_percent_visible", "none_visible",

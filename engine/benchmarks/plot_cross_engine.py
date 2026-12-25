@@ -19,8 +19,8 @@ from benchmark_data import DYNAMIC_BROAD_PHASE, require_schema
 
 INK, GREY = "#162C42", "#526373"
 NATIVE_COLORS = ["#006F75", "#BC4A16"]
-RATIO_COLORS = ["#006F75", "#BC4A16", "#5B4B9E", "#C0397A", "#2B8A3E"]
-RATIO_MARKERS = ["o", "s", "^", "D", "v"]
+RATIO_COLORS = ["#006F75", "#BC4A16", "#5B4B9E", "#C0397A", "#2B8A3E", "#C98A00"]
+RATIO_MARKERS = ["o", "s", "^", "D", "v", "P"]
 ZOOM_MAX_BODIES = 8192
 
 SERIES_STYLE = {
@@ -41,6 +41,7 @@ SHORT_NAMES = {
     "broad_phase_clusters_mixed": ("Mixed-size clusters", "Mešoviti klasteri"),
     "broad_phase_sizes": ("Mixed box widths", "Mešovite širine pravougaonika"),
     "broad_phase_churn": ("Body replacement", "Ciklična zamena tela"),
+    "broad_phase_dense": ("Dense 2D clusters", "Gusti 2D klasteri"),
 }
 
 TEXT = {
@@ -52,6 +53,7 @@ TEXT = {
             "broad_phase_clusters_mixed": ("Broad Phase (Mixed-Size Clusters)", "Dynamic bodies (N)"),
             "broad_phase_sizes": ("Broad Phase (Mixed Box Widths)", "Dynamic bodies (N)"),
             "broad_phase_churn": ("Broad Phase (Body Replacement)", "Dynamic bodies (N)"),
+            "broad_phase_dense": ("Broad Phase (Dense 2D Clusters)", "Dynamic bodies (N)"),
             "rigid_body_container": ("Rigid Body Container (Dense Single Island)", "Dynamic bodies (N)"),
             "ideal_world": ("Ideal Distributed World (Disjoint 20-Body Chambers)", "Dynamic bodies (N)"),
         },
@@ -68,6 +70,7 @@ TEXT = {
             "broad_phase_clusters_mixed": ("Široka faza (Mešoviti klasteri krugova)", "Broj dinamičnih tela (N)"),
             "broad_phase_sizes": ("Široka faza (Mešovite širine pravougaonika)", "Broj dinamičnih tela (N)"),
             "broad_phase_churn": ("Široka faza (Ciklična zamena tela)", "Broj dinamičnih tela (N)"),
+            "broad_phase_dense": ("Široka faza (Gusti 2D klasteri)", "Broj dinamičnih tela (N)"),
             "rigid_body_container": ("Dinamična tela u posudi (jedno ostrvo)", "Broj dinamičnih tela (N)"),
             "ideal_world": ("Idealan raspoređeni svet (komore po 20 tela)", "Broj dinamičnih tela (N)"),
         },

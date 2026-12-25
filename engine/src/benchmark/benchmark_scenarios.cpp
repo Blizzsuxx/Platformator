@@ -144,7 +144,7 @@ bool isAddRemoveScenario(const BenchmarkScenario scenario) {
 }
 
 namespace {
-constexpr std::array<std::pair<BenchmarkScenario, const char*>, 17> kScenarioNames{{
+constexpr std::array<std::pair<BenchmarkScenario, const char*>, 18> kScenarioNames{{
     {BenchmarkScenario::BroadPhase, "broad_phase"},
     {BenchmarkScenario::BroadPhaseStress, "broad_phase_stress"},
     {BenchmarkScenario::BroadPhaseDynamic, broad_workload::lanes.data()},
@@ -152,6 +152,7 @@ constexpr std::array<std::pair<BenchmarkScenario, const char*>, 17> kScenarioNam
     {BenchmarkScenario::BroadPhaseClustersMixed, broad_workload::clustersMixed.data()},
     {BenchmarkScenario::BroadPhaseSizes, broad_workload::sizes.data()},
     {BenchmarkScenario::BroadPhaseChurn, broad_workload::churn.data()},
+    {BenchmarkScenario::BroadPhaseDense, broad_workload::dense.data()},
 
     {BenchmarkScenario::NarrowPhase, "narrow_phase"},
     {BenchmarkScenario::RigidBodyContainer, "rigid_body_container"},
@@ -456,7 +457,8 @@ GameObject* createBroadPhaseBody(platformator::Runtime& runtime,
                                          .height = body.height,
                                          .radius = body.circle ? body.width / 2 : 0,
                                          .bodyType = DYNAMIC,
-                                         .velocity = {float(body.dx / options.timeDelta), 0},
+                                         .velocity = {float(body.dx / options.timeDelta),
+                                                      float(body.dy / options.timeDelta)},
                                          .attachSprite = options.renderFrames});
 }
 
@@ -939,8 +941,9 @@ void advanceDynamicBroadPhase(platformator::Runtime& runtime, const BenchmarkRun
     const size_t step = state.step++;
     if (step && step % layout.halfPeriod == 0) {
         for (size_t i = 0; i < layout.count; ++i) {
+            const auto b = layout.body(i, step);
             state.objects[i]->getComponent<Rigidbody>()->setVelocity(
-                {float(layout.body(i, step).dx / options.timeDelta), 0});
+                {float(b.dx / options.timeDelta), float(b.dy / options.timeDelta)});
         }
     }
     for (size_t j = 0; j < layout.replacements; ++j) {
@@ -1013,7 +1016,8 @@ void buildScenario(platformator::Runtime& runtime, const BenchmarkRunnerOptions&
         case BenchmarkScenario::BroadPhaseClusters:
         case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
-        case BenchmarkScenario::BroadPhaseChurn: {
+        case BenchmarkScenario::BroadPhaseChurn:
+        case BenchmarkScenario::BroadPhaseDense: {
             auto& state = scenario.dynamicBroadPhase;
             state.objects.reserve(state.layout.count);
             for (size_t i = 0; i < state.layout.count; ++i) {
@@ -1110,6 +1114,7 @@ void configureScenarioCamera(platformator::Runtime& runtime, const BenchmarkRunn
         case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
+        case BenchmarkScenario::BroadPhaseDense:
             applyCentered(scenario.dynamicBroadPhase.layout.width + 64,
                           scenario.dynamicBroadPhase.layout.height + 64);
             return;
@@ -1193,6 +1198,7 @@ size_t expectedPopulation(const BenchmarkRunnerOptions& options) {
         case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
+        case BenchmarkScenario::BroadPhaseDense:
         case BenchmarkScenario::BroadPhase:
         case BenchmarkScenario::BroadPhaseStress:
             return options.broadPhaseElementCount + camera;
@@ -1232,6 +1238,7 @@ ResolvedScenario resolveScenario(const BenchmarkRunnerOptions& options) {
         case BenchmarkScenario::BroadPhaseClustersMixed:
         case BenchmarkScenario::BroadPhaseSizes:
         case BenchmarkScenario::BroadPhaseChurn:
+        case BenchmarkScenario::BroadPhaseDense:
             scenario.dynamicBroadPhase.layout = broad_workload::Layout(
                 scenarioName(options.scenario), options.broadPhaseElementCount);
             break;

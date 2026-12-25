@@ -81,6 +81,8 @@ class BroadPhaseTest(unittest.TestCase):
         self.assertNotIn("seed_policy", run.manifest["resolved_parameters"])
         self.assertEqual(run.metrics["counter.active_collision_count.max"], 0)
         self.assertEqual(run.metrics["counter.awake_dynamic_body_count.min"], self.count)
+        if scenario == "broad_phase_dense":
+            self.assertGreater(run.metrics["counter.candidate_pair_count.avg"], 0)
         payload = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
         phase_timings = run.manifest["build"]["phase_timings"]
@@ -161,6 +163,9 @@ class BroadPhaseTest(unittest.TestCase):
             if not render:
                 self.assertEqual(sum(diag["move_vis_sprite_lookups"]), 0)
                 self.assertEqual(sum(diag["move_vis_invalidations"]), 0)
+            if scenario == "broad_phase_dense":
+                self.assertGreater(sum(diag["touched_cells_already_dense"]), 0)
+                self.assertGreater(sum(diag["touched_cells_occ_33_plus"]), 0)
             shared_diag_keys = [
                 name for name in GRID_DIAG_COUNTS
                 if name not in {"move_vis_already_dirty", "move_vis_sprite_lookups", "move_vis_invalidations"}

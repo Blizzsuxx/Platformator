@@ -582,7 +582,7 @@ void printUsage(FILE* output) {
         output,
         "Usage: platformator_benchmark_runner [scene] [--scene path | --scenario "
         "broad_phase|broad_phase_stress|broad_phase_dynamic|broad_phase_clusters|"
-        "broad_phase_clusters_mixed|broad_phase_sizes|broad_phase_churn|narrow_phase|rigid_body_container|add_and_remove|"
+        "broad_phase_clusters_mixed|broad_phase_sizes|broad_phase_churn|broad_phase_dense|narrow_phase|rigid_body_container|add_and_remove|"
         "moving_"
         "add_and_remove|"
         "persistent_contacts|ideal_world|render_culling|large_pyramid|many_pyramids|smash] "

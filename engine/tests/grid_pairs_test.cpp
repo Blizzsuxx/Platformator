@@ -2572,6 +2572,84 @@ void checkMixedClusterDynamicOracle(size_t workers) {
     }
     require(sawPairs, "broad_phase_clusters_mixed dynamic oracle never saw candidate pairs");
 }
+
+void checkDenseDynamicOracle(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const broad_workload::Layout layout(broad_workload::dense, 256);
+    require(layout.halfPeriod == 24 && layout.count == 256 && layout.replacements == 0,
+            "Unexpected broad_phase_dense layout metadata");
+
+    for (size_t i = 0; i < layout.count; ++i) {
+        const auto b0 = layout.body(i, 0);
+        const auto bRev = layout.body(i, layout.halfPeriod);
+        require(b0.circle && b0.width == 24.f && b0.height == 24.f && b0.dx != 0.f &&
+                    b0.dy != 0.f && bRev.dx == -b0.dx && bRev.dy == -b0.dy,
+                "broad_phase_dense metadata/2D-speed/reversal mismatch at body " +
+                    std::to_string(i));
+    }
+
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    std::vector<TrackedFixture> fixtures;
+    std::vector<Eigen::Vector2f> startPos;
+    fixtures.reserve(layout.count);
+    startPos.reserve(layout.count);
+    for (size_t i = 0; i < layout.count; ++i) {
+        const auto b = layout.body(i, 0);
+        auto* obj = runtime.createGameObject()->addComponent<Rigidbody>(BodyType::DYNAMIC, false);
+        obj->setPosition({b.x, b.y});
+        obj->getComponent<Rigidbody>()->setVelocity({b.dx / float(dt), b.dy / float(dt)});
+        obj->addComponent<CircleCollider>(b.width * 0.5f);
+        fixtures.push_back({static_cast<int>(i), obj->getComponent<CircleCollider>()});
+        startPos.push_back({b.x, b.y});
+    }
+    runtime.simulateFrame(dt);
+    bool sawPairs = false;
+    bool sawDenseCell = false;
+    bool sawXMove = false;
+    bool sawYMove = false;
+    size_t peakMembers = 0;
+    for (size_t step = 0; step < 56; ++step) {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            if ((step + 1) % layout.halfPeriod == 0) {
+                for (size_t i = 0; i < layout.count; ++i) {
+                    const auto b = layout.body(i, step + 1);
+                    fixtures[i].collider->getGameObject()->getComponent<Rigidbody>()->setVelocity(
+                        {b.dx / float(dt), b.dy / float(dt)});
+                }
+            }
+        });
+        const std::string ctx =
+            "broad-phase-dense w=" + std::to_string(workers) + " step=" + std::to_string(step);
+        grid.getCandidatePairPool().forEach([&](const ColliderPair& pair) {
+            require(pair.getCollision() == nullptr, ctx + " unexpected physical contact");
+        });
+        for (size_t i = 0; i < layout.count; ++i) {
+            const auto pi = fixtures[i].collider->getGameObject()->getPosition();
+            sawXMove |= std::abs(pi.x() - startPos[i].x()) > 1.0f;
+            sawYMove |= std::abs(pi.y() - startPos[i].y()) > 1.0f;
+            for (size_t j = 0; j < i; ++j) {
+                const auto pj = fixtures[j].collider->getGameObject()->getPosition();
+                const float dist = (pi - pj).norm();
+                require(dist > 24.f, ctx + " circles touched or penetrated");
+            }
+        }
+        grid.getCells().forEach([&](const GridCellKey&, const GridCell& cell) {
+            const size_t n = cell.getColliderCount();
+            peakMembers = std::max(peakMembers, n);
+            if (cell.isDense() && n > 32) {
+                sawDenseCell = true;
+            }
+        });
+        verifyDynamicOracle(grid, fixtures, ctx);
+        sawPairs |= grid.getCandidatePairCount() > 0;
+    }
+    require(sawXMove && sawYMove, "broad_phase_dense must move along both X and Y axes");
+    require(sawPairs, "broad_phase_dense dynamic oracle never saw candidate pairs");
+    require(sawDenseCell && peakMembers > 32,
+            "broad_phase_dense must promote cells to StorageMode::Dense (>32 members), peak=" +
+                std::to_string(peakMembers));
+}
 struct PairOrderResult {
     std::vector<std::pair<int, int>> rawPendingEnters;
     std::vector<std::pair<int, int>> callbackEnters;
@@ -3979,7 +4057,7 @@ int main() {
         checkCellFlushThresholds();
         for (auto scene : {broad_workload::lanes, broad_workload::clusters,
                            broad_workload::clustersMixed, broad_workload::sizes,
-                           broad_workload::churn}) {
+                           broad_workload::churn, broad_workload::dense}) {
             checkGridPairs(scene);
         }
 
@@ -4034,6 +4112,7 @@ int main() {
         runPromotionDeferredGeometryTests(1);
         runDenseRepairEndSuppressionTests(1);
         checkMixedClusterDynamicOracle(1);
+        checkDenseDynamicOracle(1);
         const auto pairOrder1 = runParallelPairOwnershipOrderTest(1);
         const auto cachedSyncOrder1 = runCachedCellSyncBatchTest(1);
         runEmptyCandidateQueueEdgeCases(1);
@@ -4044,6 +4123,7 @@ int main() {
             runPromotionDeferredGeometryTests(6);
             runDenseRepairEndSuppressionTests(6);
             checkMixedClusterDynamicOracle(6);
+            checkDenseDynamicOracle(6);
             const auto pairOrder6 = runParallelPairOwnershipOrderTest(6);
             const auto cachedSyncOrder6 = runCachedCellSyncBatchTest(6);
             runEmptyCandidateQueueEdgeCases(6);

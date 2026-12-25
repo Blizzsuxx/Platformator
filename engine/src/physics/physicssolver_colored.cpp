@@ -1,14 +1,37 @@
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/partitioner.h>
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
+#include <vector>
 
 #include "benchmark/benchmark.h"
 #include "benchmark/workprobe.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
+
+namespace {
+constexpr uint8_t JOB_KIND_SCALAR = 0;
+constexpr uint8_t JOB_KIND_WIDE_1PT = 1;
+constexpr uint8_t JOB_KIND_WIDE_2PT = 2;
+
+struct SplitColorMeta {
+    size_t color;
+    size_t firstChunkIdx;
+    size_t chunkCount;
+    size_t tailWideOffset;
+    size_t tailScalarOffset;
+    size_t finalWide;
+    size_t finalScalar;
+};
+}  // namespace
 
 void PhysicsManager::prepareSolverBatch(SolverBatch& batch, const SoftStepParams& params,
                                         BatchMode mode) {
@@ -34,18 +57,27 @@ void PhysicsManager::prepareSolverBatch(SolverBatch& batch, const SoftStepParams
             }
             auto& wide = batch.wide.emplace_back();
             auto& cold = batch.cold.emplace_back();
+            if (count == 8) {
+                wide.resetMasks();
+            } else {
+                wide = WideConstraint8{};
+                cold = WideConstraint8Cold{};
+            }
             for (size_t i = 0; i < count; ++i) {
                 batch.restitution |=
                     packWideContactLane(wide, cold, i, lanes[group][i], buf, params);
             }
             finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
         };
-        for (const auto& job : batch.jobs) {
-            if (job.rbA->isMovingKinematic() || job.rbB->isMovingKinematic()) {
+        assert(batch.jobKinds.size() == batch.jobs.size());
+        for (size_t i = 0; i < batch.jobs.size(); ++i) {
+            const auto& job = batch.jobs[i];
+            const uint8_t kind = batch.jobKinds[i];
+            if (kind == JOB_KIND_SCALAR) {
                 scalar(job);
                 continue;
             }
-            const size_t group = job.collision->getContactPoints().count == 2 ? 1 : 0;
+            const size_t group = kind == JOB_KIND_WIDE_2PT ? 1 : 0;
             lanes[group][counts[group]++] = job;
             if (counts[group] == 8) {
                 emit(group);
@@ -66,65 +98,501 @@ void PhysicsManager::prepareSolverBatch(SolverBatch& batch, const SoftStepParams
 
 void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     using namespace platformator_solver_simd;
+    using platformator_detail::balancedChunkCount;
+    using platformator_detail::balancedChunkRange;
+    using platformator_detail::MAX_BALANCED_CHUNKS;
+    using platformator_detail::makeBodyPrepCache;
+    using platformator_detail::makeDynamicBodyState;
+    using platformator_detail::makeKinematicBodyState;
+    using platformator_detail::makeSolverBodyForce;
     using platformator_detail::parallelOrSerialRange;
+    using platformator_detail::SolverPreparation;
+
     const auto& graph = scratch->graph;
     auto& batches = scratch->batches;
     auto& buf = scratch->solverBodies;
     const bool allowParallel = graph.contactCount >= 256 && hasParallelPhysicsWorkers();
-    using platformator_detail::SolverPreparation;
     const auto preparation = graph.contactCount >= 4 && cpuSupportsAVX2()
                                  ? SolverPreparation::WithCache
                                  : SolverPreparation::WithoutCache;
+    const size_t awakeDynamicCount = awakeDynamicBodies.size();
+    const size_t totalActiveBodies = awakeDynamicCount + movingKinematicBodies.size();
+
+    // Ensure abnormal exit after prepareDirect()/reset() never leaves uninitialized or stale
+    // localIndices visible to subsequent calls.
+    struct LocalIndicesGuard {
+        platformator_detail::SolverBodyBuffers& buffers;
+        bool active = true;
+        ~LocalIndicesGuard() {
+            if (active) {
+                buffers.localIndices.clear();
+            }
+        }
+    } localIndicesGuard{buf};
+
     // Map only endpoints with a usable contact. Other awake bodies keep the free integration path.
     std::array<size_t, ConstraintGraph::TOTAL_BUCKETS> colors;
     size_t count = 0;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    uint64_t mappedBodyCount = 0;
+#endif
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(SolverMapNs);
-        buf.reset(awakeDynamicBodies.size() + movingKinematicBodies.size(), preparation);
-        PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
+        const bool useParallelMap =
+            allowParallel && totalActiveBodies <= 4 * graph.contactCount;
+        if (!useParallelMap) {
+            buf.reset(totalActiveBodies, preparation);
+            PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
 
-        for (size_t c = 0; c < graph.buckets.size(); ++c) {
-            const auto& pairs = graph.buckets[c];
-            if (pairs.empty()) {
-                continue;
-            }
-            auto& batch = batches[c];
-            batch.clear();
-            batch.jobs.reserve(pairs.size());
-            for (auto* pair : pairs) {
-                SolverContactPair contact;
-                if (extractSolverContactPair(pair, contact)) {
-                    batch.jobs.push_back({contact.collision, contact.refBody, contact.incBody,
-                                          mapSolverBody(contact.refBody),
-                                          mapSolverBody(contact.incBody)});
+            for (size_t c = 0; c < graph.buckets.size(); ++c) {
+                const auto& pairs = graph.buckets[c];
+                if (pairs.empty()) {
+                    continue;
+                }
+                auto& batch = batches[c];
+                batch.clear();
+                batch.jobs.reserve(pairs.size());
+                batch.jobKinds.reserve(pairs.size());
+                for (auto* pair : pairs) {
+                    SolverContactPair contact;
+                    if (extractSolverContactPair(pair, contact)) {
+                        const uint32_t slotA = mapSolverBody(contact.refBody);
+                        const uint32_t slotB = mapSolverBody(contact.incBody);
+                        batch.jobs.push_back(
+                            {contact.collision, contact.refBody, contact.incBody, slotA, slotB});
+                        const uint8_t kind =
+                            (contact.refBody->isMovingKinematic() ||
+                             contact.incBody->isMovingKinematic())
+                                ? JOB_KIND_SCALAR
+                                : (contact.collision->getContactPoints().count == 2
+                                       ? JOB_KIND_WIDE_2PT
+                                       : JOB_KIND_WIDE_1PT);
+                        batch.jobKinds.push_back(kind);
+                    }
+                }
+                if (!batch.jobs.empty()) {
+                    colors[count++] = c;
                 }
             }
-            if (!batch.jobs.empty()) {
-                colors[count++] = c;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            mappedBodyCount = buf.states.size() - 1;
+#endif
+        } else {
+            // Compact non-empty bucket prefix offsets for flat parallel extraction.
+            std::array<size_t, ConstraintGraph::TOTAL_BUCKETS> activeBuckets;
+            std::array<size_t, ConstraintGraph::TOTAL_BUCKETS + 1> bucketOffsets;
+            size_t activeBucketCount = 0;
+            size_t totalPairs = 0;
+            bucketOffsets[0] = 0;
+            for (size_t c = 0; c < graph.buckets.size(); ++c) {
+                const auto& pairs = graph.buckets[c];
+                if (pairs.empty()) {
+                    continue;
+                }
+                auto& batch = batches[c];
+                batch.clear();
+                batch.jobs.resize(pairs.size());
+                batch.jobKinds.resize(pairs.size());
+                activeBuckets[activeBucketCount] = c;
+                totalPairs += pairs.size();
+                ++activeBucketCount;
+                bucketOffsets[activeBucketCount] = totalPairs;
+            }
+
+            auto& participating = scratch->solverParticipating;
+            participating.resize(totalActiveBodies);
+            if (totalActiveBodies > 0) {
+                std::memset(participating.data(), 0, totalActiveBodies);
+            }
+            buf.prepareDirect(totalActiveBodies, preparation);
+            PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
+
+            std::array<uint8_t, ConstraintGraph::TOTAL_BUCKETS> bucketAnyInvalid{};
+            uint8_t* participatingData = participating.data();
+
+            const auto directSolverSlot = [awakeDynamicCount](const Rigidbody* body) noexcept
+                -> uint32_t {
+                if (body->isAwakeDynamic()) {
+                    return static_cast<uint32_t>(1 + body->activeBodyIndex);
+                }
+                if (body->isMovingKinematic()) {
+                    return static_cast<uint32_t>(1 + awakeDynamicCount + body->activeBodyIndex);
+                }
+                return STATIC_SOLVER_BODY_SLOT;
+            };
+
+            const auto markParticipating = [participatingData](uint32_t slot) noexcept {
+                if (slot != STATIC_SOLVER_BODY_SLOT) {
+                    std::atomic_ref<uint8_t> flag(participatingData[slot - 1]);
+                    if (flag.load(std::memory_order_relaxed) == 0u) {
+                        flag.store(1u, std::memory_order_relaxed);
+                    }
+                }
+            };
+
+            // Step 1a: Flat parallel pair extraction + direct active-slot assignment.
+            tbb::parallel_for(
+                tbb::blocked_range<size_t>(0, totalPairs, 256),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    const size_t begin = range.begin();
+                    const size_t end = range.end();
+                    size_t bIdx = static_cast<size_t>(
+                                      std::upper_bound(bucketOffsets.begin(),
+                                                       bucketOffsets.begin() + activeBucketCount + 1,
+                                                       begin) -
+                                      bucketOffsets.begin()) -
+                                  1;
+                    size_t bucketEnd = bucketOffsets[bIdx + 1];
+                    size_t localIdx = begin - bucketOffsets[bIdx];
+                    size_t color = activeBuckets[bIdx];
+                    const auto* pairsData = graph.buckets[color].data();
+                    auto* jobsData = batches[color].jobs.data();
+                    auto* kindsData = batches[color].jobKinds.data();
+
+                    for (size_t gIdx = begin; gIdx < end; ++gIdx) {
+                        if (gIdx == bucketEnd) {
+                            ++bIdx;
+                            bucketEnd = bucketOffsets[bIdx + 1];
+                            localIdx = 0;
+                            color = activeBuckets[bIdx];
+                            pairsData = graph.buckets[color].data();
+                            jobsData = batches[color].jobs.data();
+                            kindsData = batches[color].jobKinds.data();
+                        }
+                        SolverContactPair contact;
+                        if (extractSolverContactPair(pairsData[localIdx], contact)) {
+                            const uint32_t slotA = directSolverSlot(contact.refBody);
+                            const uint32_t slotB = directSolverSlot(contact.incBody);
+                            assert(slotA <= totalActiveBodies && slotB <= totalActiveBodies);
+                            jobsData[localIdx] = SolverPreStepJob{contact.collision,
+                                                                  contact.refBody, contact.incBody,
+                                                                  slotA, slotB};
+                            const uint8_t kind =
+                                (slotA > awakeDynamicCount || slotB > awakeDynamicCount)
+                                    ? JOB_KIND_SCALAR
+                                    : (contact.collision->getContactPoints().count == 2
+                                           ? JOB_KIND_WIDE_2PT
+                                           : JOB_KIND_WIDE_1PT);
+                            kindsData[localIdx] = kind;
+                            markParticipating(slotA);
+                            markParticipating(slotB);
+                        } else {
+                            jobsData[localIdx].collision = nullptr;
+                            std::atomic_ref<uint8_t> invalidFlag(bucketAnyInvalid[bIdx]);
+                            if (invalidFlag.load(std::memory_order_relaxed) == 0u) {
+                                invalidFlag.store(1u, std::memory_order_relaxed);
+                            }
+                        }
+                        ++localIdx;
+                    }
+                },
+                tbb::static_partitioner());
+
+            for (size_t bIdx = 0; bIdx < activeBucketCount; ++bIdx) {
+                const size_t color = activeBuckets[bIdx];
+                auto& batch = batches[color];
+                if (bucketAnyInvalid[bIdx] != 0u) {
+                    size_t writeIdx = 0;
+                    const size_t n = batch.jobs.size();
+                    for (size_t i = 0; i < n; ++i) {
+                        if (batch.jobs[i].collision != nullptr) {
+                            if (writeIdx != i) {
+                                batch.jobs[writeIdx] = batch.jobs[i];
+                                batch.jobKinds[writeIdx] = batch.jobKinds[i];
+                            }
+                            ++writeIdx;
+                        }
+                    }
+                    batch.jobs.resize(writeIdx);
+                    batch.jobKinds.resize(writeIdx);
+                }
+                if (!batch.jobs.empty()) {
+                    colors[count++] = color;
+                }
+            }
+
+            if (count == 0) {
+                buf.localIndices.clear();
+                return;
+            }
+
+            // Step 1b: Flat parallel body-buffer population over active bodies.
+            const bool withCache = buf.hasPrepCache();
+            const auto populateBodyRange = [&](size_t first, size_t last) -> uint64_t {
+                uint64_t localMapped = 0;
+                for (size_t i = first; i < last; ++i) {
+                    const size_t slot = i + 1;
+                    if (participatingData[i] != 0u) {
+                        buf.localIndices[i] = static_cast<uint32_t>(slot);
+                        if (i < awakeDynamicCount) {
+                            Rigidbody* rb = awakeDynamicBodies[i];
+                            assert(rb->isInAwakeDynamicList() && rb->activeBodyIndex == i);
+                            buf.states[slot] = makeDynamicBodyState(rb);
+                            buf.forces[slot] = makeSolverBodyForce(rb, gravityVector);
+                            if (withCache) {
+                                buf.prep[slot] = makeBodyPrepCache(rb);
+                            }
+                        } else {
+                            Rigidbody* rb = movingKinematicBodies[i - awakeDynamicCount];
+                            assert(rb->isMovingKinematic() &&
+                                   rb->activeBodyIndex == i - awakeDynamicCount);
+                            buf.states[slot] = makeKinematicBodyState(rb);
+                            buf.forces[slot] = SolverBodyForce{};
+                            if (withCache) {
+                                buf.prep[slot] = makeBodyPrepCache(rb);
+                            }
+                        }
+                        ++localMapped;
+                    } else {
+                        buf.localIndices[i] = UNMAPPED_SOLVER_BODY;
+                        buf.states[slot] = SolverBodyState{};
+                        buf.forces[slot] = SolverBodyForce{};
+                    }
+                }
+                return localMapped;
+            };
+
+            if (totalActiveBodies > 0) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                if (totalActiveBodies >= 512) {
+                    const size_t chunkCount = balancedChunkCount(totalActiveBodies, 256);
+                    std::array<uint64_t, MAX_BALANCED_CHUNKS> chunkMappedCounts{};
+                    tbb::parallel_for(
+                        tbb::blocked_range<size_t>(0, chunkCount, 1),
+                        [&](const tbb::blocked_range<size_t>& range) {
+                            for (size_t ci = range.begin(); ci < range.end(); ++ci) {
+                                const auto [first, last] =
+                                    balancedChunkRange(ci, totalActiveBodies, chunkCount);
+                                chunkMappedCounts[ci] = populateBodyRange(first, last);
+                            }
+                        },
+                        tbb::static_partitioner());
+                    for (size_t ci = 0; ci < chunkCount; ++ci) {
+                        mappedBodyCount += chunkMappedCounts[ci];
+                    }
+                } else {
+                    mappedBodyCount = populateBodyRange(0, totalActiveBodies);
+                }
+#else
+                parallelOrSerialRange(0, totalActiveBodies, 512, 256, true,
+                                      [&](size_t first, size_t last) {
+                                          (void)populateBodyRange(first, last);
+                                      });
+#endif
             }
         }
     }
     if (count == 0) {
+        buf.localIndices.clear();
         return;
     }
 
-    // Preparation and writeback only modify the individual constraints, so colors can overlap.
-    const auto forEachBatch = [&](auto&& fn) {
-        parallelOrSerialRange(0, count, 2, 1, allowParallel, [&](size_t first, size_t last) {
-            for (size_t i = first; i < last; ++i) {
-                fn(batches[colors[i]], colors[i]);
-            }
-        });
-    };
+    // Preparation and writeback only modify individual constraints, so colors and chunks overlap.
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(SolverPrepareNs);
-        forEachBatch([&](SolverBatch& batch, size_t color) {
-            const auto mode = buf.hasPrepCache() && color != ConstraintGraph::OVERFLOW_COLOR
-                                  ? BatchMode::AllowWide
-                                  : BatchMode::Scalar;
-            prepareSolverBatch(batch, params, mode);
-        });
+        auto& tasks = scratch->solverPrepareTasks;
+        tasks.clear();
+        tasks.reserve(count * 4);
+        std::array<SplitColorMeta, ConstraintGraph::TOTAL_BUCKETS> splitColors;
+        size_t splitColorCount = 0;
+        size_t nextChunkScratchIdx = 0;
+
+        for (size_t i = 0; i < count; ++i) {
+            const size_t color = colors[i];
+            auto& batch = batches[color];
+            const bool allowWide =
+                buf.hasPrepCache() && color != ConstraintGraph::OVERFLOW_COLOR;
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
+            if (allowParallel && allowWide && batch.jobs.size() >= 256) {
+                const size_t jobCount = batch.jobs.size();
+                const size_t chunkCount =
+                    std::max<size_t>(2, balancedChunkCount(jobCount, 256));
+                const size_t firstChunkIdx = nextChunkScratchIdx;
+                const uint8_t* kinds = batch.jobKinds.data();
+                assert(batch.jobKinds.size() == jobCount);
+
+                size_t runningWide = 0;
+                size_t runningScalar = 0;
+                size_t totalTail1 = 0;
+                size_t totalTail2 = 0;
+
+                size_t prevEnd = 0;
+                for (size_t ci = 0; ci < chunkCount; ++ci) {
+                    const size_t begin = prevEnd;
+                    size_t end = jobCount;
+                    if (ci + 1 < chunkCount) {
+                        const auto [rawBegin, rawEnd] =
+                            balancedChunkRange(ci, jobCount, chunkCount);
+                        (void)rawBegin;
+                        end = std::clamp((rawEnd + 4) & ~size_t(7), begin, jobCount);
+                    }
+                    prevEnd = end;
+                    size_t c0 = 0;
+                    size_t c1 = 0;
+                    size_t c2 = 0;
+                    for (size_t j = begin; j < end; ++j) {
+                        const uint8_t k = kinds[j];
+                        c0 += (k == JOB_KIND_SCALAR);
+                        c1 += (k == JOB_KIND_WIDE_1PT);
+                        c2 += (k == JOB_KIND_WIDE_2PT);
+                    }
+                    const size_t chunkFullWide = (c1 / 8) + (c2 / 8);
+                    const size_t chunkScalar = c0;
+                    totalTail1 += (c1 & 7u);
+                    totalTail2 += (c2 & 7u);
+
+                    tasks.push_back(platformator_detail::SolverPrepareTask{color, begin, end,
+                                                                           runningWide,
+                                                                           runningScalar,
+                                                      nextChunkScratchIdx++, chunkFullWide,
+                                                      chunkScalar, true, true});
+                    runningWide += chunkFullWide;
+                    runningScalar += chunkScalar;
+                }
+
+                const size_t tailWide1 = (totalTail1 / 8) + ((totalTail1 % 8) >= 4 ? 1 : 0);
+                const size_t tailScalar1 = (totalTail1 % 8) < 4 ? (totalTail1 % 8) : 0;
+                const size_t tailWide2 = (totalTail2 / 8) + ((totalTail2 % 8) >= 4 ? 1 : 0);
+                const size_t tailScalar2 = (totalTail2 % 8) < 4 ? (totalTail2 % 8) : 0;
+                const size_t finalWide = runningWide + tailWide1 + tailWide2;
+                const size_t finalScalar = runningScalar + tailScalar1 + tailScalar2;
+
+                batch.wide.resize(finalWide);
+                batch.cold.resize(finalWide);
+                batch.scalar.resize(finalScalar);
+
+                splitColors[splitColorCount++] =
+                    SplitColorMeta{color,       firstChunkIdx, chunkCount, runningWide,
+                                   runningScalar, finalWide,   finalScalar};
+                continue;
+            }
+#endif
+            tasks.push_back(platformator_detail::SolverPrepareTask{color, 0, batch.jobs.size(), 0,
+                                                                   0, SIZE_MAX, 0, 0,
+                                              allowWide, false});
+        }
+
+        if (nextChunkScratchIdx > 0) {
+            scratch->solverPrepareChunks.resize(nextChunkScratchIdx);
+        }
+
+        const auto runPrepareTask = [&](const platformator_detail::SolverPrepareTask& task) {
+            auto& batch = batches[task.color];
+            if (!task.isSplit) {
+                prepareSolverBatch(batch, params,
+                                   task.allowWide ? BatchMode::AllowWide : BatchMode::Scalar);
+                return;
+            }
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
+            auto& chunk = scratch->solverPrepareChunks[task.chunkScratchIdx];
+            chunk.tailCounts = {0, 0};
+            bool chunkRestitution = false;
+            size_t wideWriteIdx = task.wideOffset;
+            size_t scalarWriteIdx = task.scalarOffset;
+            const auto* jobsData = batch.jobs.data();
+            const auto* kindsData = batch.jobKinds.data();
+
+            for (size_t j = task.jobBegin; j < task.jobEnd; ++j) {
+                const auto& job = jobsData[j];
+                const uint8_t kind = kindsData[j];
+                if (kind == JOB_KIND_SCALAR) {
+                    chunkRestitution |= prepareSolverConstraint(
+                        job, buf.states.data(), buf.forces.data(), params,
+                        batch.scalar[scalarWriteIdx++]);
+                    continue;
+                }
+                const size_t group = kind == JOB_KIND_WIDE_2PT ? 1 : 0;
+                uint8_t& laneCount = chunk.tailCounts[group];
+                chunk.tailLanes[group][laneCount++] = job;
+                if (laneCount == 8) {
+                    auto& wide = batch.wide[wideWriteIdx];
+                    auto& cold = batch.cold[wideWriteIdx];
+                    ++wideWriteIdx;
+                    wide.resetMasks();
+                    for (size_t lane = 0; lane < 8; ++lane) {
+                        chunkRestitution |= packWideContactLane(
+                            wide, cold, lane, chunk.tailLanes[group][lane], buf, params);
+                    }
+                    finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
+                    laneCount = 0;
+                }
+            }
+            chunk.restitution = chunkRestitution;
+            assert(wideWriteIdx == task.wideOffset + task.expectedWide);
+            assert(scalarWriteIdx == task.scalarOffset + task.expectedScalar);
+#endif
+        };
+
+        if (allowParallel && tasks.size() > 1) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, tasks.size(), 1),
+                              [&](const tbb::blocked_range<size_t>& range) {
+                                  for (size_t t = range.begin(); t < range.end(); ++t) {
+                                      runPrepareTask(tasks[t]);
+                                  }
+                              });
+        } else {
+            for (const auto& task : tasks) {
+                runPrepareTask(task);
+            }
+        }
+
+#if PLATFORMATOR_HAS_RUNTIME_AVX2
+        for (size_t s = 0; s < splitColorCount; ++s) {
+            const auto& meta = splitColors[s];
+            auto& batch = batches[meta.color];
+            size_t tailWideIdx = meta.tailWideOffset;
+            size_t tailScalarIdx = meta.tailScalarOffset;
+            std::array<SolverPreStepJob, 8> lanes[2];
+            size_t counts[2]{};
+
+            const auto emitTail = [&](size_t group) {
+                const size_t laneCount = counts[group];
+                counts[group] = 0;
+                if (laneCount < 4) {
+                    for (size_t lane = 0; lane < laneCount; ++lane) {
+                        batch.restitution |= prepareSolverConstraint(
+                            lanes[group][lane], buf.states.data(), buf.forces.data(), params,
+                            batch.scalar[tailScalarIdx++]);
+                    }
+                    return;
+                }
+                auto& wide = batch.wide[tailWideIdx];
+                auto& cold = batch.cold[tailWideIdx];
+                ++tailWideIdx;
+                if (laneCount == 8) {
+                    wide.resetMasks();
+                } else {
+                    wide = WideConstraint8{};
+                    cold = WideConstraint8Cold{};
+                }
+                for (size_t lane = 0; lane < laneCount; ++lane) {
+                    batch.restitution |=
+                        packWideContactLane(wide, cold, lane, lanes[group][lane], buf, params);
+                }
+                finalizeWideEffectiveMasses8AVX2(wide, buf.states.data());
+            };
+
+            for (size_t ci = 0; ci < meta.chunkCount; ++ci) {
+                const auto& chunk = scratch->solverPrepareChunks[meta.firstChunkIdx + ci];
+                batch.restitution |= chunk.restitution;
+                for (size_t group = 0; group < 2; ++group) {
+                    const size_t tc = chunk.tailCounts[group];
+                    for (size_t k = 0; k < tc; ++k) {
+                        lanes[group][counts[group]++] = chunk.tailLanes[group][k];
+                        if (counts[group] == 8) {
+                            emitTail(group);
+                        }
+                    }
+                }
+            }
+            emitTail(1);
+            emitTail(0);
+            assert(tailWideIdx == meta.finalWide);
+            assert(tailScalarIdx == meta.finalScalar);
+        }
+#endif
     }
+
     bool restitution = false;
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     uint64_t solverWideBlocks = 0;
@@ -149,7 +617,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
         PLATFORMATOR_WORK_ADD(solverWideBlocks, batch.wide.size());
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-    PLATFORMATOR_GRID_DIAG_ADD(SolverMappedBodies, buf.states.size() - 1);
+    PLATFORMATOR_GRID_DIAG_ADD(SolverMappedBodies, mappedBodyCount);
     PLATFORMATOR_GRID_DIAG_ADD(SolverActiveColors, count);
     PLATFORMATOR_GRID_DIAG_ADD(SolverWideBlocks, solverWideBlocks);
     PLATFORMATOR_GRID_DIAG_ADD(SolverScalarConstraints, solverScalarConstraints);
@@ -259,23 +727,79 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 #endif
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(SolverWritebackNs);
-        forEachBatch([](SolverBatch& batch, size_t) {
-            for (size_t i = 0; i < batch.wide.size(); ++i) {
-                storeWideImpulses(batch.wide[i], batch.cold[i]);
-            }
-            for (const auto& sc : batch.scalar) {
-                storeConstraintImpulses(sc);
-            }
-        });
+        std::array<size_t, ConstraintGraph::TOTAL_BUCKETS + 1> wideOffsets;
+        std::array<size_t, ConstraintGraph::TOTAL_BUCKETS + 1> scalarOffsets;
+        wideOffsets[0] = 0;
+        scalarOffsets[0] = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const auto& batch = batches[colors[i]];
+            wideOffsets[i + 1] = wideOffsets[i] + batch.wide.size();
+            scalarOffsets[i + 1] = scalarOffsets[i] + batch.scalar.size();
+        }
+        const size_t totalWide = wideOffsets[count];
+        const size_t totalScalar = scalarOffsets[count];
+
+        if (totalWide > 0) {
+            parallelOrSerialRange(
+                0, totalWide, 64, 32, allowParallel, [&](size_t first, size_t last) {
+                    size_t cIdx = static_cast<size_t>(
+                                      std::upper_bound(wideOffsets.begin(),
+                                                       wideOffsets.begin() + count + 1, first) -
+                                      wideOffsets.begin()) -
+                                  1;
+                    size_t cEnd = wideOffsets[cIdx + 1];
+                    size_t localIdx = first - wideOffsets[cIdx];
+                    const auto* wideData = batches[colors[cIdx]].wide.data();
+                    const auto* coldData = batches[colors[cIdx]].cold.data();
+                    for (size_t gIdx = first; gIdx < last; ++gIdx) {
+                        while (gIdx == cEnd) {
+                            ++cIdx;
+                            cEnd = wideOffsets[cIdx + 1];
+                            localIdx = 0;
+                            wideData = batches[colors[cIdx]].wide.data();
+                            coldData = batches[colors[cIdx]].cold.data();
+                        }
+                        storeWideImpulses(wideData[localIdx], coldData[localIdx]);
+                        ++localIdx;
+                    }
+                });
+        }
+        if (totalScalar > 0) {
+            parallelOrSerialRange(
+                0, totalScalar, 128, 64, allowParallel, [&](size_t first, size_t last) {
+                    size_t cIdx = static_cast<size_t>(
+                                      std::upper_bound(scalarOffsets.begin(),
+                                                       scalarOffsets.begin() + count + 1, first) -
+                                      scalarOffsets.begin()) -
+                                  1;
+                    size_t cEnd = scalarOffsets[cIdx + 1];
+                    size_t localIdx = first - scalarOffsets[cIdx];
+                    const auto* scalarData = batches[colors[cIdx]].scalar.data();
+                    for (size_t gIdx = first; gIdx < last; ++gIdx) {
+                        while (gIdx == cEnd) {
+                            ++cIdx;
+                            cEnd = scalarOffsets[cIdx + 1];
+                            localIdx = 0;
+                            scalarData = batches[colors[cIdx]].scalar.data();
+                        }
+                        storeConstraintImpulses(scalarData[localIdx]);
+                        ++localIdx;
+                    }
+                });
+        }
         // Publish velocities even for a standalone solve. Movement reads the same states
         // before active body membership can change.
-        for (size_t i = 0; i < awakeDynamicBodies.size(); ++i) {
-            if (const auto* state = buf.stateFor(i)) {
-                auto* body = awakeDynamicBodies[i];
-                assert(body->isInAwakeDynamicList() && body->activeBodyIndex == i);
-                body->velocity = Eigen::Vector2f(state->vx, state->vy);
-                body->angularVelocity = state->w;
-            }
-        }
+        parallelOrSerialRange(
+            0, awakeDynamicCount, 512, 256, allowParallel, [&](size_t first, size_t last) {
+                for (size_t i = first; i < last; ++i) {
+                    if (const auto* state = buf.stateFor(i)) {
+                        auto* body = awakeDynamicBodies[i];
+                        assert(body->isInAwakeDynamicList() && body->activeBodyIndex == i);
+                        body->velocity = Eigen::Vector2f(state->vx, state->vy);
+                        body->angularVelocity = state->w;
+                    }
+                }
+            });
     }
+    localIndicesGuard.active = false;
 }

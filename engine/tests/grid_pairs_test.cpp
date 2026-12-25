@@ -4532,6 +4532,985 @@ bool matchesAnyFilter(std::string_view name, const std::vector<std::string>& fil
     return false;
 }
 
+struct P10BodySnapshot {
+    float x = 0.0f;
+    float y = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float w = 0.0f;
+};
+
+void requireP10BodyParity(const std::vector<P10BodySnapshot>& ref,
+                          const std::vector<P10BodySnapshot>& test, float tol,
+                          const std::string& label) {
+    require(ref.size() == test.size(), label + ": snapshot size mismatch");
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const float dx = std::fabs(ref[i].x - test[i].x);
+        const float dy = std::fabs(ref[i].y - test[i].y);
+        const float dvx = std::fabs(ref[i].vx - test[i].vx);
+        const float dvy = std::fabs(ref[i].vy - test[i].vy);
+        const float dw = std::fabs(ref[i].w - test[i].w);
+        if (dx > tol || dy > tol || dvx > tol || dvy > tol || dw > tol) {
+            throw std::runtime_error(
+                label + ": body " + std::to_string(i) + " diverged (dx=" + std::to_string(dx) +
+                ", dy=" + std::to_string(dy) + ", dvx=" + std::to_string(dvx) +
+                ", dvy=" + std::to_string(dvy) + ", dw=" + std::to_string(dw) + ")");
+        }
+    }
+}
+
+struct P10SolverCounters {
+    uint64_t mappedBodies = 0;
+    uint64_t activeColors = 0;
+    uint64_t wideBlocks = 0;
+    uint64_t scalarConstraints = 0;
+    uint64_t overflowContacts = 0;
+    uint64_t restitutionBatches = 0;
+};
+
+template <typename StepFn>
+P10SolverCounters captureP10SolverStep(size_t workers, double dt, StepFn&& stepFn) {
+    P10SolverCounters out{};
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    auto& recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    recorder.reset();
+    recorder.configure(1, {{"scenario", "p10_test"},
+                           {"workers", static_cast<int64_t>(workers)},
+                           {"dt", static_cast<double>(dt)},
+                           {"warmup_steps", 0},
+                           {"measured_steps", 1},
+                           {"repetitions", 1},
+                           {"rendering", false}});
+    recorder.beginFrame();
+    stepFn();
+    recorder.endFrame();
+    const auto& diagSamples = recorder.gridDiagnosticSamples();
+    require(diagSamples.size() == 1, "p10-capture: expected 1 diagnostic sample");
+    const auto& counts = diagSamples[0].counts;
+    out.mappedBodies = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverMappedBodies)];
+    out.activeColors = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverActiveColors)];
+    out.wideBlocks = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverWideBlocks)];
+    out.scalarConstraints = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverScalarConstraints)];
+    out.overflowContacts = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverOverflowContacts)];
+    out.restitutionBatches = counts[static_cast<size_t>(
+        platformator_detail::BenchmarkGridDiagCountId::SolverRestitutionBatches)];
+#else
+    (void)workers;
+    (void)dt;
+    stepFn();
+#endif
+    return out;
+}
+
+void runP10ParallelSolverPartialParticipationTest(size_t parallelWorkers) {
+    constexpr size_t CONTACT_BODIES = 320;
+    constexpr size_t FREE_BODIES = 200;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(CONTACT_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(CONTACT_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(CONTACT_BODIES + FREE_BODIES);
+        for (size_t i = 0; i < CONTACT_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+            bodies.push_back(obj);
+        }
+        std::vector<float> initialFreeY;
+        initialFreeY.reserve(FREE_BODIES);
+        for (size_t i = 0; i < FREE_BODIES; ++i) {
+            const float startY = -500.0f - static_cast<float>(i % 10) * 30.0f;
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 25.0f, startY})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+            bodies.push_back(obj);
+            initialFreeY.push_back(startY);
+        }
+
+        for (int step = 0; step < 5; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() >= CONTACT_BODIES,
+                "p10-partial(w=" + std::to_string(workers) +
+                    "): expected >= 320 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+
+        const auto counters =
+            captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        outMappedBodies = counters.mappedBodies;
+#else
+        (void)counters;
+        outMappedBodies = CONTACT_BODIES;
+#endif
+        for (int step = 0; step < 4; ++step) {
+            runtime.simulateFrame(dt);
+        }
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(bodies.size());
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            const auto pos = bodies[i]->getPosition();
+            const auto* rb = bodies[i]->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+            if (i >= CONTACT_BODIES) {
+                const float freeDisp = std::fabs(pos.y() - initialFreeY[i - CONTACT_BODIES]);
+                require(freeDisp > 0.05f && std::fabs(vel.y()) > 0.5f,
+                        "p10-partial(w=" + std::to_string(workers) +
+                            "): free-falling body failed to integrate gravity (disp=" +
+                            std::to_string(freeDisp) + ", vy=" + std::to_string(vel.y()) + ")");
+            }
+        }
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    const auto snap1 = runOnce(1, mapped1);
+    require(mapped1 == CONTACT_BODIES,
+            "p10-partial(w=1): expected solver_mapped_bodies==" + std::to_string(CONTACT_BODIES) +
+                ", got " + std::to_string(mapped1));
+
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP);
+        require(mappedP == CONTACT_BODIES,
+                "p10-partial(w=" + std::to_string(parallelWorkers) +
+                    "): expected solver_mapped_bodies==" + std::to_string(CONTACT_BODIES) +
+                    ", got " + std::to_string(mappedP));
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-partial");
+    }
+}
+
+void runP10ParallelSolverMixedKinematicStaticTest(size_t parallelWorkers) {
+    constexpr size_t STATIC_CONTACTS = 300;
+    constexpr size_t KINEMATIC_PAIRS = 300;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(STATIC_CONTACTS) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(STATIC_CONTACTS) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> tracked;
+        tracked.reserve(STATIC_CONTACTS + 2 * KINEMATIC_PAIRS);
+
+        for (size_t i = 0; i < STATIC_CONTACTS; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+            tracked.push_back(obj);
+        }
+
+        for (size_t i = 0; i < KINEMATIC_PAIRS; ++i) {
+            const float x = static_cast<float>(i) * 40.0f;
+            const float y = -200.0f;
+            auto* kin = runtime.createGameObject()
+                            ->setPosition({x, y})
+                            ->addComponent<BoxCollider>(16.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* kinRb = kin->getComponent<Rigidbody>();
+            kinRb->setBodyType(BodyType::KINEMATIC);
+            kinRb->setVelocity({18.0f + static_cast<float>(i % 5) * 2.0f, -6.0f});
+            tracked.push_back(kin);
+
+            auto* dyn = runtime.createGameObject()
+                            ->setPosition({x, y - 9.8f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* dynRb = dyn->getComponent<Rigidbody>();
+            dynRb->setBodyType(BodyType::DYNAMIC);
+            dynRb->setFriction(0.8f);
+            tracked.push_back(dyn);
+        }
+
+        for (int step = 0; step < 8; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() >= STATIC_CONTACTS + KINEMATIC_PAIRS,
+                "p10-mixed(w=" + std::to_string(workers) +
+                    "): expected >= 600 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(tracked.size());
+        for (size_t i = 0; i < tracked.size(); ++i) {
+            const auto pos = tracked[i]->getPosition();
+            const auto* rb = tracked[i]->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+            if (i >= STATIC_CONTACTS && ((i - STATIC_CONTACTS) % 2 == 1)) {
+                require(vel.x() > 1.0f,
+                        "p10-mixed(w=" + std::to_string(workers) +
+                            "): dynamic rider did not receive velocity from moving kinematic "
+                            "platform (vx=" +
+                            std::to_string(vel.x()) + ")");
+            }
+        }
+        return snap;
+    };
+
+    const auto snap1 = runOnce(1);
+    if (parallelWorkers > 1) {
+        const auto snapP = runOnce(parallelWorkers);
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-mixed-kinematic-static");
+    }
+}
+
+void runP10ParallelSolverInvalidCompactionTest(size_t parallelWorkers) {
+    constexpr size_t TOTAL_BODIES = 320;
+    constexpr size_t DEACTIVATE_COUNT = 40;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(TOTAL_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(TOTAL_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(TOTAL_BODIES);
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()->setPosition({static_cast<float>(i) * 20.0f, 85.0f});
+            // Mix 2-point boxes and 1-point circles so skipping jobKinds compaction misclassifies
+            // compacted jobs and causes state divergence / assertion failure.
+            if (i % 2 == 0) {
+                obj->addComponent<BoxCollider>(10.0f, 10.0f);
+            } else {
+                obj->addComponent<CircleCollider>(5.0f);
+            }
+            obj->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 7) - 3.0f, 2.0f});
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() >= TOTAL_BODIES,
+                "p10-invalid-compact: expected >= 320 active contacts before deactivation");
+
+        // Deactivate inside Phase::Simulation (script update) so GameManager::flushIfIdle() is a
+        // no-op and the 40 deactivated pairs genuinely remain inside scratch->graph.buckets when
+        // solveDynamics(dt) runs.
+        bool triggered = false;
+        std::vector<P10BodySnapshot> snap;
+        struct DeferredDeactivateBehavior : test_support::Behavior {
+            DeferredDeactivateBehavior(PhysicsManager& physics, std::vector<GameObject*>& bodies,
+                                       size_t workers, double dt, bool& triggered,
+                                       uint64_t& outMappedBodies,
+                                       std::vector<P10BodySnapshot>& snap)
+                : physics(physics),
+                  bodies(bodies),
+                  workers(workers),
+                  dt(dt),
+                  triggered(triggered),
+                  outMappedBodies(outMappedBodies),
+                  snap(snap) {}
+            void update(double) override {
+                if (triggered) {
+                    return;
+                }
+                triggered = true;
+                physics.preparePhysicsStep();
+                for (size_t i = 0; i < DEACTIVATE_COUNT; ++i) {
+                    bodies[i * (TOTAL_BODIES / DEACTIVATE_COUNT)]->setActive(false);
+                }
+                const auto counters =
+                    captureP10SolverStep(workers, dt, [&]() { physics.solveDynamics(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                outMappedBodies = counters.mappedBodies;
+#else
+                (void)counters;
+                outMappedBodies = TOTAL_BODIES - DEACTIVATE_COUNT;
+#endif
+                for (auto* obj : bodies) {
+                    if (!obj->getActive()) {
+                        continue;
+                    }
+                    const auto pos = obj->getPosition();
+                    const auto* rb = obj->getComponent<Rigidbody>();
+                    const auto vel = rb->getVelocity();
+                    snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                                   rb->getAngularVelocity()});
+                }
+            }
+            PhysicsManager& physics;
+            std::vector<GameObject*>& bodies;
+            size_t workers;
+            double dt;
+            bool& triggered;
+            uint64_t& outMappedBodies;
+            std::vector<P10BodySnapshot>& snap;
+        };
+
+        auto* driver = runtime.createGameObject()->addComponent<ScriptComponent>();
+        driver->getComponent<ScriptComponent>()->addBehavior(new DeferredDeactivateBehavior(
+            physics, bodies, workers, dt, triggered, outMappedBodies, snap));
+        runtime.simulateFrame(dt);
+        require(triggered, "p10-invalid-compact: deferred deactivation callback did not run");
+        require(snap.size() == TOTAL_BODIES - DEACTIVATE_COUNT,
+                "p10-invalid-compact: unexpected surviving snapshot count");
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    const auto snap1 = runOnce(1, mapped1);
+    require(mapped1 == TOTAL_BODIES - DEACTIVATE_COUNT,
+            "p10-invalid-compact(w=1): expected mapped=" +
+                std::to_string(TOTAL_BODIES - DEACTIVATE_COUNT) + ", got " +
+                std::to_string(mapped1));
+
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP);
+        require(mappedP == TOTAL_BODIES - DEACTIVATE_COUNT,
+                "p10-invalid-compact(w=" + std::to_string(parallelWorkers) +
+                    "): expected mapped=" + std::to_string(TOTAL_BODIES - DEACTIVATE_COUNT) +
+                    ", got " + std::to_string(mappedP));
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-invalid-compaction");
+    }
+}
+
+void runP10ParallelSolverLargeSingleColorTest(size_t parallelWorkers) {
+    constexpr size_t COLOR0_BODIES = 1100;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies, uint64_t& outActiveColors) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(COLOR0_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(COLOR0_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(COLOR0_BODIES);
+        for (size_t i = 0; i < COLOR0_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 7) - 3.0f, 4.0f});
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 5; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() >= COLOR0_BODIES,
+                "p10-large-color0: expected >= 1100 active contacts");
+
+        const auto counters =
+            captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        outMappedBodies = counters.mappedBodies;
+        outActiveColors = counters.activeColors;
+#else
+        (void)counters;
+        outMappedBodies = COLOR0_BODIES;
+        outActiveColors = 1;
+#endif
+        for (int step = 0; step < 4; ++step) {
+            runtime.simulateFrame(dt);
+        }
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(bodies.size());
+        for (auto* obj : bodies) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    uint64_t colors1 = 0;
+    const auto snap1 = runOnce(1, mapped1, colors1);
+    require(mapped1 == COLOR0_BODIES && colors1 == 1,
+            "p10-large-color0(w=1): expected mapped=1100 and colors=1, got mapped=" +
+                std::to_string(mapped1) + " colors=" + std::to_string(colors1));
+
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        uint64_t colorsP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP, colorsP);
+        require(mappedP == COLOR0_BODIES && colorsP == 1,
+                "p10-large-color0(w=" + std::to_string(parallelWorkers) +
+                    "): expected mapped=1100 and colors=1, got mapped=" +
+                    std::to_string(mappedP) + " colors=" + std::to_string(colorsP));
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-large-color0");
+    }
+}
+
+void runP10ParallelSolverLifecycleRemapTest(size_t parallelWorkers) {
+    // Blocker #3a fix: 600 total / 300 half so Phase 3 stays >= 256 contacts and genuinely
+    // exercises the parallel mapped -> half-mapped/half-unmapped path.
+    constexpr size_t TOTAL_BODIES = 600;
+    constexpr size_t HALF_BODIES = TOTAL_BODIES / 2;  // 300 >= 256
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(TOTAL_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(TOTAL_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(TOTAL_BODIES);
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+            bodies.push_back(obj);
+        }
+
+        // Phase 1: all 600 mapped in floor contact.
+        for (int step = 0; step < 4; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        const auto c1 = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c1.mappedBodies == TOTAL_BODIES,
+                "p10-lifecycle(w=" + std::to_string(workers) +
+                    "): phase 1 expected mapped=600, got " + std::to_string(c1.mappedBodies));
+#else
+        (void)c1;
+#endif
+
+        // Phase 2: lift all 600 off the floor -> contact-free frame (count == 0).
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            bodies[i]->setPosition({static_cast<float>(i) * 20.0f, -600.0f});
+            bodies[i]->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        }
+        const auto c2 = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+        require(physics.getActiveContactCount() == 0,
+                "p10-lifecycle(w=" + std::to_string(workers) +
+                    "): phase 2 expected 0 active contacts");
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c2.mappedBodies == 0 && c2.activeColors == 0,
+                "p10-lifecycle(w=" + std::to_string(workers) +
+                    "): phase 2 expected mapped=0 and colors=0");
+#else
+        (void)c2;
+#endif
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            const float vy = bodies[i]->getComponent<Rigidbody>()->getVelocity().y();
+            const float disp = std::fabs(bodies[i]->getPosition().y() - (-600.0f));
+            require(disp > 0.01f && std::fabs(vy) > 0.2f,
+                    "p10-lifecycle(w=" + std::to_string(workers) +
+                        "): contact-free body failed gravity integration");
+        }
+
+        // Phase 3: half return to floor (300 mapped >= 256 -> parallel map), half stay airborne.
+        for (size_t i = 0; i < HALF_BODIES; ++i) {
+            bodies[i]->setPosition({static_cast<float>(i) * 20.0f, 85.0f});
+            bodies[i]->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        }
+        for (size_t i = HALF_BODIES; i < TOTAL_BODIES; ++i) {
+            bodies[i]->setPosition({static_cast<float>(i) * 20.0f, -600.0f});
+            bodies[i]->getComponent<Rigidbody>()->setVelocity({0.0f, 0.0f});
+        }
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        const auto c3 = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c3.mappedBodies == HALF_BODIES,
+                "p10-lifecycle(w=" + std::to_string(workers) +
+                    "): phase 3 expected mapped=300, got " + std::to_string(c3.mappedBodies));
+#else
+        (void)c3;
+#endif
+        for (size_t i = HALF_BODIES; i < TOTAL_BODIES; ++i) {
+            const float vy = bodies[i]->getComponent<Rigidbody>()->getVelocity().y();
+            const float disp = std::fabs(bodies[i]->getPosition().y() - (-600.0f));
+            require(disp > 0.01f && std::fabs(vy) > 0.2f,
+                    "p10-lifecycle(w=" + std::to_string(workers) +
+                        "): unmapped body in phase 3 failed free gravity integration");
+        }
+
+        // Phase 4: remap all 600 back onto the floor.
+        for (size_t i = HALF_BODIES; i < TOTAL_BODIES; ++i) {
+            bodies[i]->setPosition({static_cast<float>(i) * 20.0f, 85.0f});
+            bodies[i]->getComponent<Rigidbody>()->setVelocity(
+                {static_cast<float>(i % 5) - 2.0f, 2.0f});
+        }
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        const auto c4 = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c4.mappedBodies == TOTAL_BODIES,
+                "p10-lifecycle(w=" + std::to_string(workers) +
+                    "): phase 4 expected mapped=600, got " + std::to_string(c4.mappedBodies));
+#else
+        (void)c4;
+#endif
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(TOTAL_BODIES);
+        for (auto* obj : bodies) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    const auto snap1 = runOnce(1);
+    if (parallelWorkers > 1) {
+        const auto snapP = runOnce(parallelWorkers);
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-lifecycle-remap");
+    }
+}
+
+void runP10ParallelSolverActiveSwapRemovalTest(size_t parallelWorkers) {
+    constexpr size_t TOTAL_BODIES = 360;
+    constexpr size_t DESTROY_BEGIN = 40;
+    constexpr size_t DESTROY_END = 80;
+    constexpr size_t DEACTIVATE_BEGIN = 140;
+    constexpr size_t DEACTIVATE_END = 180;
+    constexpr size_t EXPECTED_REMAINING = TOTAL_BODIES - (DESTROY_END - DESTROY_BEGIN) -
+                                          (DEACTIVATE_END - DEACTIVATE_BEGIN);
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(TOTAL_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(TOTAL_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(TOTAL_BODIES);
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 9) - 4.0f, 3.0f});
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 4; ++step) {
+            runtime.simulateFrame(dt);
+        }
+
+        for (size_t i = DESTROY_BEGIN; i < DESTROY_END; ++i) {
+            runtime.destroyGameObject(bodies[i]);
+            bodies[i] = nullptr;
+        }
+        for (size_t i = DEACTIVATE_BEGIN; i < DEACTIVATE_END; ++i) {
+            bodies[i]->setActive(false);
+        }
+
+        for (int step = 0; step < 5; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        const auto counters =
+            captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        outMappedBodies = counters.mappedBodies;
+#else
+        (void)counters;
+        outMappedBodies = EXPECTED_REMAINING;
+#endif
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(EXPECTED_REMAINING);
+        for (auto* obj : bodies) {
+            if (obj == nullptr || !obj->getActive()) {
+                continue;
+            }
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        require(snap.size() == EXPECTED_REMAINING,
+                "p10-swap-removal: unexpected surviving body count");
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    const auto snap1 = runOnce(1, mapped1);
+    require(mapped1 == EXPECTED_REMAINING,
+            "p10-swap-removal(w=1): expected mapped=" + std::to_string(EXPECTED_REMAINING) +
+                ", got " + std::to_string(mapped1));
+
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP);
+        require(mappedP == EXPECTED_REMAINING,
+                "p10-swap-removal(w=" + std::to_string(parallelWorkers) +
+                    "): expected mapped=" + std::to_string(EXPECTED_REMAINING) + ", got " +
+                    std::to_string(mappedP));
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-active-swap-removal");
+    }
+}
+
+void runP10ParallelSolverMixedPointTailAndOverflowTest(size_t parallelWorkers) {
+    constexpr size_t BOX_COUNT = 322;
+    constexpr size_t CIRCLE_COUNT = 323;
+    constexpr size_t HUB_NEIGHBORS = 24;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, P10SolverCounters& outCounters) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        const size_t floorItems = BOX_COUNT + CIRCLE_COUNT;
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(floorItems) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(floorItems) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> tracked;
+        tracked.reserve(floorItems + 1 + HUB_NEIGHBORS);
+
+        for (size_t i = 0; i < floorItems; ++i) {
+            const float x = static_cast<float>(i) * 20.0f;
+            const bool isBox = (i % 2 == 0) ? (i / 2 < BOX_COUNT) : ((i / 2) >= CIRCLE_COUNT);
+            if (isBox) {
+                auto* obj = runtime.createGameObject()
+                                ->setPosition({x, 85.0f})
+                                ->addComponent<BoxCollider>(10.0f, 10.0f)
+                                ->addComponent<Rigidbody>();
+                auto* rb = obj->getComponent<Rigidbody>();
+                rb->setBodyType(BodyType::DYNAMIC);
+                rb->setVelocity({static_cast<float>(i % 5) - 2.0f, 2.0f});
+                tracked.push_back(obj);
+            } else {
+                auto* obj = runtime.createGameObject()
+                                ->setPosition({x, 85.0f})
+                                ->addComponent<CircleCollider>(5.0f)
+                                ->addComponent<Rigidbody>();
+                auto* rb = obj->getComponent<Rigidbody>();
+                rb->setBodyType(BodyType::DYNAMIC);
+                rb->setVelocity({static_cast<float>(i % 5) - 2.0f, 2.0f});
+                tracked.push_back(obj);
+            }
+        }
+
+        auto* shelf = runtime.createGameObject()
+                          ->setPosition({500.0f, -260.0f})
+                          ->addComponent<BoxCollider>(400.0f, 20.0f)
+                          ->addComponent<Rigidbody>();
+        shelf->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        auto* hub = runtime.createGameObject()
+                        ->setPosition({500.0f, -280.0f})
+                        ->addComponent<BoxCollider>(300.0f, 20.0f)
+                        ->addComponent<Rigidbody>();
+        auto* hubRb = hub->getComponent<Rigidbody>();
+        hubRb->setBodyType(BodyType::DYNAMIC);
+        hubRb->setMass(50.0f);
+        tracked.push_back(hub);
+
+        for (size_t i = 0; i < HUB_NEIGHBORS; ++i) {
+            const float x = 365.0f + static_cast<float>(i) * 11.5f;
+            auto* n = runtime.createGameObject()
+                          ->setPosition({x, -293.5f})
+                          ->addComponent<BoxCollider>(8.0f, 8.0f)
+                          ->addComponent<Rigidbody>();
+            auto* nRb = n->getComponent<Rigidbody>();
+            nRb->setBodyType(BodyType::DYNAMIC);
+            nRb->setVelocity({static_cast<float>(i % 3) - 1.0f, 1.0f});
+            tracked.push_back(n);
+        }
+
+        for (int step = 0; step < 5; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() >= floorItems + HUB_NEIGHBORS,
+                "p10-mixed-tail-overflow(w=" + std::to_string(workers) +
+                    "): expected >= 669 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+
+        outCounters = captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(tracked.size());
+        for (auto* obj : tracked) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    P10SolverCounters c1{};
+    const auto snap1 = runOnce(1, c1);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    require(c1.wideBlocks >= 80,
+            "p10-mixed-tail-overflow(w=1): expected >= 80 wide blocks, got " +
+                std::to_string(c1.wideBlocks));
+    require(c1.scalarConstraints >= 5,
+            "p10-mixed-tail-overflow(w=1): expected >= 5 scalar tail/overflow constraints, got " +
+                std::to_string(c1.scalarConstraints));
+    require(c1.overflowContacts > 0,
+            "p10-mixed-tail-overflow(w=1): expected overflow contacts > 0, got " +
+                std::to_string(c1.overflowContacts));
+#endif
+
+    if (parallelWorkers > 1) {
+        P10SolverCounters cP{};
+        const auto snapP = runOnce(parallelWorkers, cP);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        require(c1.mappedBodies == cP.mappedBodies && c1.activeColors == cP.activeColors &&
+                    c1.wideBlocks == cP.wideBlocks &&
+                    c1.scalarConstraints == cP.scalarConstraints &&
+                    c1.overflowContacts == cP.overflowContacts,
+                "p10-mixed-tail-overflow: solver counter mismatch between 1 and " +
+                    std::to_string(parallelWorkers) + " workers");
+#endif
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-mixed-tail-overflow");
+    }
+}
+
+void runP10ParallelSolverSplitColorRestitutionTest(size_t parallelWorkers) {
+    // Blocker #3b: >= 300 bouncing bodies on Color 0 (split-color restitution propagation).
+    constexpr size_t BOUNCE_BODIES = 320;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outRestitutionBatches) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(BOUNCE_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(BOUNCE_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        auto* floorRb = floorObj->getComponent<Rigidbody>();
+        floorRb->setBodyType(BodyType::STATIC);
+        floorRb->setRestitution(0.8f);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(BOUNCE_BODIES);
+        for (size_t i = 0; i < BOUNCE_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.5f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setRestitution(0.8f);
+            rb->setVelocity({0.0f, 80.0f + static_cast<float>(i % 7) * 2.0f});
+            bodies.push_back(obj);
+        }
+
+        const auto counters =
+            captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+        require(physics.getActiveContactCount() >= BOUNCE_BODIES,
+                "p10-restitution(w=" + std::to_string(workers) +
+                    "): expected >= 320 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        outRestitutionBatches = counters.restitutionBatches;
+#else
+        (void)counters;
+        outRestitutionBatches = 1;
+#endif
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(bodies.size());
+        for (auto* obj : bodies) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            require(vel.y() < -5.0f,
+                    "p10-restitution(w=" + std::to_string(workers) +
+                        "): expected upward bounce velocity, got vy=" + std::to_string(vel.y()));
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    uint64_t restBatches1 = 0;
+    const auto snap1 = runOnce(1, restBatches1);
+    require(restBatches1 > 0,
+            "p10-restitution(w=1): expected restitution_batches > 0");
+
+    if (parallelWorkers > 1) {
+        uint64_t restBatchesP = 0;
+        const auto snapP = runOnce(parallelWorkers, restBatchesP);
+        require(restBatchesP > 0,
+                "p10-restitution(w=" + std::to_string(parallelWorkers) +
+                    "): expected restitution_batches > 0");
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-split-color-restitution");
+    }
+}
+
+void runP10ParallelSolverSerialMapParallelPrepareTest(size_t parallelWorkers) {
+    // Blocker #3b: 300 contacting bodies on Color 0 + 1000 free bodies -> totalActiveBodies = 1300
+    // > 4 * 300 = 1200, forcing serial-map + parallel-split-prepare hybrid path.
+    constexpr size_t CONTACT_BODIES = 300;
+    constexpr size_t FREE_BODIES = 1000;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies, uint64_t& outActiveColors) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(CONTACT_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(CONTACT_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(CONTACT_BODIES + FREE_BODIES);
+        for (size_t i = 0; i < CONTACT_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 5) - 2.0f, 4.0f});
+            bodies.push_back(obj);
+        }
+        for (size_t i = 0; i < FREE_BODIES; ++i) {
+            const float x = static_cast<float>(i % 50) * 25.0f;
+            const float y = -500.0f - static_cast<float>(i / 50) * 25.0f;
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({x, y})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() == CONTACT_BODIES,
+                "p10-hybrid(w=" + std::to_string(workers) +
+                    "): expected 300 active contacts, got " +
+                    std::to_string(physics.getActiveContactCount()));
+
+        const auto counters =
+            captureP10SolverStep(workers, dt, [&]() { runtime.simulateFrame(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        outMappedBodies = counters.mappedBodies;
+        outActiveColors = counters.activeColors;
+#else
+        (void)counters;
+        outMappedBodies = CONTACT_BODIES;
+        outActiveColors = 1;
+#endif
+
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(bodies.size());
+        for (auto* obj : bodies) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    uint64_t colors1 = 0;
+    const auto snap1 = runOnce(1, mapped1, colors1);
+    require(mapped1 == CONTACT_BODIES && colors1 == 1,
+            "p10-hybrid(w=1): expected mapped=300 and colors=1");
+
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        uint64_t colorsP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP, colorsP);
+        require(mappedP == CONTACT_BODIES && colorsP == 1,
+                "p10-hybrid(w=" + std::to_string(parallelWorkers) +
+                    "): expected mapped=300 and colors=1");
+        requireP10BodyParity(snap1, snapP, 1e-4f, "p10-serial-map-parallel-prepare");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -4726,6 +5705,34 @@ int main(int argc, char** argv) {
             require(zeroSprite1 == zeroSpriteN,
                     "1-worker and multi-worker zero-sprite render diagnostics diverged");
         }
+    }});
+    const size_t p10ParallelWorkers = std::min<size_t>(available, 6);
+    tests.push_back({"P10ParallelSolverPartialParticipation", [p10ParallelWorkers]() {
+        runP10ParallelSolverPartialParticipationTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverMixedKinematicStatic", [p10ParallelWorkers]() {
+        runP10ParallelSolverMixedKinematicStaticTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverInvalidCompaction", [p10ParallelWorkers]() {
+        runP10ParallelSolverInvalidCompactionTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverLargeSingleColor", [p10ParallelWorkers]() {
+        runP10ParallelSolverLargeSingleColorTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverLifecycleRemap", [p10ParallelWorkers]() {
+        runP10ParallelSolverLifecycleRemapTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverActiveSwapRemoval", [p10ParallelWorkers]() {
+        runP10ParallelSolverActiveSwapRemovalTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverMixedPointTailAndOverflow", [p10ParallelWorkers]() {
+        runP10ParallelSolverMixedPointTailAndOverflowTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverSplitColorRestitution", [p10ParallelWorkers]() {
+        runP10ParallelSolverSplitColorRestitutionTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10ParallelSolverSerialMapParallelPrepare", [p10ParallelWorkers]() {
+        runP10ParallelSolverSerialMapParallelPrepareTest(p10ParallelWorkers);
     }});
 
     if (listOnly) {

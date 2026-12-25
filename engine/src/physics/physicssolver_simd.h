@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <type_traits>
 
 #include "platformator/collisiontypes.h"
 
@@ -76,15 +77,15 @@ inline bool cpuSupportsAVX2() noexcept {
 }
 
 struct alignas(32) WidePoint8 {
-    alignas(32) float rnA[8] = {};
-    alignas(32) float rnB[8] = {};
-    alignas(32) float rtA[8] = {};
-    alignas(32) float rtB[8] = {};
-    alignas(32) float massNormal[8] = {};
-    alignas(32) float massTangent[8] = {};
-    alignas(32) float baseSep[8] = {};
-    alignas(32) float accumNormal[8] = {};
-    alignas(32) float accumTangent[8] = {};
+    alignas(32) float rnA[8];
+    alignas(32) float rnB[8];
+    alignas(32) float rtA[8];
+    alignas(32) float rtB[8];
+    alignas(32) float massNormal[8];
+    alignas(32) float massTangent[8];
+    alignas(32) float baseSep[8];
+    alignas(32) float accumNormal[8];
+    alignas(32) float accumTangent[8];
 
     void clearLane(size_t lane) noexcept {
         rnA[lane] = 0.0f;
@@ -101,42 +102,54 @@ struct alignas(32) WidePoint8 {
 
 static_assert(sizeof(WidePoint8) == 9 * 32,
               "WidePoint8 layout must stay tightly packed on 32-byte boundaries");
+static_assert(std::is_trivially_default_constructible_v<WidePoint8>);
 
 // Hot solve/relax block (832 bytes): stores projected lever arms (rn = cross(r, n), rt = cross(r,
 // t) = dot(r, n)) so warmstart, bias solve, relax, and restitution eliminate 2D relative-velocity
 // and cross-product recomputation.
 struct alignas(32) WideConstraint8 {
-    alignas(32) float normalX[8] = {};
-    alignas(32) float normalY[8] = {};
+    alignas(32) float normalX[8];
+    alignas(32) float normalY[8];
 
     WidePoint8 points[2];
 
-    alignas(32) float friction[8] = {};
-    alignas(32) float invIA[8] = {};
-    alignas(32) float invIB[8] = {};
+    alignas(32) float friction[8];
+    alignas(32) float invIA[8];
+    alignas(32) float invIB[8];
 
-    uint32_t bodyIndexA[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    uint32_t bodyIndexB[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    uint8_t twoPointMask = 0;
-    uint8_t writeMaskA = 0;
-    uint8_t writeMaskB = 0;
-    uint8_t restitutionMask = 0;
-    uint8_t readMaskA = 0;
-    uint8_t readMaskB = 0;
+    uint32_t bodyIndexA[8];
+    uint32_t bodyIndexB[8];
+    uint8_t twoPointMask;
+    uint8_t writeMaskA;
+    uint8_t writeMaskB;
+    uint8_t restitutionMask;
+    uint8_t readMaskA;
+    uint8_t readMaskB;
+
+    void resetMasks() noexcept {
+        twoPointMask = 0;
+        writeMaskA = 0;
+        writeMaskB = 0;
+        restitutionMask = 0;
+        readMaskA = 0;
+        readMaskB = 0;
+    }
 };
 
 static_assert(sizeof(WideConstraint8) == 832,
               "WideConstraint8 layout must stay packed at 832 bytes");
+static_assert(std::is_trivially_default_constructible_v<WideConstraint8>);
 
 // Cold companion block: only touched on prepare, optional restitution pass, and final impulse
 // writeback.
 struct alignas(32) WideConstraint8Cold {
-    alignas(32) float relVel[2][8] = {};
-    alignas(32) float restitution[8] = {};
-    ClipPointsWithData* contactPoints[8] = {nullptr, nullptr, nullptr, nullptr,
-                                            nullptr, nullptr, nullptr, nullptr};
-    uint8_t pointCount[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    alignas(32) float relVel[2][8];
+    alignas(32) float restitution[8];
+    ClipPointsWithData* contactPoints[8];
+    uint8_t pointCount[8];
 };
+
+static_assert(std::is_trivially_default_constructible_v<WideConstraint8Cold>);
 
 inline void storeWideImpulses(const WideConstraint8& wide,
                               const WideConstraint8Cold& cold) noexcept {

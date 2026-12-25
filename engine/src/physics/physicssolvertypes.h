@@ -3,6 +3,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "buildconfig.h"
@@ -29,28 +33,59 @@ struct SoftStepParams {
     size_t subSteps = 4;
 };
 
+template <typename T>
+struct DefaultInitAllocator : std::allocator<T> {
+    using Base = std::allocator<T>;
+    using Base::Base;
+
+    constexpr DefaultInitAllocator() noexcept = default;
+    template <typename U>
+    constexpr DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept {}
+
+    template <typename U>
+    struct rebind {
+        using other = DefaultInitAllocator<U>;
+    };
+
+    template <typename U>
+    void construct(U* ptr) noexcept(std::is_nothrow_default_constructible_v<U>) {
+        ::new (static_cast<void*>(ptr)) U;
+    }
+
+    template <typename U, typename Arg, typename... Args>
+    void construct(U* ptr, Arg&& arg, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<U, Arg, Args...>) {
+        ::new (static_cast<void*>(ptr)) U(std::forward<Arg>(arg), std::forward<Args>(args)...);
+    }
+};
+
+template <typename T>
+using DefaultInitVector = std::vector<T, DefaultInitAllocator<T>>;
+
 struct alignas(16) SolverBodyForce {
-    float accelX = 0.0f;
-    float accelY = 0.0f;
-    float angAccel = 0.0f;
-    float pad = 0.0f;
+    float accelX;
+    float accelY;
+    float angAccel;
+    float pad;
 };
 
 static_assert(sizeof(SolverBodyForce) == 16 && alignof(SolverBodyForce) >= 16);
+static_assert(std::is_trivially_default_constructible_v<SolverBodyForce>);
 
 struct alignas(16) SolverBodyState {
-    float vx = 0.0f;
-    float vy = 0.0f;
-    float w = 0.0f;
-    float inverseMass = 0.0f;
-    float dpX = 0.0f;
-    float dpY = 0.0f;
-    float dAngle = 0.0f;
-    float inverseMomentOfInertia = 0.0f;
+    float vx;
+    float vy;
+    float w;
+    float inverseMass;
+    float dpX;
+    float dpY;
+    float dAngle;
+    float inverseMomentOfInertia;
 };
 
 static_assert(sizeof(SolverBodyState) == 32 && alignof(SolverBodyState) >= 16);
 static_assert(offsetof(SolverBodyState, dpX) == 16);
+static_assert(std::is_trivially_default_constructible_v<SolverBodyState>);
 
 struct SolverConstraint {
     ClipPointsWithData* contactPoints = nullptr;
@@ -73,19 +108,23 @@ struct SolverConstraint {
 };
 
 struct BodyPrepCache {
-    float posX = 0.0f;
-    float posY = 0.0f;
-    float friction = 0.0f;
-    float restitution = 0.0f;
+    float posX;
+    float posY;
+    float friction;
+    float restitution;
 };
 
+static_assert(std::is_trivially_default_constructible_v<BodyPrepCache>);
+
 struct SolverPreStepJob {
-    Collision* collision = nullptr;
-    Rigidbody* rbA = nullptr;
-    Rigidbody* rbB = nullptr;
-    uint32_t bodyIndexA = 0;
-    uint32_t bodyIndexB = 0;
+    Collision* collision;
+    Rigidbody* rbA;
+    Rigidbody* rbB;
+    uint32_t bodyIndexA;
+    uint32_t bodyIndexB;
 };
+
+static_assert(std::is_trivially_default_constructible_v<SolverPreStepJob>);
 
 inline SolverBodyState makeDynamicBodyState(const Rigidbody* rb) noexcept {
     const auto& v = rb->getVelocity();
@@ -115,10 +154,10 @@ enum class SolverPreparation { WithCache, WithoutCache };
 
 // Active list indices map to compact solver slots only for participating bodies.
 struct SolverBodyBuffers {
-    std::vector<SolverBodyState> states;
-    std::vector<SolverBodyForce> forces;
-    std::vector<BodyPrepCache> prep;
-    std::vector<uint32_t> localIndices;
+    DefaultInitVector<SolverBodyState> states;
+    DefaultInitVector<SolverBodyForce> forces;
+    DefaultInitVector<BodyPrepCache> prep;
+    DefaultInitVector<uint32_t> localIndices;
 
     const SolverBodyState* stateFor(size_t activeIndex) const noexcept {
         if (localIndices.empty()) {
@@ -153,6 +192,26 @@ struct SolverBodyBuffers {
         }
 
         localIndices.assign(bodyCount, UNMAPPED_SOLVER_BODY);
+    }
+
+    void prepareDirect(size_t bodyCount, SolverPreparation mode) {
+        const size_t slotCount = bodyCount + 1;
+        states.resize(slotCount);
+        forces.resize(slotCount);
+        if (mode == SolverPreparation::WithCache) {
+            prep.resize(slotCount);
+        } else {
+            prep.clear();
+        }
+        localIndices.resize(bodyCount);
+
+        // STATIC_SOLVER_BODY_SLOT (0): shared read-only zero-velocity body for static/sleeping
+        // endpoints.
+        states[STATIC_SOLVER_BODY_SLOT] = SolverBodyState{};
+        forces[STATIC_SOLVER_BODY_SLOT] = SolverBodyForce{};
+        if (mode == SolverPreparation::WithCache) {
+            prep[STATIC_SOLVER_BODY_SLOT] = BodyPrepCache{};
+        }
     }
 
     uint32_t appendDynamic(Rigidbody* body, const Eigen::Vector2f& gravityVector) {
@@ -230,19 +289,27 @@ struct IslandSplitScratch {
 };
 
 struct SolverBatch {
-    std::vector<SolverPreStepJob> jobs;
+    DefaultInitVector<SolverPreStepJob> jobs;
+    DefaultInitVector<uint8_t> jobKinds;
     std::vector<SolverConstraint> scalar;
-    std::vector<platformator_solver_simd::WideConstraint8> wide;
-    std::vector<platformator_solver_simd::WideConstraint8Cold> cold;
+    DefaultInitVector<platformator_solver_simd::WideConstraint8> wide;
+    DefaultInitVector<platformator_solver_simd::WideConstraint8Cold> cold;
     bool restitution = false;
 
     void clear() noexcept {
         jobs.clear();
+        jobKinds.clear();
         scalar.clear();
         wide.clear();
         cold.clear();
         restitution = false;
     }
+};
+
+struct alignas(64) SolverPrepareChunkScratch {
+    std::array<std::array<SolverPreStepJob, 8>, 2> tailLanes;
+    std::array<uint8_t, 2> tailCounts{};
+    bool restitution = false;
 };
 
 struct NarrowPhaseTransition {
@@ -316,12 +383,28 @@ struct EventSortKey {
     uint16_t stageFamily = 0;
 };
 
+struct SolverPrepareTask {
+    size_t color;
+    size_t jobBegin;
+    size_t jobEnd;
+    size_t wideOffset;
+    size_t scalarOffset;
+    size_t chunkScratchIdx;
+    size_t expectedWide;
+    size_t expectedScalar;
+    bool allowWide;
+    bool isSplit;
+};
+
 struct PhysicsScratch {
     std::vector<ContactIsland> islands;
     IslandSplitScratch split;
     ConstraintGraph graph;
     SolverBodyBuffers solverBodies;
     std::array<SolverBatch, ConstraintGraph::TOTAL_BUCKETS> batches;
+    std::vector<uint8_t> solverParticipating;
+    std::vector<SolverPrepareChunkScratch> solverPrepareChunks;
+    std::vector<SolverPrepareTask> solverPrepareTasks;
     NarrowPhaseScratch narrow;
     MoveCommitScratch move;
     std::vector<Rigidbody*> bodiesToSleep;
@@ -337,6 +420,9 @@ struct PhysicsScratch {
         for (auto& batch : batches) {
             batch.clear();
         }
+        solverParticipating.clear();
+        solverPrepareChunks.clear();
+        solverPrepareTasks.clear();
         narrow.clear();
         move.clear();
         bodiesToSleep.clear();

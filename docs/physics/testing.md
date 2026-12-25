@@ -41,6 +41,16 @@ These are the 13 tests carrying the physics label at the reviewed revision. If a
 
 For the new tests, set `tbb::global_control::max_allowed_parallelism` in separate fixture scopes, with a fresh runtime for each worker limit. Check available concurrency before claiming six-worker coverage. Useful references are [test_support.h](../../engine/tests/test_support.h), [the publication failure fixture](../../engine/tests/raycast_test.cpp) and [physics bookkeeping](../../engine/tests/physics_bookkeeping_test.cpp).
 
+### Fast local sanitizer and test builds
+
+Because `cmake/PlatformatorSanitizers.cmake` applies sanitizer flags globally before `add_subdirectory(vendored/...)`, fresh sanitizer build trees recompile all of SDL3, SDL3_image, SDL3_mixer, and oneTBB with instrumentation. Keep local runs fast:
+
+- Always pass `-DPLATFORMATOR_BUILD_EDITOR=OFF` for physics builds.
+- Use `-DCMAKE_BUILD_TYPE=RelWithDebInfo` (not `-O0` Debug) for local ASan/UBSan and TSan builds — same bug/race detection and stack traces with 5–10× faster runtime.
+- Reuse persistent build directories (`build/physics-test`, `build/local-asan`, `build/local-tsan`) or `ccache` (`-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` if installed) so vendored dependencies compile once instead of per experiment.
+- Put new multi-case regression suites in dedicated test executables (like `grid_unwind_test.cpp`) instead of growing `grid_pairs_test.cpp`.
+- Under Linux kernels with high ASLR entropy where `libtsan` aborts on startup, launch TSan tests with `setarch "$(uname -m)" -R`.
+
 ## Release builds
 
 Use this Bash helper to configure and build one runner per source/configuration. Existing compatible outputs can be reused. The contract and broad-phase CTest checks for P0 exercise the schema and headless/rendered correctness. The Python sweep test covers reader and CLI contracts. These are correctness tests, separate from the timed captures.

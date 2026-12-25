@@ -269,7 +269,7 @@ struct RayGridSegment {
 };
 
 template <typename CellVisitor>
-void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBounds, double cellSize,
+void visitRayCellsDDA(const Grid::CellMap& cells, const GridCellRange& activeBounds, double cellSize,
                       const RayGridSegment& seg, const double& limit,
                       const CellVisitor& visitCell) {
     const auto axisStep = [&](double origin, double direction, int cell) {
@@ -395,7 +395,7 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
 }
 
 template <typename CellVisitor>
-void visitRayCellsFallback(const FlatCellMap& cells, double cellSize, const Eigen::Vector2f& origin,
+void visitRayCellsFallback(const Grid::CellMap& cells, double cellSize, const Eigen::Vector2f& origin,
                            const Eigen::Vector2d& dir, const double& limit,
                            const CellVisitor& visitCell) {
     cells.forEach([&](const GridCellKey& key, const GridCell& cell) {

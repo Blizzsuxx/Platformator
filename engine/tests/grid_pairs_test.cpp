@@ -3158,6 +3158,512 @@ void runEmptyCandidateQueueEdgeCases(size_t workers) {
 
 }  // namespace
 
+
+Collider* makeShardedTrigger(platformator::Runtime& runtime, float x, float y, float w, float h,
+                             uint64_t group = 1ULL, uint64_t mask = 1ULL) {
+    auto* go = runtime.createGameObject()
+                   ->setPosition({x, y})
+                   ->addComponent<BoxCollider>(w, h);
+    auto* box = go->getComponent<BoxCollider>();
+    box->setIsTrigger(true);
+    box->setCollisionGroup(group);
+    box->setCollisionMask(mask);
+    return box;
+}
+
+struct ShardedStressResult {
+    std::vector<OracleSnapshot> stepSnapshots;
+    std::vector<size_t> occupiedCells;
+    std::vector<GridCellRange> activeBounds;
+    std::vector<std::vector<int>> raycastHitIds;
+    std::vector<std::vector<int>> sampledSmallCellOrders;
+
+    bool operator==(const ShardedStressResult& other) const = default;
+};
+
+ShardedStressResult runShardedMultiBoundaryStress(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "sharded-boundary workers=" + std::to_string(workers) + " ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    constexpr double dt = 1.0 / 60.0;
+
+    std::vector<TrackedFixture> live;
+    std::unordered_map<const Collider*, int> idByCollider;
+    int nextId = 0;
+
+    auto spawn = [&](float x, float y, float w, float h, uint64_t group = 1ULL,
+                     uint64_t mask = 1ULL) -> Collider* {
+        Collider* c = makeShardedTrigger(runtime, x, y, w, h, group, mask);
+        const int id = nextId++;
+        live.push_back({id, c});
+        idByCollider[c] = id;
+        return c;
+    };
+
+    // Place 4 colliders spread across the spawn sequence into shared SmallCells so chunk
+    // ordering directly determines SmallCell::smallMembers insertion order.
+    constexpr size_t totalInitial = 1056;
+    std::vector<GridCellKey> sampledKeys;
+    for (int k = 0; k < 4; ++k) {
+        sampledKeys.push_back({100 + k * 2, 100});
+    }
+    sampledKeys.push_back({200, 200});
+    sampledKeys.push_back({202, 200});
+
+    for (size_t i = 0; i < totalInitial; ++i) {
+        if (i == 10 || i == 310 || i == 610 || i == 910) {
+            const float offset = static_cast<float>((i / 300) * 18);
+            spawn(100.0f * GRID_CELL_SIZE + 20.0f + offset, 100.0f * GRID_CELL_SIZE + 40.0f, 12.0f,
+                  12.0f);
+            continue;
+        }
+        if (i == 20 || i == 320 || i == 620 || i == 920) {
+            const float offset = static_cast<float>((i / 300) * 18);
+            spawn(102.0f * GRID_CELL_SIZE + 20.0f + offset, 100.0f * GRID_CELL_SIZE + 40.0f, 12.0f,
+                  12.0f);
+            continue;
+        }
+        const int gx = static_cast<int>(i % 33);
+        const int gy = static_cast<int>(i / 33);
+        const float baseX = static_cast<float>(gx) * GRID_CELL_SIZE;
+        const float baseY = static_cast<float>(gy) * GRID_CELL_SIZE;
+        const size_t shapeKind = i % 16;
+        if (shapeKind < 7) {
+            // 1-cell collider
+            spawn(baseX + 50.0f + static_cast<float>((i * 7) % 60), baseY + 60.0f, 16.0f, 16.0f);
+        } else if (shapeKind < 11) {
+            // 2-cell collider straddling an X cell boundary
+            spawn(baseX + GRID_CELL_SIZE - 8.0f, baseY + 80.0f, 24.0f, 16.0f);
+        } else if (shapeKind < 14) {
+            // 4-cell collider straddling a 2x2 cell corner (up to 4 different shards)
+            spawn(baseX + GRID_CELL_SIZE - 8.0f, baseY + GRID_CELL_SIZE - 8.0f, 24.0f, 24.0f);
+        } else {
+            // >4-cell collider (3x2 = 6 cells, exercises uncached cachedCellCount == 0 path)
+            spawn(baseX + 10.0f, baseY + 10.0f, GRID_CELL_SIZE * 2.2f, GRID_CELL_SIZE * 1.2f);
+        }
+    }
+
+    ShardedStressResult result;
+    auto captureStep = [&](const std::string& label) {
+        OracleSnapshot snap;
+        verifyDynamicOracle(grid, live, tag + label, &snap, true);
+        result.stepSnapshots.push_back(std::move(snap));
+        result.occupiedCells.push_back(grid.getCells().size());
+        result.activeBounds.push_back(grid.getActiveCellBounds());
+
+        std::vector<int> rayIds;
+        for (int r = 0; r < 6; ++r) {
+            const float ry = static_cast<float>(r * 4) * GRID_CELL_SIZE + 85.0f;
+            const auto hit = runtime.raycast({-50.0f, ry}, {1.0f, 0.0f}, 8000.0f, 1ULL, true);
+            rayIds.push_back(hit ? idByCollider.at(hit->collider) : -1);
+        }
+        result.raycastHitIds.push_back(std::move(rayIds));
+
+        std::vector<int> memberOrder;
+        for (const GridCellKey& key : sampledKeys) {
+            if (const GridCell* cell = grid.getCells().find(key)) {
+                cell->forEachRegisteredCollider(
+                    [&](Collider* c) { memberOrder.push_back(idByCollider.at(c)); });
+            }
+            memberOrder.push_back(-1);
+        }
+        result.sampledSmallCellOrders.push_back(std::move(memberOrder));
+    };
+
+    // Step 0: Initial parallel registration (>1,000 additions across all 32 shards).
+    runtime.simulateFrame(dt);
+    captureStep("step0-initial");
+
+    // Step 1: Simultaneous unchanged-range syncs (cachedCells reads), cross-shard migrations
+    // (cachedCells writes), >4 -> 2-cell shrinks, 2 -> 6-cell grows, and filter rebuilds.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < live.size(); ++i) {
+            Collider* c = live[i].collider;
+            auto* go = c->getGameObject();
+            const Eigen::Vector2f pos = go->getPosition();
+            if (i == 10 || i == 310 || i == 610 || i == 910) {
+                // Migrate 4 colliders from 4 distinct chunks into a brand-new shared SmallCell (200, 200)
+                // so Step B chunk ordering directly determines SmallCell::smallMembers order.
+                const float offset = static_cast<float>((i / 300) * 18);
+                go->setPosition({200.0f * GRID_CELL_SIZE + 20.0f + offset,
+                                 200.0f * GRID_CELL_SIZE + 40.0f});
+            } else if (i == 20 || i == 320 || i == 620 || i == 920) {
+                const float offset = static_cast<float>((i / 300) * 18);
+                go->setPosition({202.0f * GRID_CELL_SIZE + 20.0f + offset,
+                                 200.0f * GRID_CELL_SIZE + 40.0f});
+            } else if (i % 5 == 0) {
+                // Unchanged-range sync (small move inside fat bounds / same cell)
+                go->setPosition({pos.x() + 0.5f, pos.y() + 0.25f});
+            } else if (i % 5 == 1) {
+                // Cross-shard migration (1+ cells right and down)
+                go->setPosition({pos.x() + GRID_CELL_SIZE * 0.85f, pos.y() + GRID_CELL_SIZE * 0.6f});
+            } else if (i % 5 == 2) {
+                // Filter rebuild (with movement)
+                c->setCollisionGroup(3ULL);
+                c->setCollisionMask(3ULL);
+                go->setPosition({pos.x() + 40.0f, pos.y() + 20.0f});
+            } else if (i % 5 == 3) {
+                // Size transition across cachedCellCount boundary (>4 <-> <=4)
+                auto* box = dynamic_cast<BoxCollider*>(c);
+                if (box != nullptr) {
+                    const float curW = box->getWidth();
+                    if (curW > GRID_CELL_SIZE) {
+                        box->setWidth(24.0f); box->setHeight(16.0f);
+                    } else {
+                        box->setWidth(GRID_CELL_SIZE * 2.15f); box->setHeight(GRID_CELL_SIZE * 1.15f);
+                    }
+                }
+                go->setPosition({pos.x() + 15.0f, pos.y() - 10.0f});
+            } else {
+                // Pure migration into neighboring shard
+                go->setPosition({pos.x() - GRID_CELL_SIZE * 0.55f, pos.y() + 35.0f});
+            }
+        }
+    });
+    captureStep("step1-mixed-sync-migrate-filter");
+
+    // Step 2: Simultaneous retirements + new additions + migrations (>1,000 ops).
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        std::vector<TrackedFixture> survivors;
+        survivors.reserve(live.size());
+        for (size_t i = 0; i < live.size(); ++i) {
+            if (i % 6 == 0 && i >= 30) {
+                runtime.destroyGameObject(live[i].collider->getGameObject());
+            } else {
+                survivors.push_back(live[i]);
+                auto* go = live[i].collider->getGameObject();
+                const Eigen::Vector2f pos = go->getPosition();
+                go->setPosition({pos.x() + 55.0f, pos.y() - 25.0f});
+            }
+        }
+        live.swap(survivors);
+        for (int k = 0; k < 160; ++k) {
+            const float x = static_cast<float>(k % 20) * GRID_CELL_SIZE + 190.0f;
+            const float y = static_cast<float>(k / 20) * GRID_CELL_SIZE + 190.0f;
+            spawn(x, y, 22.0f, 22.0f);
+        }
+    });
+    captureStep("step2-retire-add-migrate");
+
+    // Step 3: Follow-up sync & migration directly exercising cachedCells written during Step 2.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < live.size(); ++i) {
+            auto* go = live[i].collider->getGameObject();
+            const Eigen::Vector2f pos = go->getPosition();
+            const float dx = (i % 2 == 0) ? 70.0f : -65.0f;
+            const float dy = (i % 3 == 0) ? 45.0f : -30.0f;
+            go->setPosition({pos.x() + dx, pos.y() + dy});
+        }
+    });
+    captureStep("step3-post-cache-migrate");
+
+    return result;
+}
+
+struct ShardedReclaimResult {
+    size_t occupiedInitial = 0;
+    size_t occupiedAfterReclaim = 0;
+    size_t occupiedAfterReuse = 0;
+    GridCellRange boundsAfterReclaim{};
+    OracleSnapshot finalSnapshot;
+
+    bool operator==(const ShardedReclaimResult& other) const = default;
+};
+
+ShardedReclaimResult runShardedReclamationAndReuse(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "sharded-reclaim workers=" + std::to_string(workers) + " ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    constexpr double dt = 1.0 / 60.0;
+
+    std::vector<TrackedFixture> live;
+    std::vector<GridCellKey> originalKeys;
+    int nextId = 0;
+
+    // 40 x 30 = 1,200 distinct cells covering all 32 shards.
+    for (int gx = 0; gx < 40; ++gx) {
+        for (int gy = 0; gy < 30; ++gy) {
+            Collider* c = makeShardedTrigger(runtime, static_cast<float>(gx) * GRID_CELL_SIZE + 50.0f,
+                                      static_cast<float>(gy) * GRID_CELL_SIZE + 50.0f, 14.0f, 14.0f);
+            live.push_back({nextId++, c});
+            originalKeys.push_back({gx, gy});
+        }
+    }
+
+    runtime.simulateFrame(dt);
+    ShardedReclaimResult result;
+    result.occupiedInitial = grid.getCells().size();
+    require(result.occupiedInitial >= 1200,
+            tag + "expected >= 1200 occupied cells across all 32 shards");
+
+    // Step 1: Retire 600 and migrate 600 to a disjoint region (x + 40,000), triggering parallel
+    // reclaimEmptyCells() across all 32 shards.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        std::vector<TrackedFixture> survivors;
+        survivors.reserve(600);
+        for (size_t i = 0; i < live.size(); ++i) {
+            if (i < 600) {
+                runtime.destroyGameObject(live[i].collider->getGameObject());
+            } else {
+                auto* go = live[i].collider->getGameObject();
+                const Eigen::Vector2f pos = go->getPosition();
+                go->setPosition({pos.x() + 40000.0f, pos.y()});
+                survivors.push_back(live[i]);
+            }
+        }
+        live.swap(survivors);
+    });
+    result.occupiedAfterReclaim = grid.getCells().size();
+    result.boundsAfterReclaim = grid.getActiveCellBounds();
+    for (const GridCellKey& key : originalKeys) {
+        require(grid.getCells().find(key) == nullptr,
+                tag + "vacated cell (" + std::to_string(key.x) + "," + std::to_string(key.y) +
+                    ") was not reclaimed");
+    }
+    require(result.boundsAfterReclaim.minX >= 190,
+            tag + "activeCellBounds did not shrink after parallel reclamation");
+    verifyDynamicOracle(grid, live, tag + "after-reclaim", nullptr, true);
+
+    // Step 2: Repopulate 640 new colliders onto the exact reclaimed keys (recycled GridCell reuse).
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < 640; ++i) {
+            const GridCellKey key = originalKeys[i];
+            Collider* c =
+                makeShardedTrigger(runtime, static_cast<float>(key.x) * GRID_CELL_SIZE + 55.0f,
+                            static_cast<float>(key.y) * GRID_CELL_SIZE + 55.0f, 16.0f, 16.0f);
+            live.push_back({nextId++, c});
+        }
+    });
+    result.occupiedAfterReuse = grid.getCells().size();
+    verifyDynamicOracle(grid, live, tag + "after-reuse", nullptr, true);
+
+    // Step 3: Move all live colliders (>1,200 ops) to verify recycled cells have clean cachedCells
+    // and pendingOpIndex.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < live.size(); ++i) {
+            auto* go = live[i].collider->getGameObject();
+            const Eigen::Vector2f pos = go->getPosition();
+            go->setPosition({pos.x() + 25.0f, pos.y() + 15.0f});
+        }
+    });
+    verifyDynamicOracle(grid, live, tag + "after-reuse-move", &result.finalSnapshot, true);
+    return result;
+}
+
+void runShardedExceptionSafety(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "sharded-exception workers=" + std::to_string(workers) + " ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+    constexpr double dt = 1.0 / 60.0;
+
+    std::vector<Collider*> colliders;
+    colliders.reserve(600);
+    for (int i = 0; i < 600; ++i) {
+        colliders.push_back(makeShardedTrigger(runtime, static_cast<float>(i % 30) * GRID_CELL_SIZE + 40.0f,
+                                        static_cast<float>(i / 30) * GRID_CELL_SIZE + 40.0f, 16.0f,
+                                        16.0f));
+    }
+    runtime.simulateFrame(dt);
+
+    const size_t occupiedBefore = grid.getCells().size();
+    const size_t pairsBefore = grid.getCandidatePairCount();
+    const GridCellRange boundsBefore = grid.getActiveCellBounds();
+    const auto hitBefore = runtime.raycast({0.0f, 48.0f}, {1.0f, 0.0f}, 1000.0f, 1ULL, true);
+    require(hitBefore.has_value(), tag + "expected initial raycast hit");
+
+    bool threw = false;
+    try {
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (size_t i = 0; i + 1 < colliders.size(); ++i) {
+                auto* go = colliders[i]->getGameObject();
+                const Eigen::Vector2f pos = go->getPosition();
+                go->setPosition({pos.x() + GRID_CELL_SIZE, pos.y()});
+            }
+            colliders.back()->getGameObject()->setPosition(
+                {std::numeric_limits<float>::infinity(), 0.0f});
+        });
+    } catch (const std::exception&) {
+        threw = true;
+    }
+
+    require(threw, tag + "expected prepareGeometryRange to throw on non-finite projection");
+    require(grid.getCells().size() == occupiedBefore,
+            tag + "occupied cell count mutated despite failed projection");
+    require(grid.getCandidatePairCount() == pairsBefore,
+            tag + "candidate pair count mutated despite failed projection");
+    require(grid.getActiveCellBounds() == boundsBefore,
+            tag + "activeCellBounds mutated despite failed projection");
+    const auto hitAfter = runtime.raycast({0.0f, 48.0f}, {1.0f, 0.0f}, 1000.0f, 1ULL, true);
+    require(hitAfter.has_value() && hitAfter->collider == hitBefore->collider,
+            tag + "raycast result mutated despite failed projection");
+}
+
+void runShardedGridTests(size_t availableWorkers) {
+    const auto stress1 = runShardedMultiBoundaryStress(1);
+    const auto reclaim1 = runShardedReclamationAndReuse(1);
+    runShardedExceptionSafety(1);
+
+    if (availableWorkers > 1) {
+        const size_t parallelWorkers = std::min<size_t>(availableWorkers, 6);
+        const auto stressP = runShardedMultiBoundaryStress(parallelWorkers);
+        require(stress1.occupiedCells == stressP.occupiedCells,
+                "sharded-boundary 1-worker vs parallel occupiedCells mismatch");
+        require(stress1.activeBounds == stressP.activeBounds,
+                "sharded-boundary 1-worker vs parallel activeBounds mismatch");
+        require(stress1.stepSnapshots == stressP.stepSnapshots,
+                "sharded-boundary 1-worker vs parallel oracle snapshots mismatch");
+        require(stress1.raycastHitIds == stressP.raycastHitIds,
+                "sharded-boundary 1-worker vs parallel raycast hit IDs mismatch");
+        require(stress1.sampledSmallCellOrders == stressP.sampledSmallCellOrders,
+                "sharded-boundary 1-worker vs parallel SmallCell member order mismatch");
+
+        const auto reclaimP = runShardedReclamationAndReuse(parallelWorkers);
+        require(reclaim1 == reclaimP,
+                "sharded-reclaim 1-worker vs parallel mismatch");
+
+        runShardedExceptionSafety(parallelWorkers);
+    }
+}
+
+void runShardedMediumEmptyReclaimStress(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    auto& grid = physics->getGrid();
+    const auto& cells = grid.getCells();
+
+    constexpr size_t kClusters = 96;
+    constexpr size_t kPerCluster = 7;
+    constexpr float kSpacing = 200.0f;
+    std::vector<GameObject*> objects;
+    objects.reserve(kClusters * kPerCluster);
+    for (size_t c = 0; c < kClusters; ++c) {
+        const float cx = static_cast<float>(c) * kSpacing;
+        for (size_t j = 0; j < kPerCluster; ++j) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({cx, 0.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f);
+            obj->getComponent<BoxCollider>()->setIsTrigger(true);
+            objects.push_back(obj);
+        }
+    }
+    runtime.simulateFrame(dt);
+
+    size_t mediumCells = 0;
+    size_t countedCells = 0;
+    cells.forEach([&](const GridCellKey&, const GridCell& cell) {
+        ++countedCells;
+        if (cell.isMedium()) {
+            ++mediumCells;
+        }
+    });
+    require(cells.size() == countedCells && countedCells >= kClusters,
+            "sharded-medium-reclaim size mismatch after promotion");
+    require(mediumCells >= kClusters,
+            "sharded-medium-reclaim expected promoted MediumCells across shards");
+    require(grid.getCandidatePairCount() == kClusters * (kPerCluster * (kPerCluster - 1) / 2),
+            "sharded-medium-reclaim candidate count mismatch after promotion");
+    require(!grid.hasPendingChanges(),
+            "sharded-medium-reclaim expected no pending changes after promotion step");
+
+    // Remove all 672 colliders in one >=512-op parallel flush; all MediumCells must demote
+    // cleanly via mediumCellTransfer, be destroyed serially, and be reclaimed without assert.
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (GameObject* obj : objects) {
+            runtime.destroyGameObject(obj);
+        }
+        objects.clear();
+    });
+
+    size_t remaining = 0;
+    cells.forEach([&](const GridCellKey&, const GridCell&) { ++remaining; });
+    require(remaining == 0, "sharded-medium-reclaim cells remain after full removal");
+    require(cells.size() == 0 && cells.empty(),
+            "sharded-medium-reclaim cached size()/empty() mismatch after full removal");
+    require(grid.getCandidatePairCount() == 0,
+            "sharded-medium-reclaim candidate pairs remain after full removal");
+    require(!grid.hasPendingChanges(),
+            "sharded-medium-reclaim pending changes remain after full removal");
+    const_cast<Grid&>(grid).clearAll();
+}
+
+void runShardedSizeAndPendingChangesParity(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    platformator::Runtime runtime(physicsOnly());
+    auto* physics = platformator_detail::RuntimeAccess::physicsManager();
+    auto& grid = physics->getGrid();
+    const auto& cells = grid.getCells();
+
+    auto countLiveCells = [&]() -> size_t {
+        size_t n = 0;
+        cells.forEach([&](const GridCellKey&, const GridCell&) { ++n; });
+        return n;
+    };
+
+    require(cells.empty() && cells.size() == 0 && !grid.hasPendingChanges(),
+            "sharded-size expected empty initial grid");
+
+    // Serial add (< 512 ops): idle registration publishes immediately.
+    std::vector<GameObject*> objects;
+    for (size_t i = 0; i < 16; ++i) {
+        auto* obj = runtime.createGameObject()
+                        ->setPosition({static_cast<float>(i) * 200.0f, 0.0f})
+                        ->addComponent<BoxCollider>(4.0f, 4.0f);
+        obj->getComponent<BoxCollider>()->setIsTrigger(true);
+        objects.push_back(obj);
+    }
+    require(!grid.hasPendingChanges(),
+            "sharded-size idle serial add should publish immediately with no pending changes");
+    runtime.simulateFrame(dt);
+    require(!grid.hasPendingChanges(), "sharded-size expected clean state after serial step");
+    require(!cells.empty() && cells.size() == countLiveCells(),
+            "sharded-size mismatch after serial add");
+
+    // Parallel add (>= 512 ops).
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 16; i < 600; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 200.0f, 0.0f})
+                            ->addComponent<BoxCollider>(4.0f, 4.0f);
+            obj->getComponent<BoxCollider>()->setIsTrigger(true);
+            objects.push_back(obj);
+        }
+    });
+    require(!grid.hasPendingChanges(), "sharded-size expected clean state after parallel add");
+    require(!cells.empty() && cells.size() == countLiveCells(),
+            "sharded-size mismatch after parallel add");
+
+    platformator::RaycastHit hit{};
+    require(runtime.raycast({599.0f * 200.0f - 20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f, hit, ~0ULL, true),
+            "sharded-size expected raycast hit on last collider");
+
+    // Parallel partial retire (>= 512 ops: destroy 300, move 300).
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < 300; ++i) {
+            runtime.destroyGameObject(objects[i]);
+            objects[i] = nullptr;
+        }
+        for (size_t i = 300; i < 600; ++i) {
+            objects[i]->setPosition({static_cast<float>(i) * 200.0f + 5000.0f, 0.0f});
+        }
+    });
+    require(!grid.hasPendingChanges(), "sharded-size expected clean state after parallel retire");
+    require(!cells.empty() && cells.size() == countLiveCells(),
+            "sharded-size mismatch after parallel retire");
+    require(!runtime.raycast({-20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f, hit, ~0ULL, true),
+            "sharded-size raycast must miss retired collider");
+    require(runtime.raycast({599.0f * 200.0f + 5000.0f - 20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f, hit,
+                            ~0ULL, true),
+            "sharded-size raycast must hit moved collider");
+
+    const_cast<Grid&>(grid).clearAll();
+    require(cells.empty() && cells.size() == 0 && !grid.hasPendingChanges(),
+            "sharded-size expected empty state after clearAll");
+}
+
 int main() {
     headlessEnvironment();
     try {
@@ -3240,6 +3746,14 @@ int main() {
                     "GRID_PAIR_QUEUE_PARALLEL_THRESHOLD");
             require(cachedSyncOrder1 == cachedSyncOrder6,
                     "1-worker and 6-worker cached-cell sync batch event order diverged");
+        }
+        runShardedGridTests(available);
+        if (hasSixWorkers) {
+            runShardedMediumEmptyReclaimStress(6);
+            runShardedSizeAndPendingChangesParity(6);
+        } else {
+            runShardedMediumEmptyReclaimStress(1);
+            runShardedSizeAndPendingChangesParity(1);
         }
         std::cout << "[PASS] dynamic grid oracle tests (effective workers="
                   << (hasSixWorkers ? "1,6" : "1") << ")\n";

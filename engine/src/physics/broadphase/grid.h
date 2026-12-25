@@ -2,6 +2,7 @@
 
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
@@ -60,7 +61,7 @@ class Grid {
     friend class PhysicsManager;
 
    public:
-    using CellMap = FlatCellMap;
+    using CellMap = ShardedCellMap<32>;
 
     explicit Grid(PhysicsManager* owner = nullptr);
     ~Grid() = default;
@@ -101,7 +102,8 @@ class Grid {
 
     bool hasPendingChanges() const noexcept {
         return !colliderChanges.empty() || !pendingRetiredColliders.empty() ||
-               !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() || pairDeltasPending;
+               !cellsWithOperations.empty() || !potentiallyEmptyCells.empty() ||
+               pairDeltasPending || hasShardPendingEmpty;
     }
 
     void clearAll();
@@ -126,6 +128,41 @@ class Grid {
         GridCellRange nextRange;
     };
 
+    static constexpr uint8_t INVALID_CACHE_SLOT = 0xFF;
+
+    enum class StagedOpKind : uint8_t {
+        Add = 0,
+        Remove = 1,
+        RemoveAndCheckEmpty = 2,
+        Sync = 3,
+    };
+
+    struct StagedCellOp {
+        GridCellKey key;
+        GridCell* cell;
+        Collider* collider;
+        StagedOpKind kind;
+        uint8_t cacheSlot;
+    };
+
+    struct alignas(64) ShardWorkState {
+        std::vector<GridCell*> dirtyCells;
+        std::vector<GridCellPendingOps> pendingOps;
+        std::vector<GridCell*> potentiallyEmptyCells;
+        std::vector<MediumCell*> mediumCellTransfer;
+        std::vector<uint32_t> mediumCheckIndices;
+        bool boundsNeedRebuild = false;
+
+        void clear() noexcept {
+            dirtyCells.clear();
+            pendingOps.clear();
+            potentiallyEmptyCells.clear();
+            mediumCellTransfer.clear();
+            mediumCheckIndices.clear();
+            boundsNeedRebuild = false;
+        }
+    };
+
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     struct GeometryDiagCounts {
         uint64_t additions = 0;
@@ -146,6 +183,10 @@ class Grid {
         std::vector<Collider::PreparedGeometry> geometry;
         std::vector<Collider::PreparedStructuralGeometry> structuralGeometry;
         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
+        std::vector<std::array<std::vector<StagedCellOp>, CellMap::SHARD_COUNT>>
+            shardStagingChunks;
+        std::vector<GridCellRange> chunkBounds;
+        std::array<ShardWorkState, CellMap::SHARD_COUNT> shardWork;
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
         std::vector<GeometryDiagCounts> geometryDiagChunks;
         std::vector<CellDiagSnapshot> cellDiagSnapshots;
@@ -164,6 +205,11 @@ class Grid {
             geometry.clear();
             structuralGeometry.clear();
             structuralWorkChunks.clear();
+            shardStagingChunks.clear();
+            chunkBounds.clear();
+            for (auto& ws : shardWork) {
+                ws.clear();
+            }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
             geometryDiagChunks.clear();
             cellDiagSnapshots.clear();
@@ -247,6 +293,8 @@ class Grid {
                               std::vector<StructuralWorkItem>& structuralOut);
 #endif
     void applyStructuralChanges(size_t prepChunkCount);
+    void applyStructuralChangesParallel(size_t prepChunkCount);
+    static GridCellPendingOps& ensureShardPendingOps(ShardWorkState& state, GridCell& cell);
     void reclaimEmptyCells();
     void queuePairsForNarrowPhase();
     void queueNarrowPhasePairsSerial();
@@ -337,4 +385,6 @@ class Grid {
     GridCellRange activeCellBounds{};
     // Only the serial path sets this flag. Cell workers write to their local sinks.
     bool pairDeltasPending = false;
+    bool usedParallelStructure = false;
+    bool hasShardPendingEmpty = false;
 };

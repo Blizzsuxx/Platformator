@@ -1,7 +1,11 @@
 #pragma once
 
+#include <array>
+#include <bit>
+#include <cassert>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include "core/flatmap.h"
@@ -98,6 +102,131 @@ class FlatCellMap {
     platformator_detail::ChunkedSlotPool<GridCell, 16, 256> cellPool;
     std::vector<GridCell*> recycledCells;
     Table table;
+};
+
+template <size_t ShardCount = 32>
+class ShardedCellMap {
+    static_assert(ShardCount >= 1 && std::has_single_bit(ShardCount),
+                  "ShardedCellMap ShardCount must be a power of two.");
+
+   public:
+    static constexpr size_t SHARD_COUNT = ShardCount;
+    static constexpr size_t SHARD_MASK = ShardCount - 1;
+    static constexpr unsigned SHARD_BITS = static_cast<unsigned>(std::countr_zero(ShardCount));
+    static constexpr unsigned SHARD_SHIFT =
+        static_cast<unsigned>(std::numeric_limits<size_t>::digits) - SHARD_BITS;
+
+    ShardedCellMap() = default;
+    ~ShardedCellMap() = default;
+
+    ShardedCellMap(const ShardedCellMap&) = delete;
+    ShardedCellMap& operator=(const ShardedCellMap&) = delete;
+    ShardedCellMap(ShardedCellMap&&) = delete;
+    ShardedCellMap& operator=(ShardedCellMap&&) = delete;
+
+    // Top bits of the bijective 64-bit SplitMix64 hash select the shard; lower bits
+    // index the shard's power-of-two FlatHashTable, keeping the bit ranges disjoint.
+    static size_t shardIndex(const GridCellKey& key) noexcept {
+        if constexpr (ShardCount == 1) {
+            return 0;
+        } else {
+            return (GridCellKey::Hash{}(key) >> SHARD_SHIFT) & SHARD_MASK;
+        }
+    }
+
+    FlatCellMap& shard(size_t index) noexcept {
+        assert(index < ShardCount);
+        return shards[index].map;
+    }
+
+    const FlatCellMap& shard(size_t index) const noexcept {
+        assert(index < ShardCount);
+        return shards[index].map;
+    }
+
+    size_t size() const noexcept {
+        return totalSize;
+    }
+
+    bool empty() const noexcept {
+        return totalSize == 0;
+    }
+
+    void refreshSize() noexcept {
+        size_t total = 0;
+        for (const auto& entry : shards) {
+            total += entry.map.size();
+        }
+        totalSize = total;
+    }
+
+    template <typename Fn>
+    void forEach(Fn&& fn) {
+        for (auto& entry : shards) {
+            entry.map.forEach(fn);
+        }
+    }
+
+    template <typename Fn>
+    void forEach(Fn&& fn) const {
+        for (const auto& entry : shards) {
+            entry.map.forEach(fn);
+        }
+    }
+
+    GridCell* find(const GridCellKey& key) noexcept {
+        return shards[shardIndex(key)].map.find(key);
+    }
+
+    const GridCell* find(const GridCellKey& key) const noexcept {
+        return shards[shardIndex(key)].map.find(key);
+    }
+
+    GridCell& getOrCreate(const GridCellKey& key, Grid* owner) {
+        auto& map = shards[shardIndex(key)].map;
+        const size_t sizeBefore = map.size();
+        GridCell& cell = map.getOrCreate(key, owner);
+        if (map.size() != sizeBefore) {
+            ++totalSize;
+        }
+        return cell;
+    }
+
+    GridCell& findOrCreate(const GridCellKey& key, Grid* owner) {
+        return getOrCreate(key, owner);
+    }
+
+    bool erase(const GridCellKey& key) noexcept {
+        const bool erased = shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, 0);
+        if (erased) {
+            --totalSize;
+        }
+        return erased;
+    }
+
+    bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycledPerShard) {
+        const bool erased =
+            shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, maxRecycledPerShard);
+        if (erased) {
+            --totalSize;
+        }
+        return erased;
+    }
+
+    void clear() noexcept {
+        for (auto& entry : shards) {
+            entry.map.clear();
+        }
+        totalSize = 0;
+    }
+
+   private:
+    struct alignas(64) AlignedShard {
+        FlatCellMap map;
+    };
+
+    std::array<AlignedShard, ShardCount> shards;
+    size_t totalSize = 0;
 };
 
 class FlatCandidatePairPool {

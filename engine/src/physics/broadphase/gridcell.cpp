@@ -187,6 +187,7 @@ void GridCell::releaseStorage() noexcept {
 
 void GridCell::releaseDenseStorage() noexcept {
     assert(isEmpty() && pendingOpIndex == INVALID_OP_INDEX && !queuedForEmpty);
+    assert(!isMedium());
     releaseStorage();
 }
 
@@ -304,10 +305,9 @@ void GridCell::flushMediumOperations(GridCellPendingOps& ops, AABB::BatchScratch
 
         std::vector<PairKey> oldPairs;
         for (uint8_t i = 0; i < mc.count; ++i) {
-            uint32_t upper = mc.overlapMask[i] & (~uint32_t{0} << (i + 1));
-            if (i + 1 >= MEDIUM_CAPACITY) {
-                upper = 0;
-            }
+            uint32_t upper = (i + 1 < MEDIUM_CAPACITY)
+                                 ? (mc.overlapMask[i] & (~uint32_t{0} << (i + 1)))
+                                 : 0u;
             while (upper != 0) {
                 const uint32_t j = static_cast<uint32_t>(std::countr_zero(upper));
                 upper &= upper - 1;
@@ -352,6 +352,17 @@ void GridCell::flushMediumOperations(GridCellPendingOps& ops, AABB::BatchScratch
         mc.members[newIdx] = toAdd;
         mc.overlapMask[newIdx] = 0;
         freshMask |= (uint32_t{1} << newIdx);
+    }
+
+    if (mc.count == 0) {
+        assert(mediumCellTransfer == nullptr);
+        mediumCellTransfer = storage.medium;
+        storage.medium = nullptr;
+        storageMode = StorageMode::Small;
+        smallMembers.fill(nullptr);
+        smallCount = 0;
+        smallOverlapMask = 0;
+        return;
     }
 
     if (mc.count < 2) {

@@ -176,12 +176,12 @@ A Flecs evaluation should use movable gameplay records, for example drone steeri
 | **P5c-2** | [Parallel isolated sleep](#p5c-2-results) | Published in `75a226f3` (−5.60% lanes, −3.77% churn, 4/4 blocks each; −4.29% median clusters with clean B0–B2 −5.07%). |
 | **P5b-2** | [Pair queue diagnostics](#p5b-2-review) | Published in `75a226f3` (byte-identical timer-off `grid.cpp.o`). [Local profile](#post-p5c-2-diagnostic-profile) confirmed 80–83% of `pair_queue_ns` is collection (`1.100 ms` clusters, `0.655 ms` `many_pyramids`). |
 | **P4b-5** | [Pooled template instantiation](#p4b-5-review) | Integrated & verified (zero API/ABI change; Debug CTest + local ASan/UBSan/LSan passed, `procedural_storage_design_test` unsuppressed). |
-| **P5d-MC** | [Pooled `MediumCell` (5–32 members)](#p5d-mc-results) | **Accepted (`P5d-MC-fix2`).** 65k clusters **−16.30% mean (−1.05 ms) / −30.58% p95 (−4.77 ms)** (4/4 blocks, 8/8 pairs), 65k lanes **−0.68% (4/4 blocks)**, churn host-spike explained (0 `MediumCell`s). Ready for integration + `P5d-RA` timing. |
-| **P5d-RA** | [`reduce_apply_ns` Tier A](#p5d-and-p6-bp1-prototype-reviews) | Prototype passed review (CL0 `witnessCount`, single-probe erase, 2-insn `!hasCollision` fast path, `prefetcht0`, 2/2 mutation kills). **Next local timing on top of `P5d-MC-fix2`.** |
-| **P6-BP1** | [Proxy & candidate pair SoA (`rev2`)](../neon/tasks/p6-bp1-rev2.md) | Blind [review-swarm](#p6-bp1-review-swarm-findings) returned **Revise**. `p6-bp1-rev2` underway on Web Neon (Build #1). |
-| **P5d-1DSAP** | [1D-X-only `SegmentedIntervalList`](#p5d-and-p6-bp1-prototype-reviews) | Prototype passed review (−22 LOC, 176 B `AABB`, 48 B `ColliderBinding`, 2/2 mutation kills). Queued after `P5d-MC-fix2` as overflow-tier (`>32`) simplification. |
-| **P5d-SG** | [Parallel `ShardedCellMap<K=32>`](#p5d-sg-prototype-review) | Prototype passed review (32 `alignas(64)` shards, top-5-bit split within 4.8% uniform, 64 B `GridCell`, C++20 race-free `cachedCells`, 2/2 mutation kills). Queued for local timing after `P5d-RA`. |
-| **P6-MG1** | [Zero-RFO publish, fused empty-clear & translation-only geometry](#p6-mg1-prototype-review) | Prototype passed initial checks (0 B struct growth, SSE2 `addps`, 3/3 mutation kills). Queued for blind read-only [review-swarm](../neon/tasks/p6-mg1-review-swarm.md) before local timing. |
+| **P5d-MC** | [Pooled `MediumCell` (5–32 members)](#p5d-mc-results) | **Integrated (`P5d-MC-fix2`, verified 4/4 byte parity).** 65k clusters **−16.30% mean (−1.05 ms) / −30.58% p95 (−4.77 ms)** (4/4 blocks), 65k lanes **−0.68% (4/4 blocks)**. |
+| **P5d-RA** | [`reduce_apply_ns` Tier A](#p5d-ra-results) | **Accepted.** Stacked on `P5d-MC-fix2`: cluster refresh **−3.20% (−361 µs, 3/4 blocks)**, cluster p95 **−3.34% (3/4 blocks)**, churn flat (−0.04%, 3/4 blocks). Ready for integration alongside `P5d-SG` timing. |
+| **P6-BP1** | [Proxy & candidate pair SoA (`rev2`)](#p6-bp1-rev2-review) | **Passed review.** All 5 `review-swarm` fixes applied (`Component` 56 B, `Collider` 216 B 0-byte growth, extra TBB barrier fused, standalone OOB fixed, 79 `P5b-2` keys, 3/3 mutation kills). Queued for local timing after `P5d-SG`. |
+| **P5d-1DSAP** | [1D-X-only `SegmentedIntervalList`](#p5d-and-p6-bp1-prototype-reviews) | Prototype passed review (−22 LOC, 176 B `AABB`, 48 B `ColliderBinding`, 2/2 mutation kills). Queued after `P5d-SG` as overflow-tier (`>32`) simplification. |
+| **P5d-SG** | [Parallel `ShardedCellMap<K=32>`](#p5d-sg-prototype-review) | Prototype passed review. **Next local timing on Helium** (composed with `P5d-MC-fix2` + `P5d-RA`) + parallel read-only [review-swarm](../neon/tasks/p5d-sg-review-swarm.md). |
+| **P6-MG1** | [Zero-RFO publish, fused empty-clear & translation-only geometry (`rev2`)](../neon/tasks/p6-mg1-rev2.md) | Blind [review-swarm](#p6-mg1-review-swarm-findings) returned **Revise** (caught P0 non-isolated rotation drop, P0 float32 ULP drift/UB, P1 `MovePublishChunk` false sharing & dead Release counters). `p6-mg1-rev2` queued for next Neon build slot. |
 | **P6-MG2** | [SoA authority strategy (`get-more-perspectives`)](#p6-mg2-strategic-perspectives-decision) | **Reviewed (confirmed by rev2).** Unanimously retired eager writeback (B1) & lazy `mutable aosStale` (B2); stop movement/geom work at `P6-MG1`, unpark `P10` solver profiling; pre-commit to value-returning `P6-CleanSoA` (Option C) for unified `P6-MG3`. |
 | **P10** | [Solver sub-phase profile (`rev2`)](../neon/tasks/p10-solver-profile-rev2.md) | Unparked per `p6-mg2-perspectives` consensus; Build #2 on Web Neon (`ac551141`, 97 keys with P5b-2 + timer-off parity + tests). |
 | P9 | [Optional gameplay ECS trial](#architecture-decision) | Separate backlog. Compare gameplay ergonomics, compatibility and end-to-end cost. |
@@ -1127,9 +1127,26 @@ All four Web Neon prototypes (`p5d-medium-cell`, `p5d-reduce-tier-a`, `p6-bp1-pr
   - **Lanes (65k):** `4.149 → 4.120 ms` (**−0.68% / −28.4 µs**, **4/4 blocks faster**, ABBA −0.38%, BAAB −1.01%; p95 **−0.36%**, median **−1.31%**, 3/4 blocks; ordinary **−0.94%**, refresh **−0.33%**, 4/4 blocks). Both lane-refresh regressions are completely eliminated.
   - **Churn (65k):** `5.220 → 5.411 ms` (+3.68% overall; ABBA **+0.78%**, median p95 **+0.42%**, 2/4 p95 blocks faster). Forensic check confirmed 100% of churn cells stay `<= 4` (`0` `MediumCell`s ever allocated) and runs `#27–#30` (`churn b2-s3-B` `5.754 ms` → `clusters b2-s0-B` `6.126 ms` → `clusters b2-s1-A` `6.971 ms` → `b2-s2-A` `6.862 ms`) hit a ~1 ms host-load burst spanning churn B2; outside B2, churn was flat (+0.78% ABBA, B3 **−1.84%** faster for B), matching `P5d-MC-fix`'s +0.73% flat churn control.
 
-### P6-MG1 prototype review
+### P5d-RA results
 
-Web Neon's `p6-mg1-zero-rfo-translation` prototype (`neon_gdrive/from_gemini/p6-mg1-zero-rfo-translation/`, +345/−47 lines across 11 files) applies cleanly (`--whitespace=error`) to `ac551141` with **0-byte growth across all 7 structs** (`GameObject` 256, `Rigidbody` 136, `Collider` 216, `BoxCollider` 272, `CircleCollider` 224, `PreparedGeometry` 60, `PreparedStructuralGeometry` 32), verified SSE2 `addps` vertex shift (`zero` CL4 writes), verified fused `markConsumed` inside `publishGeometryRange`, 1,000-step translation drift `<= 3.8e-5` (0 exact rotated), 13/13 Debug + 13/13 Release + 4/4 benchmark/render passes, and 3/3 mutation kills. Staged at `docs/neon/inputs/p6-mg1.patch` (SHA-256 `692fe201...`) for a blind read-only [review-swarm](../neon/tasks/p6-mg1-review-swarm.md) audit before local timing.
+**Accept `P5d-RA` for integration on top of `P5d-MC-fix2`.** Helium verified 4/4 byte-for-byte parity of `P5d-MC-fix2` in the working tree and ran a 48-process timer-off comparison (`build/physics-reports/P5d-RA/`, `139.91 s`, `1.50 MiB`, 0/48 counter/state mismatches against `P4b-4e`, reused Arm A `0576216e...` vs. Arm B `a9003efc...`):
+
+| Workload | Mean A → B (ms) | Mean Δ | Median block Δ | Faster blocks / pairs | p95 A → B (ms) | Median p95 Δ | Refresh median Δ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Clusters (65k) | 5.537 → 5.516 | −0.39% (−22 µs) | −0.35% | 2/4 · 3/8 | 11.253 → 11.064 | **−3.34%** (3/4 blocks) | **−3.20% (−361 µs, 3/4 blocks, 5/8 pairs)** |
+| Churn (65k) | 5.856 → 5.854 | −0.04% (−2 µs) | −2.49% | **3/4 · 4/8** | 7.147 → 7.164 | **−3.35%** (3/4 blocks) | — |
+| Lanes (65k) | 4.345 → 4.414 | +1.57% (+68 µs) | +1.26% | 2/4 · 4/8 | 10.331 → 10.449 | +1.53% | +1.36% (4/8 pairs) |
+
+Because `P5d-MC-fix2` already eliminated intra-cell transient witness churn and freed ~32 MiB of `AABB` L3 footprint, `P5d-RA`'s remaining win is a clean, repeatable **−361 µs on cluster refresh steps (−3.34% median p95, 3/4 blocks)** in +123/−8 clean lines (CL0 `witnessCount`, single-probe erase, 2-insn `!hasCollision` fast return, `prefetcht0`). Forensic audit of lanes confirmed zero code touched on lanes' 0-candidate path (only 4 tiny `.o` files changed) and traced the +1.57% ratio to a single-process outlier at run `#32` (`b2-s0-B = 4.735 ms` vs. `4.08–4.27 ms` elsewhere; outside `#32`, lanes is 4/7 pairs faster for B).
+
+### P6-MG1 review-swarm findings
+
+Web Neon's blind read-only `review-swarm` audit (`neon_gdrive/from_gemini/p6-mg1-review-swarm/report.md` on `docs/neon/inputs/p6-mg1.patch`, SHA-256 `692fe201...`) verified zero queue races, sound `fuseEmptyClear`, and 0-byte struct growth, and returned **Revise** after catching two P0 bugs and two P1 issues ([p6-mg1-rev2.md](../neon/tasks/p6-mg1-rev2.md)):
+
+1. **P0-1 (silent rotation drop on non-isolated bodies):** `publishBodyMovement` used `if (translated) ... else if (rotated)`, skipping `ShapeOrRotation` when a parented/child-bearing body both translated and rotated inside fat bounds.
+2. **P0-2 (cumulative float32 ULP drift & pointer-provenance UB):** `BoxCollider::translateShape(dx, dy)` drifted incrementally from SAT's exact `cachedWorldPosition`/`xAxis` and used cross-subobject `vertices[0].data() + 4`. Fix: compute tight bounds and `vertices[0..3]` directly from `center` + published `xAxis`/`publishedHalfWidth`/`publishedHalfHeight` (bit-exact with `ac551141`, zero drift, zero UB, deletes `translateShape`).
+3. **P1-1 (`MovePublishChunk` false sharing & dead Release work):** Unaligned 80 B chunks caused false sharing (`alignas(64)` fixes it); 5 diagnostic counters ran in `PHASE_TIMINGS=OFF`; 585 KiB of dead `bodyChanges`/`fastColliders` writes remained on the fast path.
+4. **P1-2 (`MoveVisAlreadyDirty` vs. `MoveVisSpriteLookups`):** Zero-sprite rendered frames misattributed lookups to `visAlreadyDirty`.
 
 ### P5d-SG prototype review
 
@@ -1144,6 +1161,10 @@ Web Neon's blind read-only `review-swarm` audit (`neon_gdrive/from_gemini/p6-bp1
 3. **P1 (0-byte `Collider` growth):** Close the 4-byte padding hole at offsets `44..47` in `Component` (`gameobject.h:70–73`) by moving `ComponentType type` before `GameObject* gameObject`, keeping **`sizeof(Collider) == 216 B`** (zero growth!) and shrinking other `Component` subclasses by 8 B.
 4. **P1 (eliminate extra TBB barrier):** Fuse `immediateGeomFlag` marking into `publishGeometryRange()` (gated strictly on `(collider->dirty & Collider::Geometry) != 0`), clearing flags on all non-direct paths.
 5. **P1/P2:** Document & test `pendingNarrowPhasePairs` solver-coloring order change above `candidateCount >= 1024`, add RAII cleanup for `retiredProxiesThisFlush` and `immediateGeomFlag`, and guard release-build checks in `registerCandidatePair`.
+
+### P6-BP1 rev2 review
+
+**Cleared for local hardware timing (queued after `P5d-SG`).** Web Neon's `p6-bp1-rev2` (`neon_gdrive/from_gemini/p6-bp1-rev2/`, +422/−6 across 7 files, `implementation.patch` SHA-256 `1c021da3...`, `tests.patch` SHA-256 `94902b4e...`) applied cleanly (`--whitespace=error`) on `ac551141` (only a 1-line `friend` context overlap at `grid.h:57` against `P5d-MC-fix2`) and resolved all five `review-swarm` findings: `Component` packs to `56 B` keeping `Collider` at `216 B` (0-byte growth), `immediateGeomFlag` marking fuses into `publishGeometryRange()` (confirmed zero extra TBB barrier and aligned `movaps`/`cmpleps`/`movmskps` SSE2 in Release `PHASE_TIMINGS=OFF` disassembly), `unregisterProxy` guards `INVALID_INDEX`, `FlushCleanupGuard` covers unwind, all 79 `P5b-2` diagnostic keys pass, and all Debug/Release/contract suites + 3/3 mutation kills passed.
 
 ### P6-MG movement and geometry AVX2 SoA design review
 

@@ -56,6 +56,7 @@ struct PairDeltaCollector {
 
 class Grid {
     friend class AABB;
+    friend class GridCell;
     friend class PhysicsManager;
 
    public:
@@ -151,6 +152,8 @@ class Grid {
 #endif
         std::vector<std::vector<ColliderPair*>> pairQueueChunks;
         std::vector<size_t> pairQueueOffsets;
+        std::vector<MediumCell*> mediumCellTransfer;
+        std::vector<uint32_t> mediumCheckIndices;
 
         void clear() noexcept {
             pairDeltas.clear();
@@ -167,6 +170,8 @@ class Grid {
 #endif
             pairQueueChunks.clear();
             pairQueueOffsets.clear();
+            mediumCellTransfer.clear();
+            mediumCheckIndices.clear();
         }
     };
 
@@ -303,7 +308,22 @@ class Grid {
         return activePairDeltaCollector.localPairDeltas.local();
     }
 
+    MediumCell* createMediumCell() {
+        MediumCell* cell = mediumCellPool.create();
+        ++activeMediumCellCount;
+        return cell;
+    }
+
+    void destroyMediumCell(MediumCell* cell) noexcept {
+        assert(activeMediumCellCount > 0);
+        --activeMediumCellCount;
+        mediumCellPool.destroy(cell);
+    }
+
     PhysicsManager* owner;
+    // Declared before `cells` so every GridCell releases its MediumCell before pool teardown.
+    platformator_detail::ChunkedSlotPool<MediumCell, 32, 256> mediumCellPool;
+    size_t activeMediumCellCount = 0;
     CellMap cells;
     FlatCandidatePairPool candidateCollisions;
     std::vector<ColliderPair*> pendingNarrowPhasePairs;

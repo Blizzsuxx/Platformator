@@ -1125,17 +1125,17 @@ void runSmallCellTests(size_t workers) {
         const int entersBefore = events[0].enters;
         const int exitsBefore = events[0].exits;
 
-        // 4 -> 5 promotion! Must preserve all 6 surviving pairs and fire zero spurious exits.
+        // 4 -> 5 promotion to Medium! Must preserve all 6 surviving pairs and fire zero spurious exits.
         Collider* c4 = nullptr;
         runtime.simulateFrameWithCustomCallback(dt, [&](double) {
             c4 = createDynamicTriggerBox(runtime, {150.0f, 150.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
             attachEventListener(c4->getGameObject(), events[4]);
         });
         live.push_back({nextId++, c4});
-        require(grid.getCells().find({0, 0}) == cell0 && cell0->isDense() &&
+        require(grid.getCells().find({0, 0}) == cell0 && cell0->isMedium() && !cell0->isDense() &&
                     cell0->getColliderCount() == 5,
-                baseCtx + " 4->5 must promote with stable GridCell address");
-        requireCellAllocProbes(1, 1, 2, baseCtx + " 4->5");
+                baseCtx + " 4->5 must promote to medium with stable GridCell address");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " 4->5", true);
         verifyDynamicOracle(grid, live, baseCtx + " 4->5");
         for (const auto& [key, oldPtr] : savedPairs) {
             const auto* nowPtr = grid.getCandidatePairPool().find(quad[key.first], quad[key.second]);
@@ -1145,7 +1145,7 @@ void runSmallCellTests(size_t workers) {
         require(events[0].enters == entersBefore && events[0].exits == exitsBefore,
                 baseCtx + " promotion must emit zero spurious Enter/Exit events");
 
-        // Dense cell stays dense when reduced 5 -> 2 (no demotion).
+        // Medium cell stays medium when reduced 5 -> 2 (no demotion until empty).
         removeFixture(live, 3);
         removeFixture(live, 4);
         removeFixture(live, 5);
@@ -1154,8 +1154,8 @@ void runSmallCellTests(size_t workers) {
             runtime.destroyGameObject(c3->getGameObject());
             runtime.destroyGameObject(c4->getGameObject());
         });
-        require(cell0->isDense() && cell0->getColliderCount() == 2,
-                baseCtx + " dense cell must stay dense at 2 members");
+        require(cell0->isMedium() && !cell0->isDense() && cell0->getColliderCount() == 2,
+                baseCtx + " medium cell must stay medium at 2 members");
         verifyDynamicOracle(grid, live, baseCtx + " dense 5->2");
 
         // Empty the dense cell so it is reclaimed, then allocate a new cell (recycled small).
@@ -1236,9 +1236,10 @@ void runSmallCellTests(size_t workers) {
             }
         });
         const GridCell* cell5 = grid.getCells().find({0, 0});
-        require(cell5 != nullptr && cell5->isDense() && cell5->getColliderCount() == 5,
-                baseCtx + " empty->5 must promote cleanly");
-        requireCellAllocProbes(1, 1, 2, baseCtx + " empty->5");
+        require(cell5 != nullptr && cell5->isMedium() && !cell5->isDense() &&
+                    cell5->getColliderCount() == 5,
+                baseCtx + " empty->5 must promote to medium cleanly");
+        requireCellAllocProbes(0, 0, 0, baseCtx + " empty->5", true);
         verifyDynamicOracle(grid, live, baseCtx + " empty->5");
 
         // Bulk empty -> 40 in a separate cell (hits dense sort-and-bulk-load path).
@@ -1283,8 +1284,8 @@ void runSmallCellTests(size_t workers) {
                                             0.0f, 1u, 1u);
         });
         live.push_back({5, fifth});
-        require(cell->isDense() && cell->getColliderCount() == 5,
-                baseCtx + " filter+promo must promote with 5 distinct members");
+        require(cell->isMedium() && !cell->isDense() && cell->getColliderCount() == 5,
+                baseCtx + " filter+promo must promote to medium with 5 distinct members");
         verifyDynamicOracle(grid, live, baseCtx + " filter+promo");
         require(grid.getCandidatePairPool().find(members[1], members[2]) == survivorPair,
                 baseCtx + " unaffected pair must survive filter+promotion");
@@ -1323,8 +1324,8 @@ void runSmallCellTests(size_t workers) {
             s3 = createDynamicTriggerBox(runtime, {320.0f, 120.0f}, 10.0f, 10.0f, {0.0f, 0.0f});
         });
         live.push_back({5, s3});
-        require(cell1->isDense() && cell1->getColliderCount() == 5,
-                baseCtx + " cross-cell target cell must promote");
+        require(cell1->isMedium() && !cell1->isDense() && cell1->getColliderCount() == 5,
+                baseCtx + " cross-cell target cell must promote to medium");
         verifyDynamicOracle(grid, live, baseCtx + " cross-cell transfer during promotion");
         const auto* afterPair = grid.getCandidatePairPool().find(pA, pB);
         require(afterPair == initialPair && afterPair->getWitnessCount() == 2 &&
@@ -1382,7 +1383,7 @@ void runPromotionDeferredFilterTests(size_t workers) {
             a->setCollisionMask(0);
         }
         for (int i = 2; i < count; ++i) {
-            spawn(50.0f + 10.0f * i);
+            spawn(60.0f + 3.5f * i);
         }
         auto* listener = new ToggleFilter();
         listener->target = a;
@@ -1401,10 +1402,16 @@ void runPromotionDeferredFilterTests(size_t workers) {
                     cell->containsOverlappingPair(a, b) == !enable,
                 ctx + " bad initial fixture state");
 
-        // Idle unrelated addition to the same cell (triggers promotion for count==4).
-        spawn(150.0f);
+        // Idle unrelated addition to the same cell (triggers Small->Medium for count==4,
+        // Medium->Dense for count==32).
+        spawn(190.0f);
         const auto* idle = grid.getCandidatePairPool().find(a, b);
-        require(cell->isDense() == (count >= 4), ctx + " unexpected storage mode after idle add");
+        const bool expectedSmall = (count < 4);
+        const bool expectedMedium = (count >= 4 && count < 32);
+        const bool expectedDense = (count >= 32);
+        require(cell->isSmall() == expectedSmall && cell->isMedium() == expectedMedium &&
+                    cell->isDense() == expectedDense,
+                ctx + " unexpected storage mode after idle add");
         require(idle == before && grid.hasPendingChanges() &&
                     cell->containsOverlappingPair(a, b) == !enable &&
                     (idle == nullptr || idle->getWitnessCount() == 1) && listener->exits == 0 &&
@@ -1432,7 +1439,7 @@ void runPromotionDeferredFilterTests(size_t workers) {
                     " exits=" + std::to_string(listener->exits));
     };
 
-    for (int count : {3, 4, 5}) {
+    for (int count : {3, 4, 5, 32, 33}) {
         verifyCase(count, false, false);
         verifyCase(count, true, false);
         verifyCase(count, false, true);
@@ -1477,9 +1484,9 @@ void runPromotionDeferredFilterTests(size_t workers) {
                               grid.getCandidatePairPool().find(quad[i], quad[j]));
             }
         }
-        // Promote with unrelated 5th collider while 3 endpoints have deferred mask=0.
+        // Promote to medium with unrelated 5th collider while 3 endpoints have deferred mask=0.
         spawn(150.0f, 1u, 1u);
-        require(cell->isDense() && cell->getColliderCount() == 5 &&
+        require(cell->isMedium() && !cell->isDense() && cell->getColliderCount() == 5 &&
                     grid.getCandidatePairCount() == 6,
                 baseCtx + " multi-deferred idle promotion must preserve all 6 pairs");
         for (const auto& [k, oldPtr] : saved) {
@@ -1537,10 +1544,10 @@ void runPromotionDeferredFilterTests(size_t workers) {
                     cell0->containsOverlappingPair(a, b) && cell1->containsOverlappingPair(a, b),
                 baseCtx + " multi-cell initial state");
 
-        // Promote ONLY cell (1,0) via idle addition inside (1,0).
+        // Promote ONLY cell (1,0) to medium via idle addition inside (1,0).
         spawn(380.0f);
         const auto* idle = grid.getCandidatePairPool().find(a, b);
-        require(!cell0->isDense() && cell1->isDense() && idle == before &&
+        require(cell0->isSmall() && cell1->isMedium() && idle == before &&
                     idle->getWitnessCount() == 2 && cell0->containsOverlappingPair(a, b) &&
                     cell1->containsOverlappingPair(a, b) && listener->exits == 0 &&
                     listener->enters == 1,
@@ -1603,7 +1610,7 @@ void runPromotionDeferredGeometryTests(size_t workers) {
         auto* a = spawn(startPos.x());
         auto* b = spawn(51.0f);
         for (int i = 2; i < count; ++i) {
-            spawn(50.0f + 10.0f * i);
+            spawn(60.0f + 3.5f * i);
         }
         auto* listener = new MoveAfterPhysics();
         listener->target = a;
@@ -1621,10 +1628,12 @@ void runPromotionDeferredGeometryTests(size_t workers) {
                 ctx + " bad initial fixture state");
 
         // Idle addition to the same cell, away from the overlapping pair.
-        spawn(150.0f);
+        spawn(190.0f);
         const GridCell* cell = grid.getCells().find({0, 0});
         const auto* idle = grid.getCandidatePairPool().find(a, b);
-        require(cell != nullptr && cell->isDense() == (count >= 4),
+        require(cell != nullptr && cell->isSmall() == (count < 4) &&
+                    cell->isMedium() == (count >= 4 && count < 32) &&
+                    cell->isDense() == (count >= 32),
                 ctx + " unexpected storage mode after idle add");
         require(idle == before && grid.hasPendingChanges() &&
                     grid.containsCellPair(a, b) == !enable && listener->exits == 0 &&
@@ -1695,14 +1704,16 @@ void runPromotionDeferredGeometryTests(size_t workers) {
         };
 
         const auto* before = grid.getCandidatePairPool().find(a, b);
-        require(!cell0->isDense() && cell1->isDense() == (count > 4) && grid.hasPendingChanges(),
+        require(cell0->isSmall() && cell1->isSmall() == (count <= 4) &&
+                    cell1->isMedium() == (count > 4 && count <= 32) && grid.hasPendingChanges(),
                 ctx + " bad initial fixture state");
         checkMultiCellState(before, !enable, "before idle add");
 
         // Idle addition inside cell (1,0), promoting ONLY cell (1,0) when count==4.
         spawn(380.0f);
         const auto* idle = grid.getCandidatePairPool().find(a, b);
-        require(!cell0->isDense() && cell1->isDense() == (count >= 4),
+        require(cell0->isSmall() && cell1->isSmall() == (count < 4) &&
+                    cell1->isMedium() == (count >= 4 && count < 32),
                 ctx + " unexpected storage mode after idle add");
         require(idle == before && grid.hasPendingChanges() && listener->exits == 0 &&
                     listener->enters == int(!enable),
@@ -1801,9 +1812,10 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
         const std::string ctx = tag + c.name;
         platformator::Runtime runtime(physicsOnly());
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
-        // Four isolated fillers force dense storage in cell (0,0).
-        for (int i = 0; i < 4; ++i) {
-            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        // 32 isolated fillers force dense storage (> 32 members) in cell (0,0).
+        for (int i = 0; i < 32; ++i) {
+            makeTrigger(runtime, 10.0f + float(i % 16) * 11.0f, 170.0f + float(i / 16) * 15.0f,
+                        2.0f, 2.0f);
         }
         auto* a = makeTrigger(runtime, c.ax, c.ay, c.aw, c.ah);
         auto* b = makeTrigger(runtime, c.bx, c.by, c.bw, c.bh);
@@ -1841,8 +1853,9 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
         const std::string ctx = tag + "real-separate-enter";
         platformator::Runtime runtime(physicsOnly());
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
-        for (int i = 0; i < 4; ++i) {
-            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        for (int i = 0; i < 32; ++i) {
+            makeTrigger(runtime, 10.0f + float(i % 16) * 11.0f, 170.0f + float(i / 16) * 15.0f,
+                        2.0f, 2.0f);
         }
         auto* a = makeTrigger(runtime, 30.0f, 50.0f, 10.0f, 10.0f);
         auto* b = makeTrigger(runtime, 40.0f, 50.0f, 10.0f, 10.0f);
@@ -1874,8 +1887,9 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
         const std::string ctx = tag + "mixed-remove-repair";
         platformator::Runtime runtime(physicsOnly());
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
-        for (int i = 0; i < 4; ++i) {
-            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        for (int i = 0; i < 32; ++i) {
+            makeTrigger(runtime, 10.0f + float(i % 16) * 11.0f, 170.0f + float(i / 16) * 15.0f,
+                        2.0f, 2.0f);
         }
         auto* a = makeTrigger(runtime, 30.0f, 50.0f, 10.0f, 10.0f);
         auto* b = makeTrigger(runtime, 34.0f, 50.0f, 10.0f, 10.0f);
@@ -1938,9 +1952,11 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
         const std::string ctx = tag + "multi-cell-depart";
         platformator::Runtime runtime(physicsOnly());
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
-        for (int i = 0; i < 4; ++i) {
-            makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
-            makeTrigger(runtime, 215.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+        for (int i = 0; i < 32; ++i) {
+            makeTrigger(runtime, 10.0f + float(i % 16) * 11.0f, 170.0f + float(i / 16) * 15.0f,
+                        2.0f, 2.0f);
+            makeTrigger(runtime, 210.0f + float(i % 16) * 11.0f, 170.0f + float(i / 16) * 15.0f,
+                        2.0f, 2.0f);
         }
         auto* a = makeTrigger(runtime, 198.0f, 50.0f, 12.0f, 12.0f);
         auto* b = makeTrigger(runtime, 200.0f, 50.0f, 12.0f, 12.0f);
@@ -1978,8 +1994,9 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
                                     (cancel ? "-cancel" : "-commit");
             platformator::Runtime runtime(physicsOnly());
             const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
-            for (int i = 0; i < 4; ++i) {
-                makeTrigger(runtime, 15.0f + float(i) * 40.0f, 180.0f, 4.0f, 4.0f);
+            for (int i = 0; i < 32; ++i) {
+                makeTrigger(runtime, 10.0f + float(i % 16) * 11.0f,
+                            170.0f + float(i / 16) * 15.0f, 2.0f, 2.0f);
             }
             const uint64_t initialMask = enable ? 0ULL : 1ULL;
             const uint64_t nextMask = enable ? 1ULL : 0ULL;
@@ -2022,6 +2039,386 @@ void runDenseRepairEndSuppressionTests(size_t workers) {
                 require(counts.enters == 0 && counts.exits == 0,
                         ctx + " cancelled filter enable must stay silent");
             }
+        }
+    }
+}
+
+
+void runMediumCellTests(size_t workers) {
+    tbb::global_control concurrency(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string baseCtx = "medium-cell workers=" + std::to_string(workers);
+
+    // 1. Small (4) -> Medium (5..32) -> Empty (0) + cell key recycling.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+
+        // Spawn 4 overlapping members (Small).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 4; ++i) {
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {50.0f + i * 2.0f, 50.0f},
+                                                                  16.0f, 16.0f, {0.0f, 0.0f})});
+            }
+        });
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && cell->isSmall() && cell->getColliderCount() == 4,
+                baseCtx + " lifecycle step 1 must be Small(4)");
+        verifyDynamicOracle(grid, live, baseCtx + " lifecycle Small(4)");
+
+        // Grow 4 -> 5 -> 16 -> 32 in Medium mode without dense allocation.
+        resetCellAllocProbes();
+        for (int target : {5, 16, 32}) {
+            runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+                while (static_cast<int>(live.size()) < target) {
+                    const int idx = static_cast<int>(live.size());
+                    const float x = 40.0f + static_cast<float>(idx % 8) * 14.0f;
+                    const float y = 40.0f + static_cast<float>(idx / 8) * 14.0f;
+                    live.push_back({nextId++, createDynamicTriggerBox(runtime, {x, y}, 16.0f, 16.0f,
+                                                                      {0.0f, 0.0f})});
+                }
+            });
+            require(grid.getCells().find({0, 0}) == cell && cell->isMedium() &&
+                        cell->getColliderCount() == static_cast<size_t>(target),
+                    baseCtx + " lifecycle Medium(" + std::to_string(target) + ") mode/count");
+            verifyDynamicOracle(grid, live, baseCtx + " lifecycle Medium(" + std::to_string(target) + ")");
+        }
+        requireCellAllocProbes(0, 0, 0, baseCtx + " lifecycle Medium(5..32) zero dense allocs", true);
+
+        // Verify forEachRegisteredCollider visits all 32 unique members.
+        size_t visitedCount = 0;
+        cell->forEachRegisteredCollider([&](Collider* c) {
+            require(c != nullptr, baseCtx + " null collider in Medium forEachRegisteredCollider");
+            ++visitedCount;
+        });
+        require(visitedCount == 32, baseCtx + " Medium forEachRegisteredCollider count mismatch");
+
+        // Empty the cell completely -> reclaimed -> re-insert at same key {0, 0} starts Small.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (const auto& f : live) {
+                runtime.destroyGameObject(f.collider->getGameObject());
+            }
+        });
+        live.clear();
+        require(grid.getCells().find({0, 0}) == nullptr && grid.getCandidatePairCount() == 0,
+                baseCtx + " Medium(32)->Empty(0) must reclaim cell and pairs");
+
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            live.push_back({nextId++, createDynamicTriggerBox(runtime, {50.0f, 50.0f}, 16.0f, 16.0f,
+                                                              {0.0f, 0.0f})});
+            live.push_back({nextId++, createDynamicTriggerBox(runtime, {54.0f, 50.0f}, 16.0f, 16.0f,
+                                                              {0.0f, 0.0f})});
+        });
+        const GridCell* recycled = grid.getCells().find({0, 0});
+        require(recycled != nullptr && recycled->isSmall() && recycled->getColliderCount() == 2,
+                baseCtx + " recycled key {0,0} must restart in Small mode");
+        verifyDynamicOracle(grid, live, baseCtx + " lifecycle recycled Small(2)");
+    }
+
+    // 2. Small (4) -> Medium (20) -> Dense (35) with simultaneous survivor sync, retirement,
+    //    and additions in the same flush, preserving existing pair identity and witness counts.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+        EventCounts anchorEvents{};
+
+        // Small(4): two overlapping anchors + two others.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            auto* a0 = createDynamicTriggerBox(runtime, {30.0f, 30.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            auto* a1 = createDynamicTriggerBox(runtime, {34.0f, 30.0f}, 16.0f, 16.0f, {0.0f, 0.0f});
+            attachEventListener(a0->getGameObject(), anchorEvents);
+            live.push_back({nextId++, a0});
+            live.push_back({nextId++, a1});
+            live.push_back({nextId++, createDynamicTriggerBox(runtime, {120.0f, 30.0f}, 10.0f, 10.0f,
+                                                              {0.0f, 0.0f})});
+            live.push_back({nextId++, createDynamicTriggerBox(runtime, {122.0f, 30.0f}, 10.0f, 10.0f,
+                                                              {0.0f, 0.0f})});
+        });
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && cell->isSmall() && cell->getColliderCount() == 4,
+                baseCtx + " S->M->D start Small(4)");
+
+        // Grow to Medium(20).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 16; ++i) {
+                const float x = 20.0f + static_cast<float>(i % 8) * 18.0f;
+                const float y = 70.0f + static_cast<float>(i / 8) * 20.0f;
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {x, y}, 12.0f, 12.0f,
+                                                                  {0.0f, 0.0f})});
+            }
+        });
+        require(cell->isMedium() && cell->getColliderCount() == 20,
+                baseCtx + " S->M->D reached Medium(20)");
+        verifyDynamicOracle(grid, live, baseCtx + " S->M->D Medium(20)");
+
+        Collider* anchor0 = live[0].collider;
+        Collider* anchor1 = live[1].collider;
+        const auto* anchorPairBefore = grid.getCandidatePairPool().find(anchor0, anchor1);
+        require(anchorPairBefore != nullptr && anchorPairBefore->getWitnessCount() == 1 &&
+                    cell->containsOverlappingPair(anchor0, anchor1),
+                baseCtx + " S->M->D anchor pair missing before promotion");
+        const int entersBefore = anchorEvents.enters;
+        const int exitsBefore = anchorEvents.exits;
+
+        // Same flush: retire 3 existing Medium members (indices 2, 5, 10), sync 2 survivors
+        // (move live[3] into overlap with live[4], move live[6] slightly), and add 18 new members
+        // -> 20 - 3 + 18 = 35 members -> promotes Medium -> Dense!
+        std::vector<Collider*> toDestroy = {live[2].collider, live[5].collider, live[10].collider};
+        Collider* syncMove = live[3].collider;
+        Collider* syncTarget = live[4].collider;
+        Collider* syncShift = live[6].collider;
+        live.erase(live.begin() + 10);
+        live.erase(live.begin() + 5);
+        live.erase(live.begin() + 2);
+
+        resetCellAllocProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (Collider* c : toDestroy) {
+                runtime.destroyGameObject(c->getGameObject());
+            }
+            syncMove->getGameObject()->setPosition(syncTarget->getGameObject()->getPosition() +
+                                                   Eigen::Vector2f{2.0f, 0.0f});
+            syncShift->getGameObject()->setPosition(syncShift->getGameObject()->getPosition() +
+                                                    Eigen::Vector2f{3.0f, 1.0f});
+            for (int i = 0; i < 18; ++i) {
+                const float x = 15.0f + static_cast<float>(i % 9) * 18.0f;
+                const float y = 130.0f + static_cast<float>(i / 9) * 22.0f;
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {x, y}, 12.0f, 12.0f,
+                                                                  {0.0f, 0.0f})});
+            }
+        });
+
+        require(grid.getCells().find({0, 0}) == cell && cell->isDense() &&
+                    cell->getColliderCount() == 35,
+                baseCtx + " S->M->D must promote to Dense(35) with stable GridCell address");
+        requireCellAllocProbes(1, 1, 2, baseCtx + " S->M->D Medium->Dense allocation");
+        verifyDynamicOracle(grid, live, baseCtx + " S->M->D Dense(35)");
+        const auto* anchorPairAfter = grid.getCandidatePairPool().find(anchor0, anchor1);
+        require(anchorPairAfter == anchorPairBefore && anchorPairAfter->getWitnessCount() == 1 &&
+                    cell->containsOverlappingPair(anchor0, anchor1),
+                baseCtx + " Medium->Dense promotion must preserve existing pair identity and witness");
+        require(anchorEvents.enters == entersBefore && anchorEvents.exits == exitsBefore,
+                baseCtx + " Medium->Dense promotion must emit zero spurious Enter/Exit events");
+    }
+
+    // 3. Small (4) -> Dense (40) directly in a single flush (batch of 36 additions).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+        EventCounts ev{};
+
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 4; ++i) {
+                auto* c = createDynamicTriggerBox(runtime, {30.0f + i * 2.0f, 30.0f}, 16.0f, 16.0f,
+                                                  {0.0f, 0.0f});
+                if (i == 0) {
+                    attachEventListener(c->getGameObject(), ev);
+                }
+                live.push_back({nextId++, c});
+            }
+        });
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && cell->isSmall() && cell->getColliderCount() == 4,
+                baseCtx + " Small(4)->Dense(40) initial Small(4)");
+        const auto* pair01Before = grid.getCandidatePairPool().find(live[0].collider, live[1].collider);
+        const int entersBefore = ev.enters;
+        const int exitsBefore = ev.exits;
+
+        resetCellAllocProbes();
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 36; ++i) {
+                const float x = 15.0f + static_cast<float>(i % 9) * 18.0f;
+                const float y = 70.0f + static_cast<float>(i / 9) * 24.0f;
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {x, y}, 12.0f, 12.0f,
+                                                                  {0.0f, 0.0f})});
+            }
+        });
+        require(grid.getCells().find({0, 0}) == cell && cell->isDense() &&
+                    cell->getColliderCount() == 40,
+                baseCtx + " Small(4)->Dense(40) must promote directly to Dense(40)");
+        requireCellAllocProbes(1, 1, 2, baseCtx + " Small(4)->Dense(40) direct promotion");
+        verifyDynamicOracle(grid, live, baseCtx + " Small(4)->Dense(40)");
+        require(grid.getCandidatePairPool().find(live[0].collider, live[1].collider) == pair01Before &&
+                    ev.enters == entersBefore && ev.exits == exitsBefore,
+                baseCtx + " Small(4)->Dense(40) must preserve existing pairs without spurious events");
+    }
+
+    // 4. Medium swap-remove of first, middle, and last members with active overlaps.
+    //    Verifies both row and column bit maintenance across every swap-remove step.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        std::vector<TrackedFixture> live;
+        int nextId = 1;
+
+        // 12 members in 3 overlapping cliques so every member has active overlaps with non-adjacent indices.
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            for (int i = 0; i < 12; ++i) {
+                const float clusterX = 40.0f + static_cast<float>(i % 3) * 50.0f;
+                const float offset = static_cast<float>(i / 3) * 2.0f;
+                live.push_back({nextId++, createDynamicTriggerBox(runtime, {clusterX + offset, 60.0f},
+                                                                  16.0f, 16.0f, {0.0f, 0.0f})});
+            }
+        });
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr && cell->isMedium() && cell->getColliderCount() == 12,
+                baseCtx + " swap-remove start Medium(12)");
+        verifyDynamicOracle(grid, live, baseCtx + " swap-remove start");
+
+        auto destroyIndex = [&](size_t idx, const char* label) {
+            Collider* victim = live[idx].collider;
+            live.erase(live.begin() + static_cast<std::ptrdiff_t>(idx));
+            runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+                runtime.destroyGameObject(victim->getGameObject());
+            });
+            verifyDynamicOracle(grid, live, baseCtx + std::string(" swap-remove ") + label);
+            // Explicitly verify cell->containsOverlappingPair matches candidate pool for every live pair.
+            for (size_t i = 0; i < live.size(); ++i) {
+                for (size_t j = i + 1; j < live.size(); ++j) {
+                    const bool inPool =
+                        grid.getCandidatePairPool().find(live[i].collider, live[j].collider) != nullptr;
+                    require(cell->containsOverlappingPair(live[i].collider, live[j].collider) == inPool,
+                            baseCtx + std::string(" swap-remove ") + label +
+                                " overlapMask mismatch against candidate pool");
+                }
+            }
+        };
+
+        // Remove middle (idx 5), first (idx 0), last (idx back), then another middle + simultaneous move.
+        destroyIndex(5, "middle");
+        destroyIndex(0, "first");
+        destroyIndex(live.size() - 1, "last");
+        destroyIndex(3, "middle-2");
+
+        // Now move a swapped-in survivor away from its clique and verify exact -1 witness removal
+        // (catches corrupted column bits where partner still thinks it overlaps or forgot overlap!).
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            live.back().collider->getGameObject()->setPosition({180.0f, 180.0f});
+        });
+        verifyDynamicOracle(grid, live, baseCtx + " swap-remove post-move");
+        for (size_t i = 0; i < live.size(); ++i) {
+            for (size_t j = i + 1; j < live.size(); ++j) {
+                const bool inPool =
+                    grid.getCandidatePairPool().find(live[i].collider, live[j].collider) != nullptr;
+                require(cell->containsOverlappingPair(live[i].collider, live[j].collider) == inPool,
+                        baseCtx + " swap-remove post-move overlapMask mismatch");
+            }
+        }
+    }
+
+    // 5. AVX2 vs. scalar mask parity check across boundary values (<= / >=, grazing equality,
+    //    nextafter separation), directional 64-bit collision masks (including bits >= 32),
+    //    all bit indices 0..31 including bit 31, and partial/full SIMD chunk counts.
+    if (workers == 1) {
+        for (uint8_t count : {uint8_t{5}, uint8_t{7}, uint8_t{8}, uint8_t{9}, uint8_t{15},
+                              uint8_t{16}, uint8_t{17}, uint8_t{24}, uint8_t{31}, uint8_t{32}}) {
+            MediumCellSoA soa{};
+            for (uint8_t i = 0; i < count; ++i) {
+                // Craft overlapping, grazing-touching, and just-separated intervals across 0..31.
+                if (i == 0) {
+                    soa.minX[i] = 10.0f;
+                    soa.maxX[i] = 20.0f;
+                    soa.minY[i] = 10.0f;
+                    soa.maxY[i] = 20.0f;
+                    soa.group[i] = (1ULL << 0) | (1ULL << 33);
+                    soa.mask[i] = (1ULL << 0) | (1ULL << 33) | (1ULL << 63);
+                } else if (i == 1) {
+                    // Exact grazing equality on maxX[0] == minX[1] and maxY[0] == minY[1].
+                    soa.minX[i] = 20.0f;
+                    soa.maxX[i] = 30.0f;
+                    soa.minY[i] = 20.0f;
+                    soa.maxY[i] = 30.0f;
+                    soa.group[i] = (1ULL << 33);
+                    soa.mask[i] = (1ULL << 33);
+                } else if (i == 2) {
+                    // Separated by 1 ULP on X -> must NOT overlap i==0.
+                    soa.minX[i] = std::nextafter(20.0f, 21.0f);
+                    soa.maxX[i] = 30.0f;
+                    soa.minY[i] = 10.0f;
+                    soa.maxY[i] = 20.0f;
+                    soa.group[i] = ~0ULL;
+                    soa.mask[i] = ~0ULL;
+                } else if (i == 3) {
+                    // Directional filter mismatch: group[0] & mask[3] != 0, but group[3] & mask[0] == 0.
+                    soa.minX[i] = 12.0f;
+                    soa.maxX[i] = 18.0f;
+                    soa.minY[i] = 12.0f;
+                    soa.maxY[i] = 18.0f;
+                    soa.group[i] = (1ULL << 40);
+                    soa.mask[i] = (1ULL << 0);
+                } else if (i == count - 1) {
+                    // Last index (including bit 31 when count == 32): exact grazing on minX[0] == maxX[last]
+                    // and high-bit 63 bidirectional filter match with i == 0.
+                    soa.minX[i] = 0.0f;
+                    soa.maxX[i] = 10.0f;
+                    soa.minY[i] = 10.0f;
+                    soa.maxY[i] = 20.0f;
+                    soa.group[i] = (1ULL << 63);
+                    soa.mask[i] = (1ULL << 33);
+                } else {
+                    const float base = static_cast<float>(i % 5) * 6.0f;
+                    soa.minX[i] = base;
+                    soa.maxX[i] = base + 12.0f;
+                    soa.minY[i] = 8.0f + static_cast<float>(i % 3) * 4.0f;
+                    soa.maxY[i] = soa.minY[i] + 12.0f;
+                    soa.group[i] = (1ULL << (i % 4)) | (1ULL << (32 + (i % 4)));
+                    soa.mask[i] = (i % 3 == 0) ? 0ULL : ~0ULL;
+                }
+            }
+
+            std::array<MediumOverlapMasks, 32> runtimeMasks{};
+            for (uint8_t i = 0; i < count; ++i) {
+                const auto scalarMask = GridCell::computeMediumOverlapMasksScalar(soa, count, i);
+                const auto runtimeMask = GridCell::computeMediumOverlapMasks(soa, count, i);
+                runtimeMasks[i] = runtimeMask;
+                require(runtimeMask.fatMask == scalarMask.fatMask &&
+                            runtimeMask.eligibleMask == scalarMask.eligibleMask,
+                        baseCtx + " AVX2/scalar parity mismatch at count=" +
+                            std::to_string(count) + " i=" + std::to_string(i));
+                // Independent brute-force check.
+                uint32_t expectedFat = 0u;
+                uint32_t expectedEligible = 0u;
+                for (uint8_t j = 0; j < count; ++j) {
+                    if (i == j) {
+                        continue;
+                    }
+                    const bool overlap = (soa.minX[i] <= soa.maxX[j]) &&
+                                         (soa.maxX[i] >= soa.minX[j]) &&
+                                         (soa.minY[i] <= soa.maxY[j]) &&
+                                         (soa.maxY[i] >= soa.minY[j]);
+                    if (overlap) {
+                        expectedFat |= (uint32_t{1} << j);
+                    }
+                    const bool filter = ((soa.group[i] & soa.mask[j]) != 0ULL) &&
+                                        ((soa.group[j] & soa.mask[i]) != 0ULL);
+                    if (filter) {
+                        expectedEligible |= (uint32_t{1} << j);
+                    }
+                }
+                require(runtimeMask.fatMask == expectedFat &&
+                            runtimeMask.eligibleMask == expectedEligible,
+                        baseCtx + " brute-force mask mismatch at count=" +
+                            std::to_string(count) + " i=" + std::to_string(i));
+            }
+            // Specifically verify grazing equality (bit 1), 1-ULP separation (bit 2),
+            // directional filter reject (bit 3: fat=1, eligible=0), and bit-31 grazing + bit-63 filter.
+            const uint32_t combined0 = runtimeMasks[0].fatMask & runtimeMasks[0].eligibleMask;
+            require((combined0 & (uint32_t{1} << 1)) != 0u,
+                    baseCtx + " grazing equality (<= / >=) must overlap");
+            require((runtimeMasks[0].fatMask & (uint32_t{1} << 2)) == 0u &&
+                        (combined0 & (uint32_t{1} << 2)) == 0u,
+                    baseCtx + " 1-ULP separated box must not overlap");
+            require((runtimeMasks[0].fatMask & (uint32_t{1} << 3)) != 0u &&
+                        (runtimeMasks[0].eligibleMask & (uint32_t{1} << 3)) == 0u &&
+                        (combined0 & (uint32_t{1} << 3)) == 0u,
+                    baseCtx + " one-way directional filter must overlap fat bounds but fail filter");
+            require((combined0 & (uint32_t{1} << (count - 1))) != 0u,
+                    baseCtx + " last bit (incl. bit 31) grazing + 64-bit filter must overlap");
         }
     }
 }
@@ -2814,6 +3211,10 @@ int main() {
         }
         runGeometryAndSyncEdgeCases(1);
         runSmallCellTests(1);
+        runMediumCellTests(1);
+        if (available > 1) {
+            runMediumCellTests(std::min<size_t>(available, 6));
+        }
         runPromotionDeferredFilterTests(1);
         runPromotionDeferredGeometryTests(1);
         runDenseRepairEndSuppressionTests(1);

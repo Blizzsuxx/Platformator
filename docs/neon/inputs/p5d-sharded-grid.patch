@@ -1,0 +1,775 @@
+diff --git a/engine/src/core/constants.h b/engine/src/core/constants.h
+index 8998fdb8..5b0dc432 100644
+--- a/engine/src/core/constants.h
++++ b/engine/src/core/constants.h
+@@ -54,6 +54,7 @@ constexpr float RESTITUTION_VELOCITY_THRESHOLD = 1.0f;
+ constexpr size_t NARROW_PHASE_PARALLEL_THRESHOLD = 64;
+ constexpr size_t BODY_INTEGRATION_PARALLEL_THRESHOLD = 256;
+ constexpr size_t GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD = 512;
++constexpr size_t GRID_STRUCTURAL_PARALLEL_THRESHOLD = 512;
+ constexpr size_t GRID_CELL_FLUSH_MIN_CELLS = 4;
+ constexpr size_t GRID_CELL_FLUSH_MIN_OPERATIONS = 64;
+ constexpr size_t GRID_PAIR_QUEUE_PARALLEL_THRESHOLD = 1024;
+diff --git a/engine/src/physics/broadphase/grid.cpp b/engine/src/physics/broadphase/grid.cpp
+index 2b71bb83..a1c9d0d6 100644
+--- a/engine/src/physics/broadphase/grid.cpp
++++ b/engine/src/physics/broadphase/grid.cpp
+@@ -71,23 +71,73 @@ float Grid::initialCellSize(std::span<Collider* const> colliders) {
+ }
+ 
+ void Grid::updateDirtyCells() {
+-    if (cellsWithOperations.empty()) {
++    std::array<size_t, CellMap::SHARD_COUNT + 1> shardOffsets{};
++    size_t dirtyCount = 0;
++    if (usedParallelStructure) {
++        for (size_t s = 0; s < CellMap::SHARD_COUNT; ++s) {
++            shardOffsets[s] = dirtyCount;
++            dirtyCount += scratch.shardWork[s].dirtyCells.size();
++        }
++        shardOffsets[CellMap::SHARD_COUNT] = dirtyCount;
++    } else {
++        dirtyCount = cellsWithOperations.size();
++    }
++
++    if (dirtyCount == 0) {
+         return;
+     }
+ 
+     struct ClearDirtyCells {
+-        std::vector<GridCell*>& cells;
++        Grid* grid;
+ 
+         ~ClearDirtyCells() noexcept {
+-            cells.clear();
++            if (grid->usedParallelStructure) {
++                for (auto& ws : grid->scratch.shardWork) {
++                    ws.dirtyCells.clear();
++                }
++            } else {
++                grid->cellsWithOperations.clear();
++            }
+         }
+-    } clearDirtyCells{cellsWithOperations};
++    } clearDirtyCells{this};
++
++    const auto dirtyEntryAt = [&](size_t i) noexcept -> std::pair<GridCell*, GridCellPendingOps*> {
++        if (!usedParallelStructure) {
++            return {cellsWithOperations[i], &scratch.cellPendingOps[i]};
++        }
++        const auto it = std::upper_bound(shardOffsets.begin() + 1, shardOffsets.end(), i);
++        const size_t shardIdx = static_cast<size_t>(it - shardOffsets.begin() - 1);
++        const size_t localIdx = i - shardOffsets[shardIdx];
++        auto& ws = scratch.shardWork[shardIdx];
++        return {ws.dirtyCells[localIdx], &ws.pendingOps[localIdx]};
++    };
++
++    auto hasParallelCellWork = [&]() noexcept -> bool {
++        if (dirtyCount < GRID_CELL_FLUSH_MIN_CELLS) {
++            return false;
++        }
++        if (!usedParallelStructure) {
++            return GridCellPendingOps::hasParallelWork(
++                std::span{scratch.cellPendingOps}.first(dirtyCount));
++        }
++        size_t operations = 0;
++        for (size_t s = 0; s < CellMap::SHARD_COUNT; ++s) {
++            const auto& ws = scratch.shardWork[s];
++            const size_t count = ws.dirtyCells.size();
++            for (size_t j = 0; j < count; ++j) {
++                const auto& ops = ws.pendingOps[j];
++                operations += ops.collidersToAdd.size() + ops.collidersToRemove.size() +
++                              ops.collidersToSync.size();
++                if (operations >= GRID_CELL_FLUSH_MIN_OPERATIONS) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    };
+ 
+     pairDeltasPending = true;
+-    // Scratch storage may retain slots from a larger batch.
+-    auto pending = std::span{scratch.cellPendingOps}.first(cellsWithOperations.size());
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+-    const size_t dirtyCount = cellsWithOperations.size();
+     if (scratch.cellDiagSnapshots.size() < dirtyCount) {
+         scratch.cellDiagSnapshots.resize(dirtyCount);
+     }
+@@ -95,15 +145,14 @@ void Grid::updateDirtyCells() {
+     uint64_t removeOps = 0;
+     uint64_t addOps = 0;
+     for (size_t i = 0; i < dirtyCount; ++i) {
+-        const auto& ops = pending[i];
+-        const uint64_t cellSync = ops.collidersToSync.size();
+-        const uint64_t cellRem = ops.collidersToRemove.size();
+-        const uint64_t cellAdd = ops.collidersToAdd.size();
++        auto [cell, ops] = dirtyEntryAt(i);
++        const uint64_t cellSync = ops->collidersToSync.size();
++        const uint64_t cellRem = ops->collidersToRemove.size();
++        const uint64_t cellAdd = ops->collidersToAdd.size();
+         syncOps += cellSync;
+         removeOps += cellRem;
+         addOps += cellAdd;
+-        scratch.cellDiagSnapshots[i] = {cellSync + cellRem + cellAdd, 0,
+-                                        cellsWithOperations[i]->isDense()};
++        scratch.cellDiagSnapshots[i] = {cellSync + cellRem + cellAdd, 0, cell->isDense()};
+     }
+     PLATFORMATOR_GRID_DIAG_ADD(DirtyCells, dirtyCount);
+     PLATFORMATOR_GRID_DIAG_ADD(CellSyncOps, syncOps);
+@@ -112,15 +161,14 @@ void Grid::updateDirtyCells() {
+ #endif
+     {
+         PLATFORMATOR_GRID_DIAG_SCOPE(CellsNs);
+-        if (PhysicsManager::hasParallelPhysicsWorkers() &&
+-            GridCellPendingOps::hasParallelWork(pending)) {
+-            tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
++        if (PhysicsManager::hasParallelPhysicsWorkers() && hasParallelCellWork()) {
++            tbb::parallel_for(size_t(0), dirtyCount, [&](size_t i) {
++                auto [cell, ops] = dirtyEntryAt(i);
+                 auto& deltaSink = getLocalPairDeltaSink();
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                 const size_t deltasBefore = deltaSink.size();
+ #endif
+-                cellsWithOperations[i]->flushPendingOperations(
+-                    pending[i], scratch.batchAddScratch.local(), deltaSink);
++                cell->flushPendingOperations(*ops, scratch.batchAddScratch.local(), deltaSink);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                 scratch.cellDiagSnapshots[i].emittedDeltas =
+                     static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -129,11 +177,12 @@ void Grid::updateDirtyCells() {
+         } else {
+             auto& batchScratch = scratch.batchAddScratch.local();
+             auto& deltaSink = getLocalPairDeltaSink();
+-            for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
++            for (size_t i = 0; i < dirtyCount; ++i) {
++                auto [cell, ops] = dirtyEntryAt(i);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                 const size_t deltasBefore = deltaSink.size();
+ #endif
+-                cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch, deltaSink);
++                cell->flushPendingOperations(*ops, batchScratch, deltaSink);
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                 scratch.cellDiagSnapshots[i].emittedDeltas =
+                     static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+@@ -151,7 +200,7 @@ void Grid::updateDirtyCells() {
+     uint64_t cellsSmall = 0, cellsAlreadyDense = 0, cellsPromoted = 0, cellsDenseLe4 = 0;
+     uint64_t deltasSmall = 0, deltasDense = 0, deltasPromo = 0;
+     for (size_t i = 0; i < dirtyCount; ++i) {
+-        const GridCell* cell = cellsWithOperations[i];
++        const GridCell* cell = dirtyEntryAt(i).first;
+         const auto& snap = scratch.cellDiagSnapshots[i];
+         const size_t occupancy = cell->getColliderCount();
+         const bool isDenseNow = cell->isDense();
+@@ -236,6 +285,18 @@ GridCellPendingOps& Grid::ensureCellPendingOps(GridCell& cell) {
+     return scratch.cellPendingOps[cell.pendingOpIndex];
+ }
+ 
++GridCellPendingOps& Grid::ensureShardPendingOps(ShardWorkState& state, GridCell& cell) {
++    if (cell.pendingOpIndex == GridCell::INVALID_OP_INDEX) {
++        const uint32_t index = static_cast<uint32_t>(state.dirtyCells.size());
++        cell.pendingOpIndex = index;
++        state.dirtyCells.push_back(&cell);
++        if (state.pendingOps.size() <= index) {
++            state.pendingOps.resize(index + 1);
++        }
++    }
++    return state.pendingOps[cell.pendingOpIndex];
++}
++
+ struct Grid::CellCache {
+     explicit CellCache(const GridCellRange& range) : enabled(rangeFitsCellCache(range)) {}
+ 
+@@ -679,6 +740,19 @@ size_t Grid::updateColliderGeometry() {
+ }
+ 
+ void Grid::applyStructuralChanges(size_t prepChunkCount) {
++    size_t totalOps = pendingRetiredColliders.size();
++    for (size_t c = 0; c < prepChunkCount; ++c) {
++        totalOps += scratch.structuralWorkChunks[c].size();
++    }
++
++    if (PhysicsManager::hasParallelPhysicsWorkers() &&
++        totalOps >= GRID_STRUCTURAL_PARALLEL_THRESHOLD) {
++        applyStructuralChangesParallel(prepChunkCount);
++        return;
++    }
++
++    usedParallelStructure = false;
++    stageColliderRemovals();
+     for (size_t c = 0; c < prepChunkCount; ++c) {
+         for (const StructuralWorkItem& item : scratch.structuralWorkChunks[c]) {
+             Collider* collider = item.collider;
+@@ -698,13 +772,289 @@ void Grid::applyStructuralChanges(size_t prepChunkCount) {
+     }
+ }
+ 
++void Grid::applyStructuralChangesParallel(size_t prepChunkCount) {
++    usedParallelStructure = true;
++
++    // Compact eligible unique retired colliders while preserving exact retirement order.
++    size_t retiredCount = 0;
++    for (Collider* collider : pendingRetiredColliders) {
++        if (!collider->getIsRegisteredInPhysicsManager() && collider->getIsRegisteredInGrid()) {
++            collider->setIsRegisteredInGrid(false);
++            pendingRetiredColliders[retiredCount++] = collider;
++        }
++    }
++    pendingRetiredColliders.resize(retiredCount);
++
++    const size_t retireChunkCount =
++        retiredCount == 0
++            ? 0
++            : (retiredCount < 256 ? 1 : platformator_detail::balancedChunkCount(retiredCount, 128));
++    const size_t totalChunks = retireChunkCount + prepChunkCount;
++    if (totalChunks == 0) {
++        return;
++    }
++
++    if (scratch.shardStagingChunks.size() < totalChunks) {
++        scratch.shardStagingChunks.resize(totalChunks);
++    }
++    if (scratch.chunkBounds.size() < totalChunks) {
++        scratch.chunkBounds.resize(totalChunks);
++    }
++
++    // Step A: Parallel per-collider diff & shard bucket fan-out.
++    // Colliders are disjoint across chunks (retired colliders are unregistered from PhysicsManager,
++    // while structuralWorkChunks contain unique registered colliders). Each chunk writes only to
++    // its own shard buckets, its own chunkBounds, and disjoint per-collider metadata.
++    tbb::parallel_for(size_t(0), totalChunks, [&](size_t chunkIdx) {
++        auto& buckets = scratch.shardStagingChunks[chunkIdx];
++        for (auto& bucket : buckets) {
++            bucket.clear();
++        }
++        GridCellRange localBounds{};
++
++        const auto emitOp = [&](const GridCellKey& key, GridCell* cell, Collider* collider,
++                                StagedOpKind kind, uint8_t cacheSlot) {
++            buckets[CellMap::shardIndex(key)].push_back(
++                StagedCellOp{key, cell, collider, kind, cacheSlot});
++        };
++
++        const auto expandLocalBounds = [&](const GridCellRange& range) noexcept {
++            localBounds.minX = std::min(localBounds.minX, range.minX);
++            localBounds.maxX = std::max(localBounds.maxX, range.maxX);
++            localBounds.minY = std::min(localBounds.minY, range.minY);
++            localBounds.maxY = std::max(localBounds.maxY, range.maxY);
++        };
++
++        if (chunkIdx < retireChunkCount) {
++            const auto [start, end] =
++                platformator_detail::balancedChunkRange(chunkIdx, retiredCount, retireChunkCount);
++            for (size_t i = start; i < end; ++i) {
++                Collider* collider = pendingRetiredColliders[i];
++                const GridCellRange& range = collider->getGridCellRange();
++                if (collider->cachedCellCount > 0) {
++                    for (uint8_t s = 0; s < collider->cachedCellCount; ++s) {
++                        GridCell* cell = collider->cachedCells[s];
++                        emitOp(cell->getCellKey(), cell, collider,
++                               StagedOpKind::RemoveAndCheckEmpty, INVALID_CACHE_SLOT);
++                    }
++                } else {
++                    range.forEachCell([&](const GridCellKey& key) {
++                        emitOp(key, nullptr, collider, StagedOpKind::RemoveAndCheckEmpty,
++                               INVALID_CACHE_SLOT);
++                    });
++                }
++                collider->cachedCellCount = 0;
++                collider->invalidateFatBounds();
++            }
++        } else {
++            const size_t structChunk = chunkIdx - retireChunkCount;
++            for (const StructuralWorkItem& item : scratch.structuralWorkChunks[structChunk]) {
++                Collider* collider = item.collider;
++                assert(collider->getIsRegisteredInPhysicsManager());
++                const GridCellRange& nextRange = item.nextRange;
++
++                if (!collider->getIsRegisteredInGrid()) {
++                    const bool cacheFits = rangeFitsCellCache(nextRange);
++                    uint8_t slot = 0;
++                    nextRange.forEachCell([&](const GridCellKey& key) {
++                        emitOp(key, nullptr, collider, StagedOpKind::Add,
++                               cacheFits ? slot++ : INVALID_CACHE_SLOT);
++                    });
++                    collider->cachedCellCount = cacheFits ? slot : 0;
++                    collider->gridCellRange = nextRange;
++                    collider->setFlag(ColliderFlags::BROADPHASE_SYNC_NEEDED, false);
++                    collider->dirty &= ~Collider::Filter;
++                    collider->setIsRegisteredInGrid(true);
++                    expandLocalBounds(nextRange);
++                } else if (collider->dirty & Collider::Filter) {
++                    const GridCellRange oldRange = collider->getGridCellRange();
++                    if (collider->cachedCellCount > 0) {
++                        for (uint8_t s = 0; s < collider->cachedCellCount; ++s) {
++                            GridCell* cell = collider->cachedCells[s];
++                            const GridCellKey key = cell->getCellKey();
++                            const auto kind = nextRange.contains(key)
++                                                  ? StagedOpKind::Remove
++                                                  : StagedOpKind::RemoveAndCheckEmpty;
++                            emitOp(key, cell, collider, kind, INVALID_CACHE_SLOT);
++                        }
++                    } else {
++                        oldRange.forEachCell([&](const GridCellKey& key) {
++                            const auto kind = nextRange.contains(key)
++                                                  ? StagedOpKind::Remove
++                                                  : StagedOpKind::RemoveAndCheckEmpty;
++                            emitOp(key, nullptr, collider, kind, INVALID_CACHE_SLOT);
++                        });
++                    }
++                    const bool cacheFits = rangeFitsCellCache(nextRange);
++                    uint8_t slot = 0;
++                    nextRange.forEachCell([&](const GridCellKey& key) {
++                        emitOp(key, nullptr, collider, StagedOpKind::Add,
++                               cacheFits ? slot++ : INVALID_CACHE_SLOT);
++                    });
++                    collider->cachedCellCount = cacheFits ? slot : 0;
++                    collider->gridCellRange = nextRange;
++                    collider->setFlag(ColliderFlags::BROADPHASE_SYNC_NEEDED, false);
++                    collider->dirty &= ~Collider::Filter;
++                    expandLocalBounds(nextRange);
++                } else if (collider->getGridCellRange() == nextRange) {
++                    if (collider->cachedCellCount > 0) {
++                        for (uint8_t s = 0; s < collider->cachedCellCount; ++s) {
++                            GridCell* cell = collider->cachedCells[s];
++                            emitOp(cell->getCellKey(), cell, collider, StagedOpKind::Sync,
++                                   INVALID_CACHE_SLOT);
++                        }
++                    } else {
++                        nextRange.forEachCell([&](const GridCellKey& key) {
++                            emitOp(key, nullptr, collider, StagedOpKind::Sync, INVALID_CACHE_SLOT);
++                        });
++                    }
++                    collider->setFlag(ColliderFlags::BROADPHASE_SYNC_NEEDED, false);
++                } else {
++                    const GridCellRange oldRange = collider->getGridCellRange();
++                    const bool cacheFits = rangeFitsCellCache(nextRange);
++                    uint8_t slot = 0;
++                    if (collider->cachedCellCount > 0) {
++                        for (uint8_t s = 0; s < collider->cachedCellCount; ++s) {
++                            GridCell* cell = collider->cachedCells[s];
++                            const GridCellKey key = cell->getCellKey();
++                            if (nextRange.contains(key)) {
++                                emitOp(key, cell, collider, StagedOpKind::Sync,
++                                       cacheFits ? slot++ : INVALID_CACHE_SLOT);
++                            } else {
++                                emitOp(key, cell, collider, StagedOpKind::RemoveAndCheckEmpty,
++                                       INVALID_CACHE_SLOT);
++                            }
++                        }
++                    } else {
++                        oldRange.forEachCell([&](const GridCellKey& key) {
++                            if (nextRange.contains(key)) {
++                                emitOp(key, nullptr, collider, StagedOpKind::Sync,
++                                       cacheFits ? slot++ : INVALID_CACHE_SLOT);
++                            } else {
++                                emitOp(key, nullptr, collider, StagedOpKind::RemoveAndCheckEmpty,
++                                       INVALID_CACHE_SLOT);
++                            }
++                        });
++                    }
++                    nextRange.forEachDifference(oldRange, [&](const GridCellKey& key) {
++                        emitOp(key, nullptr, collider, StagedOpKind::Add,
++                               cacheFits ? slot++ : INVALID_CACHE_SLOT);
++                    });
++                    collider->cachedCellCount = cacheFits ? slot : 0;
++                    collider->gridCellRange = nextRange;
++                    collider->setFlag(ColliderFlags::BROADPHASE_SYNC_NEEDED, false);
++                    collider->dirty &= ~Collider::Filter;
++                    expandLocalBounds(nextRange);
++                }
++            }
++        }
++        scratch.chunkBounds[chunkIdx] = localBounds;
++    });
++
++    pendingRetiredColliders.clear();
++    for (size_t chunkIdx = 0; chunkIdx < totalChunks; ++chunkIdx) {
++        if (scratch.chunkBounds[chunkIdx].getIsValid()) {
++            expandActiveCellBounds(scratch.chunkBounds[chunkIdx]);
++        }
++    }
++
++    // Step B: Parallel per-shard commit.
++    // Each shard drains chunks 0..totalChunks-1 in ascending order (retirements strictly before
++    // structural work), preserving exact per-cell op ordering. Distinct cacheSlot writes into
++    // Collider::cachedCells[cacheSlot] target disjoint array elements (distinct C++20 memory
++    // locations) because each (collider, cacheSlot) maps to a unique cell key and hence one shard.
++    tbb::parallel_for(size_t(0), CellMap::SHARD_COUNT, [&](size_t shardIdx) {
++        auto& shardMap = cells.shard(shardIdx);
++        auto& ws = scratch.shardWork[shardIdx];
++        for (size_t chunkIdx = 0; chunkIdx < totalChunks; ++chunkIdx) {
++            const auto& ops = scratch.shardStagingChunks[chunkIdx][shardIdx];
++            for (const StagedCellOp& op : ops) {
++                switch (op.kind) {
++                    case StagedOpKind::Add: {
++                        GridCell& cell = shardMap.getOrCreate(op.key, this);
++                        ensureShardPendingOps(ws, cell).collidersToAdd.push_back(op.collider);
++                        if (op.cacheSlot != INVALID_CACHE_SLOT) {
++                            op.collider->cachedCells[op.cacheSlot] = &cell;
++                        }
++                        break;
++                    }
++                    case StagedOpKind::Remove: {
++                        GridCell* cell = op.cell != nullptr ? op.cell : shardMap.find(op.key);
++                        if (cell != nullptr) {
++                            ensureShardPendingOps(ws, *cell)
++                                .collidersToRemove.push_back(op.collider);
++                        }
++                        break;
++                    }
++                    case StagedOpKind::RemoveAndCheckEmpty: {
++                        GridCell* cell = op.cell != nullptr ? op.cell : shardMap.find(op.key);
++                        if (cell != nullptr) {
++                            if (!cell->queuedForEmpty) {
++                                ws.potentiallyEmptyCells.push_back(cell);
++                                cell->queuedForEmpty = true;
++                            }
++                            ensureShardPendingOps(ws, *cell)
++                                .collidersToRemove.push_back(op.collider);
++                        }
++                        break;
++                    }
++                    case StagedOpKind::Sync: {
++                        GridCell* cell = op.cell != nullptr ? op.cell : shardMap.find(op.key);
++                        if (cell != nullptr) {
++                            ensureShardPendingOps(ws, *cell)
++                                .collidersToSync.push_back(op.collider);
++                            if (op.cacheSlot != INVALID_CACHE_SLOT) {
++                                op.collider->cachedCells[op.cacheSlot] = cell;
++                            }
++                        }
++                        break;
++                    }
++                }
++            }
++        }
++    });
++}
++
+ bool Grid::isBoundaryCell(const GridCellKey& key) const noexcept {
+     return key.x <= activeCellBounds.minX || key.x >= activeCellBounds.maxX ||
+            key.y <= activeCellBounds.minY || key.y >= activeCellBounds.maxY;
+ }
+ 
+ void Grid::reclaimEmptyCells() {
++    constexpr size_t maxRecycledPerShard =
++        std::max<size_t>(1, MAX_RECYCLED_GRID_CELLS / CellMap::SHARD_COUNT);
+     bool boundsNeedRebuild = false;
++
++    if (usedParallelStructure) {
++        tbb::parallel_for(size_t(0), CellMap::SHARD_COUNT, [&](size_t shardIdx) {
++            auto& ws = scratch.shardWork[shardIdx];
++            ws.boundsNeedRebuild = false;
++            if (ws.potentiallyEmptyCells.empty()) {
++                return;
++            }
++            auto& shardMap = cells.shard(shardIdx);
++            for (GridCell* cell : ws.potentiallyEmptyCells) {
++                cell->queuedForEmpty = false;
++                if (!cell->isEmpty()) {
++                    continue;
++                }
++                const GridCellKey key = cell->getCellKey();
++                if (!shardMap.eraseAndMaybeRecycle(key, maxRecycledPerShard)) {
++                    continue;
++                }
++                if (isBoundaryCell(key)) {
++                    ws.boundsNeedRebuild = true;
++                }
++            }
++            ws.potentiallyEmptyCells.clear();
++        });
++        for (const auto& ws : scratch.shardWork) {
++            if (ws.boundsNeedRebuild) {
++                boundsNeedRebuild = true;
++            }
++        }
++    }
++
+     for (auto* cell : potentiallyEmptyCells) {
+         cell->queuedForEmpty = false;
+         if (!cell->isEmpty()) {
+@@ -712,7 +1062,7 @@ void Grid::reclaimEmptyCells() {
+         }
+ 
+         const GridCellKey key = cell->getCellKey();
+-        if (!cells.eraseAndMaybeRecycle(key, MAX_RECYCLED_GRID_CELLS)) {
++        if (!cells.eraseAndMaybeRecycle(key, maxRecycledPerShard)) {
+             continue;
+         }
+         if (isBoundaryCell(key)) {
+@@ -834,6 +1184,7 @@ void Grid::commitCellChanges() {
+         PLATFORMATOR_GRID_DIAG_SCOPE(ReclaimNs);
+         reclaimEmptyCells();
+     }
++    usedParallelStructure = false;
+ }
+ 
+ void Grid::queuePairsForNarrowPhase() {
+@@ -898,7 +1249,6 @@ void Grid::applyImmediateChanges() {
+     const size_t prepChunkCount = updateColliderGeometry();
+     {
+         PLATFORMATOR_GRID_DIAG_SCOPE(StructureNs);
+-        stageColliderRemovals();
+         applyStructuralChanges(prepChunkCount);
+     }
+     commitCellChanges();
+@@ -947,6 +1297,7 @@ void Grid::clearAll() {
+     }
+     activeCellBounds = GridCellRange{};
+     pairDeltasPending = false;
++    usedParallelStructure = false;
+     cellSize.reset();
+ }
+ 
+diff --git a/engine/src/physics/broadphase/grid.h b/engine/src/physics/broadphase/grid.h
+index 8967fceb..c76a5e15 100644
+--- a/engine/src/physics/broadphase/grid.h
++++ b/engine/src/physics/broadphase/grid.h
+@@ -2,6 +2,7 @@
+ 
+ #include <oneapi/tbb/enumerable_thread_specific.h>
+ 
++#include <array>
+ #include <functional>
+ #include <optional>
+ #include <span>
+@@ -59,7 +60,7 @@ class Grid {
+     friend class PhysicsManager;
+ 
+    public:
+-    using CellMap = FlatCellMap;
++    using CellMap = ShardedCellMap<32>;
+ 
+     explicit Grid(PhysicsManager* owner = nullptr);
+     ~Grid() = default;
+@@ -125,6 +126,37 @@ class Grid {
+         GridCellRange nextRange;
+     };
+ 
++    static constexpr uint8_t INVALID_CACHE_SLOT = 0xFF;
++
++    enum class StagedOpKind : uint8_t {
++        Add = 0,
++        Remove = 1,
++        RemoveAndCheckEmpty = 2,
++        Sync = 3,
++    };
++
++    struct StagedCellOp {
++        GridCellKey key;
++        GridCell* cell;
++        Collider* collider;
++        StagedOpKind kind;
++        uint8_t cacheSlot;
++    };
++
++    struct alignas(64) ShardWorkState {
++        std::vector<GridCell*> dirtyCells;
++        std::vector<GridCellPendingOps> pendingOps;
++        std::vector<GridCell*> potentiallyEmptyCells;
++        bool boundsNeedRebuild = false;
++
++        void clear() noexcept {
++            dirtyCells.clear();
++            pendingOps.clear();
++            potentiallyEmptyCells.clear();
++            boundsNeedRebuild = false;
++        }
++    };
++
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+     struct GeometryDiagCounts {
+         uint64_t additions = 0;
+@@ -145,6 +177,10 @@ class Grid {
+         std::vector<Collider::PreparedGeometry> geometry;
+         std::vector<Collider::PreparedStructuralGeometry> structuralGeometry;
+         std::vector<std::vector<StructuralWorkItem>> structuralWorkChunks;
++        std::vector<std::array<std::vector<StagedCellOp>, CellMap::SHARD_COUNT>>
++            shardStagingChunks;
++        std::vector<GridCellRange> chunkBounds;
++        std::array<ShardWorkState, CellMap::SHARD_COUNT> shardWork;
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+         std::vector<GeometryDiagCounts> geometryDiagChunks;
+         std::vector<CellDiagSnapshot> cellDiagSnapshots;
+@@ -161,6 +197,11 @@ class Grid {
+             geometry.clear();
+             structuralGeometry.clear();
+             structuralWorkChunks.clear();
++            shardStagingChunks.clear();
++            chunkBounds.clear();
++            for (auto& ws : shardWork) {
++                ws.clear();
++            }
+ #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+             geometryDiagChunks.clear();
+             cellDiagSnapshots.clear();
+@@ -242,6 +283,8 @@ class Grid {
+                               std::vector<StructuralWorkItem>& structuralOut);
+ #endif
+     void applyStructuralChanges(size_t prepChunkCount);
++    void applyStructuralChangesParallel(size_t prepChunkCount);
++    static GridCellPendingOps& ensureShardPendingOps(ShardWorkState& state, GridCell& cell);
+     void reclaimEmptyCells();
+     void queuePairsForNarrowPhase();
+     void queueNarrowPhasePairsSerial();
+@@ -317,4 +360,5 @@ class Grid {
+     GridCellRange activeCellBounds{};
+     // Only the serial path sets this flag. Cell workers write to their local sinks.
+     bool pairDeltasPending = false;
++    bool usedParallelStructure = false;
+ };
+diff --git a/engine/src/physics/broadphase/gridmaps.h b/engine/src/physics/broadphase/gridmaps.h
+index 51751f64..9f39309d 100644
+--- a/engine/src/physics/broadphase/gridmaps.h
++++ b/engine/src/physics/broadphase/gridmaps.h
+@@ -1,7 +1,11 @@
+ #pragma once
+ 
++#include <array>
++#include <bit>
++#include <cassert>
+ #include <cstddef>
+ #include <functional>
++#include <limits>
+ #include <vector>
+ 
+ #include "core/flatmap.h"
+@@ -100,6 +104,115 @@ class FlatCellMap {
+     Table table;
+ };
+ 
++template <size_t ShardCount = 32>
++class ShardedCellMap {
++    static_assert(ShardCount >= 1 && std::has_single_bit(ShardCount),
++                  "ShardedCellMap ShardCount must be a power of two.");
++
++   public:
++    static constexpr size_t SHARD_COUNT = ShardCount;
++    static constexpr size_t SHARD_MASK = ShardCount - 1;
++    static constexpr unsigned SHARD_BITS = static_cast<unsigned>(std::countr_zero(ShardCount));
++    static constexpr unsigned SHARD_SHIFT =
++        static_cast<unsigned>(std::numeric_limits<size_t>::digits) - SHARD_BITS;
++
++    ShardedCellMap() = default;
++    ~ShardedCellMap() = default;
++
++    ShardedCellMap(const ShardedCellMap&) = delete;
++    ShardedCellMap& operator=(const ShardedCellMap&) = delete;
++    ShardedCellMap(ShardedCellMap&&) = delete;
++    ShardedCellMap& operator=(ShardedCellMap&&) = delete;
++
++    // Top bits of the bijective 64-bit SplitMix64 hash select the shard; lower bits
++    // index the shard's power-of-two FlatHashTable, keeping the bit ranges disjoint.
++    static size_t shardIndex(const GridCellKey& key) noexcept {
++        if constexpr (ShardCount == 1) {
++            return 0;
++        } else {
++            return (GridCellKey::Hash{}(key) >> SHARD_SHIFT) & SHARD_MASK;
++        }
++    }
++
++    FlatCellMap& shard(size_t index) noexcept {
++        assert(index < ShardCount);
++        return shards[index].map;
++    }
++
++    const FlatCellMap& shard(size_t index) const noexcept {
++        assert(index < ShardCount);
++        return shards[index].map;
++    }
++
++    size_t size() const noexcept {
++        size_t total = 0;
++        for (const auto& entry : shards) {
++            total += entry.map.size();
++        }
++        return total;
++    }
++
++    bool empty() const noexcept {
++        for (const auto& entry : shards) {
++            if (!entry.map.empty()) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    template <typename Fn>
++    void forEach(Fn&& fn) {
++        for (auto& entry : shards) {
++            entry.map.forEach(fn);
++        }
++    }
++
++    template <typename Fn>
++    void forEach(Fn&& fn) const {
++        for (const auto& entry : shards) {
++            entry.map.forEach(fn);
++        }
++    }
++
++    GridCell* find(const GridCellKey& key) noexcept {
++        return shards[shardIndex(key)].map.find(key);
++    }
++
++    const GridCell* find(const GridCellKey& key) const noexcept {
++        return shards[shardIndex(key)].map.find(key);
++    }
++
++    GridCell& getOrCreate(const GridCellKey& key, Grid* owner) {
++        return shards[shardIndex(key)].map.getOrCreate(key, owner);
++    }
++
++    GridCell& findOrCreate(const GridCellKey& key, Grid* owner) {
++        return getOrCreate(key, owner);
++    }
++
++    bool erase(const GridCellKey& key) noexcept {
++        return shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, 0);
++    }
++
++    bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycledPerShard) {
++        return shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, maxRecycledPerShard);
++    }
++
++    void clear() noexcept {
++        for (auto& entry : shards) {
++            entry.map.clear();
++        }
++    }
++
++   private:
++    struct alignas(64) AlignedShard {
++        FlatCellMap map;
++    };
++
++    std::array<AlignedShard, ShardCount> shards;
++};
++
+ class FlatCandidatePairPool {
+    public:
+     FlatCandidatePairPool() = default;
+diff --git a/engine/src/physics/physicsraycast.cpp b/engine/src/physics/physicsraycast.cpp
+index 227eed6b..b5939138 100644
+--- a/engine/src/physics/physicsraycast.cpp
++++ b/engine/src/physics/physicsraycast.cpp
+@@ -269,7 +269,7 @@ struct RayGridSegment {
+ };
+ 
+ template <typename CellVisitor>
+-void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBounds, double cellSize,
++void visitRayCellsDDA(const Grid::CellMap& cells, const GridCellRange& activeBounds, double cellSize,
+                       const RayGridSegment& seg, const double& limit,
+                       const CellVisitor& visitCell) {
+     const auto axisStep = [&](double origin, double direction, int cell) {
+@@ -395,7 +395,7 @@ void visitRayCellsDDA(const FlatCellMap& cells, const GridCellRange& activeBound
+ }
+ 
+ template <typename CellVisitor>
+-void visitRayCellsFallback(const FlatCellMap& cells, double cellSize, const Eigen::Vector2f& origin,
++void visitRayCellsFallback(const Grid::CellMap& cells, double cellSize, const Eigen::Vector2f& origin,
+                            const Eigen::Vector2d& dir, const double& limit,
+                            const CellVisitor& visitCell) {
+     cells.forEach([&](const GridCellKey& key, const GridCell& cell) {

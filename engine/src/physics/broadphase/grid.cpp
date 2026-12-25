@@ -110,34 +110,108 @@ void Grid::updateDirtyCells() {
     PLATFORMATOR_GRID_DIAG_ADD(CellRemoveOps, removeOps);
     PLATFORMATOR_GRID_DIAG_ADD(CellAddOps, addOps);
 #endif
+    const size_t dirtyCellCount = cellsWithOperations.size();
+    size_t preallocatedCount = 0;
+    if (activeMediumCellCount != 0 && scratch.mediumCellTransfer.size() < dirtyCellCount) {
+        scratch.mediumCellTransfer.resize(dirtyCellCount, nullptr);
+    }
+    for (uint32_t idx : scratch.mediumCheckIndices) {
+        GridCell* cell = cellsWithOperations[idx];
+        const size_t total =
+            static_cast<size_t>(cell->smallCount) + pending[idx].collidersToAdd.size();
+        const size_t rem = pending[idx].collidersToRemove.size();
+        if (cell->isSmall() && total > GridCell::SMALL_CAPACITY + rem &&
+            total <= MediumCell::CAPACITY + rem) {
+            if (scratch.mediumCellTransfer.size() < dirtyCellCount) {
+                scratch.mediumCellTransfer.resize(dirtyCellCount, nullptr);
+            }
+            scratch.mediumCellTransfer[idx] = createMediumCell();
+            ++preallocatedCount;
+        }
+    }
+    const bool hasMediumWork = activeMediumCellCount != 0 || preallocatedCount != 0;
+    struct ReleaseMediumTransfers {
+        Grid& grid;
+        std::vector<MediumCell*>& transfers;
+        std::vector<uint32_t>& checkIndices;
+        size_t count;
+        bool active;
+
+        ~ReleaseMediumTransfers() noexcept {
+            if (active) {
+                for (size_t i = 0; i < count; ++i) {
+                    if (transfers[i] != nullptr) {
+                        grid.destroyMediumCell(transfers[i]);
+                        transfers[i] = nullptr;
+                    }
+                }
+            }
+            checkIndices.clear();
+        }
+    } releaseMediumTransfers{*this, scratch.mediumCellTransfer, scratch.mediumCheckIndices,
+                             dirtyCellCount, hasMediumWork};
+
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(CellsNs);
         if (PhysicsManager::hasParallelPhysicsWorkers() &&
             GridCellPendingOps::hasParallelWork(pending)) {
-            tbb::parallel_for(size_t(0), cellsWithOperations.size(), [&](size_t i) {
-                auto& deltaSink = getLocalPairDeltaSink();
+            if (hasMediumWork) {
+                tbb::parallel_for(size_t(0), dirtyCellCount, [&](size_t i) {
+                    auto& deltaSink = getLocalPairDeltaSink();
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                const size_t deltasBefore = deltaSink.size();
+                    const size_t deltasBefore = deltaSink.size();
 #endif
-                cellsWithOperations[i]->flushPendingOperations(
-                    pending[i], scratch.batchAddScratch.local(), deltaSink);
+                    cellsWithOperations[i]->flushPendingOperations(
+                        pending[i], scratch.batchAddScratch.local(), deltaSink,
+                        scratch.mediumCellTransfer[i]);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                scratch.cellDiagSnapshots[i].emittedDeltas =
-                    static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+                    scratch.cellDiagSnapshots[i].emittedDeltas =
+                        static_cast<uint64_t>(deltaSink.size() - deltasBefore);
 #endif
-            });
+                });
+            } else {
+                tbb::parallel_for(size_t(0), dirtyCellCount, [&](size_t i) {
+                    auto& deltaSink = getLocalPairDeltaSink();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    const size_t deltasBefore = deltaSink.size();
+#endif
+                    MediumCell* nullTransfer = nullptr;
+                    cellsWithOperations[i]->flushPendingOperations(
+                        pending[i], scratch.batchAddScratch.local(), deltaSink, nullTransfer);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    scratch.cellDiagSnapshots[i].emittedDeltas =
+                        static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+#endif
+                });
+            }
         } else {
             auto& batchScratch = scratch.batchAddScratch.local();
             auto& deltaSink = getLocalPairDeltaSink();
-            for (size_t i = 0; i < cellsWithOperations.size(); ++i) {
+            if (hasMediumWork) {
+                for (size_t i = 0; i < dirtyCellCount; ++i) {
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                const size_t deltasBefore = deltaSink.size();
+                    const size_t deltasBefore = deltaSink.size();
 #endif
-                cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch, deltaSink);
+                    cellsWithOperations[i]->flushPendingOperations(
+                        pending[i], batchScratch, deltaSink, scratch.mediumCellTransfer[i]);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                scratch.cellDiagSnapshots[i].emittedDeltas =
-                    static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+                    scratch.cellDiagSnapshots[i].emittedDeltas =
+                        static_cast<uint64_t>(deltaSink.size() - deltasBefore);
 #endif
+                }
+            } else {
+                for (size_t i = 0; i < dirtyCellCount; ++i) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    const size_t deltasBefore = deltaSink.size();
+#endif
+                    MediumCell* nullTransfer = nullptr;
+                    cellsWithOperations[i]->flushPendingOperations(pending[i], batchScratch,
+                                                                   deltaSink, nullTransfer);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    scratch.cellDiagSnapshots[i].emittedDeltas =
+                        static_cast<uint64_t>(deltaSink.size() - deltasBefore);
+#endif
+                }
             }
         }
     }
@@ -262,7 +336,12 @@ void Grid::publishColliderRange(Collider* collider, const GridCellRange& range,
 
 void Grid::queueColliderCellAdd(Collider* collider, const GridCellKey& key, CellCache& cache) {
     auto& cell = cells.getOrCreate(key, this);
-    ensureCellPendingOps(cell).collidersToAdd.push_back(collider);
+    auto& ops = ensureCellPendingOps(cell);
+    ops.collidersToAdd.push_back(collider);
+    if (cell.isSmall() && static_cast<size_t>(cell.smallCount) + ops.collidersToAdd.size() ==
+                              GridCell::SMALL_CAPACITY + 1) {
+        scratch.mediumCheckIndices.push_back(static_cast<uint32_t>(cell.pendingOpIndex));
+    }
     cache.add(cell);
 }
 
@@ -936,6 +1015,8 @@ void Grid::clearAll() {
         });
     }
     cells.clear();
+    mediumCellPool.clear();
+    activeMediumCellCount = 0;
     candidateCollisions.clear();
     pendingNarrowPhasePairs.clear();
     potentiallyEmptyCells.clear();

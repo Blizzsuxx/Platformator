@@ -747,7 +747,8 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
     // Both intersections are about 10.0 + 1e-7 and round down to float 10.0f.
     // The circle farther left has a larger y offset, so broadphase visit order
     // can vary while both hits still round to the same distance.
-    auto verifyOrder = [](bool reverseVisitOrder, bool forceDense) {
+    enum class CellTier { Small, Medium, Dense };
+    auto verifyOrder = [](bool reverseVisitOrder, CellTier tier) {
         platformator::Runtime runtime(physicsOnly());
         const Eigen::Vector2f center{15.0f, 1e-3f};
         const Eigen::Vector2f leftCenter{std::nextafter(15.0f, 0.0f), 3.25e-3f};
@@ -762,19 +763,22 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
         Collider* colHigh = objHigh->getComponent<Collider>();
         require(colLow->getId() < colHigh->getId(), "Expected ascending collider IDs");
 
-        if (forceDense) {
-            for (int i = 0; i < 4; ++i) {
-                GameObject* filler = runtime.createGameObject()->setName("TieDenseFiller");
-                filler->setPosition({100.0f + 10.0f * i, 100.0f});
-                filler->addComponent<CircleCollider>(2.0f);
-            }
+        const int fillerCount = (tier == CellTier::Small) ? 0 : (tier == CellTier::Medium ? 4 : 32);
+        for (int i = 0; i < fillerCount; ++i) {
+            GameObject* filler = runtime.createGameObject()->setName("TieTierFiller");
+            filler->setPosition({10.0f + 11.0f * static_cast<float>(i % 16),
+                                 100.0f + 15.0f * static_cast<float>(i / 16)});
+            filler->addComponent<CircleCollider>(2.0f);
         }
 
         runtime.simulateFrame(dt);
         const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
         const GridCell* cell = grid.getCells().find({0, 0});
         require(cell != nullptr, "Expected the raycast tie fixture in the origin cell");
-        require(cell->isDense() == forceDense,
+        const bool tierMatches = (tier == CellTier::Small && cell->isSmall()) ||
+                                 (tier == CellTier::Medium && cell->isMedium()) ||
+                                 (tier == CellTier::Dense && cell->isDense());
+        require(tierMatches,
                 "The raycast tie fixture must exercise the requested cell storage mode");
         std::vector<Collider*> visited;
         cell->forEachOverlappingAABB(
@@ -798,10 +802,79 @@ void testEqualFloatDistanceRoundingTieOrderIndependence() {
                 "Caller maxDistance bound must strictly reject hits at 10.0f");
     };
 
-    verifyOrder(false, false);
-    verifyOrder(true, false);
-    verifyOrder(false, true);
-    verifyOrder(true, true);
+    for (CellTier tier : {CellTier::Small, CellTier::Medium, CellTier::Dense}) {
+        verifyOrder(false, tier);
+        verifyOrder(true, tier);
+    }
+}
+
+void testThreeTierVisitOrderAndRaycastParity() {
+    // Verify forEachOverlappingAABB visit order (fatMinX, handle.slot, pointer) and raycast /
+    // raycastAll parity across Small (4), Medium (16), and Dense (36) cells, including exact
+    // fatMinX ties broken by handle.slot.
+    auto runScenario = [](int fillerCount, const char* expectedTier) {
+        platformator::Runtime runtime(physicsOnly());
+        // Place 4 target boxes overlapping the query band y in [10, 30] with deliberate fatMinX
+        // ties (b1 and b2 share x=40.0f) and reversed insertion order (b0 at x=60, b3 at x=20).
+        auto* b0 = runtime.createGameObject()
+                       ->setName("Target60")
+                       ->setPosition({60.0f, 20.0f})
+                       ->addComponent<BoxCollider>(6.0f, 6.0f);
+        auto* b1 = runtime.createGameObject()
+                       ->setName("Target40A")
+                       ->setPosition({40.0f, 20.0f})
+                       ->addComponent<BoxCollider>(6.0f, 6.0f);
+        auto* b2 = runtime.createGameObject()
+                       ->setName("Target40B")
+                       ->setPosition({40.0f, 20.0f})
+                       ->addComponent<BoxCollider>(6.0f, 6.0f);
+        auto* b3 = runtime.createGameObject()
+                       ->setName("Target20")
+                       ->setPosition({20.0f, 20.0f})
+                       ->addComponent<BoxCollider>(6.0f, 6.0f);
+
+        for (int i = 0; i < fillerCount; ++i) {
+            runtime.createGameObject()
+                ->setName("TierFiller")
+                ->setPosition({10.0f + 11.0f * static_cast<float>(i % 16),
+                               120.0f + 15.0f * static_cast<float>(i / 16)})
+                ->addComponent<BoxCollider>(2.0f, 2.0f);
+        }
+
+        runtime.simulateFrame(dt);
+        const auto& grid = platformator_detail::RuntimeAccess::physicsManager()->getGrid();
+        const GridCell* cell = grid.getCells().find({0, 0});
+        require(cell != nullptr, std::string("Missing cell for ") + expectedTier);
+        if (std::string(expectedTier) == "Small") {
+            require(cell->isSmall(), "Expected Small tier");
+        } else if (std::string(expectedTier) == "Medium") {
+            require(cell->isMedium(), "Expected Medium tier");
+        } else {
+            require(cell->isDense(), "Expected Dense tier");
+        }
+
+        std::vector<std::string> visitedNames;
+        cell->forEachOverlappingAABB(
+            0.0f, 100.0f, 10.0f, 30.0f, [&](Collider* c, float, float, float, float) {
+                visitedNames.push_back(c->getGameObject()->getName());
+            });
+        const std::vector<std::string> expectedOrder = {"Target20", "Target40A", "Target40B",
+                                                        "Target60"};
+        require(visitedNames == expectedOrder,
+                std::string("forEachOverlappingAABB visit order mismatch in ") + expectedTier);
+
+        const auto closest = runtime.raycast({0.0f, 20.0f}, {1.0f, 0.0f}, 100.0f);
+        const auto all = runtime.raycastAll({0.0f, 20.0f}, {1.0f, 0.0f}, 100.0f);
+        require(closest.has_value() && closest->gameObject == b3,
+                std::string("Closest raycast mismatch in ") + expectedTier);
+        require(all.size() == 4 && all[0].gameObject == b3 && all[1].gameObject == b1 &&
+                    all[2].gameObject == b2 && all[3].gameObject == b0,
+                std::string("raycastAll tie-breaking order mismatch in ") + expectedTier);
+    };
+
+    runScenario(0, "Small");
+    runScenario(12, "Medium");
+    runScenario(32, "Dense");
 }
 
 void testFixedUpdateBehaviorRaycasts() {
@@ -1410,6 +1483,7 @@ int main() {
         testDeduplicationAfterMultiCellCacheFills();
         testPublishedGeometryPublicationOrdering();
         testEqualFloatDistanceRoundingTieOrderIndependence();
+        testThreeTierVisitOrderAndRaycastParity();
         testFixedUpdateBehaviorRaycasts();
         testSimultaneousGridCornerCrossings();
         testObliqueTangentCircles();

@@ -1,0 +1,471 @@
+diff --git a/engine/include/platformator/baseobject.h b/engine/include/platformator/baseobject.h
+index 7b1a444..8c8b239 100644
+--- a/engine/include/platformator/baseobject.h
++++ b/engine/include/platformator/baseobject.h
+@@ -6,11 +6,20 @@
+
+ namespace platformator_detail {
+ class ObjectRegistry;
++class ProceduralStorage;
++enum class StorageOrigin : uint8_t {
++    Heap,
++    GameObjectPool,
++    RigidbodyPool,
++    BoxColliderPool,
++    CircleColliderPool,
++};
+ }
+ enum class ObjectLifecycle : uint8_t { Staged, Live, PendingRetire };
+
+ class BaseObject {
+     friend class platformator_detail::ObjectRegistry;
++    friend class platformator_detail::ProceduralStorage;
+
+    protected:
+     BaseObject() = default;
+@@ -52,4 +61,5 @@ class BaseObject {
+    private:
+     platformator::ObjectHandle handle;
+     ObjectLifecycle lifecycle = ObjectLifecycle::Staged;
++    platformator_detail::StorageOrigin storageOrigin = platformator_detail::StorageOrigin::Heap;
+ };
+diff --git a/engine/include/platformator/gameobject.h b/engine/include/platformator/gameobject.h
+index e0e4732..d874a36 100644
+--- a/engine/include/platformator/gameobject.h
++++ b/engine/include/platformator/gameobject.h
+@@ -1,6 +1,7 @@
+ #pragma once
+
+ #include <Eigen/Dense>
++#include <array>
+ #include <cstddef>
+ #include <cstdint>
+ #include <json.hpp>
+@@ -15,7 +16,14 @@
+ class GameManager;
+ class GameObject;
+ class SceneBuildContext;
+-namespace platformator_detail { class TemplateResource; }
++enum BodyType : uint8_t;
++class BoxCollider;
++class CircleCollider;
++class Rigidbody;
++namespace platformator_detail {
++class ProceduralStorage;
++class TemplateResource;
++}
+
+ enum ComponentType {
+     // Serialized scene and template component slots.
+@@ -68,6 +76,7 @@ class Component : public BaseObject {
+ class GameObject : public BaseObject {
+     friend class GameManager;
+     friend class SceneBuildContext;
++    friend class platformator_detail::ProceduralStorage;
+     friend class platformator_detail::TemplateResource;
+     friend class Rigidbody;
+     friend class PhysicsManager;
+@@ -197,6 +206,13 @@ class GameObject : public BaseObject {
+     void finishAttachment(Component* component);
+     void flushMutations();
+     Component* getColliderByShape(bool box) const;
++    std::array<Component*, COMPONENT_TYPE_COUNT> detachComponents() noexcept;
++    template <typename T, typename... Args>
++    void attachPooledComponent(Args&&... args);
++    void addPooledRigidbody();
++    void addPooledRigidbody(BodyType bodyType, bool gravity);
++    void addPooledBoxCollider(float width, float height);
++    void addPooledCircleCollider(float radius);
+
+     bool isLive() const {
+         return getLifecycle() == ObjectLifecycle::Live;
+@@ -230,6 +246,23 @@ GameObject* GameObject::addComponent(Args&&... args) {
+         "addComponent<T>(args...) requires a matching constructor T(GameObject*, args...)");
+
+     validateMutation();
++    if constexpr (std::is_same_v<T, Rigidbody>) {
++        if (isLive()) {
++            addPooledRigidbody(std::forward<Args>(args)...);
++            return this;
++        }
++    } else if constexpr (std::is_same_v<T, BoxCollider>) {
++        if (isLive()) {
++            addPooledBoxCollider(std::forward<Args>(args)...);
++            return this;
++        }
++    } else if constexpr (std::is_same_v<T, CircleCollider>) {
++        if (isLive()) {
++            addPooledCircleCollider(std::forward<Args>(args)...);
++            return this;
++        }
++    }
++
+     std::unique_ptr<T> component = std::make_unique<T>(this, std::forward<Args>(args)...);
+     attachComponent(component.get());
+     finishAttachment(component.release());
+diff --git a/engine/src/core/gamemanager.cpp b/engine/src/core/gamemanager.cpp
+index d25f755..c55f439 100644
+--- a/engine/src/core/gamemanager.cpp
++++ b/engine/src/core/gamemanager.cpp
+@@ -66,7 +66,7 @@ void GameManager::registerGameObject(GameObject& object) {
+
+ GameObject* GameManager::createGameObject() {
+     assertCanMutate();
+-    GameObject::Owned gameObject(new GameObject());
++    auto gameObject = proceduralStorage.construct<GameObject>();
+     registerGameObject(*gameObject);
+     return gameObject.release();
+ }
+@@ -216,7 +216,7 @@ void GameManager::assignFileId(BaseObject& object) {
+         throw std::logic_error("Structural mutation is main-thread-only");
+     }
+     throw std::logic_error(
+-        "Structural mutation is forbidden during preparation, saving, onDestroy, or shutdown");
++        "Structural mutation is forbidden during preparation, saving, retirement, or shutdown");
+ }
+
+ // ============================================================================
+diff --git a/engine/src/core/gamemanager.h b/engine/src/core/gamemanager.h
+index f2b5541..b71a17a 100644
+--- a/engine/src/core/gamemanager.h
++++ b/engine/src/core/gamemanager.h
+@@ -14,6 +14,7 @@
+ #include "audio/audiomanager.h"
+ #include "core/flatmap.h"
+ #include "core/objectregistry.h"
++#include "core/proceduralstorage.h"
+ #include "physics/physicsmanager.h"
+ #include "platformator/debugsettings.h"
+ #include "platformator/scene.h"
+@@ -167,6 +168,10 @@ class GameManager {
+     std::string currentSceneFilePath;
+     int64_t nextFileId = 0;
+
++    // Procedural typed storage pools (declared before subsystems/entities so blocks outlive all
++    // managed objects during reverse-order destruction).
++    platformator_detail::ProceduralStorage proceduralStorage;
++
+     // Owned subsystems
+     std::unique_ptr<SDLWindow> window;
+     std::unique_ptr<AudioManager> audioManager;
+diff --git a/engine/src/core/gamemanagermutations.cpp b/engine/src/core/gamemanagermutations.cpp
+index af5ad99..df9b7f6 100644
+--- a/engine/src/core/gamemanagermutations.cpp
++++ b/engine/src/core/gamemanagermutations.cpp
+@@ -212,7 +212,6 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
+     }
+     hasRetiringScripts = false;
+
+-    PhaseGuard callbackPhase(*this, Phase::DestructionCallbacks);
+     for (auto* component : retiredComponents) {
+         if (component->getType() == ComponentType::SCRIPT) {
+             static_cast<ScriptComponent*>(component)->dispatchDestroy(error);
+@@ -228,7 +227,7 @@ void GameManager::deliverRetirementDestructionCallbacks(std::exception_ptr& erro
+ void GameManager::deleteRetiredEntities(std::span<GameObject* const> extraObjects) {
+     for (auto* component : retiredComponents) {
+         registry.erase(*component);
+-        delete component;
++        proceduralStorage.destroy(component);
+     }
+     retiredComponents.clear();
+
+@@ -239,9 +238,10 @@ void GameManager::deleteRetiredEntities(std::span<GameObject* const> extraObject
+             }
+         }
+         registry.erase(*object);
+-        delete object;
++        proceduralStorage.destroy(object);
+     });
+     gameObjectsToDelete.clear();
++    proceduralStorage.releaseEmptyPools();
+ }
+
+ void GameManager::drainRetirements(std::exception_ptr& error,
+@@ -250,6 +250,9 @@ void GameManager::drainRetirements(std::exception_ptr& error,
+         return;
+     }
+
++    // User-defined C++ destructors can reenter the runtime while the retirement
++    // queues are being iterated. Keep structural mutation blocked until they finish.
++    PhaseGuard retirement(*this, Phase::DestructionCallbacks);
+     deliverRetirementDestructionCallbacks(error, extraObjects);
+     // All callbacks finish before any batch allocation is freed.
+     deleteRetiredEntities(extraObjects);
+diff --git a/engine/src/core/gameobject.cpp b/engine/src/core/gameobject.cpp
+index 2415517..ccb10ea 100644
+--- a/engine/src/core/gameobject.cpp
++++ b/engine/src/core/gameobject.cpp
+@@ -1,5 +1,6 @@
+ #include "platformator/gameobject.h"
+
++#include <cassert>
+ #include <cmath>
+ #include <numbers>
+ #include <stdexcept>
+@@ -37,12 +38,46 @@ GameObject::GameObject()
+       tag(),
+       name() {}
+
++std::array<Component*, COMPONENT_TYPE_COUNT> GameObject::detachComponents() noexcept {
++    // Destructors must see the same empty owner regardless of slot order.
++    std::array<Component*, COMPONENT_TYPE_COUNT> owned;
++    for (size_t i = 0; i < owned.size(); ++i) {
++        owned[i] = std::exchange(components[i], nullptr);
++    }
++    return owned;
++}
++
+ GameObject::~GameObject() {
+-    for (auto* component : components) {
++    for (auto* component : detachComponents()) {
++        assert(!component || platformator_detail::ProceduralStorage::isHeapOwned(*component));
+         delete component;
+     }
+ }
+
++template <typename T, typename... Args>
++void GameObject::attachPooledComponent(Args&&... args) {
++    auto& storage = platformator_detail::RuntimeAccess::gameManager().proceduralStorage;
++    auto component = storage.construct<T>(this, std::forward<Args>(args)...);
++    attachComponent(component.get());
++    finishAttachment(component.release());
++}
++
++void GameObject::addPooledRigidbody() {
++    attachPooledComponent<Rigidbody>();
++}
++
++void GameObject::addPooledRigidbody(BodyType bodyType, bool gravity) {
++    attachPooledComponent<Rigidbody>(bodyType, gravity);
++}
++
++void GameObject::addPooledBoxCollider(float width, float height) {
++    attachPooledComponent<BoxCollider>(width, height);
++}
++
++void GameObject::addPooledCircleCollider(float radius) {
++    attachPooledComponent<CircleCollider>(radius);
++}
++
+ // Getters
+ float GameObject::getRotation() const {
+     return rotation;
+@@ -237,11 +272,12 @@ void GameObject::attachComponent(Component* component) {
+     if (isLive()) {
+         platformator_detail::RuntimeAccess::gameManager().prepareComponentAttachment(
+             *this, *component, old);
++        components[type] = component;
+     } else {
+         component->setGameObject(this);
++        components[type] = component;
+         delete old;
+     }
+-    components[type] = component;
+ }
+
+ void GameObject::finishAttachment(Component* component) {
+diff --git a/engine/src/core/proceduralstorage.h b/engine/src/core/proceduralstorage.h
+new file mode 100644
+index 0000000..9e58980
+--- /dev/null
++++ b/engine/src/core/proceduralstorage.h
+@@ -0,0 +1,170 @@
++#pragma once
++
++#include <cassert>
++#include <cstddef>
++#include <cstdint>
++#include <exception>
++#include <memory>
++#include <type_traits>
++#include <utility>
++
++#include "core/slotpool.h"
++#include "platformator/boxcollider.h"
++#include "platformator/circlecollider.h"
++#include "platformator/gameobject.h"
++#include "platformator/rigidbody.h"
++
++namespace platformator_detail {
++
++// Runtime storage owns the four exact procedural types. Heap origins cover staged
++// objects, raw attachments, and subclasses even when mixed on the same live owner.
++class ProceduralStorage {
++    template <typename T>
++    class Pool {
++        // Construction here has access to GameObject's private constructor and destructor.
++        // The union and its active member are pointer-interconvertible even for virtual T.
++        union Entry {
++            T value;
++
++            template <typename... Args>
++            explicit Entry(Args&&... args) : value(std::forward<Args>(args)...) {}
++
++            ~Entry() {
++                value.~T();
++            }
++        };
++
++        static_assert(sizeof(Entry) == sizeof(T) && alignof(Entry) == alignof(T));
++
++        ChunkedSlotPool<Entry, 32, 256> slots;
++        size_t live = 0;
++
++       public:
++        template <typename... Args>
++        T* create(Args&&... args) {
++            auto* entry = slots.create(std::forward<Args>(args)...);
++            ++live;
++            return &entry->value;
++        }
++
++        void destroy(T* object) noexcept {
++            assert(live > 0);
++            slots.destroy(reinterpret_cast<Entry*>(object));
++            --live;
++        }
++
++        void releaseIfEmpty() noexcept {
++            if (live == 0) {
++                slots.clear();
++            }
++        }
++    };
++
++    struct Deleter {
++        ProceduralStorage* storage;
++
++        template <typename T>
++        void operator()(T* ptr) const noexcept {
++            storage->destroy(ptr);
++        }
++    };
++
++   public:
++    ProceduralStorage() = default;
++    ProceduralStorage(const ProceduralStorage&) = delete;
++    ProceduralStorage& operator=(const ProceduralStorage&) = delete;
++
++    template <typename T, typename... Args>
++    std::unique_ptr<T, Deleter> construct(Args&&... args) {
++        auto* ptr = poolFor<T>().create(std::forward<Args>(args)...);
++        ptr->storageOrigin = originFor<T>();
++        return {ptr, Deleter{this}};
++    }
++
++    void destroy(Component* component) noexcept {
++        if (!component) {
++            return;
++        }
++        switch (component->storageOrigin) {
++            case StorageOrigin::Heap:
++                delete component;
++                return;
++            case StorageOrigin::RigidbodyPool:
++                rigidbodyPool_.destroy(static_cast<Rigidbody*>(component));
++                return;
++            case StorageOrigin::BoxColliderPool:
++                boxColliderPool_.destroy(static_cast<BoxCollider*>(component));
++                return;
++            case StorageOrigin::CircleColliderPool:
++                circleColliderPool_.destroy(static_cast<CircleCollider*>(component));
++                return;
++            case StorageOrigin::GameObjectPool:
++                break;
++        }
++        assert(false && "Invalid component storage origin");
++        std::terminate();
++    }
++
++    void destroy(GameObject* object) noexcept {
++        if (!object) {
++            return;
++        }
++        for (Component* component : object->detachComponents()) {
++            destroy(component);
++        }
++        if (object->storageOrigin == StorageOrigin::GameObjectPool) {
++            gameObjectPool_.destroy(object);
++            return;
++        }
++        assert(object->storageOrigin == StorageOrigin::Heap &&
++               "Unexpected storage origin on GameObject");
++        delete object;
++    }
++
++    void releaseEmptyPools() noexcept {
++        gameObjectPool_.releaseIfEmpty();
++        rigidbodyPool_.releaseIfEmpty();
++        boxColliderPool_.releaseIfEmpty();
++        circleColliderPool_.releaseIfEmpty();
++    }
++
++    static bool isHeapOwned(const BaseObject& object) noexcept {
++        return object.storageOrigin == StorageOrigin::Heap;
++    }
++
++   private:
++    template <typename T>
++    static constexpr StorageOrigin originFor() noexcept {
++        if constexpr (std::is_same_v<T, GameObject>) {
++            return StorageOrigin::GameObjectPool;
++        } else if constexpr (std::is_same_v<T, Rigidbody>) {
++            return StorageOrigin::RigidbodyPool;
++        } else if constexpr (std::is_same_v<T, BoxCollider>) {
++            return StorageOrigin::BoxColliderPool;
++        } else {
++            static_assert(std::is_same_v<T, CircleCollider>, "Unsupported pooled type");
++            return StorageOrigin::CircleColliderPool;
++        }
++    }
++
++    template <typename T>
++    auto& poolFor() noexcept {
++        if constexpr (std::is_same_v<T, GameObject>) {
++            return gameObjectPool_;
++        } else if constexpr (std::is_same_v<T, Rigidbody>) {
++            return rigidbodyPool_;
++        } else if constexpr (std::is_same_v<T, BoxCollider>) {
++            return boxColliderPool_;
++        } else {
++            static_assert(std::is_same_v<T, CircleCollider>, "Unsupported pooled type");
++            return circleColliderPool_;
++        }
++    }
++
++    Pool<GameObject> gameObjectPool_;
++    Pool<Rigidbody> rigidbodyPool_;
++    Pool<BoxCollider> boxColliderPool_;
++    Pool<CircleCollider> circleColliderPool_;
++};
++
++}  // namespace platformator_detail
+diff --git a/engine/src/scripting/scriptcomponent.cpp b/engine/src/scripting/scriptcomponent.cpp
+index 4f430a6..b4299f0 100644
+--- a/engine/src/scripting/scriptcomponent.cpp
++++ b/engine/src/scripting/scriptcomponent.cpp
+@@ -2,6 +2,7 @@
+
+ #include <cassert>
+ #include <stdexcept>
++#include <utility>
+
+ #include "core/callbackerror.h"
+ #include "core/gamemanager.h"
+@@ -24,7 +25,15 @@ void ScriptComponent::forEachOwnedBehavior(Fn&& invoke) const {
+ }
+
+ ScriptComponent::~ScriptComponent() {
+-    forEachOwnedBehavior([](Behavior* behavior) { delete behavior; });
++    // Destructors may query the script while its behaviors are being released.
++    auto ownedBehaviors = std::exchange(behaviors, {});
++    auto ownedPending = std::exchange(pendingBehaviors, {});
++    for (Behavior* behavior : ownedBehaviors) {
++        delete behavior;
++    }
++    for (Behavior* behavior : ownedPending) {
++        delete behavior;
++    }
+ }
+
+ Component* ScriptComponent::clone() const {

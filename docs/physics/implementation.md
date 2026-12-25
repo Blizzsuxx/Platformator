@@ -4,11 +4,11 @@
 
 Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff instructions](../../AGENTS.md#google-drive-handoff). The published baseline `9f2d677e` on `branch-for-testing-new-approach` contains the [accepted grouped loader](README.md#p4b-3l-results) and corrected tests. Start there without extra patches. Check Git status before resuming.
 
-[P4b-4d review](README.md#p4b-4d-results) confirmed the typed storage benefit against clean stock in clusters, lanes, churn and many pyramids. Advance the architecture to implementation review. Keep release-when-empty for now. Park the idle batch builder. No ownership prototype is integrated. The engine at `f2f047e8` matches `9f2d677e`.
+[P4b-4e review](README.md#p4b-4e-review) reconciled both Neon submissions in scratch. The engine at `045614f7` matches `9f2d677e`. No ownership changes have been integrated. Preserve the P4b-4c and P4b-4d runners and the local verification patch.
 
-- **Helium** completed [stock and workload controls](testing.md#p4b-4d-stock-and-workload-controls). Preserve the stock and P4b-4c runners. No further local timing of this revision is planned.
-- **Neon Website** has outstanding briefs for [simplifying procedural ownership](../neon/tasks/p4b-4-storage-design.md) and [component teardown on stock](../neon/tasks/p4b-4-teardown.md). Their patches can overlap. Review them separately as each arrives.
-- **Astra** decides the destruction contract and reconciles both submissions before integration. Check live and staged destruction, raw ownership, replacement and callbacks. Require local correctness evidence and compare the selected implementation against stock before carrying over any performance claims.
+- **Helium — P4b-4e** can run the [combined validation and conditional stock comparison](testing.md#p4b-4e-combined-candidate). Test the exact packaged revision in an isolated tree. Stop for review on failure or after this single capture.
+- **Neon Website** can independently audit [typed storage](../neon/tasks/p4b-4e-storage-audit.md) and [retirement](../neon/tasks/p4b-4e-retirement-audit.md) using the published review patch. These assignments need the new briefs and patch in Git.
+- **Astra** reviews each result on arrival. Resolve any material finding before adoption. Compare the selected code against stock and account for the intentional destructor behavior changes. Keep Qwen4 and other competing local work idle during timing.
 
 **P4b-3l integration record.** At review the local changes against `1218d518` matched the six files prepared in `build/physics-p4b-3i-rev2-review/preflight/`. The corrected test patch (SHA-256 `82c1343ca1f773950492b00189586ecb00df2fd19491247fcb9a3a498508af89`) differs from Neon's revision 2 only by a neutral malformed-scene filename and Git blob ID. See the [test review](README.md#p4b-3i-results) for the mutation evidence.
 

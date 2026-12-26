@@ -1273,6 +1273,26 @@ A compact diagnostic breakdown of `broad_phase_dense` (`65,536` bodies, 6 worker
 
 **Follow-on decisions (per Astra audit):** Permanently close this scan-and-reconcile 1D-X SAP design and keep two-axis `AABB` for `Dense` (33+) cells. Salvage the four standalone regression fixtures from `build/physics-p5d-1dsap-v2/p5d-1dsap-v2-final.patch` onto the two-axis baseline (Dense deferred-filter Y shift, 32-filler dual-mover matrix, 64-body vertical stack, and distinct-collider `LocalSortArray` split/merge checkpoint fixture — excluding the 1D pure-Y zero-suppression check). For future broad-phase work after `P5d-SG-unwind-fix` and `P10`: (1) run a `P5d-Reduce-P` diagnostic prerequisite first — `broad_phase_dense` has a minimum of `46,866` candidate lifecycle changes/refresh (vs. `1,536` on clusters), so surviving-pair witness updates vs. first-add/final-remove/adjacency costs must be attributed separately; and (2) evaluate `P5d-MC64` (a separate 33–64 member AVX2 bitset tier, ~`1,032 B`, retaining two-axis SAP for 65+ cells) if occupancy and residual `cells_ns` justify it.
 
+### P5d-Reduce-P results
+
+**Accepted for local integration (`build/physics-reports/P5d-Reduce-P/`).** Thresholded `tbb::parallel_sort` (`GRID_REDUCE_PARALLEL_THRESHOLD = 4096`, gated by `PhysicsManager::hasParallelPhysicsWorkers()`), group-aligned shared `chunkBounds[]` partitioning, `alignas(64)` read-only parallel surviving-pair witness updates (`ReduceExistingNs`), and deterministic serial lifecycle drain (`ReduceLifecycleNs`) delivered a clean 8/8-block, 16/16-pair sweep across both primary targets with **0/384 exact counter, boundary, and invariant parity on all 4 workloads** (identity-verified 64 timer-off processes on `905a6063`, `197.30 s`, `3.11 MiB`, `loadavg 5.62 → 7.63`):
+
+| Workload | Mean A → B (ms) | Mean Δ | Blocks / Pairs | p95 Δ | Refresh Δ | Refresh `reduce_ns` (`PHASE_TIMINGS=ON`) |
+|---|---:|---:|---:|---:|---:|---|
+| **`broad_phase_clusters`** | 4.556 → **3.953** | **−13.24% (−603 µs)** | **4/4 · 8/8** | **−23.50%** (`9.24 → 7.07 ms`) | **−23.22%** (`8.84 → 6.79 ms`) | **`2.294 → 0.814 ms` (−64.53%)**: `sort −74.0%`, `apply −62.5%` (`existing 0.326`, `lifecycle 0.216`) |
+| **`broad_phase_dense`** | 7.515 → **7.175** | **−4.52% (−339 µs)** | **4/4 · 8/8** | **−5.15%** (`26.05 → 24.70 ms`) | **−7.35%** (`23.49 → 21.76 ms`) | **`14.117 → 12.269 ms` (−13.09%)**: `sort −75.4%` (`2.27 → 0.56 ms`), `apply −1.3%` (`existing 0.845`, `lifecycle 10.660`) |
+| **`broad_phase_churn`** | 4.220 → **4.148** | **−1.71% (−72 µs)** | 3/4 · 5/8 | −1.41% | — | Small-delta serial fast path |
+| **`broad_phase_dynamic`** | 2.952 → 2.999 | +1.59% *(2 low A outliers, 4/8 pairs)* | 1/4 · 4/8 | +2.22% | — | Zero-delta serial fast path |
+
+*Ordinary-step synergy on `broad_phase_clusters` (`3.699 → 3.385 ms`, −8.47%):* Eliminating the 2.3 ms serial reduction valley on every 6th step keeps TBB worker threads warm across consecutive steps, benefiting both refresh (−2.05 ms) and subsequent ordinary frames (−0.31 ms). On `broad_phase_dense`, `reduce_lifecycle_ns = 10.660 ms` confirms 92.7% of remaining Dense `reduce_apply_ns` is serial candidate pool/hash-table/adjacency insertion and erasure.
+
+### P10-2a bare-metal attribution
+
+Bare-metal 6-core `many_pyramids` capture (`build/physics-reports/P10-2a/report.md`, `905a6063`, `complete_step = 4.969 ms`, `PHASE_TIMINGS=ON`, `WORK_PROBES=OFF`, `+1.20%` fused-vs-split complete-step perturbation) confirmed **Go for `P10-2` dense contact descriptors**:
+- `solver_map_ns` (`0.927 ms`): **`solver_map_extract_ns` = `0.836 ms` (`90.15%`)**, `solver_map_gather_ns` = `0.088 ms` (`9.46%`), `setup` = `0.30%`, `compact` = `0.02%`.
+- Parallel Step 1a worker sum (`4.142 ms` across 6 threads): **`validate & orient` = `75.73%`** + **`active-slot resolution` = `11.55%`** = **`87.28%`** across `105,187` endpoint visits / `22,000` unique active bodies (**`4.78×` visits per unique body**); job construction = `7.54%`, atomic mark = `5.18%`.
+- `solver_prepare_ns` (`0.899 ms`): `solver_prepare_pack_ns` = `0.796 ms` (`88.61%`), `solver_prepare_merge_ns` = `0.102 ms` (`11.37%`).
+
 ### P5b-3a results
 
 **Integrated and verified on top of `b2e8b6c8` (`P10-1-det`).** Repacking `ColliderPair` to `class alignas(32) ColliderPair` (`sizeof == 160`, `alignof == 32`, `sizeof(Collider) == 216`, **0 B** extra memory) places all pair-queue fields (`objectA`, `objectB`, `narrowPhaseQueueIndex`, `witnessCount`, `solverColor`, `hasCollision`, `isActiveContact`, `hasDynamicResponse`, `geometryChangedMask`) inside bytes `[0, 32)` so every 32-byte-aligned pooled slot occupies a **single physical 64-byte cache line** (instead of straddling 2 lines on odd 160 B slots), keeping `collisionStorage` at offset `56`.

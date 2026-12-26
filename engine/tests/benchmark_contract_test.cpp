@@ -187,7 +187,7 @@ void gridDiagnosticsContract() {
         std::filesystem::remove(path);
     }
 #else
-    const std::array<const char*, 97> expectedKeys = {
+    const std::array<const char*, 99> expectedKeys = {
         "move_ns",
         "move_parallel_ns",
         "move_publish_ns",
@@ -200,6 +200,8 @@ void gridDiagnosticsContract() {
         "reduce_gather_ns",
         "reduce_sort_ns",
         "reduce_apply_ns",
+        "reduce_existing_ns",
+        "reduce_lifecycle_ns",
         "reclaim_ns",
         "pair_queue_ns",
         "pair_queue_empty_ns",
@@ -341,6 +343,8 @@ void gridDiagnosticsContract() {
             require(g("reduce_gather_ns") + g("reduce_sort_ns") + g("reduce_apply_ns") <=
                         g("reduce_ns"),
                     "Nested reduce timings must fit within reduce_ns");
+            require(g("reduce_existing_ns") + g("reduce_lifecycle_ns") <= g("reduce_apply_ns"),
+                    "Nested reduce apply sub-timings must fit within reduce_apply_ns");
             const uint64_t changed = g("move_isolated_roots") + g("move_fallback_bodies");
             require(g("move_bodies_unchanged") + changed == g("move_bodies_visited"),
                     "Movement path categories must sum to visited bodies");

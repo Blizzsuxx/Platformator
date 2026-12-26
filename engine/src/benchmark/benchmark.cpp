@@ -47,6 +47,7 @@ constexpr std::array<const char*, BENCHMARK_GRID_DIAG_TIME_COUNT> gridDiagTimeNa
     "move_ns",          "move_parallel_ns", "move_publish_ns", "move_serial_ns",
     "prepare_ns",       "publish_ns",       "structure_ns",    "cells_ns",
     "reduce_ns",        "reduce_gather_ns", "reduce_sort_ns",  "reduce_apply_ns",
+    "reduce_existing_ns", "reduce_lifecycle_ns",
     "reclaim_ns",       "pair_queue_ns",    "pair_queue_empty_ns", "pair_queue_serial_ns",
     "pair_queue_parallel_collect_ns",
     "pair_queue_parallel_publish_ns",

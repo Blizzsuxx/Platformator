@@ -108,6 +108,14 @@ struct GridUnwindTestAccess {
         return total;
     }
 
+    static size_t reduceChunkLifecycleTotal(const Grid& grid) noexcept {
+        size_t total = 0;
+        for (const auto& chunk : grid.scratch.reduceChunks) {
+            total += chunk.lifecycleDeltas.size();
+        }
+        return total;
+    }
+
     static GridCell& getOrCreateCell(Grid& grid, const GridCellKey& key) {
         return grid.cells.getOrCreate(key, &grid);
     }
@@ -775,6 +783,8 @@ void runU4Case(bool sharded, size_t workers) {
             tag + ": stale dirty cell indices survived");
     require(GridUnwindTestAccess::localPairDeltaTotal(grid) == 0,
             tag + ": worker pair deltas survived abortFlush");
+    require(GridUnwindTestAccess::reduceChunkLifecycleTotal(grid) == 0,
+            tag + ": reduce chunk lifecycle scratch survived abortFlush");
 
     verifyFailClosedInterlock(runtime, tag);
     runtime.clearScene();

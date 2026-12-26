@@ -23,6 +23,7 @@ GRID_DIAG_TIMES = (
     "move_ns", "move_parallel_ns", "move_publish_ns", "move_serial_ns",
     "prepare_ns", "publish_ns", "structure_ns",
     "cells_ns", "reduce_ns", "reduce_gather_ns", "reduce_sort_ns", "reduce_apply_ns",
+    "reduce_existing_ns", "reduce_lifecycle_ns",
     "reclaim_ns", "pair_queue_ns", "pair_queue_empty_ns", "pair_queue_serial_ns",
     "pair_queue_parallel_collect_ns", "pair_queue_parallel_publish_ns", "sleep_ns",
     "solver_kinematic_ns", "solver_islands_ns", "solver_map_ns", "solver_prepare_ns",
@@ -123,6 +124,8 @@ class BroadPhaseTest(unittest.TestCase):
                                      + diag["move_serial_ns"][i], diag["move_ns"][i])
                 self.assertLessEqual(diag["reduce_gather_ns"][i] + diag["reduce_sort_ns"][i]
                                      + diag["reduce_apply_ns"][i], diag["reduce_ns"][i])
+                self.assertLessEqual(diag["reduce_existing_ns"][i] + diag["reduce_lifecycle_ns"][i],
+                                     diag["reduce_apply_ns"][i])
                 changed = diag["move_isolated_roots"][i] + diag["move_fallback_bodies"][i]
                 self.assertEqual(diag["move_bodies_unchanged"][i] + changed, diag["move_bodies_visited"][i])
                 self.assertEqual(diag["move_translation_only"][i] + diag["move_rotation_only"][i]

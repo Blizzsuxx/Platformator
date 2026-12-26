@@ -13,6 +13,7 @@
 #include "core/constants.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/broadphase/gridmaps.h"
+#include "physics/physicstaskcontext.h"
 
 class PhysicsManager;
 
@@ -190,8 +191,45 @@ class Grid {
     };
 #endif
 
+    struct LifecycleDelta {
+        Collider* colliderA;
+        Collider* colliderB;
+        int delta;
+    };
+
+    struct alignas(64) ReduceChunkScratch {
+        std::vector<LifecycleDelta> lifecycleDeltas;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        uint64_t rawPos = 0;
+        uint64_t rawNeg = 0;
+        uint64_t rawAbsSum = 0;
+        uint64_t uniquePairs = 0;
+        uint64_t groupsZero = 0;
+        uint64_t groupsPos = 0;
+        uint64_t groupsNeg = 0;
+        uint64_t netAbsSum = 0;
+        uint64_t witnessChanged = 0;
+#endif
+
+        void clear() noexcept {
+            lifecycleDeltas.clear();
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+            rawPos = 0;
+            rawNeg = 0;
+            rawAbsSum = 0;
+            uniquePairs = 0;
+            groupsZero = 0;
+            groupsPos = 0;
+            groupsNeg = 0;
+            netAbsSum = 0;
+            witnessChanged = 0;
+#endif
+        }
+    };
+
     struct FlushScratch {
         std::vector<PairDelta> pairDeltas;
+        std::array<ReduceChunkScratch, platformator_detail::MAX_BALANCED_CHUNKS> reduceChunks;
         std::vector<GridCellPendingOps> cellPendingOps;
         tbb::enumerable_thread_specific<AABB::BatchScratch> batchAddScratch;
         std::vector<Collider::PreparedGeometry> geometry;
@@ -213,6 +251,9 @@ class Grid {
 
         void clear() noexcept {
             pairDeltas.clear();
+            for (auto& chunk : reduceChunks) {
+                chunk.clear();
+            }
             cellPendingOps.clear();
             for (auto& local : batchAddScratch) {
                 local.clear();

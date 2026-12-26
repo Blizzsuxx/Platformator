@@ -23,6 +23,7 @@
 #include "benchmark/broadphaseworkload.h"
 #include "core/constants.h"
 #include "core/runtimeaccess.h"
+#include "core/testfailpoints.h"
 #include "core/slotpool.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
@@ -34,6 +35,31 @@
 #endif
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 #include "benchmark/benchmark.h"
+#endif
+
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+struct GridUnwindTestAccess {
+    static bool isFailed(const Grid& grid) noexcept {
+        return grid.failed;
+    }
+
+    static std::span<ColliderPair* const> adjacentPairs(const Grid& grid,
+                                                        const Collider* collider) noexcept {
+        return grid.adjacentPairs(collider);
+    }
+
+    static void recordPairDelta(Grid& grid, Collider* colliderA, Collider* colliderB, int delta) {
+        grid.recordPairDelta(colliderA, colliderB, delta);
+    }
+
+    static size_t reduceChunkLifecycleTotal(const Grid& grid) noexcept {
+        size_t total = 0;
+        for (const auto& chunk : grid.scratch.reduceChunks) {
+            total += chunk.lifecycleDeltas.size();
+        }
+        return total;
+    }
+};
 #endif
 
 namespace {
@@ -5646,6 +5672,495 @@ void runP5b3aPooledAlignmentTest() {
     pool.clear();
 }
 
+
+struct ReducePCallbackEvent {
+    bool isEnter = false;
+    int selfId = -1;
+    int otherId = -1;
+
+    bool operator==(const ReducePCallbackEvent&) const = default;
+};
+
+struct ReducePTraceListener : test_support::Behavior {
+    ReducePTraceListener(int selfId, const std::map<const Collider*, int>& idMap,
+                         std::vector<ReducePCallbackEvent>& log)
+        : selfId(selfId), idMap(idMap), log(log) {}
+
+    void onCollisionEnter(const Collision*, Collider* other, double) override {
+        const auto it = idMap.find(other);
+        log.push_back({true, selfId, it != idMap.end() ? it->second : -1});
+    }
+
+    void onCollisionExit(Collider* other, double) override {
+        const auto it = idMap.find(other);
+        log.push_back({false, selfId, it != idMap.end() ? it->second : -1});
+    }
+
+    int selfId;
+    const std::map<const Collider*, int>& idMap;
+    std::vector<ReducePCallbackEvent>& log;
+};
+
+struct ReducePSnapshot {
+    std::map<std::pair<int, int>, int> candidateWitnesses;
+    std::vector<std::vector<std::pair<int, int>>> adjacentOrder;
+    std::vector<std::pair<int, int>> pendingOrder;
+    std::vector<ReducePCallbackEvent> callbacks;
+};
+
+std::pair<int, int> canonicalLogicalPair(const ColliderPair& pair,
+                                         const std::map<const Collider*, int>& idMap) {
+    const int a = idMap.at(pair.getObjectA());
+    const int b = idMap.at(pair.getObjectB());
+    return a < b ? std::pair<int, int>{a, b} : std::pair<int, int>{b, a};
+}
+
+ReducePSnapshot captureReducePSnapshot(const Grid& grid, const std::vector<Collider*>& colliders,
+                                       const std::map<const Collider*, int>& idMap,
+                                       const std::vector<ReducePCallbackEvent>& callbacks) {
+    ReducePSnapshot snap;
+    grid.getCandidatePairPool().forEach([&](const ColliderPair& pair) {
+        snap.candidateWitnesses[canonicalLogicalPair(pair, idMap)] = pair.getWitnessCount();
+    });
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    snap.adjacentOrder.resize(colliders.size());
+    for (size_t i = 0; i < colliders.size(); ++i) {
+        const auto adj = GridUnwindTestAccess::adjacentPairs(grid, colliders[i]);
+        snap.adjacentOrder[i].reserve(adj.size());
+        for (const ColliderPair* pair : adj) {
+            snap.adjacentOrder[i].push_back(canonicalLogicalPair(*pair, idMap));
+        }
+    }
+#else
+    (void)colliders;
+#endif
+    const auto& pending = grid.getPendingNarrowPhasePairs();
+    snap.pendingOrder.reserve(pending.size());
+    for (const ColliderPair* pair : pending) {
+        snap.pendingOrder.push_back(canonicalLogicalPair(*pair, idMap));
+    }
+    snap.callbacks = callbacks;
+    return snap;
+}
+
+void requireReducePSnapshotEqual(const ReducePSnapshot& serial, const ReducePSnapshot& parallel,
+                                 const std::string& label) {
+    require(serial.candidateWitnesses == parallel.candidateWitnesses,
+            label + ": candidateCollisions membership or witnessCount diverged (serial=" +
+                std::to_string(serial.candidateWitnesses.size()) +
+                ", parallel=" + std::to_string(parallel.candidateWitnesses.size()) + ")");
+    require(serial.adjacentOrder == parallel.adjacentOrder,
+            label + ": Collider::adjacentPairs raw order diverged between 1 and N workers");
+    require(serial.pendingOrder == parallel.pendingOrder,
+            label + ": pendingNarrowPhasePairs raw order diverged between 1 and N workers");
+    require(serial.callbacks == parallel.callbacks,
+            label + ": onCollisionEnter/Exit callback order diverged (serial=" +
+                std::to_string(serial.callbacks.size()) +
+                ", parallel=" + std::to_string(parallel.callbacks.size()) + ")");
+}
+
+std::vector<ReducePSnapshot> runReducePPureSurvivingScenario(size_t workers) {
+    constexpr int COUNT = 120;  // 120 * 119 / 2 = 7140 pairs >= 6000 >= GRID_REDUCE_PARALLEL_THRESHOLD
+    constexpr size_t EXPECTED_PAIRS = static_cast<size_t>(COUNT) * (COUNT - 1) / 2;
+    static_assert(EXPECTED_PAIRS >= 6000 && EXPECTED_PAIRS >= GRID_REDUCE_PARALLEL_THRESHOLD,
+                  "Pure surviving fixture must exceed 6000 deltas and parallel threshold");
+
+    tbb::task_arena arena(static_cast<int>(workers));
+    std::vector<ReducePSnapshot> snapshots;
+    arena.execute([&]() {
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& grid = const_cast<Grid&>(physics.getGrid());
+        grid.initializeCellSize(200.0f);
+
+        std::vector<GameObject*> objects;
+        std::vector<Collider*> colliders;
+        std::map<const Collider*, int> idMap;
+        std::vector<ReducePCallbackEvent> callbacks;
+        objects.reserve(COUNT);
+        colliders.reserve(COUNT);
+
+        for (int i = 0; i < COUNT; ++i) {
+            auto* obj = runtime.createGameObject();
+            obj->setPosition({200.0f, 50.0f})
+                ->addComponent<BoxCollider>(20.0f, 20.0f)
+                ->addComponent<ScriptComponent>();
+            auto* box = obj->getComponent<BoxCollider>();
+            obj->getComponent<ScriptComponent>()->addBehavior(
+                new ReducePTraceListener(i, idMap, callbacks));
+            objects.push_back(obj);
+            colliders.push_back(box);
+            idMap[box] = i;
+        }
+
+        // Step 1: Establish 7140 candidate pairs spanning cells (0,0) and (1,0) -> witnessCount == 2.
+        runtime.simulateFrame(FIXED_TIME_STEP);
+        require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
+                "ReduceP pure surviving: expected 7140 initial candidate pairs");
+        grid.getCandidatePairPool().forEach([](const ColliderPair& pair) {
+            require(pair.getWitnessCount() == 2,
+                    "ReduceP pure surviving: expected initial witnessCount == 2");
+        });
+
+        // Step 2: Shift all 120 colliders inside Phase::Simulation into cell (1,0) only
+        // -> single batched flush with 7140 pure -1 surviving deltas (0 additions, 0 removals).
+        runtime.simulateFrameWithCustomCallback(FIXED_TIME_STEP, [&](double) {
+            for (auto* obj : objects) {
+                obj->setPosition({260.0f, 50.0f});
+            }
+            grid.applyPendingChanges();
+            snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+        });
+        require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
+                "ReduceP pure surviving: pair count changed during pure -1 witness update");
+        grid.getCandidatePairPool().forEach([](const ColliderPair& pair) {
+            require(pair.getWitnessCount() == 1,
+                    "ReduceP pure surviving: expected witnessCount == 1 after leaving cell 0, got " +
+                        std::to_string(pair.getWitnessCount()));
+        });
+        snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+
+        // Step 3: Shift all 120 colliders back to straddle cells (0,0) and (1,0)
+        // -> single batched flush with 7140 pure +1 surviving deltas (0 additions, 0 removals).
+        runtime.simulateFrameWithCustomCallback(FIXED_TIME_STEP, [&](double) {
+            for (auto* obj : objects) {
+                obj->setPosition({200.0f, 50.0f});
+            }
+            grid.applyPendingChanges();
+            snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+        });
+        require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
+                "ReduceP pure surviving: pair count changed during pure +1 witness update");
+        grid.getCandidatePairPool().forEach([](const ColliderPair& pair) {
+            require(pair.getWitnessCount() == 2,
+                    "ReduceP pure surviving: expected witnessCount == 2 after re-entering cell 0");
+        });
+        snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+    });
+    return snapshots;
+}
+
+void runReducePPureSurvivingParityTest(size_t parallelWorkers) {
+    const auto serial = runReducePPureSurvivingScenario(1);
+    if (parallelWorkers > 1) {
+        const auto parallel = runReducePPureSurvivingScenario(parallelWorkers);
+        require(serial.size() == parallel.size(), "ReduceP pure surviving snapshot count mismatch");
+        for (size_t i = 0; i < serial.size(); ++i) {
+            requireReducePSnapshotEqual(serial[i], parallel[i],
+                                        "ReducePPureSurvivingParity step " + std::to_string(i));
+        }
+    }
+}
+
+std::vector<ReducePSnapshot> runReducePMixedLifecycleScenario(size_t workers) {
+    constexpr int GROUP_SIZE = 50;
+    constexpr int TOTAL = GROUP_SIZE * 4;
+    constexpr size_t GROUP_PAIRS = static_cast<size_t>(GROUP_SIZE) * (GROUP_SIZE - 1) / 2;
+
+    tbb::task_arena arena(static_cast<int>(workers));
+    std::vector<ReducePSnapshot> snapshots;
+    arena.execute([&]() {
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& grid = const_cast<Grid&>(physics.getGrid());
+        grid.initializeCellSize(200.0f);
+
+        std::vector<GameObject*> objects;
+        std::vector<Collider*> colliders;
+        std::map<const Collider*, int> idMap;
+        std::vector<ReducePCallbackEvent> callbacks;
+        objects.reserve(TOTAL);
+        colliders.reserve(TOTAL);
+
+        for (int i = 0; i < TOTAL; ++i) {
+            const int group = i % 4;
+            const int member = i / 4;
+            auto* obj = runtime.createGameObject();
+            if (group == 0) {
+                obj->setPosition({200.0f, 50.0f})->addComponent<BoxCollider>(20.0f, 20.0f);
+            } else if (group == 1) {
+                obj->setPosition({200.0f, 2050.0f})->addComponent<BoxCollider>(220.0f, 20.0f);
+            } else if (group == 2) {
+                obj->setPosition({1000.0f + static_cast<float>(member) * 400.0f, 4050.0f})
+                    ->addComponent<BoxCollider>(20.0f, 20.0f);
+            } else {
+                obj->setPosition({1650.0f, 6050.0f})->addComponent<BoxCollider>(20.0f, 20.0f);
+            }
+            obj->addComponent<ScriptComponent>();
+            auto* box = obj->getComponent<BoxCollider>();
+            obj->getComponent<ScriptComponent>()->addBehavior(
+                new ReducePTraceListener(i, idMap, callbacks));
+            objects.push_back(obj);
+            colliders.push_back(box);
+            idMap[box] = i;
+        }
+
+        runtime.simulateFrame(FIXED_TIME_STEP);
+        require(grid.getCandidatePairCount() == GROUP_PAIRS * 3,
+                "ReduceP mixed: unexpected initial candidate pair count");
+
+        runtime.simulateFrameWithCustomCallback(FIXED_TIME_STEP, [&](double) {
+            for (int i = 0; i < TOTAL; ++i) {
+                const int group = i % 4;
+                const int member = i / 4;
+                if (group == 0) {
+                    objects[i]->setPosition({260.0f, 50.0f});
+                } else if (group == 1) {
+                    objects[i]->setPosition({400.0f, 2050.0f});
+                } else if (group == 2) {
+                    objects[i]->setPosition({1050.0f, 4050.0f});
+                } else {
+                    objects[i]->setPosition(
+                        {1000.0f + static_cast<float>(member) * 400.0f, 6050.0f});
+                }
+            }
+            grid.applyPendingChanges();
+            require(grid.getCandidatePairCount() == GROUP_PAIRS * 3,
+                    "ReduceP mixed: expected net candidate pair count unchanged (added == removed)");
+            snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+        });
+        snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
+    });
+    return snapshots;
+}
+
+void runReducePMixedLifecycleAndCancelParityTest(size_t parallelWorkers) {
+    const auto serial = runReducePMixedLifecycleScenario(1);
+    if (parallelWorkers > 1) {
+        const auto parallel = runReducePMixedLifecycleScenario(parallelWorkers);
+        require(serial.size() == parallel.size(), "ReduceP mixed snapshot count mismatch");
+        for (size_t i = 0; i < serial.size(); ++i) {
+            requireReducePSnapshotEqual(serial[i], parallel[i],
+                                        "ReducePMixedLifecycleAndCancelParity step " +
+                                            std::to_string(i));
+        }
+    }
+}
+
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+ReducePSnapshot runReducePBoundaryStraddlingScenario(size_t workers) {
+    constexpr int COLLIDER_COUNT = 32;  // 32 * 31 / 2 = 496 distinct pairs
+    constexpr size_t TOTAL_DELTAS = 6400;
+    constexpr size_t REDUCE_GRAIN = 512;
+    const size_t chunkCount = platformator_detail::balancedChunkCount(TOTAL_DELTAS, REDUCE_GRAIN);
+
+    tbb::task_arena arena(static_cast<int>(workers));
+    ReducePSnapshot snapshot;
+    arena.execute([&]() {
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& grid = const_cast<Grid&>(physics.getGrid());
+        grid.initializeCellSize(200.0f);
+
+        std::vector<Collider*> colliders;
+        std::map<const Collider*, int> idMap;
+        std::vector<ReducePCallbackEvent> callbacks;
+        colliders.reserve(COLLIDER_COUNT);
+
+        for (int i = 0; i < COLLIDER_COUNT; ++i) {
+            auto* obj = runtime.createGameObject();
+            obj->setPosition({static_cast<float>(i) * 400.0f, 50.0f})
+                ->addComponent<BoxCollider>(20.0f, 20.0f);
+            auto* box = obj->getComponent<BoxCollider>();
+            colliders.push_back(box);
+            idMap[box] = i;
+        }
+        grid.applyPendingChanges();
+        grid.clearPendingNarrowPhasePairs();
+
+        struct CanonicalPair {
+            PairDelta key;
+            Collider* a;
+            Collider* b;
+        };
+        std::vector<CanonicalPair> allPairs;
+        allPairs.reserve(static_cast<size_t>(COLLIDER_COUNT) * (COLLIDER_COUNT - 1) / 2);
+        for (int i = 0; i < COLLIDER_COUNT; ++i) {
+            for (int j = i + 1; j < COLLIDER_COUNT; ++j) {
+                std::vector<PairDelta> tmp;
+                PairDeltaCollector::recordTo(tmp, colliders[i], colliders[j], 1);
+                allPairs.push_back({tmp[0], tmp[0].colliderA, tmp[0].colliderB});
+            }
+        }
+        std::sort(allPairs.begin(), allPairs.end(),
+                  [](const CanonicalPair& lhs, const CanonicalPair& rhs) {
+                      return lhs.key < rhs.key;
+                  });
+
+        std::vector<size_t> boundaryStarts(chunkCount - 1);
+        for (size_t c = 1; c < chunkCount; ++c) {
+            boundaryStarts[c - 1] =
+                platformator_detail::balancedChunkRange(c, TOTAL_DELTAS, chunkCount).first;
+        }
+
+        std::vector<std::pair<size_t, int>> plan;
+        plan.reserve(TOTAL_DELTAS);
+        std::vector<size_t> cancelBoundaryPairs;
+        std::vector<size_t> dyingBoundaryPairs;
+        std::vector<size_t> newBoundaryPairs;
+
+        size_t nextPair = 0;
+        size_t pos = 0;
+        for (size_t bIdx = 0; bIdx < boundaryStarts.size(); ++bIdx) {
+            const size_t b = boundaryStarts[bIdx];
+            const size_t runStart = b - 12;
+            size_t remaining = runStart - pos;
+            while (remaining > 0) {
+                const size_t take = std::min<size_t>(remaining, 16);
+                const size_t p = nextPair++;
+                for (size_t k = 0; k < take; ++k) {
+                    plan.push_back({p, 1});
+                }
+                remaining -= take;
+            }
+            const size_t straddlePair = nextPair++;
+            const size_t mode = bIdx % 3;
+            if (mode == 0) {
+                cancelBoundaryPairs.push_back(straddlePair);
+                for (int k = 0; k < 12; ++k) {
+                    plan.push_back({straddlePair, 1});
+                }
+                for (int k = 0; k < 12; ++k) {
+                    plan.push_back({straddlePair, -1});
+                }
+            } else if (mode == 1) {
+                dyingBoundaryPairs.push_back(straddlePair);
+                for (int k = 0; k < 18; ++k) {
+                    plan.push_back({straddlePair, -1});
+                }
+                for (int k = 0; k < 6; ++k) {
+                    plan.push_back({straddlePair, 1});
+                }
+            } else {
+                newBoundaryPairs.push_back(straddlePair);
+                for (int k = 0; k < 24; ++k) {
+                    plan.push_back({straddlePair, 1});
+                }
+            }
+            pos = b + 12;
+        }
+        size_t trailing = TOTAL_DELTAS - pos;
+        while (trailing > 0) {
+            const size_t take = std::min<size_t>(trailing, 16);
+            const size_t p = nextPair++;
+            for (size_t k = 0; k < take; ++k) {
+                plan.push_back({p, 1});
+            }
+            trailing -= take;
+        }
+        require(plan.size() == TOTAL_DELTAS && nextPair <= allPairs.size(),
+                "ReduceP boundary straddling plan construction mismatch");
+
+        for (size_t p : dyingBoundaryPairs) {
+            GridUnwindTestAccess::recordPairDelta(grid, allPairs[p].a, allPairs[p].b, 10);
+        }
+        grid.mergePairWitnessDeltas();
+        grid.clearPendingNarrowPhasePairs();
+        for (size_t p : dyingBoundaryPairs) {
+            const auto* pair = grid.getCandidatePairPool().find(allPairs[p].a, allPairs[p].b);
+            require(pair != nullptr && pair->getWitnessCount() == 10,
+                    "ReduceP boundary straddling: failed to pre-seed dying pair");
+        }
+
+        for (const auto& [pIdx, delta] : plan) {
+            GridUnwindTestAccess::recordPairDelta(grid, allPairs[pIdx].a, allPairs[pIdx].b, delta);
+        }
+        grid.mergePairWitnessDeltas();
+
+        for (size_t p : cancelBoundaryPairs) {
+            require(grid.getCandidatePairPool().find(allPairs[p].a, allPairs[p].b) == nullptr,
+                    "ReduceP boundary straddling: net-zero cancelling pair was spuriously created");
+        }
+        for (size_t p : dyingBoundaryPairs) {
+            require(grid.getCandidatePairPool().find(allPairs[p].a, allPairs[p].b) == nullptr,
+                    "ReduceP boundary straddling: dying straddling pair survived");
+        }
+        for (size_t p : newBoundaryPairs) {
+            const auto* pair = grid.getCandidatePairPool().find(allPairs[p].a, allPairs[p].b);
+            require(pair != nullptr && pair->getWitnessCount() == 24,
+                    "ReduceP boundary straddling: new straddling pair had wrong witnessCount");
+        }
+
+        snapshot = captureReducePSnapshot(grid, colliders, idMap, callbacks);
+    });
+    return snapshot;
+}
+
+void runReducePBoundaryStraddlingStressTest(size_t parallelWorkers) {
+    const auto serial = runReducePBoundaryStraddlingScenario(1);
+    if (parallelWorkers > 1) {
+        const auto parallel = runReducePBoundaryStraddlingScenario(parallelWorkers);
+        requireReducePSnapshotEqual(serial, parallel, "ReducePBoundaryStraddlingStress");
+    }
+}
+
+void runReducePUnwindScratchCleanupTest(size_t parallelWorkers) {
+    const size_t workers = std::max<size_t>(parallelWorkers, 1);
+    tbb::task_arena arena(static_cast<int>(workers));
+    arena.execute([&]() {
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& grid = const_cast<Grid&>(physics.getGrid());
+        grid.initializeCellSize(200.0f);
+
+        constexpr int COUNT = 100;  // 100 * 99 / 2 = 4950 >= GRID_REDUCE_PARALLEL_THRESHOLD
+        constexpr size_t EXPECTED_PAIRS = static_cast<size_t>(COUNT) * (COUNT - 1) / 2;
+        std::vector<GameObject*> objects;
+        objects.reserve(COUNT);
+        for (int i = 0; i < COUNT; ++i) {
+            auto* obj = runtime.createGameObject();
+            obj->setPosition({static_cast<float>(i) * 400.0f, 50.0f})
+                ->addComponent<BoxCollider>(20.0f, 20.0f);
+            objects.push_back(obj);
+        }
+        runtime.simulateFrame(FIXED_TIME_STEP);
+        require(grid.getCandidatePairCount() == 0,
+                "ReduceP unwind: expected 0 initial pairs when separated");
+
+        // Move all 100 colliders together in ONE batched flush so parallel reduce populates
+        // scratch.reduceChunks with 4950 lifecycle additions.
+        runtime.simulateFrameWithCustomCallback(FIXED_TIME_STEP, [&](double) {
+            for (auto* obj : objects) {
+                obj->setPosition({50.0f, 50.0f});
+            }
+            grid.applyPendingChanges();
+        });
+        require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
+                "ReduceP unwind: expected 4950 candidate pairs");
+        if (workers > 1) {
+            require(GridUnwindTestAccess::reduceChunkLifecycleTotal(grid) == EXPECTED_PAIRS,
+                    "ReduceP unwind: expected reduceChunks populated after parallel lifecycle flush");
+        }
+
+        // Trigger a subsequent flush failure so abortFlush() must clear reduceChunks.
+        bool caught = false;
+        bool fired = false;
+        {
+            platformator::test_failpoints::ScopedFailpoint fp(
+                platformator::test_failpoints::FailpointId::GridEnsureCellPendingOpsBeforeDirtyPush);
+            try {
+                objects[0]->destroy();
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+            fired = fp.fired();
+        }
+        require(caught && fired,
+                "ReduceP unwind: expected GridEnsureCellPendingOpsBeforeDirtyPush to throw std::bad_alloc");
+        require(GridUnwindTestAccess::isFailed(grid),
+                "ReduceP unwind: grid must be in failed state after abortFlush()");
+        require(GridUnwindTestAccess::reduceChunkLifecycleTotal(grid) == 0,
+                "ReduceP unwind: stale reduceChunks lifecycle scratch survived abortFlush()");
+
+        runtime.clearScene();
+        require(!GridUnwindTestAccess::isFailed(grid),
+                "ReduceP unwind: grid must recover after clearScene()");
+        require(GridUnwindTestAccess::reduceChunkLifecycleTotal(grid) == 0,
+                "ReduceP unwind: reduceChunks must be empty after clearScene()");
+    });
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -5875,6 +6390,20 @@ int main(int argc, char** argv) {
     tests.push_back({"P5b3aPooledAlignment", []() {
         runP5b3aPooledAlignmentTest();
     }});
+    tests.push_back({"ReducePPureSurvivingParity", [p10ParallelWorkers]() {
+        runReducePPureSurvivingParityTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"ReducePMixedLifecycleAndCancelParity", [p10ParallelWorkers]() {
+        runReducePMixedLifecycleAndCancelParityTest(p10ParallelWorkers);
+    }});
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    tests.push_back({"ReducePBoundaryStraddlingStress", [p10ParallelWorkers]() {
+        runReducePBoundaryStraddlingStressTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"ReducePUnwindScratchCleanup", [p10ParallelWorkers]() {
+        runReducePUnwindScratchCleanupTest(p10ParallelWorkers);
+    }});
+#endif
 
     if (listOnly) {
         for (const auto& tc : tests) {

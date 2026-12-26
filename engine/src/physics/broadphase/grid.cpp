@@ -1,6 +1,7 @@
 #include "physics/broadphase/grid.h"
 
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
 
 #include <algorithm>
 #include <array>
@@ -746,61 +747,199 @@ void Grid::mergePairWitnessDeltas() {
     deltas.clear();
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(ReduceGatherNs);
+        size_t totalDeltas = 0;
+        for (const auto& local : activePairDeltaCollector.localPairDeltas) {
+            totalDeltas += local.size();
+        }
+        deltas.reserve(totalDeltas);
         for (auto& local : activePairDeltaCollector.localPairDeltas) {
             deltas.insert(deltas.end(), local.begin(), local.end());
             local.clear();
         }
     }
 
+    const bool runParallel = deltas.size() >= GRID_REDUCE_PARALLEL_THRESHOLD &&
+                             PhysicsManager::hasParallelPhysicsWorkers();
+
     // Combine all cell changes first so a pair moving between cells survives the transfer.
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(ReduceSortNs);
-        std::sort(deltas.begin(), deltas.end());
+        if (runParallel) {
+            tbb::parallel_sort(deltas.begin(), deltas.end());
+        } else {
+            std::sort(deltas.begin(), deltas.end());
+        }
+    }
+
+    if (!runParallel) {
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        uint64_t rawPos = 0, rawNeg = 0, rawAbsSum = 0;
+        uint64_t uniquePairs = 0, groupsZero = 0, groupsPos = 0, groupsNeg = 0, netAbsSum = 0;
+#endif
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(ReduceApplyNs);
+            constexpr size_t PREFETCH_DIST = 8;
+            for (size_t i = 0; i < deltas.size();) {
+                if (i + PREFETCH_DIST < deltas.size()) {
+                    const auto& ahead = deltas[i + PREFETCH_DIST];
+                    candidateCollisions.prefetch(ahead.colliderA, ahead.colliderB);
+                }
+                const auto& first = deltas[i];
+                int sum = 0;
+                do {
+                    const int d = deltas[i++].delta;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    if (d > 0) {
+                        ++rawPos;
+                        rawAbsSum += static_cast<uint64_t>(d);
+                    } else if (d < 0) {
+                        ++rawNeg;
+                        rawAbsSum += static_cast<uint64_t>(-d);
+                    }
+#endif
+                    sum += d;
+                } while (i < deltas.size() && deltas[i].colliderA == first.colliderA &&
+                         deltas[i].colliderB == first.colliderB);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                ++uniquePairs;
+                if (sum == 0) {
+                    ++groupsZero;
+                } else if (sum > 0) {
+                    ++groupsPos;
+                    netAbsSum += static_cast<uint64_t>(sum);
+                } else {
+                    ++groupsNeg;
+                    netAbsSum += static_cast<uint64_t>(-sum);
+                }
+#endif
+                applyPairWitnessDelta(first.colliderA, first.colliderB, sum);
+            }
+        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaRawPos, rawPos);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaRawNeg, rawNeg);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaRawTotal, rawPos + rawNeg);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaRawAbsSum, rawAbsSum);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaUniquePairs, uniquePairs);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsZero, groupsZero);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsPos, groupsPos);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsNeg, groupsNeg);
+        PLATFORMATOR_GRID_DIAG_ADD(DeltaNetAbsSum, netAbsSum);
+#endif
+        pairDeltasPending = false;
+        return;
+    }
+
+    constexpr size_t REDUCE_PARALLEL_GRAIN = 512;
+    const size_t chunkCount =
+        platformator_detail::balancedChunkCount(deltas.size(), REDUCE_PARALLEL_GRAIN);
+    std::array<size_t, platformator_detail::MAX_BALANCED_CHUNKS + 1> chunkBounds{};
+    chunkBounds[0] = 0;
+    chunkBounds[chunkCount] = deltas.size();
+    for (size_t c = 1; c < chunkCount; ++c) {
+        size_t start =
+            platformator_detail::balancedChunkRange(c, deltas.size(), chunkCount).first;
+        while (start < deltas.size() && deltas[start].colliderA == deltas[start - 1].colliderA &&
+               deltas[start].colliderB == deltas[start - 1].colliderB) {
+            ++start;
+        }
+        chunkBounds[c] = start;
+    }
+
+    {
+        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceApplyNs);
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(ReduceExistingNs);
+            tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunkIdx) {
+                auto& chunk = scratch.reduceChunks[chunkIdx];
+                chunk.clear();
+                const size_t start = chunkBounds[chunkIdx];
+                const size_t end = chunkBounds[chunkIdx + 1];
+                if (start >= end) {
+                    return;
+                }
+                constexpr size_t PREFETCH_DIST = 8;
+                for (size_t i = start; i < end;) {
+                    if (i + PREFETCH_DIST < end) {
+                        const auto& ahead = deltas[i + PREFETCH_DIST];
+                        candidateCollisions.prefetch(ahead.colliderA, ahead.colliderB);
+                    }
+                    const auto& first = deltas[i];
+                    int sum = 0;
+                    do {
+                        const int d = deltas[i++].delta;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                        if (d > 0) {
+                            ++chunk.rawPos;
+                            chunk.rawAbsSum += static_cast<uint64_t>(d);
+                        } else if (d < 0) {
+                            ++chunk.rawNeg;
+                            chunk.rawAbsSum += static_cast<uint64_t>(-d);
+                        }
+#endif
+                        sum += d;
+                    } while (i < end && deltas[i].colliderA == first.colliderA &&
+                             deltas[i].colliderB == first.colliderB);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                    ++chunk.uniquePairs;
+                    if (sum == 0) {
+                        ++chunk.groupsZero;
+                    } else if (sum > 0) {
+                        ++chunk.groupsPos;
+                        chunk.netAbsSum += static_cast<uint64_t>(sum);
+                    } else {
+                        ++chunk.groupsNeg;
+                        chunk.netAbsSum += static_cast<uint64_t>(-sum);
+                    }
+#endif
+                    if (sum == 0) {
+                        continue;
+                    }
+                    const auto found =
+                        candidateCollisions.findSlot(first.colliderA, first.colliderB);
+                    if (found) {
+                        ColliderPair* pair = found.pair;
+                        if (pair->getWitnessCount() + sum > 0) {
+                            pair->addToWitnessCount(sum);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                            ++chunk.witnessChanged;
+#endif
+                        } else {
+                            chunk.lifecycleDeltas.push_back(
+                                LifecycleDelta{first.colliderA, first.colliderB, sum});
+                        }
+                    } else if (sum > 0) {
+                        chunk.lifecycleDeltas.push_back(
+                            LifecycleDelta{first.colliderA, first.colliderB, sum});
+                    }
+                }
+            });
+        }
+        {
+            PLATFORMATOR_GRID_DIAG_SCOPE(ReduceLifecycleNs);
+            for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+                for (const auto& entry : scratch.reduceChunks[chunkIdx].lifecycleDeltas) {
+                    applyPairWitnessDelta(entry.colliderA, entry.colliderB, entry.delta);
+                }
+            }
+        }
     }
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     uint64_t rawPos = 0, rawNeg = 0, rawAbsSum = 0;
     uint64_t uniquePairs = 0, groupsZero = 0, groupsPos = 0, groupsNeg = 0, netAbsSum = 0;
-#endif
-    {
-        PLATFORMATOR_GRID_DIAG_SCOPE(ReduceApplyNs);
-        constexpr size_t PREFETCH_DIST = 8;
-        for (size_t i = 0; i < deltas.size();) {
-            if (i + PREFETCH_DIST < deltas.size()) {
-                const auto& ahead = deltas[i + PREFETCH_DIST];
-                candidateCollisions.prefetch(ahead.colliderA, ahead.colliderB);
-            }
-            const auto& first = deltas[i];
-            int sum = 0;
-            do {
-                const int d = deltas[i++].delta;
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-                if (d > 0) {
-                    ++rawPos;
-                    rawAbsSum += static_cast<uint64_t>(d);
-                } else if (d < 0) {
-                    ++rawNeg;
-                    rawAbsSum += static_cast<uint64_t>(-d);
-                }
-#endif
-                sum += d;
-            } while (i < deltas.size() && deltas[i].colliderA == first.colliderA &&
-                     deltas[i].colliderB == first.colliderB);
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
-            ++uniquePairs;
-            if (sum == 0) {
-                ++groupsZero;
-            } else if (sum > 0) {
-                ++groupsPos;
-                netAbsSum += static_cast<uint64_t>(sum);
-            } else {
-                ++groupsNeg;
-                netAbsSum += static_cast<uint64_t>(-sum);
-            }
-#endif
-            applyPairWitnessDelta(first.colliderA, first.colliderB, sum);
-        }
+    uint64_t witnessChanged = 0;
+    for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {
+        const auto& chunk = scratch.reduceChunks[chunkIdx];
+        rawPos += chunk.rawPos;
+        rawNeg += chunk.rawNeg;
+        rawAbsSum += chunk.rawAbsSum;
+        uniquePairs += chunk.uniquePairs;
+        groupsZero += chunk.groupsZero;
+        groupsPos += chunk.groupsPos;
+        groupsNeg += chunk.groupsNeg;
+        netAbsSum += chunk.netAbsSum;
+        witnessChanged += chunk.witnessChanged;
     }
-#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     PLATFORMATOR_GRID_DIAG_ADD(DeltaRawPos, rawPos);
     PLATFORMATOR_GRID_DIAG_ADD(DeltaRawNeg, rawNeg);
     PLATFORMATOR_GRID_DIAG_ADD(DeltaRawTotal, rawPos + rawNeg);
@@ -810,6 +949,7 @@ void Grid::mergePairWitnessDeltas() {
     PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsPos, groupsPos);
     PLATFORMATOR_GRID_DIAG_ADD(DeltaGroupsNeg, groupsNeg);
     PLATFORMATOR_GRID_DIAG_ADD(DeltaNetAbsSum, netAbsSum);
+    PLATFORMATOR_GRID_DIAG_ADD(CandidatePairsWitnessChanged, witnessChanged);
 #endif
     pairDeltasPending = false;
 }

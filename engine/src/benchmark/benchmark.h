@@ -56,6 +56,8 @@ enum class BenchmarkGridDiagTimeId : uint8_t {
     ReduceGatherNs,
     ReduceSortNs,
     ReduceApplyNs,
+    ReduceExistingNs,
+    ReduceLifecycleNs,
     ReclaimNs,
     PairQueueNs,
     PairQueueEmptyNs,

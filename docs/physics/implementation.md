@@ -16,12 +16,12 @@ Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff 
 - **Active execution board:**
   - **Stopping Point B progress:**
     - **`P5b-3a` (`alignas(32) ColliderPair`, 0 B growth):** **ACCEPTED & PUBLISHED** in `905a6063` (`broad_phase_clusters` −4.19% / −5.30% ordinary 4/4 blocks, `narrow_phase` −29.00%, `broad_phase_dense` collect −8.20%, `many_pyramids` −0.02% flat).
-    - **`P5b-3b` (peer-cached `AdjacentPair`, +16 B/pair):** **REJECTED** (`build/physics-reports/P5b-3b/`: regressed `many_pyramids` +2.65% 0/4 blocks and `broad_phase_dense` +0.40% / collect +2.31% due to 2× adjacency traffic once `P5b-3a` already made pair headers single-cache-line).
-    - **`p10-2a-solver-diag`:** Cloud handoff passed (`P10_2A_CLEAN` on `905a6063`, `solver_map_extract_ns` = 85% of `solver_map_ns`, `extractSolverContactPair` = 84% of extraction, `4.67×` endpoint visit ratio); queued for fast 25 s local 6-core bare-metal capture on Helium to confirm Go/Skip on `P10-2`.
-    - **`p5d-reduce-p`:** Cloud handoff passed (`REDUCE_P_IMPL_CLEAN` on `905a6063`, 14/14 Debug, 3/3 Release OFF/ON, 3/3 NCs killed, 0 timer-off symbols); queued for fast local 6-core timer-off A/B timing on Helium (with 1-line `PhysicsManager::hasParallelPhysicsWorkers()` fix and reused `905a6063` Arm A runner!).
-  - **Web Neon build cap (1/2 once `p6-mg15` launches):**
-    1. *(Ready now)* [p6-mg15-fused-translation-prepare.md](../neon/tasks/p6-mg15-fused-translation-prepare.md) — use lean single-build `--target` workflow (no 3-tree 161-target rebuilds!).
-    2. *(Slot #2 reserved)* `P10-2` dense contact descriptors once Helium's 25 s bare-metal `P10-2a` capture confirms Go.
+    - **`P5b-3b` (peer-cached `AdjacentPair`, +16 B/pair):** **REJECTED** (`build/physics-reports/P5b-3b/`: regressed `many_pyramids` +2.65% 0/4 blocks and `broad_phase_dense` +0.40% / collect +2.31%).
+    - **`P5d-Reduce-P`:** **ACCEPTED FOR INTEGRATION** (`build/physics-reports/P5d-Reduce-P/`: **`broad_phase_clusters` `4.556 → 3.953 ms` −13.24% / p95 −23.50% / refresh −23.22% / `reduce_ns` −64.53%**, 4/4 blocks 8/8 pairs; **`broad_phase_dense` `7.515 → 7.175 ms` −4.52% / refresh −7.35% / `reduce_sort_ns` −75.35%**, 4/4 blocks 8/8 pairs; `broad_phase_churn` −1.71%; `0/384` exact parity on all 4 workloads). Ready for fast Helium integration + ASan/UBSan/TSan verification!
+    - **`P10-2a` bare-metal 6-core attribution:** **GO FOR `P10-2`** (`build/physics-reports/P10-2a/`: `solver_map_extract_ns` = **90.15%** of `solver_map_ns`; `validate & orient` `75.73%` + `slot` `11.55%` = **87.28%** across `105,187` visits / `22,000` bodies = **`4.78×`**!). Brief written at [p10-2-dense-descriptors.md](../neon/tasks/p10-2-dense-descriptors.md).
+  - **Web Neon build cap (2/2 once `p10-2-dense-descriptors` launches after push):**
+    1. *(Build #1, underway)* [p6-mg15-fused-translation-prepare.md](../neon/tasks/p6-mg15-fused-translation-prepare.md) — fused speculative translation preparation.
+    2. *(Build #2, ready after push)* [p10-2-dense-descriptors.md](../neon/tasks/p10-2-dense-descriptors.md) — Astra's `P10-2` dense solver contact descriptors & unique-endpoint snapshots.
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

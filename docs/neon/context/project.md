@@ -26,3 +26,5 @@ mkdir -p /tmp/deps-release && tar -xzf docs/neon/prebuilt/debian12-x86_64-gcc12-
 ```
 
 Fall back to `./scripts/build_deps.sh --prefix /tmp/deps-release -- -DSDL_UNIX_CONSOLE_BUILD=ON` if the VM image or `vendored/` tree changes.
+
+**Avoid rebuilding all 161 targets across 3 separate build trees on 2 vCPUs:** Build **only** the specific targets needed for verification via `--target` (e.g., `platformator_grid_pairs_test platformator_grid_unwind_test platformator_benchmark_runner platformator_benchmark_contract_test` instead of plain `cmake --build`), and when verifying `PHASE_TIMINGS=OFF` symbol hygiene, compile only the modified `.cpp.o` target(s) rather than rebuilding the full test suite a third time.

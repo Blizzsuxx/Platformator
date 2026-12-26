@@ -14,9 +14,14 @@ Follow the [agent workflow](../../AGENTS.md#optimization-workflow) and [handoff 
     5. **`narrow_phase` (deferred behind #1–#4, re-measure after `P5b-3a`):** Astra audit confirmed serial transitions are tiny (`0.038%` pyramids, `0%` clusters); keep `P11-0` (diagnostic split), `P11-1` (2-stage pair/collider prefetch), and `P11-2` (exact circle queue rejection, ~0.57–0.73 ms cluster upside subject to queue contract) parked after `P5b-3a`.
     6. **End-of-wave cleanup:** `stopping-point-a-cleanup-audit` (`neon_gdrive/from_gemini/stopping-point-a-cleanup-audit/report.md`, Passes 1–3: dead `ShardedCellMap` methods, `MovePublishContext`, `grid.cpp` 8-way dispatch/reclaim/cached-range helpers, `gridcell.cpp` overflow/Dense helpers, `physicssolver_colored.cpp` batch/bucket helpers).
 - **Active execution board:**
-  - **🔵 Helium (idle — `P5b-3a` integrated & verified, ready to commit):** `P5b-3a` (`alignas(32) ColliderPair`, 0 B growth) passed Debug `14/14` (`36/36`), ASan/UBSan, TSan (0 warnings), Release contracts, and 6-core timer-off timing (**`broad_phase_clusters` −4.19% / −5.30% ordinary, 4/4 blocks, 8/8 pairs; `narrow_phase` −29.00%; `broad_phase_dense` collect −8.20%; `many_pyramids` −0.02% flat**; `0/384` exact counter parity on all 4 workloads). Ready next for isolated **`P5b-3b` (peer-cached `AdjacentPair`)** once `P5b-3a` is committed!
-  - **🟣 Web Neon (underway):** `p10-2a-solver-diag` and `p5d-reduce-p` (staying under the 2-build cap until current tasks finish).
-  - **Queued next when a Web Neon build slot opens:** [p6-mg15-fused-translation-prepare.md](../neon/tasks/p6-mg15-fused-translation-prepare.md) (plus `P10-2` / `P5b-3b` depending on incoming results).
+  - **Stopping Point B progress:**
+    - **`P5b-3a` (`alignas(32) ColliderPair`, 0 B growth):** **ACCEPTED & PUBLISHED** in `905a6063` (`broad_phase_clusters` −4.19% / −5.30% ordinary 4/4 blocks, `narrow_phase` −29.00%, `broad_phase_dense` collect −8.20%, `many_pyramids` −0.02% flat).
+    - **`P5b-3b` (peer-cached `AdjacentPair`, +16 B/pair):** **REJECTED** (`build/physics-reports/P5b-3b/`: regressed `many_pyramids` +2.65% 0/4 blocks and `broad_phase_dense` +0.40% / collect +2.31% due to 2× adjacency traffic once `P5b-3a` already made pair headers single-cache-line).
+    - **`p10-2a-solver-diag`:** Cloud handoff passed (`P10_2A_CLEAN` on `905a6063`, `solver_map_extract_ns` = 85% of `solver_map_ns`, `extractSolverContactPair` = 84% of extraction, `4.67×` endpoint visit ratio); queued for fast 25 s local 6-core bare-metal capture on Helium to confirm Go/Skip on `P10-2`.
+    - **`p5d-reduce-p`:** Cloud handoff passed (`REDUCE_P_IMPL_CLEAN` on `905a6063`, 14/14 Debug, 3/3 Release OFF/ON, 3/3 NCs killed, 0 timer-off symbols); queued for fast local 6-core timer-off A/B timing on Helium (with 1-line `PhysicsManager::hasParallelPhysicsWorkers()` fix and reused `905a6063` Arm A runner!).
+  - **Web Neon build cap (1/2 once `p6-mg15` launches):**
+    1. *(Ready now)* [p6-mg15-fused-translation-prepare.md](../neon/tasks/p6-mg15-fused-translation-prepare.md) — use lean single-build `--target` workflow (no 3-tree 161-target rebuilds!).
+    2. *(Slot #2 reserved)* `P10-2` dense contact descriptors once Helium's 25 s bare-metal `P10-2a` capture confirms Go.
 
 [P4b-4e–4f](README.md#p4b-4e-audit-review-and-local-integration) is **accepted and published in `fcfabb3b`**. Preserve the P4b-4c, P4b-4d, P4b-4e and P4b-4f runners, captures, sources, audit artifacts and original verification patch.
 

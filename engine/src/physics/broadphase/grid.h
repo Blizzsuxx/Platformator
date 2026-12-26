@@ -118,6 +118,41 @@ class Grid {
     }
 
    private:
+    struct SpeculativePreparedGeometry {
+        std::span<const uint64_t> preparedBits;
+        size_t count = 0;
+
+        bool activeFor(size_t opCount) const noexcept {
+            return count > 0 && count == opCount && !preparedBits.empty();
+        }
+
+        void reset() noexcept {
+            preparedBits = {};
+            count = 0;
+        }
+    };
+
+    bool hasCellSize() const noexcept {
+        return cellSize.has_value() && *cellSize > 0.0f;
+    }
+
+    bool isColliderChangesEmpty() const noexcept {
+        return colliderChanges.empty();
+    }
+
+    size_t immediateColliderChangeCount() const noexcept {
+        return colliderChanges.immediate().size();
+    }
+
+    std::span<Collider::PreparedGeometry> prepareSpeculativeGeometryScratch(size_t count) {
+        if (scratch.geometry.size() < count) {
+            scratch.geometry.resize(count);
+        }
+        return std::span<Collider::PreparedGeometry>(scratch.geometry).first(count);
+    }
+
+    void applyPendingChanges(SpeculativePreparedGeometry* speculative);
+
     void queueSyncColliderKnownUnique(Collider* collider) {
         colliderChanges.appendKnownUnique(collider);
     }
@@ -360,7 +395,7 @@ class Grid {
         colliderChanges.deferAll();
     }
 
-    void applyImmediateChanges();
+    void applyImmediateChanges(SpeculativePreparedGeometry* speculative = nullptr);
 
 #if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
     friend struct GridUnwindTestAccess;
@@ -376,10 +411,14 @@ class Grid {
         bool runParallel = false;
         bool fusedEmptyClear = false;
     };
-    PreparedGeometryUpdate prepareColliderGeometry();
+    PreparedGeometryUpdate prepareColliderGeometry(
+        const SpeculativePreparedGeometry* speculative = nullptr);
     void publishColliderGeometry(const PreparedGeometryUpdate& prepared);
     void prepareGeometryRange(size_t start, size_t end, float activeCellSize,
                               uint8_t& hasStructuralOut);
+    void prepareGeometryRangeSpeculative(size_t start, size_t end, float activeCellSize,
+                                         std::span<const uint64_t> preparedBits,
+                                         uint8_t& hasStructuralOut);
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
     void publishGeometryRange(size_t start, size_t end,
                               std::vector<StructuralWorkItem>& structuralOut,

@@ -222,12 +222,19 @@ void PhysicsManager::ensureDynamicContact(ColliderPair* pair, Rigidbody* rbA, Ri
     }
 
     ContactIsland& island = islands[static_cast<size_t>(targetId)];
+    island.contacts.reserve(island.contacts.size() + 1);
     pair->cachedRbA = rbA;
     pair->cachedRbB = rbB;
+    try {
+        insertContactIntoGraph(pair);
+    } catch (...) {
+        pair->cachedRbA = nullptr;
+        pair->cachedRbB = nullptr;
+        throw;
+    }
     pair->islandId = targetId;
     pair->islandContactIndex = static_cast<uint32_t>(island.contacts.size());
     island.contacts.push_back(pair);
-    insertContactIntoGraph(pair);
     if (hasSleepingBody(rbA, rbB)) {
         island.hasSleepingEndpoint = true;
     }

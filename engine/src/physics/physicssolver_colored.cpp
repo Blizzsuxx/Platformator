@@ -108,7 +108,9 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
     using platformator_detail::parallelOrSerialRange;
     using platformator_detail::SolverPreparation;
 
-    const auto& graph = scratch->graph;
+    using platformator_detail::SolverEndpointSnapshot;
+
+    auto& graph = scratch->graph;
     auto& batches = scratch->batches;
     auto& buf = scratch->solverBodies;
     const bool allowParallel = graph.contactCount >= 256 && hasParallelPhysicsWorkers();
@@ -138,6 +140,41 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
 #endif
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(SolverMapNs);
+
+        // Stage 1: Validate and resolve each unique participating Rigidbody once per step.
+        const size_t denseEndpointCount = graph.denseEndpoints.size();
+        graph.endpointSnapshots.clear();
+        graph.endpointSnapshots.resize(graph.endpoints.size());
+        const auto* endpointsData = graph.endpoints.data();
+        auto* snapshotsData = graph.endpointSnapshots.data();
+        if (denseEndpointCount > 0) {
+            const uint32_t* denseIds = graph.denseEndpoints.data();
+            const auto resolveEndpoint = [awakeDynamicCount](const Rigidbody* rb) noexcept
+                -> SolverEndpointSnapshot {
+                if (!isActiveSolverBody(rb)) {
+                    return {UINT32_MAX, 0u};
+                }
+                if (rb->isAwakeDynamic()) {
+                    return {static_cast<uint32_t>(1 + rb->activeBodyIndex),
+                            SolverEndpointSnapshot::FLAG_VALID};
+                }
+                if (rb->isMovingKinematic()) {
+                    return {static_cast<uint32_t>(1 + awakeDynamicCount + rb->activeBodyIndex),
+                            SolverEndpointSnapshot::FLAG_VALID |
+                                SolverEndpointSnapshot::FLAG_MOVING_KINEMATIC};
+                }
+                return {STATIC_SOLVER_BODY_SLOT, SolverEndpointSnapshot::FLAG_VALID};
+            };
+            parallelOrSerialRange(0, denseEndpointCount, 256, 128, allowParallel,
+                                  [&](size_t first, size_t last) {
+                                      for (size_t i = first; i < last; ++i) {
+                                          const uint32_t id = denseIds[i];
+                                          snapshotsData[id] =
+                                              resolveEndpoint(endpointsData[id].body);
+                                      }
+                                  });
+        }
+
         const bool useParallelMap =
             allowParallel && totalActiveBodies <= 4 * graph.contactCount;
         if (!useParallelMap) {
@@ -145,30 +182,42 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             PLATFORMATOR_WORK_ADD(solverBodySlotsInitialized, buf.localIndices.size());
 
             for (size_t c = 0; c < graph.buckets.size(); ++c) {
-                const auto& pairs = graph.buckets[c];
-                if (pairs.empty()) {
+                const auto& descriptors = graph.buckets[c];
+                if (descriptors.empty()) {
                     continue;
                 }
                 auto& batch = batches[c];
                 batch.clear();
-                batch.jobs.reserve(pairs.size());
-                batch.jobKinds.reserve(pairs.size());
-                for (auto* pair : pairs) {
-                    SolverContactPair contact;
-                    if (extractSolverContactPair(pair, contact)) {
-                        const uint32_t slotA = mapSolverBody(contact.refBody);
-                        const uint32_t slotB = mapSolverBody(contact.incBody);
-                        batch.jobs.push_back(
-                            {contact.collision, contact.refBody, contact.incBody, slotA, slotB});
-                        const uint8_t kind =
-                            (contact.refBody->isMovingKinematic() ||
-                             contact.incBody->isMovingKinematic())
-                                ? JOB_KIND_SCALAR
-                                : (contact.collision->getContactPoints().count == 2
-                                       ? JOB_KIND_WIDE_2PT
-                                       : JOB_KIND_WIDE_1PT);
-                        batch.jobKinds.push_back(kind);
+                batch.jobs.reserve(descriptors.size());
+                batch.jobKinds.reserve(descriptors.size());
+                for (const auto& desc : descriptors) {
+                    const auto& snapA = snapshotsData[desc.endpointA];
+                    const auto& snapB = snapshotsData[desc.endpointB];
+                    if (((snapA.flags & snapB.flags) & SolverEndpointSnapshot::FLAG_VALID) == 0u) {
+                        continue;
                     }
+                    Collision* collision = desc.pair->getCollision();
+                    if (collision == nullptr) {
+                        continue;
+                    }
+                    const size_t ptCount = collision->getContactPoints().count;
+                    if (ptCount == 0) {
+                        continue;
+                    }
+                    const bool refIsA = collision->getReferenceObject() == desc.pair->getObjectA();
+                    Rigidbody* rbA = endpointsData[desc.endpointA].body;
+                    Rigidbody* rbB = endpointsData[desc.endpointB].body;
+                    Rigidbody* refBody = refIsA ? rbA : rbB;
+                    Rigidbody* incBody = refIsA ? rbB : rbA;
+                    const uint32_t slotA = mapSolverBody(refBody);
+                    const uint32_t slotB = mapSolverBody(incBody);
+                    batch.jobs.push_back({collision, refBody, incBody, slotA, slotB});
+                    const uint8_t kind =
+                        (((snapA.flags | snapB.flags) &
+                          SolverEndpointSnapshot::FLAG_MOVING_KINEMATIC) != 0u)
+                            ? JOB_KIND_SCALAR
+                            : (ptCount == 2 ? JOB_KIND_WIDE_2PT : JOB_KIND_WIDE_1PT);
+                    batch.jobKinds.push_back(kind);
                 }
                 if (!batch.jobs.empty()) {
                     colors[count++] = c;
@@ -185,16 +234,16 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             size_t totalPairs = 0;
             bucketOffsets[0] = 0;
             for (size_t c = 0; c < graph.buckets.size(); ++c) {
-                const auto& pairs = graph.buckets[c];
-                if (pairs.empty()) {
+                const auto& descriptors = graph.buckets[c];
+                if (descriptors.empty()) {
                     continue;
                 }
                 auto& batch = batches[c];
                 batch.clear();
-                batch.jobs.resize(pairs.size());
-                batch.jobKinds.resize(pairs.size());
+                batch.jobs.resize(descriptors.size());
+                batch.jobKinds.resize(descriptors.size());
                 activeBuckets[activeBucketCount] = c;
-                totalPairs += pairs.size();
+                totalPairs += descriptors.size();
                 ++activeBucketCount;
                 bucketOffsets[activeBucketCount] = totalPairs;
             }
@@ -210,17 +259,6 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
             std::array<uint8_t, ConstraintGraph::TOTAL_BUCKETS> bucketAnyInvalid{};
             uint8_t* participatingData = participating.data();
 
-            const auto directSolverSlot = [awakeDynamicCount](const Rigidbody* body) noexcept
-                -> uint32_t {
-                if (body->isAwakeDynamic()) {
-                    return static_cast<uint32_t>(1 + body->activeBodyIndex);
-                }
-                if (body->isMovingKinematic()) {
-                    return static_cast<uint32_t>(1 + awakeDynamicCount + body->activeBodyIndex);
-                }
-                return STATIC_SOLVER_BODY_SLOT;
-            };
-
             const auto markParticipating = [participatingData](uint32_t slot) noexcept {
                 if (slot != STATIC_SOLVER_BODY_SLOT) {
                     std::atomic_ref<uint8_t> flag(participatingData[slot - 1]);
@@ -230,7 +268,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                 }
             };
 
-            // Step 1a: Flat parallel pair extraction + direct active-slot assignment.
+            // Stage 2 (Step 1a): Flat parallel descriptor extraction using pre-resolved snapshots.
             tbb::parallel_for(
                 tbb::blocked_range<size_t>(0, totalPairs, 256),
                 [&](const tbb::blocked_range<size_t>& range) {
@@ -245,7 +283,7 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                     size_t bucketEnd = bucketOffsets[bIdx + 1];
                     size_t localIdx = begin - bucketOffsets[bIdx];
                     size_t color = activeBuckets[bIdx];
-                    const auto* pairsData = graph.buckets[color].data();
+                    const auto* descriptorsData = graph.buckets[color].data();
                     auto* jobsData = batches[color].jobs.data();
                     auto* kindsData = batches[color].jobKinds.data();
 
@@ -255,27 +293,38 @@ void PhysicsManager::solveConstraintIterations(const SoftStepParams& params) {
                             bucketEnd = bucketOffsets[bIdx + 1];
                             localIdx = 0;
                             color = activeBuckets[bIdx];
-                            pairsData = graph.buckets[color].data();
+                            descriptorsData = graph.buckets[color].data();
                             jobsData = batches[color].jobs.data();
                             kindsData = batches[color].jobKinds.data();
                         }
-                        SolverContactPair contact;
-                        if (extractSolverContactPair(pairsData[localIdx], contact)) {
-                            const uint32_t slotA = directSolverSlot(contact.refBody);
-                            const uint32_t slotB = directSolverSlot(contact.incBody);
-                            assert(slotA <= totalActiveBodies && slotB <= totalActiveBodies);
-                            jobsData[localIdx] = SolverPreStepJob{contact.collision,
-                                                                  contact.refBody, contact.incBody,
-                                                                  slotA, slotB};
+                        const auto& desc = descriptorsData[localIdx];
+                        const auto& snapA = snapshotsData[desc.endpointA];
+                        const auto& snapB = snapshotsData[desc.endpointB];
+                        Collision* collision = nullptr;
+                        size_t ptCount = 0;
+                        if (((snapA.flags & snapB.flags) & SolverEndpointSnapshot::FLAG_VALID) !=
+                                0u &&
+                            (collision = desc.pair->getCollision()) != nullptr &&
+                            (ptCount = collision->getContactPoints().count) != 0) {
+                            const bool refIsA =
+                                collision->getReferenceObject() == desc.pair->getObjectA();
+                            Rigidbody* rbA = endpointsData[desc.endpointA].body;
+                            Rigidbody* rbB = endpointsData[desc.endpointB].body;
+                            Rigidbody* refBody = refIsA ? rbA : rbB;
+                            Rigidbody* incBody = refIsA ? rbB : rbA;
+                            const uint32_t slotRef = refIsA ? snapA.solverSlot : snapB.solverSlot;
+                            const uint32_t slotInc = refIsA ? snapB.solverSlot : snapA.solverSlot;
+                            assert(slotRef <= totalActiveBodies && slotInc <= totalActiveBodies);
+                            jobsData[localIdx] =
+                                SolverPreStepJob{collision, refBody, incBody, slotRef, slotInc};
                             const uint8_t kind =
-                                (slotA > awakeDynamicCount || slotB > awakeDynamicCount)
+                                (((snapA.flags | snapB.flags) &
+                                  SolverEndpointSnapshot::FLAG_MOVING_KINEMATIC) != 0u)
                                     ? JOB_KIND_SCALAR
-                                    : (contact.collision->getContactPoints().count == 2
-                                           ? JOB_KIND_WIDE_2PT
-                                           : JOB_KIND_WIDE_1PT);
+                                    : (ptCount == 2 ? JOB_KIND_WIDE_2PT : JOB_KIND_WIDE_1PT);
                             kindsData[localIdx] = kind;
-                            markParticipating(slotA);
-                            markParticipating(slotB);
+                            markParticipating(slotRef);
+                            markParticipating(slotInc);
                         } else {
                             jobsData[localIdx].collision = nullptr;
                             std::atomic_ref<uint8_t> invalidFlag(bucketAnyInvalid[bIdx]);

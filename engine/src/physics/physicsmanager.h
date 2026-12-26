@@ -229,9 +229,11 @@ class PhysicsManager {
 
     enum class CollisionPhase { PreSolve, KinematicCorrection, PostSolve };
 
-    void broadPhase();
-    void synchronizeTransformsAndBroadPhase();
-    void refreshCollisions(CollisionPhase phase);
+    void broadPhase(Grid::SpeculativePreparedGeometry* speculative = nullptr);
+    void synchronizeTransformsAndBroadPhase(
+        Grid::SpeculativePreparedGeometry* speculative = nullptr);
+    void refreshCollisions(CollisionPhase phase,
+                           Grid::SpeculativePreparedGeometry* speculative = nullptr);
     void narrowPhase(CollisionPhase phase);
     void processNarrowPhaseRange(
         const std::vector<ColliderPair*>& pendingPairs, size_t start, size_t end,
@@ -298,7 +300,7 @@ class PhysicsManager {
     static void resetBodyState(Rigidbody& body) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);
-    void commitMovedBodies(double timeDelta);
+    Grid::SpeculativePreparedGeometry commitMovedBodies(double timeDelta);
 
     // ------------------------------------------------------------------------
     // Contact Island & Color-Graph Management

@@ -277,6 +277,7 @@ class Collider : public Component {
     }
 
     void syncFromCache(float cellSize);
+    bool tryPrepareTranslationInsideFat(PreparedGeometry& geometry) const noexcept;
     void prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
                               PreparedStructuralGeometry& structural) const;
     void publishGeometry(const PreparedGeometry& geometry,

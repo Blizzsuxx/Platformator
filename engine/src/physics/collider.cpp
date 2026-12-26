@@ -127,6 +127,35 @@ void Collider::syncFromCache(float cellSize) {
     publishGeometry(geometry, structural);
 }
 
+bool Collider::tryPrepareTranslationInsideFat(PreparedGeometry& geometry) const noexcept {
+    const auto* object = getGameObject();
+    if (object == nullptr || object->worldDirty || !isFatBoundsValid() ||
+        !getIsRegisteredInGrid() || isBroadPhaseSyncNeeded() ||
+        (dirty & (ShapeOrRotation | Filter)) != 0) {
+        return false;
+    }
+    const Eigen::Vector2f center = computeOffsetWorldPosition(object, object->worldPosition);
+    Eigen::Vector2f extent;
+    if (colliderType == ColliderType::BoxCollider) {
+        extent = static_cast<const BoxCollider*>(this)->prepareTranslationOnly(geometry.shape);
+    } else {
+        assert(colliderType == ColliderType::CircleCollider);
+        const float r = static_cast<const CircleCollider*>(this)->getPublishedRadius();
+        extent = {r, r};
+    }
+    const Bounds shifted{center.x() - extent.x(), center.x() + extent.x(),
+                         center.y() - extent.y(), center.y() + extent.y()};
+    if (shifted.minX >= fatMinX && shifted.maxX <= fatMaxX && shifted.minY >= fatMinY &&
+        shifted.maxY <= fatMaxY) {
+        geometry.center = center;
+        geometry.tight = shifted;
+        geometry.replaceFatBounds = false;
+        geometry.translationOnly = true;
+        return true;
+    }
+    return false;
+}
+
 void Collider::prepareSyncFromCache(float cellSize, PreparedGeometry& geometry,
                                     PreparedStructuralGeometry& structural) const {
     const auto* object = getGameObject();

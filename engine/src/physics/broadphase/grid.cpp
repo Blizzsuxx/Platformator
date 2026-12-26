@@ -4,6 +4,7 @@
 #include <oneapi/tbb/parallel_sort.h>
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -1050,6 +1051,69 @@ void Grid::prepareGeometryRange(size_t start, size_t end, float activeCellSize,
     hasStructuralOut = hasStructural ? 1u : 0u;
 }
 
+void Grid::prepareGeometryRangeSpeculative(size_t start, size_t end, float activeCellSize,
+                                           std::span<const uint64_t> preparedBits,
+                                           uint8_t& hasStructuralOut) {
+    if (start >= end) {
+        hasStructuralOut = 0u;
+        return;
+    }
+    const auto changes = colliderChanges.immediate();
+    bool hasStructural = false;
+    const size_t firstWord = start >> 6;
+    const size_t lastWord = (end - 1) >> 6;
+    for (size_t w = firstWord; w <= lastWord; ++w) {
+        const unsigned startBit = (w == firstWord) ? static_cast<unsigned>(start & 63) : 0u;
+        const unsigned endBit =
+            (w == lastWord) ? static_cast<unsigned>(((end - 1) & 63) + 1) : 64u;
+        const uint64_t hiMask = (endBit == 64u) ? ~uint64_t{0} : ((uint64_t{1} << endBit) - 1u);
+        const uint64_t validMask = hiMask & ((~uint64_t{0}) << startBit);
+        uint64_t unresolved = (~preparedBits[w]) & validMask;
+        if (unresolved == 0) {
+            continue;
+        }
+        const size_t wordBase = w << 6;
+        if (unresolved == validMask) {
+            const size_t elemEnd = wordBase + endBit;
+            for (size_t i = wordBase + startBit; i < elemEnd; ++i) {
+                const Collider* collider = changes[i];
+                assert(collider->getIsRegisteredInPhysicsManager());
+                if (!collider->getIsRegisteredInGrid() || collider->isBroadPhaseSyncNeeded() ||
+                    (collider->dirty & Collider::Filter) != 0) {
+                    hasStructural = true;
+                }
+                if (collider->needsGeometryUpdate()) {
+                    collider->prepareSyncFromCache(activeCellSize, scratch.geometry[i],
+                                                   scratch.structuralGeometry[i]);
+                    if (scratch.geometry[i].replaceFatBounds) {
+                        hasStructural = true;
+                    }
+                }
+            }
+            continue;
+        }
+        while (unresolved != 0) {
+            const unsigned bit = static_cast<unsigned>(std::countr_zero(unresolved));
+            const size_t i = wordBase + bit;
+            const Collider* collider = changes[i];
+            assert(collider->getIsRegisteredInPhysicsManager());
+            if (!collider->getIsRegisteredInGrid() || collider->isBroadPhaseSyncNeeded() ||
+                (collider->dirty & Collider::Filter) != 0) {
+                hasStructural = true;
+            }
+            if (collider->needsGeometryUpdate()) {
+                collider->prepareSyncFromCache(activeCellSize, scratch.geometry[i],
+                                               scratch.structuralGeometry[i]);
+                if (scratch.geometry[i].replaceFatBounds) {
+                    hasStructural = true;
+                }
+            }
+            unresolved &= (unresolved - 1);
+        }
+    }
+    hasStructuralOut = hasStructural ? 1u : 0u;
+}
+
 #if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
 void Grid::publishGeometryRange(size_t start, size_t end,
                                 std::vector<StructuralWorkItem>& structuralOut,
@@ -1100,7 +1164,8 @@ void Grid::publishGeometryRange(size_t start, size_t end,
 #endif
 }
 
-Grid::PreparedGeometryUpdate Grid::prepareColliderGeometry() {
+Grid::PreparedGeometryUpdate Grid::prepareColliderGeometry(
+    const SpeculativePreparedGeometry* speculative) {
     const auto changes = colliderChanges.immediate();
     const size_t opCount = changes.size();
     if (opCount == 0) {
@@ -1129,11 +1194,43 @@ Grid::PreparedGeometryUpdate Grid::prepareColliderGeometry() {
         scratch.structuralGeometry.resize(opCount);
     }
 
+    const bool useSpeculative =
+        speculative != nullptr && speculative->activeFor(opCount) && hasCellSize();
     // An invalid range must leave every raycast on the previous published geometry.
     const float activeCellSize = cellSize ? *cellSize : initialCellSize(changes);
     {
         PLATFORMATOR_GRID_DIAG_SCOPE(PrepareNs);
-        if (!runParallel) {
+        if (useSpeculative) {
+            const auto preparedBits = speculative->preparedBits;
+            const size_t fullWords = opCount >> 6;
+            const unsigned remBits = static_cast<unsigned>(opCount & 63);
+            bool allPrepared = true;
+            for (size_t w = 0; w < fullWords; ++w) {
+                if (preparedBits[w] != ~uint64_t{0}) {
+                    allPrepared = false;
+                    break;
+                }
+            }
+            if (allPrepared && remBits > 0) {
+                const uint64_t remMask = (uint64_t{1} << remBits) - 1u;
+                if ((preparedBits[fullWords] & remMask) != remMask) {
+                    allPrepared = false;
+                }
+            }
+            if (allPrepared) {
+                std::fill_n(scratch.prepChunkHasStructural.data(), chunkCount, uint8_t{0});
+            } else if (!runParallel) {
+                prepareGeometryRangeSpeculative(0, opCount, activeCellSize, preparedBits,
+                                                scratch.prepChunkHasStructural[0]);
+            } else {
+                tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunk) {
+                    const auto [start, end] =
+                        platformator_detail::balancedChunkRange(chunk, opCount, chunkCount);
+                    prepareGeometryRangeSpeculative(start, end, activeCellSize, preparedBits,
+                                                    scratch.prepChunkHasStructural[chunk]);
+                });
+            }
+        } else if (!runParallel) {
             prepareGeometryRange(0, opCount, activeCellSize, scratch.prepChunkHasStructural[0]);
         } else {
             tbb::parallel_for(size_t(0), chunkCount, [&](size_t chunk) {
@@ -1741,8 +1838,12 @@ void Grid::queuePairsForNarrowPhase() {
 }
 
 void Grid::applyPendingChanges() {
+    applyPendingChanges(nullptr);
+}
+
+void Grid::applyPendingChanges(SpeculativePreparedGeometry* speculative) {
     colliderChanges.releaseDeferred();
-    applyImmediateChanges();
+    applyImmediateChanges(speculative);
 }
 
 void Grid::abortFlush() noexcept {
@@ -1807,7 +1908,16 @@ void Grid::abortFlush() noexcept {
     pairDeltasPending = false;
 }
 
-void Grid::applyImmediateChanges() {
+void Grid::applyImmediateChanges(SpeculativePreparedGeometry* speculative) {
+    struct SpeculativeResetGuard {
+        SpeculativePreparedGeometry* speculative;
+        ~SpeculativeResetGuard() noexcept {
+            if (speculative != nullptr) {
+                speculative->reset();
+            }
+        }
+    } speculativeGuard{speculative};
+
     if (failed) {
         throw std::logic_error(
             "Physics grid is in a failed state; clear the scene or shut down the runtime");
@@ -1820,7 +1930,7 @@ void Grid::applyImmediateChanges() {
 
     // Keep geometry preparation outside the transaction boundary so pre-publication
     // validation failures preserve existing grid state and retry semantics.
-    const PreparedGeometryUpdate prepared = prepareColliderGeometry();
+    const PreparedGeometryUpdate prepared = prepareColliderGeometry(speculative);
 
     try {
         publishColliderGeometry(prepared);

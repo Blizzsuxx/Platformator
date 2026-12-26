@@ -258,6 +258,9 @@ class GameManager {
 
     // Transform synchronization
     void queueTransform(GameObject* object);
+    bool hasPendingTransforms() const noexcept {
+        return !dirtyTransforms.empty();
+    }
     void synchronizeTransforms();
     static bool hasDirtyAncestor(GameObject* object, uint64_t cleanStamp) noexcept;
     void synchronizeSubtree(GameObject* object);

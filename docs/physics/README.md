@@ -1273,6 +1273,27 @@ A compact diagnostic breakdown of `broad_phase_dense` (`65,536` bodies, 6 worker
 
 **Follow-on decisions (per Astra audit):** Permanently close this scan-and-reconcile 1D-X SAP design and keep two-axis `AABB` for `Dense` (33+) cells. Salvage the four standalone regression fixtures from `build/physics-p5d-1dsap-v2/p5d-1dsap-v2-final.patch` onto the two-axis baseline (Dense deferred-filter Y shift, 32-filler dual-mover matrix, 64-body vertical stack, and distinct-collider `LocalSortArray` split/merge checkpoint fixture — excluding the 1D pure-Y zero-suppression check). For future broad-phase work after `P5d-SG-unwind-fix` and `P10`: (1) run a `P5d-Reduce-P` diagnostic prerequisite first — `broad_phase_dense` has a minimum of `46,866` candidate lifecycle changes/refresh (vs. `1,536` on clusters), so surviving-pair witness updates vs. first-add/final-remove/adjacency costs must be attributed separately; and (2) evaluate `P5d-MC64` (a separate 33–64 member AVX2 bitset tier, ~`1,032 B`, retaining two-axis SAP for 65+ cells) if occupancy and residual `cells_ns` justify it.
 
+### P6-MG1.5 results
+
+**Integrated and verified on top of `766e9b39` (`P5d-Reduce-P`).** Speculatively preparing inside-fat translation-only geometry (`Collider::tryPrepareTranslationInsideFat() noexcept`) over word-disjoint 64-bit bitset chunks inside `PhysicsManager::commitMovedBodies()` — gated on exact 1:1 queue correspondence (`!anyFallback && baseOffset == 0 && totalToEnqueue == totalMoving && immediateColliderChangeCount() == totalMoving && !hasPendingTransforms()`) with a stack-scoped `SpeculativePreparedGeometry` descriptor and partial-chunk reuse for churn — passed Debug (`14/14` physics + `14/14` lifecycle), ASan/UBSan, TSan (6 workers, 0 warnings), Release OFF/ON contracts (`3/3` each), `0` new timer-off symbols, and exact **0/384 counter parity on all 4 workloads** (`build/physics-reports/P6-MG15/`):
+
+| Workload | Mean A → B (ms) | Mean Δ | Blocks / Pairs | Ordinary Δ | Diagnostic Attribution (`PHASE_TIMINGS=ON`) |
+|---|---:|---:|---:|---:|---|
+| **`broad_phase_clusters`** | 4.377 → **4.044** | **−7.61%** | **4/4 · 7/8** | **−10.54%** (`3.814 → 3.412 ms`) | `prepare_ns` **−97.6%**, `move+prepare+publish` **−17.41%** |
+| **`broad_phase_dynamic`** | 3.270 → **3.158** | **−3.42%** | **3/4 · 7/8** | **−8.04%** (`2.608 → 2.399 ms`) | `prepare_ns` **−99.0%**; refresh `+5.91%` *(synchronous 65k box escape re-runs full prep)* |
+| **`broad_phase_churn`** | 5.056 → **4.885** | **−3.37%** | 3/4 · 4/8 | p95 **−12.07%** | `prepare_ns` **−75.2%** (`0.812 → 0.202 ms`) |
+| **`many_pyramids` (quiet recheck)** | 5.114 → **5.051** | **−1.24%** | 2/4 · 4/8 | p95 **−7.00%** | `move+prepare+publish` `+6 µs` *(initial `+2.50%` under `loadavg 10.17` confirmed host noise)* |
+
+### P10-2 results
+
+**Integrated and verified alongside `P6-MG1.5` on `766e9b39` (`P5d-Reduce-P`).** Replacing `ConstraintGraph` bucket `ColliderPair*` arrays with 16-byte `SolverContactDescriptor { pair, endpointA, endpointB }` records, a graph-owned unique-endpoint registry (`SolverEndpoint` 16 B, `FlatHashTable` `endpointLookup`, `noexcept` allocation-free `releaseEndpoint`, `+1.59 MiB` retained on `many_pyramids`), Astra Gate #1 exception atomicity in `ensureDynamicContact()`, parallel Stage 1 `SolverEndpointSnapshot` resolution (8 B), and live `collision->getReferenceObject()` orientation passed Debug (`14/14` physics + `14/14` lifecycle, `47/47` `grid_pairs_test`), ASan/UBSan, TSan (6 workers, 0 warnings), Release OFF/ON contracts (`3/3` each), `0` timer-off symbols, and exact **0/384 counter parity on all 3 workloads** (`build/physics-reports/P10-2/`, `92.58 s`, `2.79 MiB`):
+
+| Workload | Mean A → B (ms) | Mean Δ | Blocks / Pairs | p95 Δ | Diagnostic Attribution (`PHASE_TIMINGS=ON`) |
+|---|---:|---:|---:|---:|---|
+| **`many_pyramids` (22k)** | 4.829 → **4.703** | **−2.60% (−126 µs)** | **3/4 · 7/8** | **−2.36%** (`5.64 → 5.51 ms`) | **`solver_map_ns` −9.52%** (`0.878 → 0.795 ms`), `resolve_collisions` −1.43% |
+| **`rigid_body_container` (churn)** | 0.196 → **0.194** | **−1.22%** | **3/4 · 6/8** | **−2.89%** | Zero contact-churn penalty |
+| **`broad_phase_clusters` (0 contacts)** | 3.783 → **3.741** | **−1.11%** | 3/4 · 4/8 | −0.57% | Zero-contact early exit preserved |
+
 ### P5b-3c1 results
 
 **Rejected (`build/physics-reports/P5b-3c1/`).** Padding `Grid::FlushScratch::pairQueueChunks` to `struct alignas(64) PairQueueChunk` on top of `766e9b39` (`P5d-Reduce-P`, identity-verified 48 timer-off processes, `0/384` exact counter parity) showed `−10.29%` in diagnostic `many_pyramids` `pair_queue_ns` (`0.712 → 0.639 ms`) but **regressed timer-off `many_pyramids` by +2.31% (`4.959 → 5.074 ms`, 1/4 blocks, 1/8 pairs, p95 +4.84%)** and `broad_phase_dense` by **+1.48% (`7.019 → 7.123 ms`)**, with `broad_phase_clusters` flat/noisy (`−0.90%`, ABBA `−2.90%` / BAAB `+1.12%`). Keep plain `std::vector<std::vector<ColliderPair*>> pairQueueChunks`.
@@ -1288,7 +1309,7 @@ A compact diagnostic breakdown of `broad_phase_dense` (`65,536` bodies, 6 worker
 | **`broad_phase_churn`** | 4.220 → **4.148** | **−1.71% (−72 µs)** | 3/4 · 5/8 | −1.41% | — | Small-delta serial fast path |
 | **`broad_phase_dynamic`** | 2.952 → 2.999 | +1.59% *(2 low A outliers, 4/8 pairs)* | 1/4 · 4/8 | +2.22% | — | Zero-delta serial fast path |
 
-*Ordinary-step synergy on `broad_phase_clusters` (`3.699 → 3.385 ms`, −8.47%):* Eliminating the 2.3 ms serial reduction valley on every 6th step keeps TBB worker threads warm across consecutive steps, benefiting both refresh (−2.05 ms) and subsequent ordinary frames (−0.31 ms). On `broad_phase_dense`, `reduce_lifecycle_ns = 10.660 ms` confirms 92.7% of remaining Dense `reduce_apply_ns` is serial candidate pool/hash-table/adjacency insertion and erasure.
+*Ordinary-step observation on `broad_phase_clusters` (`3.699 → 3.385 ms`, −8.47%, 8/8 pairs) and `broad_phase_dynamic` (+1.59%, process-median +1.20%, 4/8 pairs):* Both refresh gains (`−23.22%` clusters, `−7.35%` dense) independently justify acceptance. On clusters ordinary, all 8 timer-off pairs improved across both post-refresh and non-post-refresh ordinary frames (while diagnostic ordinary improved −0.84%); TBB worker scheduling, cache residency, and layout effects are plausible contributors rather than individually proven causes. On `broad_phase_dynamic`, two unusually fast Arm A runs contribute heavily, leaving a small unresolved +1.2% median risk possibly tied to the +2 KiB `Grid::FlushScratch` footprint. On `broad_phase_dense`, `reduce_lifecycle_ns = 10.660 ms` confirms 92.7% of remaining Dense `reduce_apply_ns` is serial candidate pool/hash-table/adjacency insertion and erasure.
 
 ### P10-2a bare-metal attribution
 
@@ -1314,7 +1335,7 @@ Exact byte parity verified against `build/physics-p5b-3a/src-B/` (`colliderpair.
 
 ### P5b-3b results
 
-**Rejected (`build/physics-reports/P5b-3b/`).** Replacing `std::vector<ColliderPair*> adjacentPairs` with 16-byte `AdjacentPair { ColliderPair* pair; Collider* peer; }` on top of `P5b-3a` (`905a6063`, identity-verified 64 timer-off processes, `0/384` exact counter parity on all 4 workloads) only nudged `broad_phase_clusters` by `−1.30%` (`4.460 → 4.402 ms`, −58 µs, 4/4 blocks) while **regressing `many_pyramids` by +2.65% (`5.162 → 5.299 ms`, +137 µs, 0/4 blocks, ABBA +2.00% / BAAB +3.31%; `solver_map_ns` +8.19%, `narrow_phase` +5.42%)** and leaving `broad_phase_dense` at **`+0.40%` (`7.511 → 7.541 ms`, 1/4 blocks, p95 +3.40%; `pair_queue_parallel_collect_ns` +2.31%)**. Once `P5b-3a` packed the pair-queue header into a single 64-byte cache line, doubling every adjacency entry from `8 B → 16 B` (halving entries/line from `8 → 4`) doubled adjacency traffic and added L2/L3 pressure across `many_pyramids` and `broad_phase_dense`. Keep `P5b-3a` (`8 B` `ColliderPair*` adjacency).
+**Rejected (`build/physics-reports/P5b-3b/`).** Replacing `std::vector<ColliderPair*> adjacentPairs` with 16-byte `AdjacentPair { ColliderPair* pair; Collider* peer; }` on top of `P5b-3a` (`905a6063`, identity-verified 64 timer-off processes, `0/384` exact counter parity on all 4 workloads) only nudged `broad_phase_clusters` by `−1.30%` (`4.460 → 4.402 ms`, −58 µs, 4/4 blocks) while **regressing `many_pyramids` by +2.65% (`5.162 → 5.299 ms`, +137 µs, 0/4 blocks, ABBA +2.00% / BAAB +3.31%; `solver_map_ns` +8.19%, `narrow_phase` +5.42%)** and leaving `broad_phase_dense` at **`+0.40%` (`7.511 → 7.541 ms`, 1/4 blocks, p95 +3.40%; `pair_queue_parallel_collect_ns` +2.31%)**. Once `P5b-3a` packed the pair-queue header into a single 64-byte cache line, doubling every adjacency entry from `8 B → 16 B` (halving entries/line from `8 → 4`) plausibly increased adjacency memory traffic and cache pressure across `many_pyramids` and `broad_phase_dense`. Keep `P5b-3a` (`8 B` `ColliderPair*` adjacency).
 
 ### P10-1-rev2 results
 

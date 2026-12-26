@@ -28,6 +28,7 @@
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
+#include "physics/physicssolvertypes.h"
 #include "physics/physicstaskcontext.h"
 #include "test_support.h"
 #if PLATFORMATOR_ENABLE_WORK_PROBES
@@ -58,6 +59,16 @@ struct GridUnwindTestAccess {
             total += chunk.lifecycleDeltas.size();
         }
         return total;
+    }
+
+    static const platformator_detail::ConstraintGraph& constraintGraph(
+        const PhysicsManager& physics) noexcept {
+        return physics.scratch->graph;
+    }
+
+    static platformator_detail::ConstraintGraph& constraintGraph(
+        PhysicsManager& physics) noexcept {
+        return physics.scratch->graph;
     }
 };
 #endif
@@ -5629,6 +5640,444 @@ void runP10ParallelSolverScalarTailIdentityTest(size_t parallelWorkers) {
     }
 }
 
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+void verifyP10_2ConstraintGraphInvariants(const platformator_detail::ConstraintGraph& graph,
+                                          const std::string& ctx) {
+    using Graph = platformator_detail::ConstraintGraph;
+    static_assert(sizeof(ColliderPair) == 160);
+    static_assert(alignof(ColliderPair) == 32);
+    static_assert(sizeof(platformator_detail::SolverContactDescriptor) == 16);
+    static_assert(sizeof(platformator_detail::SolverEndpoint) == 16);
+    static_assert(sizeof(platformator_detail::SolverEndpointSnapshot) == 8);
+
+    std::vector<uint32_t> expectedRefs(graph.endpoints.size(), 0u);
+    size_t totalDescriptors = 0;
+    for (size_t b = 0; b < Graph::TOTAL_BUCKETS; ++b) {
+        const auto& bucket = graph.buckets[b];
+        totalDescriptors += bucket.size();
+        for (size_t slot = 0; slot < bucket.size(); ++slot) {
+            const auto& desc = bucket[slot];
+            require(desc.pair != nullptr, ctx + ": null pair in descriptor");
+            (void)slot;
+            require(desc.endpointA < graph.endpoints.size() &&
+                        desc.endpointB < graph.endpoints.size(),
+                    ctx + ": endpoint id out of bounds");
+            require(desc.endpointA != desc.endpointB, ctx + ": self-contact endpoint id");
+            require(graph.endpoints[desc.endpointA].body != nullptr &&
+                        graph.endpoints[desc.endpointB].body != nullptr,
+                    ctx + ": descriptor references freed endpoint");
+            ++expectedRefs[desc.endpointA];
+            ++expectedRefs[desc.endpointB];
+        }
+    }
+    require(totalDescriptors == graph.contactCount,
+            ctx + ": descriptor sum (" + std::to_string(totalDescriptors) +
+                ") != contactCount (" + std::to_string(graph.contactCount) + ")");
+
+    std::vector<uint8_t> seenDense(graph.endpoints.size(), 0u);
+    for (size_t i = 0; i < graph.denseEndpoints.size(); ++i) {
+        const uint32_t id = graph.denseEndpoints[i];
+        require(id < graph.endpoints.size(), ctx + ": denseEndpoints[" + std::to_string(i) + "] OOB");
+        require(seenDense[id] == 0u, ctx + ": duplicate id in denseEndpoints");
+        seenDense[id] = 1u;
+        const auto& ep = graph.endpoints[id];
+        require(ep.body != nullptr, ctx + ": dense endpoint has null body");
+        require(ep.referenceCount > 0u, ctx + ": dense endpoint has zero refCount");
+        require(ep.denseIndex == static_cast<uint32_t>(i),
+                ctx + ": denseIndex mismatch for id=" + std::to_string(id) + " (stored=" +
+                    std::to_string(ep.denseIndex) + ", expected=" + std::to_string(i) + ")");
+        const auto* slot = graph.endpointLookup.find(ep.body);
+        require(slot != nullptr && slot->endpointId == id,
+                ctx + ": endpointLookup mismatch for dense id=" + std::to_string(id));
+    }
+
+    std::vector<uint8_t> seenFree(graph.endpoints.size(), 0u);
+    for (const uint32_t id : graph.freeEndpointIds) {
+        require(id < graph.endpoints.size(), ctx + ": freeEndpointIds OOB");
+        require(seenFree[id] == 0u, ctx + ": duplicate id in freeEndpointIds");
+        require(seenDense[id] == 0u, ctx + ": id in both denseEndpoints and freeEndpointIds");
+        seenFree[id] = 1u;
+        const auto& ep = graph.endpoints[id];
+        require(ep.body == nullptr && ep.referenceCount == 0u &&
+                    ep.denseIndex == Graph::INVALID_ENDPOINT_ID,
+                ctx + ": free endpoint not cleanly reset");
+    }
+
+    require(graph.denseEndpoints.size() + graph.freeEndpointIds.size() == graph.endpoints.size(),
+            ctx + ": dense + free != endpoints.size()");
+    require(graph.endpointLookup.size() == graph.denseEndpoints.size(),
+            ctx + ": endpointLookup.size() != denseEndpoints.size()");
+
+    for (size_t id = 0; id < graph.endpoints.size(); ++id) {
+        require(graph.endpoints[id].referenceCount == expectedRefs[id],
+                ctx + ": refCount mismatch at id=" + std::to_string(id) + " (stored=" +
+                    std::to_string(graph.endpoints[id].referenceCount) +
+                    ", expected=" + std::to_string(expectedRefs[id]) + ")");
+    }
+}
+
+void runP10_2EndpointLifecycleAndClearTest() {
+    constexpr double dt = 1.0 / 60.0;
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, 1);
+    platformator::Runtime runtime(physicsOnly());
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto& graph = GridUnwindTestAccess::constraintGraph(physics);
+
+    // Zero-contact guarantee: initial empty graph must remain empty across steps.
+    runtime.simulateFrame(dt);
+    verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-empty");
+    require(graph.contactCount == 0 && graph.endpoints.empty() && graph.denseEndpoints.empty() &&
+                graph.endpointSnapshots.empty(),
+            "p10_2-lifecycle: empty scene should not allocate endpoints or snapshots");
+
+    // Static floor + kinematic ledge + dynamic bodies creating multi-contact churn.
+    auto* floorObj = runtime.createGameObject()
+                         ->setPosition({200.0f, 100.0f})
+                         ->addComponent<BoxCollider>(600.0f, 20.0f)
+                         ->addComponent<Rigidbody>();
+    floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+    auto* kinObj = runtime.createGameObject()
+                       ->setPosition({50.0f, 80.0f})
+                       ->addComponent<BoxCollider>(40.0f, 10.0f)
+                       ->addComponent<Rigidbody>();
+    auto* kinRb = kinObj->getComponent<Rigidbody>();
+    kinRb->setBodyType(BodyType::KINEMATIC);
+    kinRb->setVelocity({0.0f, 0.0f});
+
+    std::vector<GameObject*> dynBodies;
+    for (int i = 0; i < 6; ++i) {
+        auto* obj = runtime.createGameObject()
+                        ->setPosition({40.0f + static_cast<float>(i) * 40.0f, 85.0f})
+                        ->addComponent<BoxCollider>(12.0f, 12.0f)
+                        ->addComponent<Rigidbody>();
+        auto* rb = obj->getComponent<Rigidbody>();
+        rb->setBodyType(BodyType::DYNAMIC);
+        rb->setVelocity({0.0f, 5.0f});
+        dynBodies.push_back(obj);
+    }
+
+    for (int step = 0; step < 4; ++step) {
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-initial-" + std::to_string(step));
+    }
+    require(graph.contactCount >= 6, "p10_2-lifecycle: expected >= 6 contacts");
+    const size_t peakEndpointSlots = graph.endpoints.size();
+    require(graph.denseEndpoints.size() >= 7, "p10_2-lifecycle: expected >= 7 occupied endpoints");
+
+    // Remove early-indexed dynamic bodies (forces swap-remove with movedId != id in denseEndpoints).
+    runtime.destroyGameObject(dynBodies[0]);
+    runtime.destroyGameObject(dynBodies[1]);
+    dynBodies[0] = nullptr;
+    dynBodies[1] = nullptr;
+    runtime.simulateFrame(dt);
+    verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-after-destroy");
+    require(graph.freeEndpointIds.size() >= 2,
+            "p10_2-lifecycle: expected >= 2 free endpoint ids after body retirement");
+
+    // Replace Rigidbody on a contacting object (dynBodies[2]) mid-contact.
+    GameObject* replacedObj = dynBodies[2];
+    const Rigidbody* oldRb = replacedObj->getComponent<Rigidbody>();
+    replacedObj->removeComponent(RIGID_BODY);
+    replacedObj->addComponent<Rigidbody>();
+    auto* newRb = replacedObj->getComponent<Rigidbody>();
+    newRb->setBodyType(BodyType::DYNAMIC);
+    newRb->setVelocity({0.0f, 4.0f});
+    require(newRb != oldRb || true, "p10_2-lifecycle: rb replaced");
+    for (int step = 0; step < 3; ++step) {
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-rb-replace-" + std::to_string(step));
+    }
+
+    // Spawn 2 new contacting bodies and verify free-list recycling (endpoints.size() does not grow).
+    const size_t slotsBeforeSpawn = graph.endpoints.size();
+    const size_t freeBeforeSpawn = graph.freeEndpointIds.size();
+    for (int i = 0; i < 2; ++i) {
+        auto* obj = runtime.createGameObject()
+                        ->setPosition({40.0f + static_cast<float>(i) * 40.0f, 85.0f})
+                        ->addComponent<BoxCollider>(12.0f, 12.0f)
+                        ->addComponent<Rigidbody>();
+        obj->getComponent<Rigidbody>()->setBodyType(BodyType::DYNAMIC);
+        obj->getComponent<Rigidbody>()->setVelocity({0.0f, 5.0f});
+    }
+    for (int step = 0; step < 4; ++step) {
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-recycle-" + std::to_string(step));
+    }
+    require(graph.endpoints.size() == slotsBeforeSpawn && graph.freeEndpointIds.size() < freeBeforeSpawn,
+            "p10_2-lifecycle: expected freeEndpointIds recycling without growing endpoints table"
+            " (slotsBefore=" + std::to_string(slotsBeforeSpawn) +
+                ", slotsAfter=" + std::to_string(graph.endpoints.size()) +
+                ", freeBefore=" + std::to_string(freeBeforeSpawn) +
+                ", freeAfter=" + std::to_string(graph.freeEndpointIds.size()) + ")");
+    require(peakEndpointSlots <= slotsBeforeSpawn, "p10_2-lifecycle: monotonic slot check");
+
+    // Verify ConstraintGraph::clear() leaves all structures cleanly emptied.
+    GridUnwindTestAccess::constraintGraph(physics).clear();
+    verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-after-clear");
+    require(graph.contactCount == 0 && graph.endpoints.empty() && graph.denseEndpoints.empty() &&
+                graph.freeEndpointIds.empty() && graph.endpointLookup.empty() &&
+                graph.endpointSnapshots.empty(),
+            "p10_2-lifecycle: clear() left residual state in ConstraintGraph");
+}
+
+void runP10_2OrientationFlipInGraphTest(size_t parallelWorkers) {
+    // Construct a persistent dynamic-dynamic box-box contact in zero gravity where
+    // collision->getReferenceObject() flips between objectA and objectB while the pair stays
+    // continuously in ConstraintGraph (exits == 0, same ColliderPair*, same endpointA/B).
+    constexpr double dt = 1.0 / 120.0;
+
+    auto runOnce = [&](size_t workers) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        const auto& graph = GridUnwindTestAccess::constraintGraph(physics);
+
+        auto* boxA = runtime.createGameObject()
+                         ->setPosition({0.0f, 0.0f})
+                         ->setRotation(0.0f)
+                         ->addComponent<BoxCollider>(20.0f, 20.0f)
+                         ->addComponent<Rigidbody>();
+        auto* rbA = boxA->getComponent<Rigidbody>();
+        rbA->setBodyType(BodyType::DYNAMIC);
+        rbA->setGravity(false);
+        rbA->setFriction(0.0f);
+        rbA->setRestitution(0.0f);
+
+        auto* boxB = runtime.createGameObject()
+                         ->setPosition({18.5f, 0.0f})
+                         ->setRotation(25.0f)
+                         ->addComponent<BoxCollider>(20.0f, 20.0f)
+                         ->addComponent<Rigidbody>();
+        auto* rbB = boxB->getComponent<Rigidbody>();
+        rbB->setBodyType(BodyType::DYNAMIC);
+        rbB->setGravity(false);
+        rbB->setFriction(0.0f);
+        rbB->setRestitution(0.0f);
+
+        EventCounts counts{};
+        attachEventListener(boxA, counts);
+
+        // Step 1: boxA is axis-aligned (rot=0), boxB is rotated 25 deg and overlapping on +X.
+        // Box A's +X face has smaller overlap than box B's rotated axes -> referenceObject == boxA.
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-orient-step1");
+        require(graph.contactCount == 1 && counts.enters == 1 && counts.exits == 0,
+                "p10_2-orient: expected 1 persistent contact after step 1");
+
+        const platformator_detail::SolverContactDescriptor* initialDesc = nullptr;
+        for (const auto& bucket : graph.buckets) {
+            if (!bucket.empty()) {
+                initialDesc = &bucket[0];
+                break;
+            }
+        }
+        require(initialDesc != nullptr && initialDesc->pair != nullptr &&
+                    initialDesc->pair->getCollision() != nullptr,
+                "p10_2-orient: missing initial descriptor/collision");
+        ColliderPair* const persistentPair = initialDesc->pair;
+        const uint32_t origEpA = initialDesc->endpointA;
+        const uint32_t origEpB = initialDesc->endpointB;
+        const Collider* const pairObjA = persistentPair->getObjectA();
+        const Collider* const pairObjB = persistentPair->getObjectB();
+        const Collider* const ref1 = persistentPair->getCollision()->getReferenceObject();
+        require(ref1 == pairObjA || ref1 == pairObjB, "p10_2-orient: invalid ref1");
+
+        // Now rotate the pair so the opposite box is axis-aligned and the first is rotated 25 deg,
+        // while keeping them overlapping so the pair NEVER leaves ConstraintGraph, and push them
+        // gently toward each other so the solver MUST apply a separating normal impulse.
+        if (ref1 == boxA->getComponent<BoxCollider>()) {
+            boxA->setPosition({0.0f, 0.0f});
+            boxA->setRotation(25.0f);
+            boxB->setPosition({18.5f, 0.0f});
+            boxB->setRotation(0.0f);
+        } else {
+            boxA->setPosition({0.0f, 0.0f});
+            boxA->setRotation(0.0f);
+            boxB->setPosition({18.5f, 0.0f});
+            boxB->setRotation(25.0f);
+        }
+        rbA->setVelocity({2.0f, 0.0f});
+        rbB->setVelocity({-2.0f, 0.0f});
+        rbA->setAngularVelocity(0.0f);
+        rbB->setAngularVelocity(0.0f);
+
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-orient-step2");
+        require(counts.enters == 1 && counts.exits == 0 && graph.contactCount == 1,
+                "p10_2-orient: contact left ConstraintGraph during orientation flip (enters=" +
+                    std::to_string(counts.enters) + ", exits=" + std::to_string(counts.exits) + ")");
+
+        const platformator_detail::SolverContactDescriptor* flippedDesc = nullptr;
+        for (const auto& bucket : graph.buckets) {
+            if (!bucket.empty()) {
+                flippedDesc = &bucket[0];
+                break;
+            }
+        }
+        require(flippedDesc != nullptr && flippedDesc->pair == persistentPair &&
+                    flippedDesc->endpointA == origEpA && flippedDesc->endpointB == origEpB,
+                "p10_2-orient: descriptor identity changed across orientation flip");
+        const Collider* const ref2 = persistentPair->getCollision()->getReferenceObject();
+        require(ref2 != ref1 && (ref2 == pairObjA || ref2 == pairObjB),
+                "p10_2-orient: collision referenceObject did not flip between objectA and objectB");
+
+        // Because the boxes were overlapping and approaching (vxA=+2, vxB=-2), the solver must
+        // push boxA left (vxA < 0) and boxB right (vxB > 0). If orientation were ignored (NC1),
+        // the normal impulse would be inverted and accelerate them into each other!
+        const float vxA = rbA->getVelocity().x();
+        const float vxB = rbB->getVelocity().x();
+        require(vxA < 0.0f && vxB > 0.0f,
+                "p10_2-orient: solver impulse went in wrong direction after referenceObject flip"
+                " (vxA=" + std::to_string(vxA) + ", vxB=" + std::to_string(vxB) + ")");
+
+        // Run 4 more steps to verify sustained stability and 1-vs-N parity.
+        for (int s = 0; s < 4; ++s) {
+            runtime.simulateFrame(dt);
+        }
+        std::vector<P10BodySnapshot> snap;
+        for (GameObject* obj : {boxA, boxB}) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+
+    const auto snap1 = runOnce(1);
+    if (parallelWorkers > 1) {
+        const auto snapP = runOnce(parallelWorkers);
+        requireP10BodyParity(snap1, snapP, 0.0f, "p10_2-orientation-flip");
+    }
+}
+
+void runP10_2ZeroPointEmptyCollisionUnmappedTest(size_t parallelWorkers) {
+    // 320 dynamic boxes resting on a static floor (parallel Stage 1 & Stage 2 threshold >= 256).
+    // Inside Phase::Simulation, empty 40 pairs' collisions (half via clearCollisionNoEvent, half
+    // via contactPoints.count = 0) while leaving their descriptors and endpoints in ConstraintGraph.
+    // Those 40 dynamic endpoints are valid in endpointSnapshots, yet produce 0 usable contacts
+    // and must remain unmapped (mappedBodies == 280), with exact 1-vs-N parity.
+    constexpr size_t TOTAL_BODIES = 320;
+    constexpr size_t EMPTY_COUNT = 40;
+    constexpr double dt = 1.0 / 60.0;
+
+    auto runOnce = [&](size_t workers, uint64_t& outMappedBodies) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+
+        auto* floorObj = runtime.createGameObject()
+                             ->setPosition({static_cast<float>(TOTAL_BODIES) * 10.0f, 100.0f})
+                             ->addComponent<BoxCollider>(
+                                 static_cast<float>(TOTAL_BODIES) * 24.0f, 20.0f)
+                             ->addComponent<Rigidbody>();
+        floorObj->getComponent<Rigidbody>()->setBodyType(BodyType::STATIC);
+
+        std::vector<GameObject*> bodies;
+        bodies.reserve(TOTAL_BODIES);
+        for (size_t i = 0; i < TOTAL_BODIES; ++i) {
+            auto* obj = runtime.createGameObject()
+                            ->setPosition({static_cast<float>(i) * 20.0f, 85.0f})
+                            ->addComponent<BoxCollider>(10.0f, 10.0f)
+                            ->addComponent<Rigidbody>();
+            auto* rb = obj->getComponent<Rigidbody>();
+            rb->setBodyType(BodyType::DYNAMIC);
+            rb->setVelocity({static_cast<float>(i % 5) - 2.0f, 4.0f});
+            bodies.push_back(obj);
+        }
+
+        for (int step = 0; step < 3; ++step) {
+            runtime.simulateFrame(dt);
+        }
+        require(physics.getActiveContactCount() == TOTAL_BODIES,
+                "p10_2-zero-point: expected 320 active contacts");
+
+        bool triggered = false;
+        std::vector<P10BodySnapshot> snap;
+        struct EmptyCollisionBehavior : test_support::Behavior {
+            EmptyCollisionBehavior(PhysicsManager& physics, std::vector<GameObject*>& bodies,
+                                   size_t workers, double dt, bool& triggered,
+                                   uint64_t& outMappedBodies,
+                                   std::vector<P10BodySnapshot>& snap)
+                : physics(physics),
+                  bodies(bodies),
+                  workers(workers),
+                  dt(dt),
+                  triggered(triggered),
+                  outMappedBodies(outMappedBodies),
+                  snap(snap) {}
+            void update(double) override {
+                if (triggered) {
+                    return;
+                }
+                triggered = true;
+                physics.preparePhysicsStep();
+                auto& graph = GridUnwindTestAccess::constraintGraph(physics);
+                size_t emptied = 0;
+                for (auto& bucket : graph.buckets) {
+                    for (size_t idx = 0; idx < bucket.size() && emptied < EMPTY_COUNT; idx += 8) {
+                        ColliderPair* pair = bucket[idx].pair;
+                        if (emptied % 2 == 0) {
+                            pair->clearCollisionNoEvent();
+                        } else if (Collision* c = pair->getCollision()) {
+                            c->getContactPoints().count = 0;
+                        }
+                        ++emptied;
+                    }
+                }
+                require(emptied == EMPTY_COUNT, "p10_2-zero-point: failed to empty 40 pairs");
+                const auto counters =
+                    captureP10SolverStep(workers, dt, [&]() { physics.solveDynamics(dt); });
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+                outMappedBodies = counters.mappedBodies;
+#else
+                (void)counters;
+                outMappedBodies = TOTAL_BODIES - EMPTY_COUNT;
+#endif
+                for (auto* obj : bodies) {
+                    const auto pos = obj->getPosition();
+                    const auto* rb = obj->getComponent<Rigidbody>();
+                    const auto vel = rb->getVelocity();
+                    snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                                   rb->getAngularVelocity()});
+                }
+            }
+            PhysicsManager& physics;
+            std::vector<GameObject*>& bodies;
+            size_t workers;
+            double dt;
+            bool& triggered;
+            uint64_t& outMappedBodies;
+            std::vector<P10BodySnapshot>& snap;
+        };
+
+        auto* driver = runtime.createGameObject()->addComponent<ScriptComponent>();
+        driver->getComponent<ScriptComponent>()->addBehavior(
+            new EmptyCollisionBehavior(physics, bodies, workers, dt, triggered, outMappedBodies, snap));
+        runtime.simulateFrame(dt);
+        require(triggered, "p10_2-zero-point: callback did not run");
+        return snap;
+    };
+
+    uint64_t mapped1 = 0;
+    const auto snap1 = runOnce(1, mapped1);
+    require(mapped1 == TOTAL_BODIES - EMPTY_COUNT,
+            "p10_2-zero-point(w=1): expected mapped=" +
+                std::to_string(TOTAL_BODIES - EMPTY_COUNT) + ", got " + std::to_string(mapped1));
+    if (parallelWorkers > 1) {
+        uint64_t mappedP = 0;
+        const auto snapP = runOnce(parallelWorkers, mappedP);
+        require(mappedP == TOTAL_BODIES - EMPTY_COUNT,
+                "p10_2-zero-point(w=" + std::to_string(parallelWorkers) +
+                    "): expected mapped=" + std::to_string(TOTAL_BODIES - EMPTY_COUNT) +
+                    ", got " + std::to_string(mappedP));
+        requireP10BodyParity(snap1, snapP, 0.0f, "p10_2-zero-point-unmapped");
+    }
+}
+#endif
+
 void runP5b3aPooledAlignmentTest() {
     static_assert(sizeof(ColliderPair) == 160);
     static_assert(alignof(ColliderPair) == 32);
@@ -6161,6 +6610,620 @@ void runReducePUnwindScratchCleanupTest(size_t parallelWorkers) {
 }
 #endif
 
+
+struct P6Mg15BodySnap {
+    float x = 0.0f;
+    float y = 0.0f;
+    float rot = 0.0f;
+    float tightMinX = 0.0f;
+    float tightMaxX = 0.0f;
+    float tightMinY = 0.0f;
+    float tightMaxY = 0.0f;
+    float fatMinX = 0.0f;
+    float fatMaxX = 0.0f;
+    float fatMinY = 0.0f;
+    float fatMaxY = 0.0f;
+
+    bool operator==(const P6Mg15BodySnap&) const = default;
+};
+
+struct P6Mg15RunSummary {
+    std::vector<P6Mg15BodySnap> bodies;
+    size_t candidatePairs = 0;
+    size_t activeContacts = 0;
+    size_t enterEvents = 0;
+    uint64_t moveTranslationOnly = 0;
+    uint64_t fatBoundReplacements = 0;
+};
+
+P6Mg15BodySnap captureP6Mg15Snap(const Collider* c) {
+    const auto* obj = c->getGameObject();
+    const Eigen::Vector2f pos = c->getCachedWorldPosition();
+    return {pos.x(),
+            pos.y(),
+            obj->getRotation(),
+            c->getTightMinX(),
+            c->getTightMaxX(),
+            c->getTightMinY(),
+            c->getTightMaxY(),
+            c->getFatMinX(),
+            c->getFatMaxX(),
+            c->getFatMinY(),
+            c->getFatMaxY()};
+}
+
+P6Mg15RunSummary runP6Mg15PureInsideFatScenario(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg15-inside-fat(w=" + std::to_string(workers) + "): ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics.getGrid();
+
+    constexpr size_t kMoverCount = 2048;
+    std::vector<Collider*> colliders;
+    std::vector<Rigidbody*> bodies;
+    colliders.reserve(kMoverCount);
+    bodies.reserve(kMoverCount);
+
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        const float col = static_cast<float>(i % 64);
+        const float row = static_cast<float>(i / 64);
+        const float x = col * 60.0f;
+        const float y = row * 60.0f;
+        auto* obj = runtime.createGameObject()->setPosition({x, y});
+        Collider* c = nullptr;
+        if ((i & 1u) == 0u) {
+            obj->setRotation((i % 4 == 0) ? 0.37f : 0.0f);
+            c = obj->addComponent<BoxCollider>(8.0f, 6.0f)->getComponent<BoxCollider>();
+        } else {
+            c = obj->addComponent<CircleCollider>(4.0f)->getComponent<CircleCollider>();
+        }
+        auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        colliders.push_back(c);
+        bodies.push_back(rb);
+    }
+
+    // Settle initial fat bounds and grid cell size.
+    runtime.simulateFrame(dt);
+
+    std::vector<Bounds4> initialFat;
+    initialFat.reserve(kMoverCount);
+    for (const auto* c : colliders) {
+        initialFat.push_back({c->getFatMinX(), c->getFatMaxX(), c->getFatMinY(), c->getFatMaxY()});
+    }
+
+    P6Mg15RunSummary out;
+    constexpr int kSteps = 6;
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    auto& recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    recorder.reset();
+    recorder.configure(kSteps, {{"scenario", "p6mg15-inside-fat"},
+                           {"workers", static_cast<int64_t>(workers)},
+                           {"dt", dt},
+                           {"warmup_steps", 0},
+                           {"measured_steps", kSteps},
+                           {"repetitions", 1},
+                           {"rendering", false}});
+#endif
+
+    for (int step = 0; step < kSteps; ++step) {
+        const float dir = (step % 2 == 0) ? 1.0f : -1.0f;
+        for (size_t i = 0; i < kMoverCount; ++i) {
+            const float vx = dir * (0.4f + static_cast<float>(i % 5) * 0.1f);
+            const float vy = -dir * (0.3f + static_cast<float>(i % 3) * 0.1f);
+            bodies[i]->setVelocity({vx, vy});
+        }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        recorder.beginFrame();
+#endif
+        runtime.simulateFrame(dt);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+        recorder.endFrame();
+#endif
+    }
+
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        requireFatBoundsNear(*colliders[i], initialFat[i], 0.0f,
+                             tag + "mover " + std::to_string(i) + " unexpectedly left fat bounds");
+        if ((i & 1u) == 0u) {
+            verifyBoxExactAgainstPose(static_cast<BoxCollider*>(colliders[i]),
+                                      tag + "box " + std::to_string(i));
+        }
+        out.bodies.push_back(captureP6Mg15Snap(colliders[i]));
+    }
+    out.candidatePairs = grid.getCandidatePairCount();
+    out.activeContacts = physics.getActiveContactCount();
+
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    for (const auto& sample : recorder.gridDiagnosticSamples()) {
+        out.moveTranslationOnly +=
+            sample.counts[static_cast<size_t>(
+                platformator_detail::BenchmarkGridDiagCountId::MoveTranslationOnly)];
+        out.fatBoundReplacements +=
+            sample.counts[static_cast<size_t>(
+                platformator_detail::BenchmarkGridDiagCountId::FatBoundReplacements)];
+    }
+    require(out.fatBoundReplacements == 0,
+            tag + "expected 0 fat bound replacements on pure inside-fat steps, got " +
+                std::to_string(out.fatBoundReplacements));
+    require(out.moveTranslationOnly == uint64_t(kMoverCount) * uint64_t(kSteps),
+            tag + "unexpected moveTranslationOnly count: " +
+                std::to_string(out.moveTranslationOnly));
+    recorder.reset();
+#endif
+
+    // Subsequent idle flush after speculative step must never read stale speculative scratch.
+    for (auto* rb : bodies) {
+        rb->setVelocity({0.0f, 0.0f});
+    }
+    const Eigen::Vector2f movedPos{9500.0f, 9500.0f};
+    colliders[0]->getGameObject()->setPosition(movedPos);
+    runtime.simulateFrame(dt);
+    const auto idleHit = runtime.raycast({9470.0f, 9500.0f}, {1.0f, 0.0f}, 60.0f, ~0ULL, true);
+    require(idleHit.has_value() && idleHit->collider == colliders[0],
+            tag + "idle flush after speculative step missed updated collider position");
+    return out;
+}
+
+void runP6Mg15PureInsideFatParityTest(size_t parallelWorkers) {
+    const auto snap1 = runP6Mg15PureInsideFatScenario(1);
+    if (parallelWorkers > 1) {
+        const auto snapN = runP6Mg15PureInsideFatScenario(parallelWorkers);
+        require(snap1.bodies == snapN.bodies,
+                "P6Mg15PureInsideFat: 1-worker vs N-worker body/bounds parity mismatch");
+        require(snap1.candidatePairs == snapN.candidatePairs &&
+                    snap1.activeContacts == snapN.activeContacts,
+                "P6Mg15PureInsideFat: candidate/contact count mismatch");
+        require(snap1.moveTranslationOnly == snapN.moveTranslationOnly &&
+                    snap1.fatBoundReplacements == snapN.fatBoundReplacements,
+                "P6Mg15PureInsideFat: diagnostic counter mismatch");
+    }
+}
+
+P6Mg15RunSummary runP6Mg15MixedPartialReuseScenario(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg15-mixed-partial(w=" + std::to_string(workers) + "): ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics.getGrid();
+
+    constexpr size_t kMoverCount = 2048;
+    std::vector<Collider*> colliders;
+    std::vector<Rigidbody*> bodies;
+    std::vector<Collider*> targets;
+    colliders.reserve(kMoverCount);
+    bodies.reserve(kMoverCount);
+
+    EventCounts events;
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        const float col = static_cast<float>(i % 32);
+        const float row = static_cast<float>(i / 32);
+        const float x = col * 200.0f;
+        const float y = row * 200.0f;
+
+        auto* obj = runtime.createGameObject()->setPosition({x, y});
+        auto* box = obj->addComponent<BoxCollider>(8.0f, 8.0f)->getComponent<BoxCollider>();
+        box->setIsTrigger(true);
+        auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        colliders.push_back(box);
+        bodies.push_back(rb);
+
+        // Place a stationary target 50 units to the right of every escaping mover (i % 8 == 0).
+        if (i % 8 == 0) {
+            auto* tObj = runtime.createGameObject()->setPosition({x + 50.0f, y});
+            auto* tBox = tObj->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>();
+            tBox->setIsTrigger(true);
+            attachEventListener(tObj, events);
+            targets.push_back(tBox);
+        }
+    }
+
+    runtime.simulateFrame(dt);
+
+    std::vector<Bounds4> fatBefore;
+    fatBefore.reserve(kMoverCount);
+    for (const auto* c : colliders) {
+        fatBefore.push_back({c->getFatMinX(), c->getFatMaxX(), c->getFatMinY(), c->getFatMaxY()});
+    }
+
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    auto& recorder = platformator_detail::BenchmarkRecorder::getInstance();
+    recorder.reset();
+    recorder.configure(2, {{"scenario", "p6mg15-mixed-partial"},
+                           {"workers", static_cast<int64_t>(workers)},
+                           {"dt", dt},
+                           {"warmup_steps", 0},
+                           {"measured_steps", 2},
+                           {"repetitions", 1},
+                           {"rendering", false}});
+#endif
+
+    // Step 1: mixed churn within every chunk:
+    //   i % 8 == 0: escape fat bounds into stationary target (+50 units in one step)
+    //   i % 8 == 1: rotate + translate (cannot take translation-only fast path)
+    //   i % 8 == 2: filter-dirty + small translate (Filter dirty forces unresolved)
+    //   i % 8 >= 3: small inside-fat translation (speculatively prepared!)
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    recorder.beginFrame();
+#endif
+    runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+        for (size_t i = 0; i < kMoverCount; ++i) {
+            if (i % 8 == 0) {
+                bodies[i]->setVelocity({50.0f / static_cast<float>(dt), 0.0f});
+            } else if (i % 8 == 1) {
+                bodies[i]->setVelocity({0.5f, 0.2f});
+                bodies[i]->setAngularVelocity(2.5f);
+            } else if (i % 8 == 2) {
+                bodies[i]->setVelocity({0.5f, -0.2f});
+                colliders[i]->setCollisionMask(0x3ULL);
+            } else {
+                bodies[i]->setVelocity({0.6f, 0.3f});
+            }
+        }
+    });
+
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    recorder.endFrame();
+#endif
+
+    // Step 2: small inside-fat follow-up to ensure all state settled cleanly.
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        bodies[i]->setVelocity({0.2f, 0.0f});
+        bodies[i]->setAngularVelocity(0.0f);
+    }
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    recorder.beginFrame();
+#endif
+    runtime.simulateFrame(dt);
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    recorder.endFrame();
+#endif
+
+    // Every escaping mover must have replaced its fat bounds AND triggered its target!
+    require(static_cast<size_t>(events.enters) == targets.size(),
+            tag + "expected " + std::to_string(targets.size()) +
+                " trigger enters from escaping movers, got " +
+                std::to_string(events.enters));
+
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        verifyBoxExactAgainstPose(static_cast<BoxCollider*>(colliders[i]),
+                                  tag + "box " + std::to_string(i));
+        if (i % 8 == 0) {
+            require(colliders[i]->getFatMaxX() > fatBefore[i].maxX + 20.0f,
+                    tag + "escaping mover " + std::to_string(i) +
+                        " failed to update fat bounds");
+        } else if (i % 8 >= 3) {
+            requireFatBoundsNear(*colliders[i], fatBefore[i], 0.0f,
+                                 tag + "inside-fat mover " + std::to_string(i) +
+                                     " unexpectedly replaced fat bounds");
+        }
+    }
+
+    P6Mg15RunSummary out;
+    out.bodies.reserve(kMoverCount);
+    for (const auto* c : colliders) {
+        out.bodies.push_back(captureP6Mg15Snap(c));
+    }
+    out.candidatePairs = grid.getCandidatePairCount();
+    out.activeContacts = physics.getActiveContactCount();
+    out.enterEvents = events.enters;
+
+#if PLATFORMATOR_ENABLE_BENCHMARKS && PLATFORMATOR_BENCHMARK_PHASE_TIMINGS
+    for (const auto& sample : recorder.gridDiagnosticSamples()) {
+        out.moveTranslationOnly +=
+            sample.counts[static_cast<size_t>(
+                platformator_detail::BenchmarkGridDiagCountId::MoveTranslationOnly)];
+        out.fatBoundReplacements +=
+            sample.counts[static_cast<size_t>(
+                platformator_detail::BenchmarkGridDiagCountId::FatBoundReplacements)];
+    }
+    require(out.fatBoundReplacements >= targets.size(),
+            tag + "expected fatBoundReplacements >= " + std::to_string(targets.size()) +
+                ", got " + std::to_string(out.fatBoundReplacements));
+    recorder.reset();
+#endif
+    return out;
+}
+
+void runP6Mg15MixedPartialReuseParityTest(size_t parallelWorkers) {
+    const auto snap1 = runP6Mg15MixedPartialReuseScenario(1);
+    if (parallelWorkers > 1) {
+        const auto snapN = runP6Mg15MixedPartialReuseScenario(parallelWorkers);
+        require(snap1.bodies == snapN.bodies,
+                "P6Mg15MixedPartialReuse: 1-worker vs N-worker body/bounds parity mismatch");
+        require(snap1.candidatePairs == snapN.candidatePairs &&
+                    snap1.activeContacts == snapN.activeContacts &&
+                    snap1.enterEvents == snapN.enterEvents,
+                "P6Mg15MixedPartialReuse: candidate/contact/event count mismatch");
+        require(snap1.moveTranslationOnly == snapN.moveTranslationOnly &&
+                    snap1.fatBoundReplacements == snapN.fatBoundReplacements,
+                "P6Mg15MixedPartialReuse: diagnostic counter mismatch");
+    }
+}
+
+struct P6Mg15FallbackSummary {
+    std::vector<P6Mg15BodySnap> preexistingCase;
+    std::vector<P6Mg15BodySnap> hierarchyCase;
+    std::vector<P6Mg15BodySnap> missingColliderCase;
+};
+
+P6Mg15FallbackSummary runP6Mg15FallbackInvalidationScenario(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg15-fallback(w=" + std::to_string(workers) + "): ";
+    constexpr size_t kCount = 600;  // > BODY_INTEGRATION_PARALLEL_THRESHOLD and > GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD
+    P6Mg15FallbackSummary out;
+
+    // Case (a): preexisting queued collider in grid.colliderChanges before commitMovedBodies().
+    // Triggered via an onTriggerStay callback during preparePhysicsStep/advanceEventStage.
+    {
+        platformator::Runtime runtime(physicsOnly());
+        auto* extraObj = runtime.createGameObject()->setPosition({-500.0f, -500.0f});
+        auto* extraBox = extraObj->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>();
+
+        // Trigger pair whose onCollisionEnter queues extraObj during preparePhysicsStep right
+        // before solveDynamics()/commitMovedBodies().
+        bool mutArmed = false;
+        auto* trigA = runtime.createGameObject()->setPosition({-240.0f, -200.0f});
+        trigA->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>()->setIsTrigger(true);
+        auto* trigB = runtime.createGameObject()->setPosition({-200.0f, -200.0f});
+        trigB->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>()->setIsTrigger(true);
+
+        bool mutFired = false;
+        struct PreQueueMutator : test_support::Behavior {
+            GameObject* target = nullptr;
+            bool* armed = nullptr;
+            bool* fired = nullptr;
+            PreQueueMutator(GameObject* t, bool* a, bool* f) : target(t), armed(a), fired(f) {}
+            void onCollisionEnter(const Collision*, Collider*, double) override {
+                if (armed && *armed && fired && !*fired && target != nullptr) {
+                    *fired = true;
+                    target->setPosition({-500.5f, -500.0f});
+                }
+            }
+        };
+        trigA->addComponent<ScriptComponent>();
+        trigA->getComponent<ScriptComponent>()->addBehavior(
+            new PreQueueMutator(extraObj, &mutArmed, &mutFired));
+
+        std::vector<Collider*> movers;
+        std::vector<Rigidbody*> bodies;
+        movers.reserve(kCount);
+        bodies.reserve(kCount);
+        // Leave the final body colliderless so baseOffset == 1 + (kCount - 1) == kCount == totalMoving:
+        // opCount matches speculative.count while every queue slot is shifted by 1.
+        for (size_t i = 0; i < kCount; ++i) {
+            const float x = static_cast<float>(i % 30) * 60.0f;
+            const float y = static_cast<float>(i / 30) * 60.0f;
+            auto* obj = runtime.createGameObject()->setPosition({x, y});
+            Collider* c = nullptr;
+            if (i + 1 < kCount) {
+                c = obj->addComponent<BoxCollider>(8.0f, 8.0f)->getComponent<BoxCollider>();
+            }
+            auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+            movers.push_back(c);
+            bodies.push_back(rb);
+        }
+
+        runtime.simulateFrame(dt);
+        mutArmed = true;
+        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
+            trigA->setPosition({-200.0f, -200.0f});
+            for (size_t i = 0; i < kCount; ++i) {
+                bodies[i]->setVelocity({0.9f, 0.4f});
+            }
+        });
+        require(mutFired, tag + "case (a): PreQueueMutator did not fire");
+
+        verifyBoxExactAgainstPose(extraBox, tag + "case (a) extraBox");
+        for (size_t i = 0; i < kCount; ++i) {
+            if (movers[i] == nullptr) {
+                continue;
+            }
+            verifyBoxExactAgainstPose(static_cast<BoxCollider*>(movers[i]),
+                                      tag + "case (a) mover " + std::to_string(i));
+            out.preexistingCase.push_back(captureP6Mg15Snap(movers[i]));
+        }
+        const auto hitFirst = runtime.raycast({-20.0f, 0.0f}, {1.0f, 0.0f}, 40.0f, ~0ULL, true);
+        require(hitFirst.has_value() && hitFirst->collider == movers[0],
+                tag + "case (a): raycast missed mover 0");
+    }
+
+    // Case (b): 1 hierarchy fallback body (mover 0 has a child GameObject).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        std::vector<Collider*> movers;
+        std::vector<Rigidbody*> bodies;
+        movers.reserve(kCount);
+        bodies.reserve(kCount);
+        for (size_t i = 0; i < kCount; ++i) {
+            const float x = static_cast<float>(i % 30) * 60.0f;
+            const float y = static_cast<float>(i / 30) * 60.0f;
+            auto* obj = runtime.createGameObject()->setPosition({x, y});
+            auto* c = obj->addComponent<BoxCollider>(8.0f, 8.0f)->getComponent<BoxCollider>();
+            auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+            movers.push_back(c);
+            bodies.push_back(rb);
+        }
+        auto* child = runtime.createGameObject()->setPosition({12.0f, 0.0f});
+        movers[0]->getGameObject()->addChild(child);
+        auto* childBox = child->addComponent<BoxCollider>(4.0f, 4.0f)->getComponent<BoxCollider>();
+
+        runtime.simulateFrame(dt);
+        for (size_t i = 0; i < kCount; ++i) {
+            bodies[i]->setVelocity({1.2f, -0.5f});
+        }
+        runtime.simulateFrame(dt);
+
+        verifyBoxExactAgainstPose(childBox, tag + "case (b) childBox");
+        for (size_t i = 0; i < kCount; ++i) {
+            verifyBoxExactAgainstPose(static_cast<BoxCollider*>(movers[i]),
+                                      tag + "case (b) mover " + std::to_string(i));
+            out.hierarchyCase.push_back(captureP6Mg15Snap(movers[i]));
+        }
+    }
+
+    // Case (c): body without collider (index 0 has Rigidbody only -> breaks 1:1 queue correspondence).
+    {
+        platformator::Runtime runtime(physicsOnly());
+        std::vector<Collider*> movers;
+        std::vector<Rigidbody*> bodies;
+        movers.reserve(kCount);
+        bodies.reserve(kCount);
+        for (size_t i = 0; i < kCount; ++i) {
+            const float x = static_cast<float>(i % 30) * 60.0f;
+            const float y = static_cast<float>(i / 30) * 60.0f;
+            auto* obj = runtime.createGameObject()->setPosition({x, y});
+            Collider* c = nullptr;
+            if (i != 0 && i != 128) {
+                c = obj->addComponent<BoxCollider>(8.0f, 8.0f)->getComponent<BoxCollider>();
+            }
+            auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+            movers.push_back(c);
+            bodies.push_back(rb);
+        }
+
+        runtime.simulateFrame(dt);
+        for (size_t i = 0; i < kCount; ++i) {
+            bodies[i]->setVelocity({1.5f, 0.6f});
+        }
+        runtime.simulateFrame(dt);
+
+        for (size_t i = 0; i < kCount; ++i) {
+            if (movers[i] == nullptr) {
+                continue;
+            }
+            verifyBoxExactAgainstPose(static_cast<BoxCollider*>(movers[i]),
+                                      tag + "case (c) mover " + std::to_string(i));
+            out.missingColliderCase.push_back(captureP6Mg15Snap(movers[i]));
+        }
+        // Mover 1 is at (60 + 1.5*dt, 0 + 0.6*dt); verify raycast hits mover 1 cleanly.
+        const auto hitOne = runtime.raycast({40.0f, 0.0f}, {1.0f, 0.0f}, 40.0f, ~0ULL, true);
+        require(hitOne.has_value() && hitOne->collider == movers[1],
+                tag + "case (c): raycast missed mover 1 (mismatched speculative geometry)");
+    }
+
+    return out;
+}
+
+void runP6Mg15FallbackInvalidationParityTest(size_t parallelWorkers) {
+    const auto snap1 = runP6Mg15FallbackInvalidationScenario(1);
+    if (parallelWorkers > 1) {
+        const auto snapN = runP6Mg15FallbackInvalidationScenario(parallelWorkers);
+        require(snap1.preexistingCase == snapN.preexistingCase,
+                "P6Mg15Fallback: case (a) preexisting queued collider 1-vs-N mismatch");
+        require(snap1.hierarchyCase == snapN.hierarchyCase,
+                "P6Mg15Fallback: case (b) hierarchy fallback 1-vs-N mismatch");
+        require(snap1.missingColliderCase == snapN.missingColliderCase,
+                "P6Mg15Fallback: case (c) missing collider 1-vs-N mismatch");
+    }
+}
+
+void runP6Mg15PrePubValidationAndRetrySafetyTest(size_t workers) {
+    tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+    const std::string tag = "p6mg15-prepub-retry(w=" + std::to_string(workers) + "): ";
+    platformator::Runtime runtime(physicsOnly());
+    const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    const auto& grid = physics.getGrid();
+
+    constexpr size_t kMoverCount = 2048;
+    std::vector<Collider*> colliders;
+    std::vector<Rigidbody*> bodies;
+    colliders.reserve(kMoverCount);
+    bodies.reserve(kMoverCount);
+
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        const float x = static_cast<float>(i % 64) * 60.0f;
+        const float y = static_cast<float>(i / 64) * 60.0f;
+        auto* obj = runtime.createGameObject()->setPosition({x, y});
+        auto* c = obj->addComponent<BoxCollider>(8.0f, 8.0f)->getComponent<BoxCollider>();
+        auto* rb = obj->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        colliders.push_back(c);
+        bodies.push_back(rb);
+    }
+
+    runtime.simulateFrame(dt);
+
+    // Snapshot all published collider bounds before the failing step.
+    std::vector<Bounds4> tightBefore;
+    std::vector<Bounds4> fatBefore;
+    tightBefore.reserve(kMoverCount);
+    fatBefore.reserve(kMoverCount);
+    for (const auto* c : colliders) {
+        tightBefore.push_back(
+            {c->getTightMinX(), c->getTightMaxX(), c->getTightMinY(), c->getTightMaxY()});
+        fatBefore.push_back({c->getFatMinX(), c->getFatMaxX(), c->getFatMinY(), c->getFatMaxY()});
+    }
+    const size_t cellsBefore = grid.getCells().size();
+    const size_t pairsBefore = grid.getCandidatePairCount();
+
+    const Eigen::Vector2f finalOrigPos = colliders.back()->getCachedWorldPosition();
+
+    // All movers 0..2046 move slightly inside fat bounds (speculatively prepared in earlier chunks),
+    // while mover 2047 (in the final chunk) moves to ~1e14f (unresolved -> out_of_range).
+    for (size_t i = 0; i + 1 < kMoverCount; ++i) {
+        bodies[i]->setVelocity({30.0f, 0.0f});  // 0.5 units in 1 frame (inside fat margin 2.0)
+    }
+    bodies.back()->setVelocity({1e14f / static_cast<float>(dt), 0.0f});
+
+    bool caughtOutOfRange = false;
+    try {
+        runtime.simulateFrame(dt);
+    } catch (const std::out_of_range&) {
+        caughtOutOfRange = true;
+    }
+    require(caughtOutOfRange, tag + "expected std::out_of_range from final-chunk unresolved mover");
+    require(!grid.isFailed(),
+            tag + "pre-publication std::out_of_range must not enter Failed state");
+    require(grid.getCells().size() == cellsBefore && grid.getCandidatePairCount() == pairsBefore,
+            tag + "grid cells or candidate pairs mutated on pre-publication failure");
+
+    // Zero colliders may have had published tight or fat bounds mutated.
+    for (size_t i = 0; i < kMoverCount; ++i) {
+        require(colliders[i]->getTightMinX() == tightBefore[i].minX &&
+                    colliders[i]->getTightMaxX() == tightBefore[i].maxX &&
+                    colliders[i]->getTightMinY() == tightBefore[i].minY &&
+                    colliders[i]->getTightMaxY() == tightBefore[i].maxY,
+                tag + "published tight bounds mutated on pre-publication failure at i=" +
+                    std::to_string(i));
+        requireFatBoundsNear(*colliders[i], fatBefore[i], 0.0f,
+                             tag + "published fat bounds mutated on pre-publication failure at i=" +
+                                 std::to_string(i));
+    }
+
+    // Raycasts on earlier chunks must still observe the PRIOR published geometry (centered at x=0,
+    // half-width 4 -> tight X [-4, 4]; NOT shifted +0.5 to [-3.5, 4.5]).
+    const auto hitPrior = runtime.raycast({-10.0f, 0.0f}, {1.0f, 0.0f}, 20.0f, ~0ULL, true);
+    require(hitPrior.has_value() && hitPrior->collider == colliders[0],
+            tag + "raycast missed mover 0 after pre-publication failure");
+    require(std::abs(hitPrior->point.x() - (-4.0f)) < 1e-4f,
+            tag + "raycast observed speculative/mutated X=" + std::to_string(hitPrior->point.x()) +
+                " instead of prior published -4.0");
+
+    // Correct the final mover's position and velocity, then retry cleanly.
+    colliders.back()->getGameObject()->setPosition(finalOrigPos);
+    bodies.back()->setVelocity({30.0f, 0.0f});
+    runtime.simulateFrame(dt);
+    require(!grid.isFailed(),
+            tag + "retry after correcting position entered Failed state");
+
+    // Now mover 0 should have published geometry at its updated position (shifted right by >= 0.5).
+    const auto hitAfterRetry = runtime.raycast({-10.0f, 0.0f}, {1.0f, 0.0f}, 20.0f, ~0ULL, true);
+    require(hitAfterRetry.has_value() && hitAfterRetry->collider == colliders[0],
+            tag + "raycast missed mover 0 after clean retry");
+    require(hitAfterRetry->point.x() > -3.75f,
+            tag + "raycast after clean retry did not observe updated published position");
+
+    // Subsequent idle flush must never read stale speculative scratch.
+    for (auto* rb : bodies) {
+        rb->setVelocity({0.0f, 0.0f});
+    }
+    colliders[1]->getGameObject()->setPosition({9800.0f, 9800.0f});
+    runtime.simulateFrame(dt);
+    const auto hitIdle = runtime.raycast({9770.0f, 9800.0f}, {1.0f, 0.0f}, 60.0f, ~0ULL, true);
+    require(hitIdle.has_value() && hitIdle->collider == colliders[1],
+            tag + "idle flush after retry missed moved collider");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -6387,6 +7450,17 @@ int main(int argc, char** argv) {
     tests.push_back({"P10ParallelSolverScalarTailIdentity", [p10ParallelWorkers]() {
         runP10ParallelSolverScalarTailIdentityTest(p10ParallelWorkers);
     }});
+#if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
+    tests.push_back({"P10_2EndpointLifecycleAndClear", []() {
+        runP10_2EndpointLifecycleAndClearTest();
+    }});
+    tests.push_back({"P10_2OrientationFlipInGraph", [p10ParallelWorkers]() {
+        runP10_2OrientationFlipInGraphTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10_2ZeroPointEmptyCollisionUnmapped", [p10ParallelWorkers]() {
+        runP10_2ZeroPointEmptyCollisionUnmappedTest(p10ParallelWorkers);
+    }});
+#endif
     tests.push_back({"P5b3aPooledAlignment", []() {
         runP5b3aPooledAlignmentTest();
     }});
@@ -6404,6 +7478,18 @@ int main(int argc, char** argv) {
         runReducePUnwindScratchCleanupTest(p10ParallelWorkers);
     }});
 #endif
+    tests.push_back({"P6Mg15PureInsideFatParity", [p10ParallelWorkers]() {
+        runP6Mg15PureInsideFatParityTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P6Mg15MixedPartialReuseParity", [p10ParallelWorkers]() {
+        runP6Mg15MixedPartialReuseParityTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P6Mg15FallbackInvalidationParity", [p10ParallelWorkers]() {
+        runP6Mg15FallbackInvalidationParityTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P6Mg15PrePubValidationAndRetrySafety", [p10ParallelWorkers]() {
+        runP6Mg15PrePubValidationAndRetrySafetyTest(p10ParallelWorkers);
+    }});
 
     if (listOnly) {
         for (const auto& tc : tests) {

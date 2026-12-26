@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "buildconfig.h"
+#include "core/flathash.h"
+#include "core/flattable.h"
 #include "physics/colliderpair.h"
 #include "physics/disjointset.h"
 #include "physics/physicsmanager.h"
@@ -245,19 +247,142 @@ struct SolverBodyBuffers {
     }
 };
 
+struct SolverContactDescriptor {
+    ColliderPair* pair;
+    uint32_t endpointA;
+    uint32_t endpointB;
+};
+static_assert(sizeof(SolverContactDescriptor) == 16);
+
+struct SolverEndpoint {
+    Rigidbody* body;
+    uint32_t referenceCount;
+    uint32_t denseIndex;
+};
+static_assert(sizeof(SolverEndpoint) == 16);
+
+struct SolverEndpointSnapshot {
+    static constexpr uint32_t FLAG_VALID = 1u << 0;
+    static constexpr uint32_t FLAG_MOVING_KINEMATIC = 1u << 1;
+
+    uint32_t solverSlot;
+    uint32_t flags;
+};
+static_assert(sizeof(SolverEndpointSnapshot) == 8);
+static_assert(std::is_trivially_default_constructible_v<SolverEndpointSnapshot>);
+
 // One graph schedules contacts across all islands. Overflow contacts run serially.
 struct ConstraintGraph {
     static constexpr uint8_t MAX_PARALLEL_COLORS = 16;
     static constexpr uint8_t OVERFLOW_COLOR = MAX_PARALLEL_COLORS;
     static constexpr uint8_t TOTAL_BUCKETS = MAX_PARALLEL_COLORS + 1;
+    static constexpr uint32_t INVALID_ENDPOINT_ID = UINT32_MAX;
 
-    std::array<std::vector<ColliderPair*>, TOTAL_BUCKETS> buckets;
+    struct EndpointLookupSlot {
+        Rigidbody* key = nullptr;
+        uint32_t endpointId = INVALID_ENDPOINT_ID;
+    };
+
+    struct EndpointLookupTraits {
+        using KeyType = Rigidbody*;
+
+        static Rigidbody* const& key(const EndpointLookupSlot& slot) noexcept {
+            return slot.key;
+        }
+
+        static bool isEmpty(const EndpointLookupSlot& slot) noexcept {
+            return slot.key == nullptr;
+        }
+
+        static size_t hash(Rigidbody* const& k) noexcept {
+            return FlatPointerHash<Rigidbody>{}(k);
+        }
+
+        static bool equals(Rigidbody* const& lhs, Rigidbody* const& rhs) noexcept {
+            return lhs == rhs;
+        }
+    };
+
+    using EndpointLookupMap = FlatHashTable<EndpointLookupSlot, EndpointLookupTraits, 16>;
+
+    std::array<std::vector<SolverContactDescriptor>, TOTAL_BUCKETS> buckets;
+    std::vector<SolverEndpoint> endpoints;
+    std::vector<uint32_t> denseEndpoints;
+    std::vector<uint32_t> freeEndpointIds;
+    EndpointLookupMap endpointLookup;
+    DefaultInitVector<SolverEndpointSnapshot> endpointSnapshots;
     size_t contactCount = 0;
+
+    uint32_t acquireEndpoint(Rigidbody* body) {
+        assert(body != nullptr);
+        if (const EndpointLookupSlot* existing = endpointLookup.find(body); existing != nullptr) {
+            const uint32_t id = existing->endpointId;
+            assert(id < endpoints.size() && endpoints[id].body == body &&
+                   endpoints[id].referenceCount > 0);
+            ++endpoints[id].referenceCount;
+            return id;
+        }
+        const bool reuseFree = !freeEndpointIds.empty();
+        if (!reuseFree) {
+            endpoints.reserve(endpoints.size() + 1);
+            freeEndpointIds.reserve(endpoints.size() + 1);
+        }
+        denseEndpoints.reserve(denseEndpoints.size() + 1);
+        endpointLookup.reserve(endpointLookup.size() + 1);
+
+        uint32_t id = INVALID_ENDPOINT_ID;
+        if (reuseFree) {
+            id = freeEndpointIds.back();
+            freeEndpointIds.pop_back();
+            assert(id < endpoints.size() && endpoints[id].body == nullptr &&
+                   endpoints[id].referenceCount == 0);
+        } else {
+            id = static_cast<uint32_t>(endpoints.size());
+            endpoints.push_back(SolverEndpoint{nullptr, 0u, INVALID_ENDPOINT_ID});
+        }
+        const uint32_t denseIdx = static_cast<uint32_t>(denseEndpoints.size());
+        denseEndpoints.push_back(id);
+        endpoints[id] = SolverEndpoint{body, 1u, denseIdx};
+        endpointLookup.insertOrAssign(
+            body, [&]() { return EndpointLookupSlot{body, id}; },
+            [&](EndpointLookupSlot& slot) { slot.endpointId = id; });
+        return id;
+    }
+
+    void releaseEndpoint(uint32_t id) noexcept {
+        assert(id < endpoints.size());
+        SolverEndpoint& ep = endpoints[id];
+        assert(ep.body != nullptr && ep.referenceCount > 0);
+        if (--ep.referenceCount > 0) {
+            return;
+        }
+        const bool erased = endpointLookup.erase(ep.body);
+        assert(erased);
+        (void)erased;
+
+        const uint32_t denseIdx = ep.denseIndex;
+        assert(denseIdx < denseEndpoints.size() && denseEndpoints[denseIdx] == id);
+        const uint32_t movedId = denseEndpoints.back();
+        denseEndpoints[denseIdx] = movedId;
+        denseEndpoints.pop_back();
+        if (movedId != id) {
+            endpoints[movedId].denseIndex = denseIdx;
+        }
+        ep.body = nullptr;
+        ep.denseIndex = INVALID_ENDPOINT_ID;
+        assert(freeEndpointIds.size() < freeEndpointIds.capacity());
+        freeEndpointIds.push_back(id);
+    }
 
     void clear() noexcept {
         for (auto& bucket : buckets) {
             bucket.clear();
         }
+        endpoints.clear();
+        denseEndpoints.clear();
+        freeEndpointIds.clear();
+        endpointLookup.clear();
+        endpointSnapshots.clear();
         contactCount = 0;
     }
 };
@@ -368,6 +493,7 @@ struct MoveCommitScratch {
     std::vector<Collider*> fastColliders;
     std::vector<MovePublishChunk> publishChunks;
     std::vector<size_t> publishOffsets;
+    std::vector<uint64_t> speculativePreparedBits;
 
     void clear() noexcept {
         bodyChanges.clear();
@@ -376,6 +502,7 @@ struct MoveCommitScratch {
             chunk.reset();
         }
         publishOffsets.clear();
+        speculativePreparedBits.clear();
     }
 };
 

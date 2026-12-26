@@ -138,6 +138,26 @@ void PhysicsManager::insertContactIntoGraph(ColliderPair* pair) {
     uint8_t color = ConstraintGraph::OVERFLOW_COLOR;
     if (freeMask != 0u) {
         color = static_cast<uint8_t>(std::countr_zero(freeMask));
+    }
+
+    auto& bucket = graph.buckets[color];
+    bucket.reserve(bucket.size() + 1);
+
+    const uint32_t idA = graph.acquireEndpoint(rbA);
+    struct EndpointRollback {
+        ConstraintGraph& graph;
+        uint32_t id;
+        bool active = true;
+        ~EndpointRollback() {
+            if (active) {
+                graph.releaseEndpoint(id);
+            }
+        }
+    } rollbackA{graph, idA};
+    const uint32_t idB = graph.acquireEndpoint(rbB);
+    rollbackA.active = false;
+
+    if (color < ConstraintGraph::MAX_PARALLEL_COLORS) {
         const uint16_t bit = static_cast<uint16_t>(1u << color);
         if (dynA) {
             rbA->solverColorMask |= bit;
@@ -146,11 +166,10 @@ void PhysicsManager::insertContactIntoGraph(ColliderPair* pair) {
             rbB->solverColorMask |= bit;
         }
     }
-    auto& bucket = graph.buckets[color];
     pair->solverColor = color;
     pair->solverColorSlot = static_cast<uint32_t>(bucket.size());
     pair->solverColoredMask = (dynA ? 1u : 0u) | (dynB ? 2u : 0u);
-    bucket.push_back(pair);
+    bucket.push_back(platformator_detail::SolverContactDescriptor{pair, idA, idB});
     ++graph.contactCount;
 }
 
@@ -160,7 +179,15 @@ void PhysicsManager::removeContactFromGraph(ColliderPair* pair) {
     assert(color != ColliderPair::UNCOLORED && graph.contactCount > 0);
     --graph.contactCount;
     const uint8_t coloredMask = pair->solverColoredMask;
-    indexedRemove(graph.buckets[color], pair, &ColliderPair::solverColorSlot);
+    auto& bucket = graph.buckets[color];
+    const uint32_t slot = pair->solverColorSlot;
+    assert(slot < bucket.size() && bucket[slot].pair == pair);
+    const auto removed = bucket[slot];
+    if (slot + 1 < bucket.size()) {
+        bucket[slot] = bucket.back();
+        bucket[slot].pair->solverColorSlot = slot;
+    }
+    bucket.pop_back();
     pair->clearColorState();
     if (color < ConstraintGraph::MAX_PARALLEL_COLORS) {
         const uint16_t clearMask = static_cast<uint16_t>(~(1u << color));
@@ -172,4 +199,6 @@ void PhysicsManager::removeContactFromGraph(ColliderPair* pair) {
             pair->cachedRbB->solverColorMask &= clearMask;
         }
     }
+    graph.releaseEndpoint(removed.endpointA);
+    graph.releaseEndpoint(removed.endpointB);
 }

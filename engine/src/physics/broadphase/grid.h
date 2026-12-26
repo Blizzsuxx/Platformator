@@ -136,10 +136,6 @@ class Grid {
         return cellSize.has_value() && *cellSize > 0.0f;
     }
 
-    bool isColliderChangesEmpty() const noexcept {
-        return colliderChanges.empty();
-    }
-
     size_t immediateColliderChangeCount() const noexcept {
         return colliderChanges.immediate().size();
     }

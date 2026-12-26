@@ -247,6 +247,14 @@ struct SolverBodyBuffers {
     }
 };
 
+template <typename T>
+inline void reserveGeometric(std::vector<T>& vec, size_t minCapacity) {
+    if (vec.capacity() < minCapacity) {
+        const size_t grown = vec.capacity() == 0 ? size_t(16) : vec.capacity() * 2;
+        vec.reserve(std::max(minCapacity, grown));
+    }
+}
+
 struct SolverContactDescriptor {
     ColliderPair* pair;
     uint32_t endpointA;
@@ -324,10 +332,10 @@ struct ConstraintGraph {
         }
         const bool reuseFree = !freeEndpointIds.empty();
         if (!reuseFree) {
-            endpoints.reserve(endpoints.size() + 1);
-            freeEndpointIds.reserve(endpoints.size() + 1);
+            reserveGeometric(endpoints, endpoints.size() + 1);
+            reserveGeometric(freeEndpointIds, endpoints.size() + 1);
         }
-        denseEndpoints.reserve(denseEndpoints.size() + 1);
+        reserveGeometric(denseEndpoints, denseEndpoints.size() + 1);
         endpointLookup.reserve(endpointLookup.size() + 1);
 
         uint32_t id = INVALID_ENDPOINT_ID;

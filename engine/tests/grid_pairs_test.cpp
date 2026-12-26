@@ -22,6 +22,7 @@
 
 #include "benchmark/broadphaseworkload.h"
 #include "core/constants.h"
+#include "core/gamemanager.h"
 #include "core/runtimeaccess.h"
 #include "core/testfailpoints.h"
 #include "core/slotpool.h"
@@ -40,6 +41,10 @@
 
 #if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
 struct GridUnwindTestAccess {
+    static void synchronizeTransforms(GameManager& manager) {
+        manager.synchronizeTransforms();
+    }
+
     static bool isFailed(const Grid& grid) noexcept {
         return grid.failed;
     }
@@ -69,6 +74,22 @@ struct GridUnwindTestAccess {
     static platformator_detail::ConstraintGraph& constraintGraph(
         PhysicsManager& physics) noexcept {
         return physics.scratch->graph;
+    }
+
+    static size_t mappedSolverBodyCount(const PhysicsManager& physics) noexcept {
+        const auto& buf = physics.scratch->solverBodies;
+        if (!buf.localIndices.empty()) {
+            size_t mapped = 0;
+            for (uint32_t slot : buf.localIndices) {
+                mapped += (slot != platformator_detail::UNMAPPED_SOLVER_BODY);
+            }
+            return mapped;
+        }
+        return buf.states.size() > 0 ? buf.states.size() - 1 : 0;
+    }
+
+    static size_t callCommitMovedBodiesCount(PhysicsManager& physics, double dt) {
+        return physics.commitMovedBodies(dt).count;
     }
 };
 #endif
@@ -5777,16 +5798,28 @@ void runP10_2EndpointLifecycleAndClearTest() {
 
     // Replace Rigidbody on a contacting object (dynBodies[2]) mid-contact.
     GameObject* replacedObj = dynBodies[2];
-    const Rigidbody* oldRb = replacedObj->getComponent<Rigidbody>();
+    const auto oldRbHandle = replacedObj->getComponent<Rigidbody>()->getHandle();
     replacedObj->removeComponent(RIGID_BODY);
     replacedObj->addComponent<Rigidbody>();
     auto* newRb = replacedObj->getComponent<Rigidbody>();
     newRb->setBodyType(BodyType::DYNAMIC);
     newRb->setVelocity({0.0f, 4.0f});
-    require(newRb != oldRb || true, "p10_2-lifecycle: rb replaced");
+    require(newRb->getHandle().generation != oldRbHandle.generation ||
+                newRb->getHandle().slot != oldRbHandle.slot,
+            "p10_2-lifecycle: expected new Rigidbody handle generation/slot after replacement");
     for (int step = 0; step < 3; ++step) {
         runtime.simulateFrame(dt);
         verifyP10_2ConstraintGraphInvariants(graph, "p10_2-lifecycle-rb-replace-" + std::to_string(step));
+        for (const auto& bucket : graph.buckets) {
+            for (const auto& desc : bucket) {
+                const auto* pair = desc.pair;
+                const auto* curRbA = pair->getObjectA()->getGameObject()->getComponent<Rigidbody>();
+                const auto* curRbB = pair->getObjectB()->getGameObject()->getComponent<Rigidbody>();
+                require(graph.endpoints[desc.endpointA].body == curRbA &&
+                            graph.endpoints[desc.endpointB].body == curRbB,
+                        "p10_2-lifecycle: descriptor endpoints mismatch current Rigidbody attachment");
+            }
+        }
     }
 
     // Spawn 2 new contacting bodies and verify free-list recycling (endpoints.size() does not grow).
@@ -5953,6 +5986,151 @@ void runP10_2OrientationFlipInGraphTest(size_t parallelWorkers) {
     }
 }
 
+void runP10_2ColdGraphGeometricGrowthTest() {
+    platformator::Runtime runtime(physicsOnly());
+    constexpr double dt = FIXED_TIME_STEP;
+    constexpr int PAIRS = 1050;  // 2100 distinct contacting dynamic bodies (non-power-of-2)
+    auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+    auto& graph = GridUnwindTestAccess::constraintGraph(physics);
+    graph.clear();
+
+    for (int i = 0; i < PAIRS; ++i) {
+        const float cx = static_cast<float>(i % 64) * 100.0f;
+        const float cy = static_cast<float>(i / 64) * 100.0f;
+        auto* a = runtime.createGameObject()->setPosition({cx, cy});
+        a->addComponent<BoxCollider>(12.0f, 12.0f);
+        a->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>()->setVelocity({2.0f, 0.0f});
+        auto* b = runtime.createGameObject()->setPosition({cx + 10.0f, cy});
+        b->addComponent<BoxCollider>(12.0f, 12.0f);
+        b->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>()->setVelocity({-2.0f, 0.0f});
+    }
+    runtime.simulateFrame(dt);
+    verifyP10_2ConstraintGraphInvariants(graph, "p10_2-cold-growth");
+    require(graph.contactCount == static_cast<size_t>(PAIRS),
+            "p10_2-cold-growth: expected 1050 active dynamic contacts");
+    require(graph.denseEndpoints.size() == static_cast<size_t>(PAIRS * 2),
+            "p10_2-cold-growth: expected 2100 dense endpoints");
+    require(graph.endpoints.capacity() > graph.endpoints.size(),
+            "p10_2-cold-growth: endpoints vector did not grow geometrically");
+    require(graph.denseEndpoints.capacity() > graph.denseEndpoints.size(),
+            "p10_2-cold-growth: denseEndpoints vector did not grow geometrically");
+    require(graph.freeEndpointIds.capacity() >= graph.endpoints.size(),
+            "p10_2-cold-growth: freeEndpointIds capacity invariant violated");
+    bool sawNonEmptyBucket = false;
+    for (const auto& bucket : graph.buckets) {
+        if (!bucket.empty()) {
+            sawNonEmptyBucket = true;
+            require(bucket.capacity() > bucket.size(),
+                    "p10_2-cold-growth: non-empty color bucket did not grow geometrically");
+        }
+    }
+    require(sawNonEmptyBucket, "p10_2-cold-growth: expected at least one non-empty bucket");
+}
+
+void runP10_2OrientationFlipParallelTest(size_t parallelWorkers) {
+    constexpr double dt = FIXED_TIME_STEP;
+    constexpr int PAIRS = 320;  // >= parallel extraction threshold (256)
+    auto runOnce = [&](size_t workers) {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& graph = GridUnwindTestAccess::constraintGraph(physics);
+        std::vector<GameObject*> objects;
+        objects.reserve(PAIRS * 2);
+        for (int i = 0; i < PAIRS; ++i) {
+            const float cx = static_cast<float>(i % 32) * 120.0f;
+            const float cy = static_cast<float>(i / 32) * 120.0f;
+            auto* a = runtime.createGameObject()->setPosition({cx, cy})->setRotation(0.0f);
+            a->addComponent<BoxCollider>(20.0f, 20.0f);
+            auto* rbA = a->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+            rbA->setVelocity({0.0f, 0.0f});
+            auto* b = runtime.createGameObject()->setPosition({cx + 18.5f, cy})->setRotation(25.0f);
+            b->addComponent<BoxCollider>(20.0f, 20.0f);
+            auto* rbB = b->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+            rbB->setVelocity({0.0f, 0.0f});
+            objects.push_back(a);
+            objects.push_back(b);
+        }
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-orient-parallel-step1");
+        require(graph.contactCount == static_cast<size_t>(PAIRS),
+                "p10_2-orient-parallel: expected 320 contacts after step 1");
+
+        std::unordered_map<const ColliderPair*, const Collider*> initialRefs;
+        initialRefs.reserve(PAIRS);
+        for (const auto& bucket : graph.buckets) {
+            for (const auto& desc : bucket) {
+                require(desc.pair != nullptr && desc.pair->getCollision() != nullptr,
+                        "p10_2-orient-parallel: missing collision after step 1");
+                initialRefs.emplace(desc.pair, desc.pair->getCollision()->getReferenceObject());
+            }
+        }
+        require(initialRefs.size() == static_cast<size_t>(PAIRS),
+                "p10_2-orient-parallel: unexpected initial descriptor count");
+
+        // Swap rotations so every persistent contact flips collision->getReferenceObject()
+        // without leaving ConstraintGraph, and approach each other so the solver must separate.
+        for (int i = 0; i < PAIRS; ++i) {
+            const float cx = static_cast<float>(i % 32) * 120.0f;
+            const float cy = static_cast<float>(i / 32) * 120.0f;
+            auto* a = objects[i * 2];
+            auto* b = objects[i * 2 + 1];
+            a->setPosition({cx, cy})->setRotation(25.0f);
+            b->setPosition({cx + 18.5f, cy})->setRotation(0.0f);
+            auto* rbA = a->getComponent<Rigidbody>();
+            auto* rbB = b->getComponent<Rigidbody>();
+            rbA->setVelocity({2.0f, 0.0f});
+            rbB->setVelocity({-2.0f, 0.0f});
+            rbA->setAngularVelocity(0.0f);
+            rbB->setAngularVelocity(0.0f);
+        }
+        runtime.simulateFrame(dt);
+        verifyP10_2ConstraintGraphInvariants(graph, "p10_2-orient-parallel-step2");
+        require(graph.contactCount == static_cast<size_t>(PAIRS),
+                "p10_2-orient-parallel: contacts left ConstraintGraph during orientation flip");
+
+        size_t flippedCount = 0;
+        for (const auto& bucket : graph.buckets) {
+            for (const auto& desc : bucket) {
+                const auto it = initialRefs.find(desc.pair);
+                require(it != initialRefs.end(),
+                        "p10_2-orient-parallel: pair identity changed across orientation flip");
+                const Collider* ref2 = desc.pair->getCollision()->getReferenceObject();
+                if (ref2 != it->second) {
+                    ++flippedCount;
+                }
+            }
+        }
+        require(flippedCount == static_cast<size_t>(PAIRS),
+                "p10_2-orient-parallel: expected all 320 pairs to flip referenceObject (got " +
+                    std::to_string(flippedCount) + ")");
+        for (int i = 0; i < PAIRS; ++i) {
+            const float vxA = objects[i * 2]->getComponent<Rigidbody>()->getVelocity().x();
+            const float vxB = objects[i * 2 + 1]->getComponent<Rigidbody>()->getVelocity().x();
+            require(vxA < 0.0f && vxB > 0.0f,
+                    "p10_2-orient-parallel: solver impulse went in wrong direction after flip");
+        }
+        for (int s = 0; s < 3; ++s) {
+            runtime.simulateFrame(dt);
+        }
+        std::vector<P10BodySnapshot> snap;
+        snap.reserve(objects.size());
+        for (GameObject* obj : objects) {
+            const auto pos = obj->getPosition();
+            const auto* rb = obj->getComponent<Rigidbody>();
+            const auto vel = rb->getVelocity();
+            snap.push_back(P10BodySnapshot{pos.x(), pos.y(), vel.x(), vel.y(),
+                                           rb->getAngularVelocity()});
+        }
+        return snap;
+    };
+    const auto snap1 = runOnce(1);
+    if (parallelWorkers > 1) {
+        const auto snapP = runOnce(parallelWorkers);
+        requireP10BodyParity(snap1, snapP, 0.0f, "p10_2-orientation-flip-parallel");
+    }
+}
+
 void runP10_2ZeroPointEmptyCollisionUnmappedTest(size_t parallelWorkers) {
     // 320 dynamic boxes resting on a static floor (parallel Stage 1 & Stage 2 threshold >= 256).
     // Inside Phase::Simulation, empty 40 pairs' collisions (half via clearCollisionNoEvent, half
@@ -6034,7 +6212,7 @@ void runP10_2ZeroPointEmptyCollisionUnmappedTest(size_t parallelWorkers) {
                 outMappedBodies = counters.mappedBodies;
 #else
                 (void)counters;
-                outMappedBodies = TOTAL_BODIES - EMPTY_COUNT;
+                outMappedBodies = GridUnwindTestAccess::mappedSolverBodyCount(physics);
 #endif
                 for (auto* obj : bodies) {
                     const auto pos = obj->getPosition();
@@ -6257,7 +6435,11 @@ std::vector<ReducePSnapshot> runReducePPureSurvivingScenario(size_t workers) {
             for (auto* obj : objects) {
                 obj->setPosition({260.0f, 50.0f});
             }
+            GridUnwindTestAccess::synchronizeTransforms(
+                platformator_detail::RuntimeAccess::gameManager());
             grid.applyPendingChanges();
+            require(!grid.getPendingNarrowPhasePairs().empty(),
+                    "ReduceP pure surviving (-1): expected non-empty pendingNarrowPhasePairs");
             snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
         });
         require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
@@ -6275,7 +6457,11 @@ std::vector<ReducePSnapshot> runReducePPureSurvivingScenario(size_t workers) {
             for (auto* obj : objects) {
                 obj->setPosition({200.0f, 50.0f});
             }
+            GridUnwindTestAccess::synchronizeTransforms(
+                platformator_detail::RuntimeAccess::gameManager());
             grid.applyPendingChanges();
+            require(!grid.getPendingNarrowPhasePairs().empty(),
+                    "ReduceP pure surviving (+1): expected non-empty pendingNarrowPhasePairs");
             snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
         });
         require(grid.getCandidatePairCount() == EXPECTED_PAIRS,
@@ -6363,9 +6549,13 @@ std::vector<ReducePSnapshot> runReducePMixedLifecycleScenario(size_t workers) {
                         {1000.0f + static_cast<float>(member) * 400.0f, 6050.0f});
                 }
             }
+            GridUnwindTestAccess::synchronizeTransforms(
+                platformator_detail::RuntimeAccess::gameManager());
             grid.applyPendingChanges();
             require(grid.getCandidatePairCount() == GROUP_PAIRS * 3,
                     "ReduceP mixed: expected net candidate pair count unchanged (added == removed)");
+            require(!grid.getPendingNarrowPhasePairs().empty(),
+                    "ReduceP mixed: expected non-empty pendingNarrowPhasePairs");
             snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
         });
         snapshots.push_back(captureReducePSnapshot(grid, colliders, idMap, callbacks));
@@ -6581,10 +6771,33 @@ void runReducePUnwindScratchCleanupTest(size_t parallelWorkers) {
                     "ReduceP unwind: expected reduceChunks populated after parallel lifecycle flush");
         }
 
-        // Trigger a subsequent flush failure so abortFlush() must clear reduceChunks.
+        // Trigger a subsequent mixed flush (surviving witness updates + staged lifecycle adds/removes)
+        // and fire GridReduceBeforeLifecycleDrain right after the parallel reduction joins.
         bool caught = false;
         bool fired = false;
-        {
+        if (workers > 1) {
+            platformator::test_failpoints::ScopedFailpoint fp(
+                platformator::test_failpoints::FailpointId::GridReduceBeforeLifecycleDrain);
+            try {
+                runtime.simulateFrameWithCustomCallback(FIXED_TIME_STEP, [&](double) {
+                    for (int i = 0; i < COUNT; ++i) {
+                        if (i < 50) {
+                            // Straddle cells (0,0) and (1,0): +1 surviving witness update.
+                            objects[i]->setPosition({200.0f, 50.0f});
+                        } else {
+                            // Lifecycle removal from cluster + addition into a fresh cell.
+                            objects[i]->setPosition({1000.0f + static_cast<float>(i) * 10.0f, 50.0f});
+                        }
+                    }
+                    GridUnwindTestAccess::synchronizeTransforms(
+                        platformator_detail::RuntimeAccess::gameManager());
+                    grid.applyPendingChanges();
+                });
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+            fired = fp.fired();
+        } else {
             platformator::test_failpoints::ScopedFailpoint fp(
                 platformator::test_failpoints::FailpointId::GridEnsureCellPendingOpsBeforeDirtyPush);
             try {
@@ -6595,7 +6808,7 @@ void runReducePUnwindScratchCleanupTest(size_t parallelWorkers) {
             fired = fp.fired();
         }
         require(caught && fired,
-                "ReduceP unwind: expected GridEnsureCellPendingOpsBeforeDirtyPush to throw std::bad_alloc");
+                "ReduceP unwind: expected failpoint to throw std::bad_alloc");
         require(GridUnwindTestAccess::isFailed(grid),
                 "ReduceP unwind: grid must be in failed state after abortFlush()");
         require(GridUnwindTestAccess::reduceChunkLifecycleTotal(grid) == 0,
@@ -6652,14 +6865,15 @@ P6Mg15BodySnap captureP6Mg15Snap(const Collider* c) {
             c->getFatMaxY()};
 }
 
-P6Mg15RunSummary runP6Mg15PureInsideFatScenario(size_t workers) {
+P6Mg15RunSummary runP6Mg15PureInsideFatScenario(size_t workers, size_t moverCount = 2048) {
     tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
-    const std::string tag = "p6mg15-inside-fat(w=" + std::to_string(workers) + "): ";
+    const std::string tag = "p6mg15-inside-fat(w=" + std::to_string(workers) +
+                            ",n=" + std::to_string(moverCount) + "): ";
     platformator::Runtime runtime(physicsOnly());
     const auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
     const auto& grid = physics.getGrid();
 
-    constexpr size_t kMoverCount = 2048;
+    const size_t kMoverCount = moverCount;
     std::vector<Collider*> colliders;
     std::vector<Rigidbody*> bodies;
     colliders.reserve(kMoverCount);
@@ -6766,17 +6980,22 @@ P6Mg15RunSummary runP6Mg15PureInsideFatScenario(size_t workers) {
 }
 
 void runP6Mg15PureInsideFatParityTest(size_t parallelWorkers) {
-    const auto snap1 = runP6Mg15PureInsideFatScenario(1);
-    if (parallelWorkers > 1) {
-        const auto snapN = runP6Mg15PureInsideFatScenario(parallelWorkers);
-        require(snap1.bodies == snapN.bodies,
-                "P6Mg15PureInsideFat: 1-worker vs N-worker body/bounds parity mismatch");
-        require(snap1.candidatePairs == snapN.candidatePairs &&
-                    snap1.activeContacts == snapN.activeContacts,
-                "P6Mg15PureInsideFat: candidate/contact count mismatch");
-        require(snap1.moveTranslationOnly == snapN.moveTranslationOnly &&
-                    snap1.fatBoundReplacements == snapN.fatBoundReplacements,
-                "P6Mg15PureInsideFat: diagnostic counter mismatch");
+    for (size_t count : {size_t(2048), size_t(2049), size_t(4097)}) {
+        const auto snap1 = runP6Mg15PureInsideFatScenario(1, count);
+        if (parallelWorkers > 1) {
+            const auto snapN = runP6Mg15PureInsideFatScenario(parallelWorkers, count);
+            require(snap1.bodies == snapN.bodies,
+                    "P6Mg15PureInsideFat(n=" + std::to_string(count) +
+                        "): 1-worker vs N-worker body/bounds parity mismatch");
+            require(snap1.candidatePairs == snapN.candidatePairs &&
+                        snap1.activeContacts == snapN.activeContacts,
+                    "P6Mg15PureInsideFat(n=" + std::to_string(count) +
+                        "): candidate/contact count mismatch");
+            require(snap1.moveTranslationOnly == snapN.moveTranslationOnly &&
+                        snap1.fatBoundReplacements == snapN.fatBoundReplacements,
+                    "P6Mg15PureInsideFat(n=" + std::to_string(count) +
+                        "): diagnostic counter mismatch");
+        }
     }
 }
 
@@ -6953,37 +7172,11 @@ P6Mg15FallbackSummary runP6Mg15FallbackInvalidationScenario(size_t workers) {
     constexpr size_t kCount = 600;  // > BODY_INTEGRATION_PARALLEL_THRESHOLD and > GRID_GEOMETRY_PREP_PARALLEL_THRESHOLD
     P6Mg15FallbackSummary out;
 
-    // Case (a): preexisting queued collider in grid.colliderChanges before commitMovedBodies().
-    // Triggered via an onTriggerStay callback during preparePhysicsStep/advanceEventStage.
+    // Case (a): genuine preexisting queued collider in grid.colliderChanges before commitMovedBodies().
     {
         platformator::Runtime runtime(physicsOnly());
         auto* extraObj = runtime.createGameObject()->setPosition({-500.0f, -500.0f});
         auto* extraBox = extraObj->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>();
-
-        // Trigger pair whose onCollisionEnter queues extraObj during preparePhysicsStep right
-        // before solveDynamics()/commitMovedBodies().
-        bool mutArmed = false;
-        auto* trigA = runtime.createGameObject()->setPosition({-240.0f, -200.0f});
-        trigA->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>()->setIsTrigger(true);
-        auto* trigB = runtime.createGameObject()->setPosition({-200.0f, -200.0f});
-        trigB->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>()->setIsTrigger(true);
-
-        bool mutFired = false;
-        struct PreQueueMutator : test_support::Behavior {
-            GameObject* target = nullptr;
-            bool* armed = nullptr;
-            bool* fired = nullptr;
-            PreQueueMutator(GameObject* t, bool* a, bool* f) : target(t), armed(a), fired(f) {}
-            void onCollisionEnter(const Collision*, Collider*, double) override {
-                if (armed && *armed && fired && !*fired && target != nullptr) {
-                    *fired = true;
-                    target->setPosition({-500.5f, -500.0f});
-                }
-            }
-        };
-        trigA->addComponent<ScriptComponent>();
-        trigA->getComponent<ScriptComponent>()->addBehavior(
-            new PreQueueMutator(extraObj, &mutArmed, &mutFired));
 
         std::vector<Collider*> movers;
         std::vector<Rigidbody*> bodies;
@@ -7005,14 +7198,23 @@ P6Mg15FallbackSummary runP6Mg15FallbackInvalidationScenario(size_t workers) {
         }
 
         runtime.simulateFrame(dt);
-        mutArmed = true;
-        runtime.simulateFrameWithCustomCallback(dt, [&](double) {
-            trigA->setPosition({-200.0f, -200.0f});
-            for (size_t i = 0; i < kCount; ++i) {
-                bodies[i]->setVelocity({0.9f, 0.4f});
-            }
-        });
-        require(mutFired, tag + "case (a): PreQueueMutator did not fire");
+        // Genuine U7a-style queued prefix before commitMovedBodies(): speculative prepare MUST be disabled.
+        auto& physics = *platformator_detail::RuntimeAccess::physicsManager();
+        auto& grid = const_cast<Grid&>(physics.getGrid());
+        extraObj->setPosition({-500.5f, -500.0f});
+        GridUnwindTestAccess::synchronizeTransforms(
+            platformator_detail::RuntimeAccess::gameManager());
+        require(grid.hasPendingChanges(),
+                tag + "case (a): expected non-empty pending grid queue before commitMovedBodies");
+        for (size_t i = 0; i < kCount; ++i) {
+            bodies[i]->setVelocity({0.9f, 0.4f});
+        }
+        const size_t speculativeCount = GridUnwindTestAccess::callCommitMovedBodiesCount(physics, dt);
+        require(speculativeCount == 0,
+                tag + "case (a): speculative prepare must be disabled when a real prefix exists");
+        GridUnwindTestAccess::synchronizeTransforms(
+            platformator_detail::RuntimeAccess::gameManager());
+        grid.applyPendingChanges();
 
         verifyBoxExactAgainstPose(extraBox, tag + "case (a) extraBox");
         for (size_t i = 0; i < kCount; ++i) {
@@ -7459,6 +7661,12 @@ int main(int argc, char** argv) {
     }});
     tests.push_back({"P10_2ZeroPointEmptyCollisionUnmapped", [p10ParallelWorkers]() {
         runP10_2ZeroPointEmptyCollisionUnmappedTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P10_2ColdGraphGeometricGrowth", []() {
+        runP10_2ColdGraphGeometricGrowthTest();
+    }});
+    tests.push_back({"P10_2OrientationFlipParallel", [p10ParallelWorkers]() {
+        runP10_2OrientationFlipParallelTest(p10ParallelWorkers);
     }});
 #endif
     tests.push_back({"P5b3aPooledAlignment", []() {

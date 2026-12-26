@@ -55,9 +55,14 @@ void PhysicsManager::reconcileBodyParticipationChanges() {
         return;
     }
     // No integration or callback occurs here; participation and affected solver neighbors catch up.
-    for (auto* body : pendingBodyChanges) {
-        body->participationQueueIndex = Rigidbody::INVALID_INDEX;
-        reconcileBodyParticipation(body);
+    try {
+        for (auto* body : pendingBodyChanges) {
+            body->participationQueueIndex = Rigidbody::INVALID_INDEX;
+            reconcileBodyParticipation(body);
+        }
+        pendingBodyChanges.clear();
+    } catch (...) {
+        physicsTransactionFailed = true;
+        throw;
     }
-    pendingBodyChanges.clear();
 }

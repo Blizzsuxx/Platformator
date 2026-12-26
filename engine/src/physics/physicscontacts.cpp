@@ -3,6 +3,7 @@
 
 #include "benchmark/workprobe.h"
 #include "core/membership.h"
+#include "core/testfailpoints.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolvertypes.h"
 
@@ -98,13 +99,18 @@ void PhysicsManager::reconcileContactResponses() {
     if (pendingColliderResponses.empty()) {
         return;
     }
-    for (auto* collider : pendingColliderResponses) {
-        if (collider->getIsRegisteredInPhysicsManager()) {
-            refreshResponse(collider);
+    try {
+        for (auto* collider : pendingColliderResponses) {
+            if (collider->getIsRegisteredInPhysicsManager()) {
+                refreshResponse(collider);
+            }
+            collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
         }
-        collider->setFlag(ColliderFlags::RESPONSE_QUEUED, false);
+        pendingColliderResponses.clear();
+    } catch (...) {
+        physicsTransactionFailed = true;
+        throw;
     }
-    pendingColliderResponses.clear();
 }
 
 void PhysicsManager::onCandidatePairRemoved(ColliderPair* pair) {
@@ -141,7 +147,7 @@ void PhysicsManager::insertContactIntoGraph(ColliderPair* pair) {
     }
 
     auto& bucket = graph.buckets[color];
-    bucket.reserve(bucket.size() + 1);
+    platformator_detail::reserveGeometric(bucket, bucket.size() + 1);
 
     const uint32_t idA = graph.acquireEndpoint(rbA);
     struct EndpointRollback {
@@ -154,6 +160,7 @@ void PhysicsManager::insertContactIntoGraph(ColliderPair* pair) {
             }
         }
     } rollbackA{graph, idA};
+    PLATFORMATOR_TEST_FAILPOINT(SolverGraphBeforeSecondEndpoint);
     const uint32_t idB = graph.acquireEndpoint(rbB);
     rollbackA.active = false;
 

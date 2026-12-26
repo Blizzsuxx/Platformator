@@ -174,7 +174,7 @@ class PhysicsManager {
     }
 
     bool hasFailedTransaction() const noexcept {
-        return grid.isFailed() || movementCommitFailed;
+        return grid.isFailed() || physicsTransactionFailed;
     }
 
     void queueColliderResponse(Collider* collider);
@@ -182,7 +182,7 @@ class PhysicsManager {
 
     void clearAll();
 
-    bool movementCommitFailed = false;
+    bool physicsTransactionFailed = false;
 
     // Pair-ordered (handle order) endpoint rigidbodies using cached island pointers when valid.
     static std::pair<Rigidbody*, Rigidbody*> pairRigidbodies(const ColliderPair* pair) noexcept {
@@ -283,20 +283,21 @@ class PhysicsManager {
         uint64_t visSpriteLookups = 0;
         uint64_t visInvalidations = 0;
     };
+    struct MovePublishContext {
+        MoveDiagCounts diag;
+    };
     static void recordMoveKind(uint8_t flags, MoveDiagCounts& diag) noexcept;
-    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
-                                        MoveDiagCounts& diag);
-    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
-                             MoveDiagCounts& diag);
 #elif PLATFORMATOR_ENABLE_BENCHMARKS
-    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
-                                        uint64_t& isolatedSyncEnqueues);
-    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
-                             uint64_t& isolatedSyncEnqueues);
+    struct MovePublishContext {
+        uint64_t isolatedSyncEnqueues = 0;
+    };
 #else
-    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync);
-    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager);
+    struct MovePublishContext {};
 #endif
+    void publishIsolatedRootSideEffects(bool translated, Collider* colliderToSync,
+                                        MovePublishContext& ctx);
+    void publishBodyMovement(Rigidbody* body, MovementResult movement, GameManager& manager,
+                             MovePublishContext& ctx);
     static void resetBodyState(Rigidbody& body) noexcept;
     static void deliverPhysicsEvent(const PhysicsEvent& event, Collider* receiver, Collider* other,
                                     double timeDelta, std::exception_ptr& error);

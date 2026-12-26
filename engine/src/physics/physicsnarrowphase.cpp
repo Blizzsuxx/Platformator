@@ -142,24 +142,30 @@ void PhysicsManager::narrowPhase(CollisionPhase phase) {
         processNarrowPhaseRange(pendingPairs, start, end, transitions);
     };
     // Collect geometry changes before any transition wakes a body, at every worker count.
-    if (runParallel) {
-        tbb::parallel_for(size_t(0), chunkCount, collectTransitions);
-    } else {
-        collectTransitions(0);
-    }
-
-    for (size_t c = 0; c < chunkCount; ++c) {
-        for (const auto& entry : transitionChunks[c]) {
-            applyNarrowPhaseTransition(entry.pair, entry.hadContact, entry.sleeper);
+    try {
+        if (runParallel) {
+            tbb::parallel_for(size_t(0), chunkCount, collectTransitions);
+        } else {
+            collectTransitions(0);
         }
+
+        for (size_t c = 0; c < chunkCount; ++c) {
+            for (const auto& entry : transitionChunks[c]) {
+                applyNarrowPhaseTransition(entry.pair, entry.hadContact, entry.sleeper);
+            }
+        }
+
+        PLATFORMATOR_WORK_ADD(geometryPairs, pairCount);
+        PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
+
+        PLATFORMATOR_WORK_ADD(narrowPhasePasses, 1);
+        PLATFORMATOR_BENCH_ADD_COUNTER(NarrowPhasePassCount, 1);
+        PLATFORMATOR_BENCH_ADD_COUNTER(PendingNarrowPhasePairCount, pairCount);
+
+        grid.clearPendingNarrowPhasePairs();
+    } catch (...) {
+        grid.clearPendingNarrowPhasePairs();
+        physicsTransactionFailed = true;
+        throw;
     }
-
-    PLATFORMATOR_WORK_ADD(geometryPairs, pairCount);
-    PLATFORMATOR_WORK_ADD(contactTransitionChecks, pairCount);
-
-    PLATFORMATOR_WORK_ADD(narrowPhasePasses, 1);
-    PLATFORMATOR_BENCH_ADD_COUNTER(NarrowPhasePassCount, 1);
-    PLATFORMATOR_BENCH_ADD_COUNTER(PendingNarrowPhasePairCount, pairCount);
-
-    grid.clearPendingNarrowPhasePairs();
 }

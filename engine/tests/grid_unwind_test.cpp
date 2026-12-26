@@ -35,6 +35,7 @@
 #include "physics/broadphase/gridmaps.h"
 #include "physics/colliderpair.h"
 #include "physics/physicsmanager.h"
+#include "physics/physicssolvertypes.h"
 #include "test_support.h"
 
 struct GridUnwindTestAccess {
@@ -155,6 +156,14 @@ struct GridUnwindTestAccess {
 
     static bool hasFailedTransaction(const PhysicsManager& physics) noexcept {
         return physics.hasFailedTransaction();
+    }
+
+    static size_t graphEndpointCount(const PhysicsManager& physics) noexcept {
+        return physics.scratch->graph.denseEndpoints.size();
+    }
+
+    static size_t graphContactCount(const PhysicsManager& physics) noexcept {
+        return physics.scratch->graph.contactCount;
     }
 
     static uint8_t solverColor(const ColliderPair& pair) noexcept {
@@ -1342,6 +1351,152 @@ void testU7cInteractiveLoopCatchAndContinue(size_t workers) {
     verifyFreshSceneReuse(runtime, "U7c");
 }
 
+// ============================================================================
+// U9a/U9b — Narrow-phase & solver-membership fail-closed interlock (P1.1)
+// ============================================================================
+void testU9NarrowPhaseFailClosed(size_t workers) {
+    // U9a: SolverGraphBeforeSecondEndpoint unwinds idA allocation-free via EndpointRollback.
+    {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        std::atomic<int> destroyed{0};
+        auto& physics = physicsMgr();
+        auto& grid = GridUnwindTestAccess::mutableGrid(physics);
+
+        auto* objA = addStaticBox(runtime, "u9a_a", {100.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        auto* rbA = objA->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false)->getComponent<Rigidbody>();
+        auto* objB = addStaticBox(runtime, "u9a_b", {220.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        objB->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+        (void)rbA;
+
+        runtime.simulateFrame(kDt);
+        require(GridUnwindTestAccess::graphContactCount(physics) == 0,
+                "U9a: expected 0 initial contacts");
+        require(GridUnwindTestAccess::graphEndpointCount(physics) == 0,
+                "U9a: expected 0 initial endpoints");
+
+        bool caught = false;
+        bool fired = false;
+        {
+            ScopedFailpoint fp(FailpointId::SolverGraphBeforeSecondEndpoint, 0);
+            try {
+                runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
+                    objB->getGameObject()->setPosition({105.0f, 100.0f});
+                });
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+            fired = fp.fired();
+        }
+        require(caught && fired, "U9a: expected SolverGraphBeforeSecondEndpoint bad_alloc");
+        require(GridUnwindTestAccess::hasFailedTransaction(physics),
+                "U9a: hasFailedTransaction() must be true after narrow-phase graph failure");
+        require(grid.getPendingNarrowPhasePairs().empty(),
+                "U9a: pendingNarrowPhasePairs must be empty after unwind");
+        require(GridUnwindTestAccess::graphContactCount(physics) == 0,
+                "U9a: graph contactCount must stay 0 after failed insert");
+        require(GridUnwindTestAccess::graphEndpointCount(physics) == 0,
+                "U9a: EndpointRollback must release idA with zero leaked endpoints");
+        require(destroyed.load() == 0,
+                "U9a: zero premature entity retirements before clearScene()");
+        verifyFailClosedInterlock(runtime, "U9a");
+        runtime.clearScene();
+        require(destroyed.load() == 2, "U9a: clearScene() must destroy both entities once");
+        verifyFreshSceneReuse(runtime, "U9a");
+    }
+
+    // U9b: SolverIslandSetActive fails after insertContactIntoGraph; step must interlock & recover.
+    {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        std::atomic<int> destroyed{0};
+        auto& physics = physicsMgr();
+        auto& grid = GridUnwindTestAccess::mutableGrid(physics);
+
+        auto* objA = addStaticBox(runtime, "u9b_a", {100.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        objA->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+        auto* objB = addStaticBox(runtime, "u9b_b", {220.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        objB->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+
+        runtime.simulateFrame(kDt);
+        require(GridUnwindTestAccess::graphContactCount(physics) == 0,
+                "U9b: expected 0 initial contacts");
+
+        bool caught = false;
+        bool fired = false;
+        {
+            ScopedFailpoint fp(FailpointId::SolverIslandSetActive, 0);
+            try {
+                runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
+                    objB->getGameObject()->setPosition({105.0f, 100.0f});
+                });
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+            fired = fp.fired();
+        }
+        require(caught && fired, "U9b: expected SolverIslandSetActive bad_alloc");
+        require(GridUnwindTestAccess::hasFailedTransaction(physics),
+                "U9b: hasFailedTransaction() must be true after island activation failure");
+        require(grid.getPendingNarrowPhasePairs().empty(),
+                "U9b: pendingNarrowPhasePairs must be empty after unwind");
+        require(destroyed.load() == 0,
+                "U9b: zero premature entity retirements before clearScene()");
+        verifyFailClosedInterlock(runtime, "U9b");
+        runtime.clearScene();
+        require(destroyed.load() == 2, "U9b: clearScene() must destroy both entities once");
+        verifyFreshSceneReuse(runtime, "U9b");
+    }
+
+    // U9c: SolverIslandPartitionAfterSwap fails during splitDirtyIslands() after membership swaps.
+    {
+        tbb::global_control limit(tbb::global_control::max_allowed_parallelism, workers);
+        platformator::Runtime runtime(physicsOnly());
+        std::atomic<int> destroyed{0};
+        auto& physics = physicsMgr();
+
+        // Build a 4-body overlapping chain A-B-C-D (20x20 boxes spaced 18 units apart -> 1 island).
+        auto* objA = addStaticBox(runtime, "u9c_a", {100.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        auto* objB = addStaticBox(runtime, "u9c_b", {118.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        auto* objC = addStaticBox(runtime, "u9c_c", {136.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        auto* objD = addStaticBox(runtime, "u9c_d", {154.0f, 100.0f}, 20.0f, 20.0f, &destroyed);
+        for (auto* box : {objA, objB, objC, objD}) {
+            box->getGameObject()->addComponent<Rigidbody>(DYNAMIC, false);
+        }
+
+        runtime.simulateFrame(kDt);
+        require(GridUnwindTestAccess::graphContactCount(physics) == 3,
+                "U9c: expected 3 contacts in initial 4-body chain island");
+
+        bool caught = false;
+        bool fired = false;
+        {
+            ScopedFailpoint fp(FailpointId::SolverIslandPartitionAfterSwap, 0);
+            try {
+                // Separate C-D from A-B while keeping A-B and C-D contacting -> triggers split.
+                runtime.simulateFrameWithCustomCallback(kDt, [&](double) {
+                    objA->getGameObject()->setPosition({100.0f, 100.0f});
+                    objB->getGameObject()->setPosition({118.0f, 100.0f});
+                    objC->getGameObject()->setPosition({220.0f, 100.0f});
+                    objD->getGameObject()->setPosition({238.0f, 100.0f});
+                });
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+            fired = fp.fired();
+        }
+        require(caught && fired, "U9c: expected SolverIslandPartitionAfterSwap bad_alloc");
+        require(GridUnwindTestAccess::hasFailedTransaction(physics),
+                "U9c: hasFailedTransaction() must be true after island partition failure");
+        require(destroyed.load() == 0,
+                "U9c: zero premature entity retirements before clearScene()");
+        verifyFailClosedInterlock(runtime, "U9c");
+        runtime.clearScene();
+        require(destroyed.load() == 4, "U9c: clearScene() must destroy all 4 entities once");
+        verifyFreshSceneReuse(runtime, "U9c");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1388,6 +1543,9 @@ int main() {
 
     testU7cInteractiveLoopCatchAndContinue(availableWorkers);
     std::cout << "U7c (interactive loop catch-and-continue interlock): PASS\n";
+
+    testU9NarrowPhaseFailClosed(availableWorkers);
+    std::cout << "U9a/U9b/U9c (narrow-phase, island activation & island partition interlock): PASS\n";
 
     std::cout << "All grid unwind tests passed.\n";
     return 0;

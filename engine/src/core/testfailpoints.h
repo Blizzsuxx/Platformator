@@ -21,7 +21,11 @@ enum class FailpointId : size_t {
     GridCellFlushAfterFlushSerial,
     GridCellFlushAfterFlushParallel,
     FlatCellMapBeforeRecycledPush,
+    GridReduceBeforeLifecycleDrain,
     PhysicsMoveAfterReserveKnownUnique,
+    SolverGraphBeforeSecondEndpoint,
+    SolverIslandSetActive,
+    SolverIslandPartitionAfterSwap,
     Count
 };
 

@@ -196,18 +196,6 @@ class ShardedCellMap {
         return cell;
     }
 
-    GridCell& findOrCreate(const GridCellKey& key, Grid* owner) {
-        return getOrCreate(key, owner);
-    }
-
-    bool erase(const GridCellKey& key) noexcept {
-        const bool erased = shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, 0);
-        if (erased) {
-            --totalSize;
-        }
-        return erased;
-    }
-
     bool eraseAndMaybeRecycle(const GridCellKey& key, size_t maxRecycledPerShard) {
         const bool erased =
             shards[shardIndex(key)].map.eraseAndMaybeRecycle(key, maxRecycledPerShard);

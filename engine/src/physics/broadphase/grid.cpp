@@ -916,6 +916,7 @@ void Grid::mergePairWitnessDeltas() {
                 }
             });
         }
+        PLATFORMATOR_TEST_FAILPOINT(GridReduceBeforeLifecycleDrain);
         {
             PLATFORMATOR_GRID_DIAG_SCOPE(ReduceLifecycleNs);
             for (size_t chunkIdx = 0; chunkIdx < chunkCount; ++chunkIdx) {

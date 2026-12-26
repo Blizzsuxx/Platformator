@@ -23,6 +23,7 @@
 #include "benchmark/broadphaseworkload.h"
 #include "core/constants.h"
 #include "core/runtimeaccess.h"
+#include "core/slotpool.h"
 #include "physics/broadphase/gridcell.h"
 #include "physics/physicsmanager.h"
 #include "physics/physicssolver_simd.h"
@@ -5602,6 +5603,49 @@ void runP10ParallelSolverScalarTailIdentityTest(size_t parallelWorkers) {
     }
 }
 
+void runP5b3aPooledAlignmentTest() {
+    static_assert(sizeof(ColliderPair) == 160);
+    static_assert(alignof(ColliderPair) == 32);
+
+    platformator::Runtime runtime(physicsOnly());
+    auto* a = runtime.createGameObject()->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>();
+    auto* b = runtime.createGameObject()->addComponent<BoxCollider>(10.0f, 10.0f)->getComponent<BoxCollider>();
+
+    platformator_detail::ChunkedSlotPool<ColliderPair, 16, 256> pool;
+    constexpr size_t kCount = 1200;
+    std::vector<ColliderPair*> live;
+    live.reserve(kCount);
+
+    auto checkPair = [](const ColliderPair* p, size_t idx) {
+        const auto addr = reinterpret_cast<uintptr_t>(p);
+        require((addr & 31u) == 0,
+                "P5b3a: ColliderPair slot " + std::to_string(idx) + " not 32-byte aligned");
+        require((addr >> 6) == ((addr + 31u) >> 6),
+                "P5b3a: ColliderPair header [0, 32) crosses 64-byte cache line at slot " +
+                    std::to_string(idx));
+    };
+
+    for (size_t i = 0; i < kCount; ++i) {
+        ColliderPair* p = pool.create(a, b);
+        checkPair(p, i);
+        live.push_back(p);
+    }
+    // Destroy every other slot and re-allocate to exercise the intrusive freelist recycle path.
+    for (size_t i = 0; i < kCount; i += 2) {
+        pool.destroy(live[i]);
+        live[i] = nullptr;
+    }
+    for (size_t i = 0; i < kCount; i += 2) {
+        ColliderPair* p = pool.create(a, b);
+        checkPair(p, i);
+        live[i] = p;
+    }
+    for (ColliderPair* p : live) {
+        pool.destroy(p);
+    }
+    pool.clear();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -5827,6 +5871,9 @@ int main(int argc, char** argv) {
     }});
     tests.push_back({"P10ParallelSolverScalarTailIdentity", [p10ParallelWorkers]() {
         runP10ParallelSolverScalarTailIdentityTest(p10ParallelWorkers);
+    }});
+    tests.push_back({"P5b3aPooledAlignment", []() {
+        runP5b3aPooledAlignmentTest();
     }});
 
     if (listOnly) {

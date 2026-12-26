@@ -6,7 +6,7 @@
 #include "platformator/collider.h"
 #include "platformator/collision.h"
 
-class ColliderPair {
+class alignas(32) ColliderPair {
     friend class Grid;
     friend class PhysicsManager;
 #if defined(PLATFORMATOR_ENABLE_TEST_FAILPOINTS) && PLATFORMATOR_ENABLE_TEST_FAILPOINTS
@@ -101,26 +101,29 @@ class ColliderPair {
         assert(solverColor == UNCOLORED);
     }
 
-    // Cache Line 0 (64 B): hot pair-queue, narrow-phase filter/dispatch, and island/solver
-    // endpoints.
+    // Offsets 0..31: hot pair-queue header (single 64-byte cache line for every 32-byte-aligned
+    // pooled slot).
     Collider* objectA;
     Collider* objectB;
-    // Cached endpoints for island contacts (eliminates BoxCollider dereferences during solver
-    // packing).
-    Rigidbody* cachedRbA = nullptr;
-    Rigidbody* cachedRbB = nullptr;
     uint32_t narrowPhaseQueueIndex = INVALID_INDEX;
-    int32_t islandId = INVALID_ISLAND_ID;
-    uint32_t kinematicSolverIndex = INVALID_INDEX;
     int32_t witnessCount = 0;
     uint8_t solverColor = UNCOLORED;
     bool hasCollision = false;
     bool isActiveContact = false;
     bool hasDynamicResponse = false;
     uint8_t geometryChangedMask = 0;
+    // 3 bytes padding here (offsets 29..31) so cachedRbA starts at offset 32.
 
-    // Cache Line 1+ (collision + cold broadphase/island bookkeeping).
+    // Offsets 32..55: cached endpoints for island contacts and solver IDs.
+    Rigidbody* cachedRbA = nullptr;
+    Rigidbody* cachedRbB = nullptr;
+    int32_t islandId = INVALID_ISLAND_ID;
+    uint32_t kinematicSolverIndex = INVALID_INDEX;
+
+    // Offset 56: collision storage (80 B).
     Collision collisionStorage;
+
+    // Offsets 136..159: cold broadphase/island/solver-color bookkeeping (24 B).
     uint32_t adjacencyIndexA = INVALID_INDEX;
     uint32_t adjacencyIndexB = INVALID_INDEX;
     uint32_t islandContactIndex = INVALID_INDEX;
